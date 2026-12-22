@@ -48,6 +48,12 @@ pub fn turn(
         };
         let follow = if intent.action == "skill.read" && !observation.starts_with("error:") {
             "\n\nYou now have the skill text. Request the body action named in that skill. Put any needed name in target. Do not read the same skill again."
+        } else if (intent.action == "pkg.search" || intent.action == "pkg.install")
+            && observation.contains("package name is required")
+        {
+            "\n\nRequest the same package action again. Put the package name in target."
+        } else if intent.action == "pkg.search" && !observation.starts_with("error:") {
+            "\n\nShow the package name, version, and Debian download source. Ask whether to install. If the user already agreed, request pkg.install with that package name in target."
         } else {
             ""
         };

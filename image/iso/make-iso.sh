@@ -1,0 +1,205 @@
+#!/bin/bash
+set -euo pipefail
+
+ROOTFS=/work/rootfs
+ISO=/work/iso
+OUT_ISO=/out/useless-os-arm64.iso
+OUT_IMG=/out/useless-os-arm64.img
+MODEL_HASH=3605803b982cb64aead44f6c1b2ae36e3acdb41d8e46c8a94c6533bc4c67e597
+
+export DEBIAN_FRONTEND=noninteractive
+
+rm -rf "$ROOTFS" "$ISO" /work/efi
+mkdir -p "$ROOTFS" "$ISO/live" "$ISO/boot/grub" "$ISO/EFI/BOOT" /out
+
+debootstrap --arch=arm64 --variant=minbase trixie "$ROOTFS" http://deb.debian.org/debian
+
+mount -t proc proc "$ROOTFS/proc"
+mount -t sysfs sysfs "$ROOTFS/sys"
+mount --bind /dev "$ROOTFS/dev"
+mount --bind /dev/pts "$ROOTFS/dev/pts"
+
+cleanup() {
+  umount "$ROOTFS/dev/pts" || true
+  umount "$ROOTFS/dev" || true
+  umount "$ROOTFS/sys" || true
+  umount "$ROOTFS/proc" || true
+}
+trap cleanup EXIT
+
+cat > "$ROOTFS/etc/apt/sources.list" <<'EOF'
+deb http://deb.debian.org/debian trixie main
+deb http://deb.debian.org/debian-security trixie-security main
+EOF
+
+chroot "$ROOTFS" apt-get update
+chroot "$ROOTFS" apt-get install -y --no-install-recommends \
+  linux-image-arm64 live-boot systemd-sysv dbus \
+  ca-certificates curl libgomp1 apt kmod \
+  initramfs-tools grub-efi-arm64 grub2-common
+
+install -d "$ROOTFS/usr/lib/useless/bin" \
+  "$ROOTFS/usr/lib/useless/trusted/models" \
+  "$ROOTFS/usr/lib/useless/trusted/skills" \
+  "$ROOTFS/var/lib/useless" \
+  "$ROOTFS/usr/local/bin"
+
+install -m 0755 /payload/useless "$ROOTFS/usr/local/bin/useless"
+install -m 0755 /payload/llama-cli "$ROOTFS/usr/lib/useless/bin/llama-cli"
+ln -sf /usr/lib/useless/bin/llama-cli "$ROOTFS/usr/local/bin/llama-cli"
+cp /payload/prompt.md "$ROOTFS/usr/lib/useless/trusted/prompt.md"
+cp /payload/policy.json "$ROOTFS/usr/lib/useless/trusted/policy.json"
+cp /payload/llm.json "$ROOTFS/usr/lib/useless/trusted/llm.json"
+cp -a /payload/skills/. "$ROOTFS/usr/lib/useless/trusted/skills/"
+cp /payload/mind.gguf "$ROOTFS/usr/lib/useless/trusted/models/mind.gguf"
+echo "$MODEL_HASH  $ROOTFS/usr/lib/useless/trusted/models/mind.gguf" | sha256sum -c
+
+cat > "$ROOTFS/usr/local/bin/useless-session" <<'EOF'
+#!/bin/sh
+set -eu
+export USELESS_HOME=/var/lib/useless
+export USELESS_TRUSTED=/usr/lib/useless/trusted
+export USELESS_LLAMA_BIN=/usr/lib/useless/bin/llama-cli
+mkdir -p "$USELESS_HOME"
+if [ ! -f "$USELESS_HOME/config.json" ]; then
+  useless --home "$USELESS_HOME" --trusted "$USELESS_TRUSTED" init
+fi
+useless --home "$USELESS_HOME" boot
+exec useless --home "$USELESS_HOME" console
+EOF
+chmod 0755 "$ROOTFS/usr/local/bin/useless-session"
+
+cat > "$ROOTFS/etc/systemd/system/useless-console.service" <<'EOF'
+[Unit]
+Description=Useless OS agent console
+After=systemd-user-sessions.service
+Conflicts=getty@tty1.service
+
+[Service]
+ExecStart=/usr/local/bin/useless-session
+StandardInput=tty
+StandardOutput=tty
+TTYPath=/dev/tty1
+TTYReset=yes
+TTYVHangup=yes
+Restart=always
+RestartSec=1
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+cat > "$ROOTFS/etc/systemd/system/useless-web.service" <<'EOF'
+[Unit]
+Description=Useless OS agent web console
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Environment=USELESS_HOME=/var/lib/useless
+Environment=USELESS_TRUSTED=/usr/lib/useless/trusted
+Environment=USELESS_LLAMA_BIN=/usr/lib/useless/bin/llama-cli
+Environment=USELESS_WEB_LISTEN=0.0.0.0:8787
+ExecStartPre=/bin/sh -c 'until useless --home /var/lib/useless status >/dev/null 2>&1; do sleep 1; done'
+ExecStart=/usr/local/bin/useless --home /var/lib/useless web
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+chroot "$ROOTFS" systemctl enable useless-console.service
+chroot "$ROOTFS" systemctl enable useless-web.service
+chroot "$ROOTFS" systemctl mask getty@tty1.service
+echo useless-os > "$ROOTFS/etc/hostname"
+printf 'useless-os\n' > "$ROOTFS/etc/hostname"
+cat > "$ROOTFS/etc/hosts" <<'EOF'
+127.0.0.1 localhost
+127.0.1.1 useless-os
+EOF
+
+chroot "$ROOTFS" update-initramfs -u -k all
+
+KERNEL=$(basename "$ROOTFS"/boot/vmlinuz-*)
+INITRD=$(basename "$ROOTFS"/boot/initrd.img-*)
+cp "$ROOTFS/boot/$KERNEL" "$ISO/live/vmlinuz"
+cp "$ROOTFS/boot/$INITRD" "$ISO/live/initrd.img"
+
+cleanup
+trap - EXIT
+
+mksquashfs "$ROOTFS" "$ISO/live/filesystem.squashfs" -comp xz -noappend
+
+cat > "$ISO/boot/grub/grub.cfg" <<'EOF'
+set timeout=3
+set default=0
+menuentry "Useless OS" {
+  linux /live/vmlinuz boot=live components hostname=useless-os console=tty0 console=ttyAMA0
+  initrd /live/initrd.img
+}
+EOF
+
+grub-mkstandalone \
+  --format=arm64-efi \
+  --output="$ISO/EFI/BOOT/BOOTAA64.EFI" \
+  --locales="" \
+  --fonts="" \
+  "boot/grub/grub.cfg=$ISO/boot/grub/grub.cfg"
+
+mkdir -p /work/efi
+dd if=/dev/zero of=/work/efi/efi.img bs=1M count=8
+mkfs.vfat /work/efi/efi.img
+mmd -i /work/efi/efi.img ::/EFI ::/EFI/BOOT
+mcopy -i /work/efi/efi.img "$ISO/EFI/BOOT/BOOTAA64.EFI" ::/EFI/BOOT/BOOTAA64.EFI
+cp /work/efi/efi.img "$ISO/efi.img"
+
+xorriso -as mkisofs \
+  -r -V USELESS_OS \
+  -o "$OUT_ISO" \
+  -e efi.img -no-emul-boot \
+  -append_partition 2 0xef /work/efi/efi.img \
+  -appended_part_as_gpt \
+  "$ISO"
+
+# Persistent VM disk with EFI and the same root filesystem.
+truncate -s 8G "$OUT_IMG"
+parted -s "$OUT_IMG" mklabel gpt
+parted -s "$OUT_IMG" mkpart ESP fat32 1MiB 101MiB
+parted -s "$OUT_IMG" set 1 esp on
+parted -s "$OUT_IMG" mkpart root ext4 101MiB 100%
+
+LOOP=$(losetup --show -fP "$OUT_IMG")
+kpartx -avs "$LOOP" >/dev/null
+PART=/dev/mapper/$(basename "$LOOP")
+mkfs.vfat "${PART}p1"
+mkfs.ext4 -F "${PART}p2"
+mkdir -p /work/disk
+mount "${PART}p2" /work/disk
+cp -a "$ROOTFS"/. /work/disk/
+mkdir -p /work/disk/boot/efi
+mount "${PART}p1" /work/disk/boot/efi
+cat > /work/disk/etc/fstab <<'EOF'
+/dev/vda2 / ext4 defaults 0 1
+/dev/vda1 /boot/efi vfat defaults 0 2
+EOF
+
+mount -t proc proc /work/disk/proc
+mount -t sysfs sysfs /work/disk/sys
+mount --bind /dev /work/disk/dev
+chroot /work/disk grub-install --target=arm64-efi --efi-directory=/boot/efi --boot-directory=/boot --removable --no-nvram
+cat > /work/disk/boot/grub/grub.cfg <<'EOF'
+set timeout=3
+set default=0
+menuentry "Useless OS" {
+  linux /boot/KERNEL_NAME root=/dev/vda2 rw console=tty0 console=ttyAMA0
+  initrd /boot/INITRD_NAME
+}
+EOF
+sed -i "s/KERNEL_NAME/$KERNEL/; s/INITRD_NAME/$INITRD/" /work/disk/boot/grub/grub.cfg
+umount /work/disk/dev /work/disk/sys /work/disk/proc /work/disk/boot/efi /work/disk
+kpartx -d "$LOOP" || true
+losetup -d "$LOOP"
+
+sha256sum "$OUT_ISO" "$OUT_IMG" | tee /out/SHA256SUMS
+ls -lh "$OUT_ISO" "$OUT_IMG"

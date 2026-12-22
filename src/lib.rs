@@ -13,5 +13,6 @@ pub mod runtime;
 pub mod selfmodel;
 pub mod skills;
 pub mod state;
+pub mod web;
 
 pub use runtime::Runtime;

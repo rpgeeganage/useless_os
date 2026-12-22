@@ -1,6 +1,6 @@
 # Docker appliance
 
-This cut is tested as a Debian 13 ARM64 container. The container is a normal Debian OS underneath. User land handles the user's requests. It is a CLI userspace. It is not a bootable kernel image. Local checks are in [Test](TEST.md). Publish steps are in [Image](IMAGE.md).
+This cut is tested as a Debian 13 ARM64 container. The container is a normal Debian OS underneath. User land handles the user's requests. The default process is the CLI console. The same image can serve the web console on port 8787. Local checks are in [Test](TEST.md). Publish steps are in [Image](IMAGE.md).
 
 ## Build
 
@@ -44,6 +44,14 @@ docker run --rm -it --platform linux/arm64 --memory 8g useless-os:cli
 ```
 
 The entrypoint initializes the device on first start, boots, and opens the console.
+
+Web console:
+
+```sh
+docker run --rm --platform linux/arm64 --memory 8g -p 8787:8787 useless-os:cli web
+```
+
+Then open `http://127.0.0.1:8787`. The image listens on `0.0.0.0:8787`.
 
 One-shot commands:
 

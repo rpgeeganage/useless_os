@@ -12,7 +12,7 @@ Useless OS is a CLI appliance. The device exists to run one owning agent. Undern
 | Mind | The owning agent. The console line is its user prompt | Can request typed actions only |
 | Model | A verified local weights file, or a frontier endpoint when configured | Turns language into an intent or answers `mind.ask`. It cannot change policy or drivers |
 
-There is no graphical interface. The shipped test image is Debian 13 ARM64 in Docker, with `llama.cpp` and a Qwen3 4B GGUF.
+The operator can use the CLI console or the web console. The shipped test image is Debian 13 ARM64 in Docker, with `llama.cpp` and a Qwen3 4B GGUF. A bootable ARM64 ISO is also built.
 
 Guest agents are natural-language programs owned by the body. Each guest has a name, a job, a folder, and a reduced policy.
 
@@ -46,7 +46,8 @@ Guest agents are natural-language programs owned by the body. Each guest has a n
 | `trusted/models/stub.weights` | Tiny host-test weights |
 | `trusted/bundle.sig` | Hex Ed25519 signature written by `init` or `sign` |
 | `src/` | Rust body |
-| `image/` | Docker appliance files and the cached GGUF |
+| `image/` | Docker appliance files, ISO builder, and the cached GGUF |
+| `web/` | Owning-agent web console, including vendored xterm.js |
 | `var/` | Host device state created by `init` and `boot` |
 | `docs/` | This documentation |
 | `tests/runtime.rs` | Integration tests |
@@ -206,11 +207,16 @@ The body does not parse the user language. The loop does this:
 3. If the model returns plain language, print it.
 4. If the model returns one action JSON object, execute that action through the gate and send the body result back to the agent.
 5. After a successful `skill.read`, the body result tells the agent to request the action named in that skill and not to read the same skill again.
-6. Repeat until the agent replies or ten body actions have run.
+6. After `pkg.search`, the body result tells the agent to show the Debian source and ask before install. If `pkg.install` or `pkg.search` omitted the package name, the body asks for the same action with the name in `target`.
+7. Repeat until the agent replies or ten body actions have run.
 
 Home is the workspace root. File and directory targets are resolved from the session cwd, then confined.
 
 The mind never receives a raw shell.
+
+`useless web` serves the same agent loop in a browser. The Talk view is a conversation. The Console view uses xterm.js as a terminal renderer. Both send each line to the owning agent. The body still does not parse that language and does not start a shell. `quit` and `exit` do not close the web console.
+
+Web library choice: ttyd, gotty, and wetty expose a PTY and look like a shell. xterm.js is used only to draw the console. The backend remains the agent turn API.
 
 ### Package rules
 
@@ -307,6 +313,7 @@ A successful command exits `0`. A runtime error exits `1`. A CLI parse error exi
 | `src/gate.rs` | action dispatch, guests, audit, vault install |
 | `src/paths.rs` | workspace and model path confinement |
 | `src/console.rs` | Agent console |
+| `src/web.rs` | Web console HTTP server and agent turn API |
 | `src/agent.rs` | Agent turn loop on the local mind |
 | `src/skills.rs` | skill pack load, catalog, and vault install |
 | `src/observe.rs` | time, health, disk, network, and file facts |
@@ -319,7 +326,7 @@ A successful command exits `0`. A runtime error exits `1`. A CLI parse error exi
 
 ## 12. Tests
 
-`cargo test` runs unit tests in `src/llm.rs`, `src/observe.rs`, and `src/pkg.rs`, plus `tests/runtime.rs` with the stub driver. The tests cover llama reply extraction, UTC formatting, package-name rejection, signature failure, workspace confinement, symlink and hard-link escape, network deny, guest build/tell/kill, guest package denial, Agent Skills load and read, missing frontmatter, skill name mismatch, a skill name used as a body action, tampered skill signature, everyday file actions, Linux health jobs, archive escape rejection, package search on the host or Debian, secret status, bad model hash, model symlink escape, `mind.ask`, signed LLM update, update refusal after a prompt change, policy denial of a driver, gated home and list actions, agent turns that do not parse the user prompt, fetch deny, frontier deny without a key, and non-http fetch rejection.
+`cargo test` runs unit tests in `src/llm.rs`, `src/observe.rs`, and `src/pkg.rs`, plus `tests/runtime.rs` and `tests/web.rs` with the stub driver. The tests cover llama reply extraction, UTC formatting, package-name rejection, signature failure, workspace confinement, symlink and hard-link escape, network deny, guest build/tell/kill, guest package denial, Agent Skills load and read, missing frontmatter, skill name mismatch, a skill name used as a body action, tampered skill signature, everyday file actions, Linux health jobs, archive escape rejection, package search on the host or Debian, secret status, bad model hash, model symlink escape, `mind.ask`, signed LLM update, update refusal after a prompt change, policy denial of a driver, gated home and list actions, agent turns that do not parse the user prompt, fetch deny, frontier deny without a key, non-http fetch rejection, and a web console stub turn.
 
 ## 13. Docker appliance
 

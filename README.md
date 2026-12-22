@@ -6,7 +6,7 @@ The device exists to run one owning agent. The body owns storage, process contro
 
 Underneath, the machine stays a normal Debian OS. User requirements are handled in user land: the mind, skills, and typed body actions. The body does not give the user a shell.
 
-This cut runs as a Debian ARM64 Docker image. It is CLI only. A graphical interface and a bootable kernel come later.
+This cut runs as a Debian ARM64 Docker image and can build a bootable ARM64 ISO. Talk to the owning mind from the CLI console or the web console.
 
 ## Read this first
 
@@ -21,7 +21,7 @@ This cut runs as a Debian ARM64 Docker image. It is CLI only. A graphical interf
 | [LLM drivers](docs/LLM.md) | Manifest, drivers, and trusted model update |
 | [Docker](docs/DOCKER.md) | Image build and run |
 | [Test](docs/TEST.md) | Local host and Docker checks |
-| [Image](docs/IMAGE.md) | Publish the appliance image and the later bootable-image contract |
+| [Image](docs/IMAGE.md) | Docker publish, bootable ISO, and release-tag builds |
 | [State](docs/STATE.md) | Every file under the device home |
 | [Limits](docs/LIMITS.md) | What this cut does not do yet |
 
@@ -38,7 +38,10 @@ cargo run -- do skill.list
 cargo run -- do dir.list
 cargo run -- intend "what can you do"
 cargo run -- console
+cargo run -- web
 ```
+
+Open `http://127.0.0.1:8787` after `web` starts.
 
 Ordinary-language jobs run on the Docker image, where the local Qwen mind is loaded. The full local checklist is in [Test](docs/TEST.md). Publish steps are in [Image](docs/IMAGE.md).
 

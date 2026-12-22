@@ -3,5 +3,11 @@
 /image/cache/
 *.key
 *.gguf
+*.iso
+*.img
+*.qcow2
+*.vmdk
+CHANGELOG.release.md
+/dist/
 bundle.sig
 .DS_Store

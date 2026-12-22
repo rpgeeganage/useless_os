@@ -27,7 +27,7 @@ Expected host results:
 
 | Check | Result |
 |---|---|
-| `cargo test` | 4 unit tests and 30 integration tests pass |
+| `cargo test` | 4 unit tests, 31 runtime integration tests, and 1 web console test pass |
 | `skill.list` | 42 catalog lines |
 | Linux typed actions | JSON for time, health, disk, network, and processes |
 | `pkg.search curl` on macOS | `the package manager is not available on this machine` |
@@ -45,7 +45,13 @@ cargo run -- --home "$SMOKE" do file.write notes.txt --text hello
 cargo run -- --home "$SMOKE" do file.read notes.txt
 ```
 
-Host `intend` and `console` only echo. They do not prove the local mind.
+Host `intend`, `console`, and `web` only echo. They do not prove the local mind.
+
+```sh
+cargo run -- --home "$SMOKE" web
+```
+
+Then open `http://127.0.0.1:8787`, send a line, and confirm the stub reply.
 
 ## 2. Docker appliance checks
 
@@ -92,4 +98,4 @@ Then say `I want wget`, read the Debian source, and answer `yes` if you want the
 
 - The stub is not Qwen. Host `intend` does not search packages or move folders.
 - macOS has no `apt-get`. Package search and install are Docker checks.
-- A bootable ISO is not part of this cut. See [Image](IMAGE.md).
+- ISO boot is a separate check after `bash image/iso/build.sh`. See [Image](IMAGE.md).

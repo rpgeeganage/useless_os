@@ -24,25 +24,26 @@ This cut is an experiment. These statements are true of the current code.
 - `mind.ask`
 - Guest build, tell, list, and kill
 - CLI console
+- Web console for the owning agent, with Talk and xterm.js Console views
 - Debian ARM64 Docker image
+- Bootable ARM64 ISO and VM disk build
+- Release-tag workflow that builds those images and writes the changelog
 - Local test checklist and Docker publish steps
 - Audit log
 - Integration tests for the main allow and deny paths
 
 ## Not implemented
 
-- A bootable kernel or ISO
 - Replacement of the host operating system
 - A separate mind process with kernel confinement
 - Guest agents that load a second copy of the local model
-- A graphical interface for the agent civilization
+- A graphical desktop for the agent civilization
 - Remote or phone-based trusted source
 - A/B vault slots
 - Owner recovery hardware
 - Multi-device management
 - Encryption of the vault or workspace
-- Authentication of the CLI caller
-- A graphical interface
+- Authentication of the CLI or web caller
 
 ## Security notes for this experiment
 

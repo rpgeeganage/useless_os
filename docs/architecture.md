@@ -12,7 +12,7 @@ The device exists to run one owning agent. The body is the runtime. The mind is 
 | Trusted source | Pinned directory with prompt, policy, skills, `llm.json`, model, and `bundle.sig`. |
 | Body | `useless`. Verifies the bundle, installs the vault, enforces policy, loads the LLM driver, builds and kills guests. |
 | Driver | Compiled adapter. `stub` for host tests. `llama.cpp` for the Docker image. |
-| Mind | The owning agent. The console line is its user prompt. |
+| Mind | The owning agent. The CLI or web console line is its user prompt. |
 | Vault | Byte-for-byte copy of the last verified prompt, policy, skills, manifest, and model. |
 | Self-model | JSON record of identity, hashes, driver, rights, guests, and health. |
 | Guests | Named natural-language agents owned by the body. |

@@ -483,6 +483,33 @@ fn body_reports_linux_health_jobs() {
 }
 
 #[test]
+fn absolute_workspace_paths_are_denied() {
+    let root = temp_root();
+    let runtime = boot(&root);
+    runtime
+        .execute("file.write", Some("notes.txt"), Some("hello"))
+        .unwrap();
+    runtime.execute("dir.make", Some("packme"), None).unwrap();
+    runtime
+        .execute("file.write", Some("packme/a.txt"), Some("packed"))
+        .unwrap();
+    let read_err = runtime
+        .execute("file.read", Some("/notes.txt"), None)
+        .unwrap_err()
+        .to_string();
+    let pack_err = runtime
+        .execute("file.pack", Some("packme"), Some("/tmp/abs-pack.tar.gz"))
+        .unwrap_err()
+        .to_string();
+    assert!(read_err.contains("escapes"), "{read_err}");
+    assert!(pack_err.contains("escapes"), "{pack_err}");
+    assert!(!root.join("var/workspace/tmp/abs-pack.tar.gz").exists());
+    runtime.execute("dir.chdir", Some("/"), None).unwrap();
+    let listed = runtime.execute("dir.list", None, None).unwrap();
+    assert!(listed.contains("notes.txt"), "{listed}");
+}
+
+#[test]
 fn unpack_rejects_an_escaping_archive() {
     let root = temp_root();
     let runtime = boot(&root);

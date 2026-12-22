@@ -81,6 +81,14 @@ updated <driver> <model_hash>
 
 Requires boot. Opens the agent terminal. Each line is the user prompt. `quit` and `exit` close the console.
 
+### `web`
+
+```sh
+useless web [--listen 127.0.0.1:8787]
+```
+
+Requires boot. Serves the owning-agent web console. The default listen address is `127.0.0.1:8787`, or `USELESS_WEB_LISTEN` when that variable is set. Each submitted line is a user prompt. The page is not a shell.
+
 ### `guest-serve`
 
 ```sh

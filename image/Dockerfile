@@ -2,6 +2,7 @@ FROM rust:1-trixie AS body
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY src ./src
+COPY web ./web
 RUN cargo build --release --bin useless
 
 FROM debian:trixie AS llama
@@ -37,6 +38,8 @@ RUN chmod 0755 /usr/local/bin/useless /usr/lib/useless/bin/llama-cli /usr/local/
 ENV USELESS_HOME=/var/lib/useless
 ENV USELESS_TRUSTED=/usr/lib/useless/trusted
 ENV USELESS_LLAMA_BIN=/usr/lib/useless/bin/llama-cli
+ENV USELESS_WEB_LISTEN=0.0.0.0:8787
+EXPOSE 8787
 
 WORKDIR /var/lib/useless
 ENTRYPOINT ["/usr/local/bin/useless-entrypoint"]

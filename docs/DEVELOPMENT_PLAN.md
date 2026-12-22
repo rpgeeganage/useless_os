@@ -25,11 +25,12 @@ The machine underneath stays a normal Debian OS. User requirements are handled i
 11. Frontier setup happens in the terminal. The body captures the API key. The key never enters model context.
 12. Local Qwen stays the main mind. Frontier setup stores a key and does not replace the local model. The local mind may request `mind.enhance` for hard work. Trivial work stays on the local mind.
 13. Host tests use the stub driver as a stand-in agent.
-14. Docker remains the test vehicle.
+14. Docker remains the local test vehicle. A release tag builds the bootable ISO and writes the changelog.
 15. A free agent harness is not the OS.
 16. Guest agents are natural-language programs owned by the body. Each guest has a name, a job, a folder, and a reduced policy.
 17. Guests cannot build other agents, store secrets, enhance with frontier, read the device log, search or install packages, or change policy. The owner can tell a guest to work and can kill it.
 18. One model runs at a time. Guest turns share the device mind through a body lock.
+19. The web console talks to the same owning agent. xterm.js draws a terminal view. ttyd, gotty, and wetty are not used, because they expose a PTY and look like a shell.
 
 ## Status
 
@@ -44,15 +45,18 @@ The machine underneath stays a normal Debian OS. User requirements are handled i
 | Hidden frontier secret setup | Done. Enhancement only, local mind stays signed |
 | Guest agent civilization | Done. Build, tell, list, kill |
 | Phrase maps in stub | Removed |
-| Tests | `cargo test`: 4 unit tests and 30 integration tests passed |
+| Tests | `cargo test`: 4 unit tests, 31 runtime integration tests, and 1 web console test passed |
 | Docs | Refreshed for Linux jobs, packages, user-land handling, local tests, and Docker publish. LLM runtime numbers, guest policy, package failures, and the architecture action path now match the code |
 | Host smoke | Passed. `skill.list` returned 42 catalog lines. `pkg.search curl` said the package manager is not available. `pkg.search 'curl;id'` was rejected as an invalid name. Linux typed actions returned JSON. Pack and unpack worked |
 | Docker rebuild | Done. Image contains 42 `SKILL.md` files |
 | Docker typed smoke | Passed. `health.read`, `net.status`, `disk.read`, `proc.list`, and `time.read` returned Debian facts. `pkg.search curl` was trusted and already installed from `deb.debian.org`. `pkg.search wget` showed `http://deb.debian.org/debian/pool/main/w/wget/wget_1.25.0-2_arm64.deb`. `pkg.install wget` installed from that URI. An unknown package was not downloaded |
-| Docker local-model smoke | Passed for `intend "I want wget"`. The first attempts treated `want-package` as a body action or reread the skill. After a skill-name deny hint and a skill follow-up, the mind searched wget, showed the Debian download URI, and asked whether to install. A console follow-up "yes" was not run |
+| Docker local-model smoke | Passed for `intend "I want wget"`. Console follow-up `yes` reached the mind. `pkg.install` was requested without a package name and denied. wget was not installed. The agent loop now asks for the package name in `target` after that denial |
+| Release workflow | Added. A version tag builds the ARM64 ISO and VM disk, writes the changelog, and publishes a GitHub release |
+| ISO and VM disk | Built locally. `useless-os-arm64.iso` is 2.8G and reports as bootable ISO 9660. `useless-os-arm64.img` is 8.0G with GRUB EFI installed. QEMU boot was not run on this Mac |
+| Web console | Added. Host stub UI served Talk and Console views. A submitted line returned `stub heard: ...` |
 | Secondary validation | Passed the typed contract: host apt unavailable, guest subset omits package actions, Docker `pkg.search curl` trusted from Debian. That pass saw 4 unit and 29 integration tests. This cut then added the skill-name denial test and the NL wget smoke |
 | Earlier Docker local-model smoke | Earlier image: `intend "what can you do"` and `intend "goto my home folder"` answered in ordinary language |
 
 ## Next concrete step
 
-A console follow-up to install wget after the user agrees, live frontier `mind.enhance`, and a bootable ISO are still unrun. Local checks are in [Test](TEST.md). Publish steps are in [Image](IMAGE.md). Do not push unless asked.
+Commit, push, and tag `v0.0.1` when asked. Retest the wget `yes` install with the package-name hint, run live `mind.enhance` when a frontier key is available, boot the ISO in a VM, and smoke the Docker web console with Qwen. Local checks are in [Test](TEST.md). Release builds are in [Image](IMAGE.md).

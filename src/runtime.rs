@@ -25,6 +25,7 @@ pub enum RuntimeError {
     Message(String),
 }
 
+#[derive(Clone)]
 pub struct Runtime {
     pub home: Home,
     pub trusted_dir: PathBuf,

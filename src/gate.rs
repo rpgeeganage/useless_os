@@ -932,6 +932,9 @@ fn workspace_join(home: &Home, target: &str) -> Result<PathBuf, GateError> {
     if target == "home" || target == "~" || target == "/" {
         return Ok(home.workspace_dir());
     }
+    if target.starts_with('/') {
+        return Err(GateError::Denied("path escapes the workspace".into()));
+    }
     let cwd = home.load_cwd()?;
     let relative = if target == "." {
         if cwd.is_empty() {
@@ -939,8 +942,8 @@ fn workspace_join(home: &Home, target: &str) -> Result<PathBuf, GateError> {
         } else {
             cwd
         }
-    } else if cwd.is_empty() || target.starts_with('/') {
-        target.trim_start_matches('/').to_string()
+    } else if cwd.is_empty() {
+        target.to_string()
     } else {
         format!("{cwd}/{target}")
     };

@@ -1,8 +1,6 @@
 # Publish Useless OS as an image
 
-This cut ships as a Debian 13 ARM64 Docker image. That image is the current OS appliance. It is a normal Debian userspace with the owning agent in the terminal. It is not a bootable kernel, ISO, or VM disk.
-
-A later bootable image can keep the same contract: Debian underneath, user land for every user request, signed prompt and skills, local Qwen as the main mind.
+This cut ships as a Debian 13 ARM64 Docker image and can also build a bootable ARM64 ISO plus a VM disk. The machine underneath stays Debian. User land handles every user request. The ISO starts the same `useless` console.
 
 ## 1. Build the appliance image
 
@@ -52,21 +50,47 @@ docker save useless-os:cli | gzip > useless-os-cli-arm64.tar.gz
 
 Load it on another ARM64 Docker host with `docker load`.
 
-## 3. What a proper OS image still needs
+## 3. Build the bootable ISO and VM disk
 
-A bootable ISO or VM disk is not implemented. Publishing one later should keep Debian as the OS underneath and start the same `useless` console.
+Build the CLI image first, then:
 
-That later image would need:
+```sh
+bash image/iso/build.sh
+```
 
-1. A Debian ARM64 or x86_64 root filesystem with `useless`, `llama-cli`, the signed trusted source, and the GGUF.
-2. A bootloader and kernel. This cut does not replace Linux.
-3. First boot that runs the same `init` and `boot` path as the Docker entrypoint, then opens the agent console on the terminal.
-4. Persistent state for `/var/lib/useless`.
-5. The same policy: no user shell, typed body actions, Debian package installs from the configured archive.
-6. A published checksum for the ISO or disk image, matching the model pin already used by Docker.
+That writes:
 
-Until that image exists, treat Docker as the installable OS appliance. Do not describe the current tree as a bootable ISO.
+- `image/cache/useless-os-arm64.iso`
+- `image/cache/useless-os-arm64.img`
+- `image/cache/SHA256SUMS`
 
-## 4. License and secrets
+The ISO is a live ARM64 EFI image. The `.img` file is a persistent VM disk. Both keep Debian underneath, start the agent console on tty1, and serve the web console on port 8787. A local build produced a 2.8G ISO marked bootable and an 8.0G disk with GRUB EFI. Booting that ISO in a VM is still a separate check.
+
+## 4. Release tags
+
+Push a version tag to build and publish automatically:
+
+```sh
+git tag v0.1.0
+git push origin v0.1.0
+```
+
+`.github/workflows/release.yml` then:
+
+1. Generates `CHANGELOG.md` from the commits since the previous tag
+2. Downloads the pinned GGUF and checks its SHA-256
+3. Builds the CLI image, the ISO, and the VM disk
+4. Creates a GitHub release with the changelog and the image parts
+
+GitHub release files must stay under 2 GiB, so the workflow gzips the images and splits them into parts. Reassemble with:
+
+```sh
+cat useless-os-arm64.iso.gz.part-* > useless-os-arm64.iso.gz
+gunzip useless-os-arm64.iso.gz
+```
+
+`workflow_dispatch` builds the same artifacts without creating a release.
+
+## 5. License and secrets
 
 Licensing is deferred. Do not put API keys, owner keys, or `bundle.sig` from a development home into a published image. The Docker entrypoint creates a fresh owner key on first start.
