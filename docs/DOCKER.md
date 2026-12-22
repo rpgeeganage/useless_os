@@ -1,0 +1,66 @@
+# Docker appliance
+
+This cut is tested as a Debian 13 ARM64 container. It is a CLI OS userspace. It is not a bootable kernel image.
+
+## Build
+
+The GGUF is not stored in git. Download it once into the build cache:
+
+```sh
+mkdir -p image/cache
+curl -L --fail -o image/cache/mind.gguf \
+  https://huggingface.co/unsloth/Qwen3-4B-Instruct-2507-GGUF/resolve/main/Qwen3-4B-Instruct-2507-Q4_K_M.gguf
+shasum -a 256 image/cache/mind.gguf
+```
+
+The expected SHA-256 is:
+
+```text
+3605803b982cb64aead44f6c1b2ae36e3acdb41d8e46c8a94c6533bc4c67e597
+```
+
+Then build:
+
+```sh
+docker build --platform linux/arm64 -f image/Dockerfile -t useless-os:cli .
+```
+
+The Dockerfile checks the GGUF SHA-256 during the image build and pins `llama.cpp` to commit `e251ff1`.
+
+The image contains:
+
+- Debian 13
+- `useless`
+- `llama-cli`
+- `trusted/prompt.md`, image policy, image `llm.json`
+- `models/mind.gguf` for Qwen3-4B-Instruct-2507 Q4_K_M
+
+## Run
+
+```sh
+docker run --rm -it --platform linux/arm64 --memory 8g useless-os:cli
+```
+
+The entrypoint initializes the device on first start, boots, and opens the console.
+
+One-shot commands:
+
+```sh
+docker run --rm --platform linux/arm64 --memory 8g useless-os:cli llm-status
+docker run --rm --platform linux/arm64 --memory 8g useless-os:cli do mind.ask --text "Who owns this device?"
+```
+
+Each `docker run --rm` starts with an empty home, so the entrypoint runs `init` and `boot` again.
+
+## Update the model in a running container
+
+The trusted directory inside the image is `/usr/lib/useless/trusted`.
+
+1. Replace `models/mind.gguf` or `llm.json`.
+2. Keep `llm.json` `sha256` equal to the new file hash.
+3. Run `useless --home /var/lib/useless sign`.
+4. Run `useless --home /var/lib/useless llm-update`.
+
+If prompt or policy also changed, run `boot` instead of `llm-update`.
+
+The mind cannot perform this update through `do`.

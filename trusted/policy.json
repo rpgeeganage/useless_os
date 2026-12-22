@@ -1,0 +1,28 @@
+{
+  "version": 1,
+  "filesystem": {
+    "read": ["workspace", "prompt"],
+    "write": ["workspace"]
+  },
+  "network": {
+    "default": "deny",
+    "allow": []
+  },
+  "guests": {
+    "max": 3
+  },
+  "llm": {
+    "drivers": ["stub", "llama.cpp"]
+  },
+  "actions": [
+    "self.read",
+    "prompt.read",
+    "llm.read",
+    "mind.ask",
+    "file.read",
+    "file.write",
+    "guest.spawn",
+    "guest.list",
+    "guest.kill"
+  ]
+}

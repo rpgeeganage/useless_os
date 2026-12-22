@@ -1,0 +1,6 @@
+/target/
+/var/
+/image/cache/
+*.key
+*.gguf
+.DS_Store

@@ -1,0 +1,17 @@
+use crate::state::GuestRecord;
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SelfModel {
+    pub device: String,
+    pub booted: bool,
+    pub prompt_hash: String,
+    pub policy_hash: String,
+    pub bundle_hash: String,
+    pub llm_driver: String,
+    pub llm_model: String,
+    pub llm_model_hash: String,
+    pub rights: Vec<String>,
+    pub guests: Vec<GuestRecord>,
+    pub health: String,
+}

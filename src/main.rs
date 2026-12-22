@@ -1,0 +1,63 @@
+use clap::{Parser, Subcommand};
+use std::path::PathBuf;
+use useless_os::console;
+use useless_os::Runtime;
+
+#[derive(Parser)]
+#[command(name = "useless", about = "Experimental agent-first appliance body")]
+struct Cli {
+    #[arg(long, default_value = "var")]
+    home: PathBuf,
+    #[arg(long, default_value = "trusted")]
+    trusted: PathBuf,
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    Init,
+    Sign,
+    Boot,
+    Status,
+    SelfModel,
+    LlmStatus,
+    LlmUpdate,
+    Console,
+    Do {
+        action: String,
+        target: Option<String>,
+        #[arg(long)]
+        text: Option<String>,
+    },
+}
+
+fn main() {
+    let cli = Cli::parse();
+    let runtime = Runtime::new(cli.home, cli.trusted);
+    let result = match cli.command {
+        Command::Init => runtime.init(),
+        Command::Sign => runtime.sign(),
+        Command::Boot => runtime.boot(),
+        Command::Status => runtime
+            .current_bundle()
+            .map(|bundle| format!("booted {}", bundle.bundle_hash)),
+        Command::SelfModel => runtime.execute("self.read", None, None),
+        Command::LlmStatus => runtime.llm_status(),
+        Command::LlmUpdate => runtime.llm_update(),
+        Command::Console => console::run(&runtime),
+        Command::Do {
+            action,
+            target,
+            text,
+        } => runtime.execute(&action, target.as_deref(), text.as_deref()),
+    };
+
+    match result {
+        Ok(output) => println!("{output}"),
+        Err(err) => {
+            eprintln!("{err}");
+            std::process::exit(1);
+        }
+    }
+}

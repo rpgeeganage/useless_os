@@ -1,0 +1,7 @@
+target
+var
+.git
+docs
+tests
+**/*.md
+!trusted/prompt.md
