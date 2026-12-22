@@ -128,13 +128,13 @@ fn stub_intent(user: &str) -> String {
             .join("\n");
         return format!(
             r#"{{"action":"reply","text":"{}"}}"#,
-            text.trim().replace('\\', "\\\\").replace('"', "\\\"").replace('\n', "\\n")
+            text.trim()
+                .replace('\\', "\\\\")
+                .replace('"', "\\\"")
+                .replace('\n', "\\n")
         );
     }
-    let current = user
-        .rsplit("Current user prompt:\n")
-        .next()
-        .unwrap_or(user);
+    let current = user.rsplit("Current user prompt:\n").next().unwrap_or(user);
     format!(
         r#"{{"action":"reply","text":"stub heard: {}"}}"#,
         current.replace('"', "'")
@@ -192,13 +192,11 @@ impl LlmDriver for LlamaCppDriver {
                 err.trim()
             )));
         }
-        let text = extract_llama_reply(
-            &file_text,
-            &String::from_utf8_lossy(&output.stdout),
-            user,
-        );
+        let text = extract_llama_reply(&file_text, &String::from_utf8_lossy(&output.stdout), user);
         if text.is_empty() {
-            return Err(LlmError::Runtime("llama.cpp driver returned no text".into()));
+            return Err(LlmError::Runtime(
+                "llama.cpp driver returned no text".into(),
+            ));
         }
         Ok(text)
     }
@@ -209,10 +207,7 @@ fn llama_output_path() -> PathBuf {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|duration| duration.as_nanos())
         .unwrap_or(0);
-    std::env::temp_dir().join(format!(
-        "useless-llama-{}-{nanos}.txt",
-        std::process::id()
-    ))
+    std::env::temp_dir().join(format!("useless-llama-{}-{nanos}.txt", std::process::id()))
 }
 
 fn extract_llama_reply(output_file: &str, stdout: &str, user: &str) -> String {
@@ -341,7 +336,11 @@ pub fn parse_manifest(raw: &str) -> Result<LlmManifest, LlmError> {
             ));
         }
     } else if manifest.model.sha256.len() != 64
-        || !manifest.model.sha256.chars().all(|ch| ch.is_ascii_hexdigit())
+        || !manifest
+            .model
+            .sha256
+            .chars()
+            .all(|ch| ch.is_ascii_hexdigit())
     {
         return Err(LlmError::Invalid("model sha256 is invalid".into()));
     } else {
@@ -429,9 +428,7 @@ fn openai_complete(
     user: &str,
     runtime: &LlmRuntime,
 ) -> Result<String, LlmError> {
-    let home = model_path
-        .parent()
-        .map(crate::state::Home::new);
+    let home = model_path.parent().map(crate::state::Home::new);
     let key = frontier_key(home.as_ref()).unwrap_or_default();
     if key.trim().is_empty() {
         return Err(LlmError::Runtime(
@@ -477,18 +474,14 @@ fn openai_complete(
         .trim()
         .to_string();
     if text.is_empty() {
-        return Err(LlmError::Runtime(
-            "frontier driver returned no text".into(),
-        ));
+        return Err(LlmError::Runtime("frontier driver returned no text".into()));
     }
     Ok(text)
 }
 
 fn which(name: &str) -> bool {
     std::env::var_os("PATH")
-        .map(|paths| {
-            std::env::split_paths(&paths).any(|dir| dir.join(name).exists())
-        })
+        .map(|paths| std::env::split_paths(&paths).any(|dir| dir.join(name).exists()))
         .unwrap_or(false)
 }
 

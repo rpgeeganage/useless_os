@@ -37,12 +37,13 @@ mind request
    -> boot check
    -> policy allow list
    -> typed handler
-   -> driver, if the action is mind.ask
+   -> driver, if the action is mind.ask or mind.enhance
+   -> OS tool, if the action is net.fetch, pkg.search, or pkg.install
    -> audit line
    -> result
 ```
 
-The mind never opens the owner key, never writes the vault, never selects a driver, and never talks to the network through this runtime.
+The mind never opens the owner key, never writes the vault, and never selects a driver. Network and package work go through typed body actions. The body uses the normal OS tools underneath.
 
 ## LLM update path
 
@@ -61,7 +62,7 @@ The body is trusted for this experiment. The mind is not. The driver is a body c
 
 ## Current limits
 
-This cut runs as Debian userspace in Docker. It does not replace the kernel. See [Limits](LIMITS.md).
+This cut runs as Debian userspace in Docker. The machine underneath stays a normal Debian OS. User requirements are handled in user land through skills and typed body actions. It does not replace the kernel. See [Limits](LIMITS.md).
 
 ## Full behavior
 

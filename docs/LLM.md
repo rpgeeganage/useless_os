@@ -16,12 +16,14 @@ The mind is a model loaded by a driver. The body owns driver selection and model
     "sha256": "<64 hex chars>"
   },
   "runtime": {
-    "context": 2048,
-    "max_tokens": 128,
+    "context": 8192,
+    "max_tokens": 256,
     "threads": 4
   }
 }
 ```
+
+The host stub manifest uses context `2048` and `max_tokens` `256`. The Docker image uses context `8192` and `max_tokens` `256`. If `runtime` is omitted, the body defaults to context `2048`, `max_tokens` `256`, and `4` threads.
 
 `file` must be a relative path inside the trusted directory. Symlinks, hard links, absolute paths, and `..` are rejected. `sha256` must match the file bytes.
 

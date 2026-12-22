@@ -4,6 +4,8 @@ Useless OS is an experimental agent-first CLI operating appliance for a small de
 
 The device exists to run one owning agent. The body owns storage, process control, policy, skills, and the LLM driver. The mind asks the body to act. A user can ask the mind to build more agents. Prompt, policy, skills, driver, and model load only from a trusted signed source.
 
+Underneath, the machine stays a normal Debian OS. User requirements are handled in user land: the mind, skills, and typed body actions. The body does not give the user a shell.
+
 This cut runs as a Debian ARM64 Docker image. It is CLI only. A graphical interface and a bootable kernel come later.
 
 ## Read this first
@@ -18,6 +20,8 @@ This cut runs as a Debian ARM64 Docker image. It is CLI only. A graphical interf
 | [Trusted source](docs/TRUSTED_SOURCE.md) | Signing, hashes, and fail-closed boot |
 | [LLM drivers](docs/LLM.md) | Manifest, drivers, and trusted model update |
 | [Docker](docs/DOCKER.md) | Image build and run |
+| [Test](docs/TEST.md) | Local host and Docker checks |
+| [Image](docs/IMAGE.md) | Publish the appliance image and the later bootable-image contract |
 | [State](docs/STATE.md) | Every file under the device home |
 | [Limits](docs/LIMITS.md) | What this cut does not do yet |
 
@@ -36,7 +40,7 @@ cargo run -- intend "what can you do"
 cargo run -- console
 ```
 
-Ordinary-language jobs run on the Docker image, where the local Qwen mind is loaded.
+Ordinary-language jobs run on the Docker image, where the local Qwen mind is loaded. The full local checklist is in [Test](docs/TEST.md). Publish steps are in [Image](docs/IMAGE.md).
 
 ## Docker appliance
 

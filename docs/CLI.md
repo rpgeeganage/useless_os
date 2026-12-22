@@ -81,6 +81,14 @@ updated <driver> <model_hash>
 
 Requires boot. Opens the agent terminal. Each line is the user prompt. `quit` and `exit` close the console.
 
+### `guest-serve`
+
+```sh
+useless guest-serve <name>
+```
+
+Internal command. `guest.build` starts this loop. A guest waits for `guest.tell`, runs one agent turn, and writes the reply. Do not start it by hand unless you are recovering a guest.
+
 ### `intend`
 
 ```sh
@@ -111,12 +119,23 @@ useless do <ACTION> [TARGET] [--text TEXT]
 | `file.copy` | source path | destination path |
 | `file.move` | source path | destination path |
 | `file.find` | search text | no |
+| `file.stat` | relative workspace path | no |
+| `file.pack` | folder path | archive name |
+| `file.unpack` | archive path | optional destination folder |
 | `dir.pwd` | no | no |
 | `dir.list` | optional path | no |
 | `dir.chdir` | path, `home`, or `~` | no |
 | `dir.make` | path | no |
 | `dir.delete` | path | no |
 | `net.fetch` | http or https URL | no |
+| `net.status` | no | no |
+| `time.read` | no | no |
+| `health.read` | no | no |
+| `disk.read` | optional folder | no |
+| `proc.list` | no | no |
+| `log.read` | optional count | no |
+| `pkg.search` | package name | no |
+| `pkg.install` | package name | no |
 | `secret.ask` | `frontier` | no |
 | `secret.status` | no | no |
 | `guest.spawn` / `guest.build` | guest name | job text |
@@ -136,6 +155,17 @@ useless do <ACTION> [TARGET] [--text TEXT]
 | `file.write` | `wrote <relative-path>` |
 | `skill.list` | Agent Skills catalog of `name` and `description` |
 | `skill.read` | Full vault `SKILL.md` |
+| `time.read` | Pretty-printed time JSON |
+| `health.read` | Pretty-printed health JSON |
+| `disk.read` | Pretty-printed disk JSON |
+| `net.status` | Pretty-printed network JSON |
+| `proc.list` | Pretty-printed process JSON |
+| `log.read` | Recent audit lines |
+| `file.stat` | Pretty-printed file JSON |
+| `file.pack` | `packed <folder> to <archive>` |
+| `file.unpack` | `unpacked <archive> to <folder>` |
+| `pkg.search` | Pretty-printed package preview JSON |
+| `pkg.install` | Pretty-printed package preview JSON after install |
 | `secret.ask` | `frontier key stored` |
 | `secret.status` | Whether a frontier key is stored |
 | `guest.spawn` / `guest.build` | `built <name> pid <pid>` |

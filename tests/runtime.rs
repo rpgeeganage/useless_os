@@ -54,7 +54,7 @@ fn temp_root() -> PathBuf {
           "network": { "default": "deny", "allow": [] },
           "guests": { "max": 1 },
           "llm": { "drivers": ["stub", "openai"] },
-          "actions": ["self.read", "prompt.read", "llm.read", "mind.ask", "mind.enhance", "skill.list", "skill.read", "file.read", "file.write", "file.append", "file.delete", "file.copy", "file.move", "file.find", "dir.pwd", "dir.list", "dir.chdir", "dir.make", "dir.delete", "net.fetch", "secret.ask", "secret.status", "guest.spawn", "guest.build", "guest.tell", "guest.list", "guest.kill"]
+          "actions": ["self.read", "prompt.read", "llm.read", "mind.ask", "mind.enhance", "skill.list", "skill.read", "file.read", "file.write", "file.append", "file.delete", "file.copy", "file.move", "file.find", "file.stat", "file.pack", "file.unpack", "pkg.search", "pkg.install", "dir.pwd", "dir.list", "dir.chdir", "dir.make", "dir.delete", "net.fetch", "net.status", "time.read", "health.read", "disk.read", "proc.list", "log.read", "secret.ask", "secret.status", "guest.spawn", "guest.build", "guest.tell", "guest.list", "guest.kill"]
         }"#,
     )
     .unwrap();
@@ -88,7 +88,9 @@ fn mind_can_use_workspace_and_cannot_escape() {
     runtime
         .execute("file.write", Some("notes.txt"), Some("hello"))
         .unwrap();
-    let text = runtime.execute("file.read", Some("notes.txt"), None).unwrap();
+    let text = runtime
+        .execute("file.read", Some("notes.txt"), None)
+        .unwrap();
     assert_eq!(text, "hello");
 
     let err = runtime
@@ -134,7 +136,11 @@ fn boot_rejects_a_bad_model_hash() {
     let root = temp_root();
     let runtime = Runtime::new(root.join("var"), root.join("trusted"));
     runtime.init().unwrap();
-    fs::write(root.join("trusted/models/stub.weights"), "tampered-weights\n").unwrap();
+    fs::write(
+        root.join("trusted/models/stub.weights"),
+        "tampered-weights\n",
+    )
+    .unwrap();
     let err = runtime.boot().unwrap_err().to_string();
     assert!(err.contains("model hash"), "{err}");
 }
@@ -182,10 +188,15 @@ fn llm_update_swaps_a_resigned_model() {
 
     runtime.sign().unwrap();
     let updated = runtime.llm_update().unwrap();
-    assert!(updated.contains("useless-stub") || updated.contains(&model_hash), "{updated}");
+    assert!(
+        updated.contains("useless-stub") || updated.contains(&model_hash),
+        "{updated}"
+    );
     let status = runtime.llm_status().unwrap();
     assert!(status.contains("useless-stub-v2"), "{status}");
-    let reply = runtime.execute("mind.ask", None, Some("after update")).unwrap();
+    let reply = runtime
+        .execute("mind.ask", None, Some("after update"))
+        .unwrap();
     assert!(reply.contains("useless-stub-model-v2"), "{reply}");
 }
 
@@ -204,8 +215,11 @@ fn workspace_symlink_cannot_reach_the_owner_key() {
     let root = temp_root();
     let runtime = boot(&root);
     #[cfg(unix)]
-    std::os::unix::fs::symlink(root.join("var/owner.key"), root.join("var/workspace/leak.key"))
-        .unwrap();
+    std::os::unix::fs::symlink(
+        root.join("var/owner.key"),
+        root.join("var/workspace/leak.key"),
+    )
+    .unwrap();
     let err = runtime
         .execute("file.read", Some("leak.key"), None)
         .unwrap_err()
@@ -217,7 +231,11 @@ fn workspace_symlink_cannot_reach_the_owner_key() {
 fn workspace_hard_link_cannot_reach_the_owner_key() {
     let root = temp_root();
     let runtime = boot(&root);
-    fs::hard_link(root.join("var/owner.key"), root.join("var/workspace/hard.key")).unwrap();
+    fs::hard_link(
+        root.join("var/owner.key"),
+        root.join("var/workspace/hard.key"),
+    )
+    .unwrap();
     let err = runtime
         .execute("file.read", Some("hard.key"), None)
         .unwrap_err()
@@ -231,7 +249,8 @@ fn model_symlink_cannot_escape_the_trusted_source() {
     #[cfg(unix)]
     {
         fs::remove_file(root.join("trusted/models/stub.weights")).unwrap();
-        std::os::unix::fs::symlink("/etc/passwd", root.join("trusted/models/stub.weights")).unwrap();
+        std::os::unix::fs::symlink("/etc/passwd", root.join("trusted/models/stub.weights"))
+            .unwrap();
     }
     let runtime = Runtime::new(root.join("var"), root.join("trusted"));
     let err = runtime.init().unwrap_err().to_string();
@@ -339,7 +358,10 @@ fn skill_without_standard_frontmatter_fails_boot() {
     .unwrap();
     let runtime = Runtime::new(root.join("var"), root.join("trusted"));
     let err = runtime.init().unwrap_err().to_string();
-    assert!(err.contains("frontmatter") || err.contains("skill pack"), "{err}");
+    assert!(
+        err.contains("frontmatter") || err.contains("skill pack"),
+        "{err}"
+    );
 }
 
 #[test]
@@ -375,8 +397,12 @@ fn everyday_file_actions_stay_in_the_workspace() {
         .unwrap();
     let found = runtime.execute("file.find", Some("c.txt"), None).unwrap();
     assert!(found.contains("notes/c.txt"), "{found}");
-    runtime.execute("file.delete", Some("notes/a.txt"), None).unwrap();
-    runtime.execute("file.delete", Some("notes/c.txt"), None).unwrap();
+    runtime
+        .execute("file.delete", Some("notes/a.txt"), None)
+        .unwrap();
+    runtime
+        .execute("file.delete", Some("notes/c.txt"), None)
+        .unwrap();
     runtime.execute("dir.delete", Some("notes"), None).unwrap();
 }
 
@@ -409,6 +435,142 @@ fn user_can_ask_to_build_an_agent() {
         .unwrap();
     assert!(built.contains("built notes"), "{built}");
     runtime.execute("guest.kill", Some("notes"), None).unwrap();
+}
+
+#[test]
+fn body_reports_linux_health_jobs() {
+    let root = temp_root();
+    let runtime = boot(&root);
+    runtime
+        .execute("file.write", Some("notes.txt"), Some("hello"))
+        .unwrap();
+    runtime.execute("dir.make", Some("packme"), None).unwrap();
+    runtime
+        .execute("file.write", Some("packme/a.txt"), Some("packed"))
+        .unwrap();
+
+    let time = runtime.execute("time.read", None, None).unwrap();
+    assert!(time.contains("utc"), "{time}");
+    let health = runtime.execute("health.read", None, None).unwrap();
+    assert!(health.contains("hostname"), "{health}");
+    let disk = runtime.execute("disk.read", None, None).unwrap();
+    assert!(disk.contains("filesystem_free_bytes"), "{disk}");
+    let net = runtime.execute("net.status", None, None).unwrap();
+    assert!(net.contains("hostname"), "{net}");
+    let procs = runtime.execute("proc.list", None, None).unwrap();
+    assert!(procs.contains("owner"), "{procs}");
+    let stat = runtime
+        .execute("file.stat", Some("notes.txt"), None)
+        .unwrap();
+    assert!(stat.contains("\"kind\": \"file\""), "{stat}");
+    let packed = runtime
+        .execute("file.pack", Some("packme"), Some("packme.tar.gz"))
+        .unwrap();
+    assert!(packed.contains("packed"), "{packed}");
+    let unpacked = runtime
+        .execute("file.unpack", Some("packme.tar.gz"), Some("restored"))
+        .unwrap();
+    assert!(unpacked.contains("unpacked"), "{unpacked}");
+    let restored = runtime
+        .execute("file.read", Some("restored/packme/a.txt"), None)
+        .unwrap();
+    assert_eq!(restored, "packed");
+    let log = runtime.execute("log.read", Some("5"), None).unwrap();
+    assert!(
+        log.contains("file.unpack") || log.contains("file.read"),
+        "{log}"
+    );
+}
+
+#[test]
+fn unpack_rejects_an_escaping_archive() {
+    let root = temp_root();
+    let runtime = boot(&root);
+    let archive = root.join("var/workspace/bad.tar.gz");
+    let status = std::process::Command::new("python3")
+        .arg("-c")
+        .arg(
+            "import tarfile,io,sys; t=tarfile.open(sys.argv[1],'w:gz'); i=tarfile.TarInfo('../escape.txt'); d=b'nope'; i.size=len(d); t.addfile(i, io.BytesIO(d)); t.close()",
+        )
+        .arg(&archive)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let err = runtime
+        .execute("file.unpack", Some("bad.tar.gz"), Some("bad-out"))
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("escapes") || err.contains("archive"), "{err}");
+    assert!(!root.join("var/escape.txt").exists());
+}
+
+#[test]
+fn skill_name_is_not_a_body_action() {
+    let root = temp_root();
+    let runtime = boot(&root);
+    let err = runtime.execute("help", None, None).unwrap_err().to_string();
+    assert!(err.contains("skill"), "{err}");
+    assert!(err.contains("skill.read"), "{err}");
+}
+
+#[test]
+fn package_name_must_be_safe() {
+    let root = temp_root();
+    let runtime = boot(&root);
+    let err = runtime
+        .execute("pkg.search", Some("curl;id"), None)
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("invalid"), "{err}");
+}
+
+#[test]
+fn guest_cannot_search_or_install_packages() {
+    let root = temp_root();
+    let runtime = boot(&root);
+    runtime
+        .execute("guest.build", Some("helper"), Some("answer questions"))
+        .unwrap();
+    let guest = Runtime {
+        home: useless_os::state::Home::for_guest(root.join("var"), "helper"),
+        trusted_dir: root.join("trusted"),
+    };
+    let search_err = guest
+        .execute("pkg.search", Some("curl"), None)
+        .unwrap_err()
+        .to_string();
+    let install_err = guest
+        .execute("pkg.install", Some("curl"), None)
+        .unwrap_err()
+        .to_string();
+    runtime.execute("guest.kill", Some("helper"), None).unwrap();
+    assert!(
+        search_err.contains("not allowed") || search_err.contains("guest"),
+        "{search_err}"
+    );
+    assert!(
+        install_err.contains("not allowed") || install_err.contains("guest"),
+        "{install_err}"
+    );
+}
+
+#[test]
+fn package_search_uses_the_os_package_manager() {
+    let root = temp_root();
+    let runtime = boot(&root);
+    match runtime.execute("pkg.search", Some("curl"), None) {
+        Ok(preview) => {
+            assert!(preview.contains("curl"), "{preview}");
+            assert!(
+                preview.contains("Debian") || preview.contains("trusted"),
+                "{preview}"
+            );
+        }
+        Err(err) => {
+            let text = err.to_string();
+            assert!(text.contains("package manager"), "{text}");
+        }
+    }
 }
 
 #[test]

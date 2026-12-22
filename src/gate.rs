@@ -35,6 +35,12 @@ pub fn execute(home: &Home, bundle: &Bundle, request: Request<'_>) -> Result<Str
     }
     if !bundle.policy.allows(request.action) {
         audit(home, request.action, "deny", "action not in policy")?;
+        if crate::skills::find(&bundle.skills, request.action).is_some() {
+            return Err(GateError::Denied(format!(
+                "{} is a skill, not a body action. Request skill.read with that name.",
+                request.action
+            )));
+        }
         return Err(GateError::Denied(format!(
             "action {} is not allowed",
             request.action
@@ -64,6 +70,17 @@ pub fn execute(home: &Home, bundle: &Bundle, request: Request<'_>) -> Result<Str
         "secret.ask" => ask_secret(home, request.target),
         "secret.status" => secret_status(home),
         "net.fetch" => fetch_url(&bundle.policy, request.target),
+        "net.status" => read_net_status(),
+        "time.read" => read_time(),
+        "health.read" => read_health(),
+        "disk.read" => read_disk(home, &bundle.policy, request.target),
+        "proc.list" => list_proc(home),
+        "log.read" => read_log(home, request.target),
+        "file.stat" => stat_file(home, &bundle.policy, request.target),
+        "file.pack" => pack_file(home, &bundle.policy, request.target, request.text),
+        "file.unpack" => unpack_file(home, &bundle.policy, request.target, request.text),
+        "pkg.search" => search_package(home, &bundle.policy, request.target),
+        "pkg.install" => install_package(home, &bundle.policy, request.target),
         "guest.spawn" => build_guest(home, &bundle.policy, request.target, request.text),
         "guest.build" => build_guest(home, &bundle.policy, request.target, request.text),
         "guest.tell" => tell_guest(home, request.target, request.text),
@@ -148,12 +165,7 @@ The local mind may include a full SKILL.md in the task when instructions are nee
 {}",
         crate::skills::catalog(&bundle.skills)
     );
-    Ok(driver.complete(
-        &home.vault_dir(),
-        &system,
-        task,
-        &bundle.llm.runtime,
-    )?)
+    Ok(driver.complete(&home.vault_dir(), &system, task, &bundle.llm.runtime)?)
 }
 
 fn ask_mind(home: &Home, bundle: &Bundle, text: Option<&str>) -> Result<String, GateError> {
@@ -470,7 +482,9 @@ fn build_guest(
     text: Option<&str>,
 ) -> Result<String, GateError> {
     if home.guest.is_some() {
-        return Err(GateError::Denied("a guest cannot build another agent".into()));
+        return Err(GateError::Denied(
+            "a guest cannot build another agent".into(),
+        ));
     }
     let name = target.ok_or_else(|| GateError::Denied("guest name is required".into()))?;
     if !valid_guest_name(name) {
@@ -482,7 +496,9 @@ fn build_guest(
     }
     let mut guests = refresh_guests(home)?;
     if guests.iter().any(|guest| guest.name == name && guest.alive) {
-        return Err(GateError::Denied(format!("guest {name} is already running")));
+        return Err(GateError::Denied(format!(
+            "guest {name} is already running"
+        )));
     }
     let alive = guests.iter().filter(|guest| guest.alive).count();
     if alive >= policy.guests.max {
@@ -502,7 +518,7 @@ fn build_guest(
 Your job: {job}\n\
 You work only in your own folder. Home is that folder.\n\
 You ask the body for typed actions. You do not ask for shell commands.\n\
-You cannot build other agents, store secrets, change policy, or kill guests.\n\
+You cannot build other agents, store secrets, change policy, search or install packages, read the device log, or kill guests.\n\
 The owning mind can ask you to work. The body can kill you.\n"
         ),
     )?;
@@ -536,7 +552,9 @@ The owning mind can ask you to work. The body can kill you.\n"
 
 fn tell_guest(home: &Home, target: Option<&str>, text: Option<&str>) -> Result<String, GateError> {
     if home.guest.is_some() {
-        return Err(GateError::Denied("a guest cannot command another agent".into()));
+        return Err(GateError::Denied(
+            "a guest cannot command another agent".into(),
+        ));
     }
     let name = target.ok_or_else(|| GateError::Denied("guest name is required".into()))?;
     let message = text.unwrap_or("").trim();
@@ -587,7 +605,9 @@ fn body_binary() -> Result<PathBuf, GateError> {
         }
         dir = current.parent().map(Path::to_path_buf);
     }
-    Err(GateError::Denied("useless binary is not available to start a guest".into()))
+    Err(GateError::Denied(
+        "useless binary is not available to start a guest".into(),
+    ))
 }
 
 fn valid_guest_name(name: &str) -> bool {
@@ -684,6 +704,166 @@ fn chdir(home: &Home, target: Option<&str>) -> Result<String, GateError> {
     let cwd = relative_cwd(home, &path)?;
     home.save_cwd(&cwd)?;
     pwd(home)
+}
+
+fn read_time() -> Result<String, GateError> {
+    Ok(serde_json::to_string_pretty(&crate::observe::time_status())?)
+}
+
+fn read_health() -> Result<String, GateError> {
+    Ok(serde_json::to_string_pretty(
+        &crate::observe::health_status(),
+    )?)
+}
+
+fn read_disk(home: &Home, policy: &Policy, target: Option<&str>) -> Result<String, GateError> {
+    if !policy.can_read("workspace") {
+        return Err(GateError::Denied("workspace read is not allowed".into()));
+    }
+    let path = workspace_dir_path(home, target)?;
+    if !path.exists() {
+        return Err(GateError::Denied("path was not found".into()));
+    }
+    let relative = if path == home.workspace_dir() {
+        "/".into()
+    } else {
+        relative_cwd(home, &path)?
+    };
+    let status = crate::observe::disk_status(&home.workspace_dir(), &path, &relative)
+        .map_err(GateError::Denied)?;
+    Ok(serde_json::to_string_pretty(&status)?)
+}
+
+fn read_net_status() -> Result<String, GateError> {
+    Ok(serde_json::to_string_pretty(&crate::observe::net_status())?)
+}
+
+fn list_proc(home: &Home) -> Result<String, GateError> {
+    if let Some(name) = &home.guest {
+        return Ok(serde_json::to_string_pretty(&serde_json::json!({
+            "body": "useless",
+            "role": "guest",
+            "name": name,
+        }))?);
+    }
+    let guests = refresh_guests(home)?;
+    Ok(serde_json::to_string_pretty(&serde_json::json!({
+        "body": "useless",
+        "role": "owner",
+        "guests": guests,
+    }))?)
+}
+
+fn read_log(home: &Home, target: Option<&str>) -> Result<String, GateError> {
+    if home.guest.is_some() {
+        return Err(GateError::Denied(
+            "a guest cannot read the device log".into(),
+        ));
+    }
+    let count = target
+        .unwrap_or("20")
+        .parse::<usize>()
+        .unwrap_or(20)
+        .clamp(1, 50);
+    let raw = fs::read_to_string(home.audit_path()).unwrap_or_default();
+    let lines: Vec<&str> = raw.lines().filter(|line| !line.trim().is_empty()).collect();
+    let start = lines.len().saturating_sub(count);
+    if lines[start..].is_empty() {
+        Ok("(none)".into())
+    } else {
+        Ok(lines[start..].join("\n"))
+    }
+}
+
+fn stat_file(home: &Home, policy: &Policy, target: Option<&str>) -> Result<String, GateError> {
+    if !policy.can_read("workspace") {
+        return Err(GateError::Denied("workspace read is not allowed".into()));
+    }
+    let path = workspace_path(home, target)?;
+    if !path.exists() {
+        return Err(GateError::Denied("path was not found".into()));
+    }
+    let relative = relative_cwd(home, &path).unwrap_or_else(|_| target.unwrap_or("").into());
+    let status = crate::observe::file_stat(&path, &relative).map_err(GateError::Denied)?;
+    Ok(serde_json::to_string_pretty(&status)?)
+}
+
+fn pack_file(
+    home: &Home,
+    policy: &Policy,
+    target: Option<&str>,
+    text: Option<&str>,
+) -> Result<String, GateError> {
+    if !policy.can_read("workspace") || !policy.can_write("workspace") {
+        return Err(GateError::Denied("workspace pack is not allowed".into()));
+    }
+    let source = workspace_dir_path(home, target)?;
+    if !source.is_dir() {
+        return Err(GateError::Denied("path is not a directory".into()));
+    }
+    let archive_name = text
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| GateError::Denied("archive name is required".into()))?;
+    let archive = workspace_join(home, archive_name)?;
+    crate::archive::pack(&source, &archive).map_err(GateError::Denied)?;
+    Ok(format!(
+        "packed {} to {archive_name}",
+        target.unwrap_or(".")
+    ))
+}
+
+fn unpack_file(
+    home: &Home,
+    policy: &Policy,
+    target: Option<&str>,
+    text: Option<&str>,
+) -> Result<String, GateError> {
+    if !policy.can_read("workspace") || !policy.can_write("workspace") {
+        return Err(GateError::Denied("workspace unpack is not allowed".into()));
+    }
+    let archive = workspace_path(home, target)?;
+    if !archive.is_file() {
+        return Err(GateError::Denied("path is not a file".into()));
+    }
+    let dest_name = text
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(|value| value.to_string())
+        .unwrap_or_else(|| {
+            crate::archive::default_unpack_dir(&archive)
+                .to_string_lossy()
+                .into_owned()
+        });
+    let dest = workspace_join(home, &dest_name)?;
+    crate::archive::unpack(&archive, &dest).map_err(GateError::Denied)?;
+    Ok(format!("unpacked {} to {dest_name}", target.unwrap_or("")))
+}
+
+fn search_package(home: &Home, policy: &Policy, target: Option<&str>) -> Result<String, GateError> {
+    if home.guest.is_some() {
+        return Err(GateError::Denied(
+            "a guest cannot search or install packages".into(),
+        ));
+    }
+    let name = target.ok_or_else(|| GateError::Denied("package name is required".into()))?;
+    let preview = crate::pkg::search(policy, name).map_err(GateError::Denied)?;
+    Ok(serde_json::to_string_pretty(&preview)?)
+}
+
+fn install_package(
+    home: &Home,
+    policy: &Policy,
+    target: Option<&str>,
+) -> Result<String, GateError> {
+    if home.guest.is_some() {
+        return Err(GateError::Denied(
+            "a guest cannot search or install packages".into(),
+        ));
+    }
+    let name = target.ok_or_else(|| GateError::Denied("package name is required".into()))?;
+    let preview = crate::pkg::install(policy, name).map_err(GateError::Denied)?;
+    Ok(serde_json::to_string_pretty(&preview)?)
 }
 
 fn fetch_url(policy: &Policy, target: Option<&str>) -> Result<String, GateError> {
@@ -829,5 +1009,6 @@ pub fn install_llm(home: &Home, bundle: &Bundle, trusted_dir: &Path) -> Result<(
 }
 
 pub fn load_vault_bundle(home: &Home) -> Result<Bundle, GateError> {
-    crate::bundle::load_unsigned(&home.vault_dir()).map_err(|err| GateError::Denied(err.to_string()))
+    crate::bundle::load_unsigned(&home.vault_dir())
+        .map_err(|err| GateError::Denied(err.to_string()))
 }

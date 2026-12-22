@@ -4,7 +4,7 @@ This document describes the current Useless OS cut in full. If a behavior is not
 
 ## 1. What Useless OS is
 
-Useless OS is a CLI appliance. The device exists to run one owning agent.
+Useless OS is a CLI appliance. The device exists to run one owning agent. Underneath, the machine remains a normal Debian OS. User requirements are handled in user land: the mind, skills, and typed body actions.
 
 | Role | In this cut | Privilege |
 |---|---|---|
@@ -32,6 +32,8 @@ Guest agents are natural-language programs owned by the body. Each guest has a n
 12. Skills are advice. They follow the Agent Skills standard. The agent loads them. The body does not match user phrases to skills.
 13. A frontier API key is captured by the body. The mind never receives the key.
 14. The signed driver is the local mind. Frontier setup does not replace it. The local mind may request `mind.enhance` for hard work.
+15. Linux facts such as time, memory, disk, network state, processes, and recent events enter through typed body actions. The mind does not run host tools for those jobs.
+16. Package requests use the normal OS package manager. The body shows the trusted Debian source before install. Unknown download sites are refused.
 
 ## 3. Repository layout
 
@@ -163,6 +165,9 @@ Allowed default actions:
 | `file.copy` | source path | destination path | Copies a workspace file |
 | `file.move` | source path | destination path | Moves a workspace file |
 | `file.find` | search text | unused | Finds workspace names that contain the text |
+| `file.stat` | relative path | unused | Returns file or folder kind, size, and modified time |
+| `file.pack` | folder path | archive name | Packs a workspace folder into a `.tar.gz` archive |
+| `file.unpack` | archive path | optional destination folder | Unpacks a workspace archive after rejecting links and escaping paths |
 | `dir.pwd` | unused | unused | Prints the session directory, `/` at home |
 | `dir.list` | optional path | unused | Lists names in the session directory or the given path |
 | `dir.chdir` | path, `home`, or `~` | unused | Changes the session directory inside the workspace |
@@ -173,12 +178,20 @@ Allowed default actions:
 | `secret.ask` | `frontier` | unused | Captures a frontier key without returning it |
 | `secret.status` | unused | unused | Says whether a frontier key is stored |
 | `net.fetch` | http or https URL | unused | Fetches the URL with `curl` if the host is allowed |
+| `net.status` | unused | unused | Returns hostname, default-route flag, and interface states |
+| `time.read` | unused | unused | Returns Unix time and UTC |
+| `health.read` | unused | unused | Returns hostname, OS, load, CPU count, memory, and uptime when the host exposes them |
+| `disk.read` | optional folder | unused | Returns filesystem free space and workspace or folder size |
+| `proc.list` | unused | unused | Returns the body role and guest records. A guest sees only itself |
+| `log.read` | optional count, default 20, max 50 | unused | Returns recent audit lines. Guests are denied |
+| `pkg.search` | package name | unused | Looks up a Debian package and returns version, sources, and download URIs |
+| `pkg.install` | package name | unused | Installs a package only from a trusted Debian archive and returns the same preview |
 | `guest.spawn` / `guest.build` | guest name | job text | Builds a guest agent and starts `guest-serve` |
 | `guest.tell` | guest name | message | Asks a running guest to do work and returns its reply |
 | `guest.list` | unused | unused | Returns guest records |
 | `guest.kill` | guest name | unused | Sends `SIGTERM` to that guest pid |
 
-Any other action name is denied, including `network.connect`.
+Any other action name is denied, including `network.connect`. If the denied name is a skill in the vault, the body says it is a skill and asks for `skill.read`.
 
 ### Agent console
 
@@ -188,15 +201,27 @@ Any other action name is denied, including `network.connect`.
 
 The body does not parse the user language. The loop does this:
 
-1. Send the prompt, plus earlier console turns, to the loaded driver. The system prompt includes `USELESS_AGENT`, the vault prompt, and the Agent Skills catalog of `name` and `description`. The agent then reads one full `SKILL.md` with `skill.read` when a skill matches.
+1. Send the prompt, plus earlier console turns, to the loaded driver. The system prompt includes `USELESS_AGENT`, the vault prompt, and the Agent Skills catalog of `name` and `description`. A skill name is not a body action. The agent then reads one full `SKILL.md` with `skill.read` when a skill matches.
 2. The local signed mind always handles the turn. Frontier is never an automatic fallback and never replaces the main model.
 3. If the model returns plain language, print it.
 4. If the model returns one action JSON object, execute that action through the gate and send the body result back to the agent.
-5. Repeat until the agent replies or ten body actions have run.
+5. After a successful `skill.read`, the body result tells the agent to request the action named in that skill and not to read the same skill again.
+6. Repeat until the agent replies or ten body actions have run.
 
 Home is the workspace root. File and directory targets are resolved from the session cwd, then confined.
 
 The mind never receives a raw shell.
+
+### Package rules
+
+The machine underneath is a normal Debian OS. A package request stays in user land:
+
+1. `pkg.search` looks up a plain package name with the OS package manager.
+2. The body returns version, sources, and download URIs.
+3. The source must be a configured Debian archive such as `deb.debian.org`.
+4. `pkg.install` runs `apt-get` only after that preview is trusted.
+5. A guest cannot search or install packages.
+6. Unknown download sites are refused. The mind does not ask the user to run a shell command.
 
 ### Path rules
 
@@ -214,7 +239,7 @@ The host default driver is `stub`. The Docker image driver is `llama.cpp`, which
 
 A guest name is required. The name cannot be empty and cannot contain `/` or `..`.
 
-`guest.build` writes the guest prompt and reduced policy, creates `workspace/agents/<name>/`, and starts `useless guest-serve <name>`. The guest process waits for `guest.tell`, runs one agent turn in its folder, and writes the reply. A guest cannot build agents, tell agents, store secrets, or kill guests. One model runs at a time.
+`guest.build` writes the guest prompt and reduced policy, creates `workspace/agents/<name>/`, and starts `useless guest-serve <name>`. The guest process waits for `guest.tell`, runs one agent turn in its folder, and writes the reply. A guest cannot build agents, tell agents, store secrets, search or install packages, read the device log, or kill guests. One model runs at a time.
 
 ## 7. Drivers
 
@@ -258,6 +283,10 @@ Each gated action appends one JSON line to `audit.jsonl`. Boot, init, sign, stat
 | `llm-update` after a prompt, policy, or skills change | Error: prompt, policy, or skills changed; boot is required |
 | `llama.cpp` selected and `llama-cli` missing | Error: llama.cpp driver binary is not installed |
 | Action not in policy | Error: action ... is not allowed |
+| Action name is a vault skill | Error: ... is a skill, not a body action. Request skill.read with that name. |
+| Package name is not a plain Debian name | Error: package name is invalid |
+| Host has no `apt-get` | Error: the package manager is not available on this machine |
+| Package is missing or not from a trusted Debian archive | Search returns a preview with `found` or `trusted` false. Install returns that note and downloads nothing |
 | Path escape | Error: path escapes the workspace |
 | Fetch host not in `network.allow` | Error: host ... is not allowed |
 | Fetch URL is not http or https | Error: url must be http or https |
@@ -280,6 +309,9 @@ A successful command exits `0`. A runtime error exits `1`. A CLI parse error exi
 | `src/console.rs` | Agent console |
 | `src/agent.rs` | Agent turn loop on the local mind |
 | `src/skills.rs` | skill pack load, catalog, and vault install |
+| `src/observe.rs` | time, health, disk, network, and file facts |
+| `src/archive.rs` | workspace pack and unpack |
+| `src/pkg.rs` | Debian package search, source preview, and install |
 | `src/guest.rs` | guest-serve loop |
 | `src/state.rs` | home paths and JSON state |
 | `src/selfmodel.rs` | self-model shape |
@@ -287,8 +319,8 @@ A successful command exits `0`. A runtime error exits `1`. A CLI parse error exi
 
 ## 12. Tests
 
-`cargo test` runs unit tests in `src/llm.rs` and `tests/runtime.rs` with the stub driver. The tests cover llama reply extraction, signature failure, workspace confinement, symlink and hard-link escape, network deny, guest build/tell/kill, Agent Skills load and read, missing frontmatter, skill name mismatch, tampered skill signature, everyday file actions, secret status, bad model hash, model symlink escape, `mind.ask`, signed LLM update, update refusal after a prompt change, policy denial of a driver, gated home and list actions, agent turns that do not parse the user prompt, fetch deny, frontier deny without a key, and non-http fetch rejection.
+`cargo test` runs unit tests in `src/llm.rs`, `src/observe.rs`, and `src/pkg.rs`, plus `tests/runtime.rs` with the stub driver. The tests cover llama reply extraction, UTC formatting, package-name rejection, signature failure, workspace confinement, symlink and hard-link escape, network deny, guest build/tell/kill, guest package denial, Agent Skills load and read, missing frontmatter, skill name mismatch, a skill name used as a body action, tampered skill signature, everyday file actions, Linux health jobs, archive escape rejection, package search on the host or Debian, secret status, bad model hash, model symlink escape, `mind.ask`, signed LLM update, update refusal after a prompt change, policy denial of a driver, gated home and list actions, agent turns that do not parse the user prompt, fetch deny, frontier deny without a key, and non-http fetch rejection.
 
 ## 13. Docker appliance
 
-See [Docker](DOCKER.md). The image ships Debian, `useless`, `llama-cli`, the signed-at-first-boot trusted files, and the Qwen GGUF.
+See [Docker](DOCKER.md), [Test](TEST.md), and [Image](IMAGE.md). The image ships Debian, `useless`, `llama-cli`, the signed-at-first-boot trusted files, and the Qwen GGUF.

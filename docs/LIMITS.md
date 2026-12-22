@@ -12,7 +12,9 @@ This cut is an experiment. These statements are true of the current code.
 - Driver registry with `stub`, `llama.cpp`, and `openai`
 - Agent console where the terminal line is the user prompt
 - Signed Agent Skills pack for every user-facing job
-- Directory navigation, everyday file actions, and policy-gated URL fetch
+- Directory navigation, everyday file actions, pack and unpack, and policy-gated URL fetch
+- Read-only time, health, disk, network, process, and audit-log actions
+- Debian package search and install from the configured archive, with the download source shown first
 - Hidden frontier key capture
 - Guest agents that can be built, told to work, and killed
 - Owner `llm-update` from the trusted directory
@@ -23,6 +25,7 @@ This cut is an experiment. These statements are true of the current code.
 - Guest build, tell, list, and kill
 - CLI console
 - Debian ARM64 Docker image
+- Local test checklist and Docker publish steps
 - Audit log
 - Integration tests for the main allow and deny paths
 

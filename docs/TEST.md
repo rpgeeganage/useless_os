@@ -1,0 +1,95 @@
+# Test Useless OS locally
+
+This cut is tested on the host and as a Debian 13 ARM64 Docker image. Host tests use the stub driver. Ordinary-language jobs need the Docker image and the Qwen GGUF.
+
+The machine underneath stays a normal Debian OS. User land handles the user's requests. The body does not parse language and does not give the user a shell.
+
+## 1. Host checks
+
+From the repository root:
+
+```sh
+cargo test
+cargo run -- init
+cargo run -- boot
+cargo run -- do skill.list
+cargo run -- do dir.list
+cargo run -- do time.read
+cargo run -- do health.read
+cargo run -- do disk.read
+cargo run -- do net.status
+cargo run -- do proc.list
+cargo run -- do pkg.search curl
+cargo run -- intend "what can you do"
+```
+
+Expected host results:
+
+| Check | Result |
+|---|---|
+| `cargo test` | 4 unit tests and 30 integration tests pass |
+| `skill.list` | 42 catalog lines |
+| Linux typed actions | JSON for time, health, disk, network, and processes |
+| `pkg.search curl` on macOS | `the package manager is not available on this machine` |
+| `pkg.search 'curl;id'` | `package name is invalid` |
+| `intend "..."` | `stub heard: ...`. The stub does not carry out the job |
+
+Use a throwaway home when you do not want to touch `var/`:
+
+```sh
+SMOKE=$(mktemp -d /tmp/useless-smoke-XXXXXX)
+cargo run -- --home "$SMOKE" --trusted trusted init
+cargo run -- --home "$SMOKE" boot
+cargo run -- --home "$SMOKE" do skill.read want-package
+cargo run -- --home "$SMOKE" do file.write notes.txt --text hello
+cargo run -- --home "$SMOKE" do file.read notes.txt
+```
+
+Host `intend` and `console` only echo. They do not prove the local mind.
+
+## 2. Docker appliance checks
+
+Download the GGUF, build the image, then run typed and ordinary-language checks. See [Docker](DOCKER.md) for the model hash.
+
+```sh
+docker build --platform linux/arm64 -f image/Dockerfile -t useless-os:cli .
+docker run --rm --platform linux/arm64 --memory 8g useless-os:cli do skill.list
+docker run --rm --platform linux/arm64 --memory 8g useless-os:cli do health.read
+docker run --rm --platform linux/arm64 --memory 8g useless-os:cli do net.status
+docker run --rm --platform linux/arm64 --memory 8g useless-os:cli do pkg.search curl
+docker run --rm --platform linux/arm64 --memory 8g useless-os:cli do pkg.search wget
+docker run --rm --platform linux/arm64 --memory 8g useless-os:cli do pkg.install wget
+docker run --rm --platform linux/arm64 --memory 8g useless-os:cli intend "I want wget"
+docker run --rm -it --platform linux/arm64 --memory 8g useless-os:cli
+```
+
+Expected Docker results:
+
+| Check | Result |
+|---|---|
+| `skill.list` | 42 catalog lines |
+| `health.read` | Debian 13 facts |
+| `pkg.search curl` | Trusted Debian source. `curl` is already installed in the image |
+| `pkg.search wget` | Trusted preview with a `deb.debian.org` download URI |
+| `pkg.install wget` | Installs wget from that URI |
+| `intend "I want wget"` | The mind searches wget, shows the Debian source, and asks whether to install |
+| Interactive console | Type ordinary language. `quit` or `exit` leaves |
+
+Each `docker run --rm` starts with an empty home. Give the container at least 8 GB of memory. The first boot hashes the 2.5 GB model, so one-shot commands take about a minute before the action runs.
+
+To keep device state across runs:
+
+```sh
+mkdir -p /tmp/useless-home
+docker run --rm -it --platform linux/arm64 --memory 8g \
+  -v /tmp/useless-home:/var/lib/useless \
+  useless-os:cli
+```
+
+Then say `I want wget`, read the Debian source, and answer `yes` if you want the install.
+
+## 3. What host tests do not prove
+
+- The stub is not Qwen. Host `intend` does not search packages or move folders.
+- macOS has no `apt-get`. Package search and install are Docker checks.
+- A bootable ISO is not part of this cut. See [Image](IMAGE.md).

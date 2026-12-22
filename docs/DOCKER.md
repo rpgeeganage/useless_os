@@ -1,6 +1,6 @@
 # Docker appliance
 
-This cut is tested as a Debian 13 ARM64 container. It is a CLI OS userspace. It is not a bootable kernel image.
+This cut is tested as a Debian 13 ARM64 container. The container is a normal Debian OS underneath. User land handles the user's requests. It is a CLI userspace. It is not a bootable kernel image. Local checks are in [Test](TEST.md). Publish steps are in [Image](IMAGE.md).
 
 ## Build
 
@@ -29,13 +29,13 @@ The Dockerfile checks the GGUF SHA-256 during the image build and pins `llama.cp
 
 The image contains:
 
-- Debian 13
+- Debian 13, including the normal `apt` package manager
 - `useless`
 - `llama-cli`
 - `trusted/prompt.md`, trusted Agent Skills, image policy, image `llm.json`
+- `models/mind.gguf` for Qwen3-4B-Instruct-2507 Q4_K_M
 
 `.dockerignore` excludes markdown except `trusted/prompt.md` and `trusted/skills/**/SKILL.md`.
-- `models/mind.gguf` for Qwen3-4B-Instruct-2507 Q4_K_M
 
 ## Run
 
@@ -52,6 +52,8 @@ docker run --rm --platform linux/arm64 --memory 8g useless-os:cli llm-status
 docker run --rm --platform linux/arm64 --memory 8g useless-os:cli intend "what can you do"
 docker run --rm --platform linux/arm64 --memory 8g useless-os:cli intend "goto my home folder"
 docker run --rm --platform linux/arm64 --memory 8g useless-os:cli intend "get me https://example.com"
+docker run --rm --platform linux/arm64 --memory 8g useless-os:cli do pkg.search curl
+docker run --rm --platform linux/arm64 --memory 8g useless-os:cli do health.read
 ```
 
 Each `docker run --rm` starts with an empty home, so the entrypoint runs `init` and `boot` again.

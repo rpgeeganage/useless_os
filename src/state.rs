@@ -153,7 +153,9 @@ impl Home {
         if !self.config_path().exists() {
             return Err(StateError::NotInitialized);
         }
-        Ok(serde_json::from_str(&fs::read_to_string(self.config_path())?)?)
+        Ok(serde_json::from_str(&fs::read_to_string(
+            self.config_path(),
+        )?)?)
     }
 
     pub fn save_config(&self, config: &Config) -> Result<(), StateError> {
@@ -165,7 +167,9 @@ impl Home {
         if !self.guests_path().exists() {
             return Ok(Vec::new());
         }
-        Ok(serde_json::from_str(&fs::read_to_string(self.guests_path())?)?)
+        Ok(serde_json::from_str(&fs::read_to_string(
+            self.guests_path(),
+        )?)?)
     }
 
     pub fn save_guests(&self, guests: &[GuestRecord]) -> Result<(), StateError> {

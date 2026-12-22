@@ -119,6 +119,14 @@ impl Policy {
             "dir.make".into(),
             "dir.delete".into(),
             "net.fetch".into(),
+            "net.status".into(),
+            "time.read".into(),
+            "health.read".into(),
+            "disk.read".into(),
+            "proc.list".into(),
+            "file.stat".into(),
+            "file.pack".into(),
+            "file.unpack".into(),
         ];
         subset
     }

@@ -41,7 +41,9 @@ impl Runtime {
     pub fn init(&self) -> Result<String, RuntimeError> {
         self.home.ensure_layout()?;
         if self.home.config_path().exists() {
-            return Err(RuntimeError::Message("device is already initialized".into()));
+            return Err(RuntimeError::Message(
+                "device is already initialized".into(),
+            ));
         }
         let signing_key = SigningKey::generate(&mut OsRng);
         write_private(

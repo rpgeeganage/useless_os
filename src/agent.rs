@@ -46,8 +46,13 @@ pub fn turn(
             Ok(output) => output,
             Err(err) => format!("error: {err}"),
         };
+        let follow = if intent.action == "skill.read" && !observation.starts_with("error:") {
+            "\n\nYou now have the skill text. Request the body action named in that skill. Put any needed name in target. Do not read the same skill again."
+        } else {
+            ""
+        };
         prompt = format!(
-            "{prompt}\n\nBODY_RESULT\n{observation}\n\nContinue. If the request is done, reply to the user."
+            "{prompt}\n\nBODY_RESULT\n{observation}{follow}\n\nContinue. If the request is done, reply to the user."
         );
     }
     Err(RuntimeError::Message(
@@ -78,13 +83,18 @@ fn agent_system(home: &Home, bundle: &Bundle) -> Result<String, RuntimeError> {
         "You are the owning agent of this device."
     };
     let catalog = crate::skills::catalog(&bundle.skills);
+    let allowed = if home.guest.is_some() {
+        "skill.list, skill.read, dir.pwd, dir.list, dir.chdir, dir.make, dir.delete, file.read, file.write, file.append, file.delete, file.copy, file.move, file.find, file.stat, file.pack, file.unpack, net.fetch, net.status, time.read, health.read, disk.read, proc.list, self.read, prompt.read, llm.read, reply"
+    } else {
+        "skill.list, skill.read, dir.pwd, dir.list, dir.chdir, dir.make, dir.delete, file.read, file.write, file.append, file.delete, file.copy, file.move, file.find, file.stat, file.pack, file.unpack, net.fetch, net.status, time.read, health.read, disk.read, proc.list, log.read, pkg.search, pkg.install, self.read, prompt.read, llm.read, mind.enhance, secret.ask, secret.status, guest.build, guest.tell, guest.list, guest.kill, reply"
+    };
     Ok(format!(
         "USELESS_AGENT\n{}\n\n{role}\n\
 The user line is the prompt. Do not ask the user for shell commands.\n\
 You may answer in plain language, or request one body action as JSON.\n\
 These are Agent Skills. Use a skill when its description matches the task.\n\
-Load only name and description from the catalog first. Then read the full SKILL.md with skill.read.\n\
-Allowed actions: skill.list, skill.read, dir.pwd, dir.list, dir.chdir, dir.make, dir.delete, file.read, file.write, file.append, file.delete, file.copy, file.move, file.find, net.fetch, self.read, prompt.read, llm.read, mind.enhance, secret.ask, secret.status, guest.build, guest.tell, guest.list, guest.kill, reply.\n\
+A skill name is not a body action. Load only name and description from the catalog first. Then read the full SKILL.md with skill.read.\n\
+Allowed actions: {allowed}.\n\
 You are the local mind. Do trivial work yourself. Ask mind.enhance only when the local mind cannot finish the job and a frontier key is stored.\n\
 Home is your workspace root. Current directory is {cwd}.\n\
 Action JSON: {{\"action\":\"skill.read\",\"target\":\"help\"}}\n\
