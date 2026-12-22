@@ -45,7 +45,7 @@ pub struct LlmPolicy {
 impl Default for LlmPolicy {
     fn default() -> Self {
         Self {
-            drivers: vec!["stub".into(), "llama.cpp".into()],
+            drivers: vec!["stub".into(), "llama.cpp".into(), "openai".into()],
         }
     }
 }
@@ -91,15 +91,35 @@ impl Policy {
         self.llm.drivers.iter().any(|allowed| allowed == driver)
     }
 
+    pub fn allows_host(&self, host: &str) -> bool {
+        self.network
+            .allow
+            .iter()
+            .any(|allowed| allowed == "*" || allowed.eq_ignore_ascii_case(host))
+    }
+
     pub fn guest_subset(&self) -> Self {
         let mut subset = self.clone();
         subset.guests.max = 0;
         subset.actions = vec![
             "self.read".into(),
             "prompt.read".into(),
+            "skill.list".into(),
+            "skill.read".into(),
             "file.read".into(),
+            "file.write".into(),
+            "file.append".into(),
+            "file.delete".into(),
+            "file.copy".into(),
+            "file.move".into(),
+            "file.find".into(),
+            "dir.pwd".into(),
+            "dir.list".into(),
+            "dir.chdir".into(),
+            "dir.make".into(),
+            "dir.delete".into(),
+            "net.fetch".into(),
         ];
-        subset.filesystem.write.clear();
         subset
     }
 }

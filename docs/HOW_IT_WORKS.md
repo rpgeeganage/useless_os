@@ -9,25 +9,29 @@ Useless OS is a CLI appliance. The device exists to run one owning agent.
 | Role | In this cut | Privilege |
 |---|---|---|
 | Body | The `useless` binary and the files under the home directory | Holds the owner key, vault, policy gate, LLM driver, guests, and audit log |
-| Mind | A caller of `useless do`, `useless console`, or later a model loop | Can request typed actions only |
-| Model | A verified weights file loaded by a driver | Answers `mind.ask`. It cannot change policy or drivers |
+| Mind | The owning agent. The console line is its user prompt | Can request typed actions only |
+| Model | A verified local weights file, or a frontier endpoint when configured | Turns language into an intent or answers `mind.ask`. It cannot change policy or drivers |
 
 There is no graphical interface. The shipped test image is Debian 13 ARM64 in Docker, with `llama.cpp` and a Qwen3 4B GGUF.
 
-Guest agents in this cut are host processes named by the mind and owned by the body.
+Guest agents are natural-language programs owned by the body. Each guest has a name, a job, a folder, and a reduced policy.
 
 ## 2. Design rules this cut enforces
 
-1. Prompt, policy, LLM manifest, and model enter only from the pinned trusted directory.
+1. Prompt, policy, skills, LLM manifest, and model enter only from the pinned trusted directory.
 2. The trusted bundle must carry a valid Ed25519 signature from the owner key.
 3. Boot fails closed if the signature, policy, driver, or model hash is missing or wrong.
 4. After boot, mind actions run against the installed vault, not against live edits in the trusted directory.
 5. The mind cannot write the vault, the policy, the prompt, the owner key, the driver, or the model through the action API.
 6. Filesystem actions stay inside the workspace.
-7. Network actions are absent from the default policy and are denied.
-8. The body can spawn a guest up to the policy maximum and can kill a named guest.
+7. Network default is deny. `net.fetch` runs only for `http` or `https` when `network.allow` contains the host or `*`.
+8. The body can build a guest agent up to the policy maximum, run that guest, and kill it.
 9. The mind can ask the loaded driver. Only the owner can update the LLM, and only from the trusted directory after a new signature.
-10. Every gated action writes an audit line.
+10. The console sends each user line to the owning agent as a prompt. The body does not parse that language. The agent may request gated actions. Language is not authority.
+11. Every gated action writes an audit line.
+12. Skills are advice. They follow the Agent Skills standard. The agent loads them. The body does not match user phrases to skills.
+13. A frontier API key is captured by the body. The mind never receives the key.
+14. The signed driver is the local mind. Frontier setup does not replace it. The local mind may request `mind.enhance` for hard work.
 
 ## 3. Repository layout
 
@@ -36,6 +40,7 @@ Guest agents in this cut are host processes named by the mind and owned by the b
 | `trusted/prompt.md` | Mind prompt in the host trusted source |
 | `trusted/policy.json` | Deterministic policy in the host trusted source |
 | `trusted/llm.json` | Signed driver and model manifest |
+| `trusted/skills/<name>/SKILL.md` | Signed Agent Skills pack |
 | `trusted/models/stub.weights` | Tiny host-test weights |
 | `trusted/bundle.sig` | Hex Ed25519 signature written by `init` or `sign` |
 | `src/` | Rust body |
@@ -57,7 +62,7 @@ Guest agents in this cut are host processes named by the mind and owned by the b
 3. Generates an Ed25519 owner keypair.
 4. Writes the private key to `owner.key` with mode `0600` on Unix.
 5. Resolves `--trusted` to an absolute path by joining a relative value to the current working directory. The path is not canonicalized.
-6. Loads prompt, policy, `llm.json`, and the model file. It checks the model SHA-256 and that policy allows the named driver.
+6. Loads prompt, policy, skills, `llm.json`, and the model file. It checks the model SHA-256 and that policy allows the named driver.
 7. Signs the bundle and writes `bundle.sig`.
 8. Writes `config.json` with the pinned trusted directory and the owner public key.
 
@@ -75,9 +80,9 @@ Signing does not install the new bundle. `boot` or `llm-update` does that.
 
 1. Ensures the home layout exists.
 2. Loads `config.json` and the owner public key.
-3. Reads and verifies prompt, policy, `llm.json`, model hash, and signature.
+3. Reads and verifies prompt, policy, skills, `llm.json`, model hash, and signature.
 4. Checks that the named driver is registered. If the driver is `llama.cpp`, the body also requires the `llama-cli` binary.
-5. Writes the verified prompt, policy, and `llm.json` into the vault.
+5. Writes the verified prompt, policy, skills, and `llm.json` into the vault.
 6. Copies the verified model bytes into the vault and checks the copied hash.
 7. Writes `bundle.hash`, `llm.json` state, and `booted`.
 
@@ -92,7 +97,7 @@ Actions refuse to run until `booted` exists.
 1. Requires init and a previous boot.
 2. Loads the current vault bundle.
 3. Re-verifies the trusted directory signature, policy, driver, and model hash.
-4. Refuses if the trusted prompt hash or policy hash differs from the vault. Those changes require `boot`.
+4. Refuses if the trusted prompt hash, policy hash, or skills hash differs from the vault. Those changes require `boot`.
 5. Installs the new vault `llm.json` and model.
 6. Updates `bundle.hash`.
 
@@ -125,9 +130,14 @@ prompt_hash  = SHA-256(prompt.md bytes)
 policy_hash  = SHA-256(policy.json bytes)
 llm_hash     = SHA-256(llm.json bytes)
 model_hash   = SHA-256(model file bytes)
-bundle_hash  = SHA-256(prompt.md bytes || 0x00 || policy.json bytes || 0x00 || llm.json bytes)
+skills_blob  = for each file in each skill directory, sorted by relative path:
+               relative path || 0x00 || file bytes || 0x00
+skills_hash  = SHA-256(skills_blob)
+bundle_hash  = SHA-256(prompt.md bytes || 0x00 || policy.json bytes || 0x00 || llm.json bytes || 0x00 || skills_blob)
 signature    = Ed25519_sign(owner_private_key, bundle_hash ASCII hex)
 ```
+
+A skill is a directory `skills/<name>/` with a required `SKILL.md`. That file starts with YAML frontmatter. `name` and `description` are required. `name` must match the directory. Optional fields are `license`, `compatibility`, `metadata`, and `allowed-tools`. Boot rejects a pack that does not meet those rules.
 
 `llm.json` contains the expected `model.sha256`. Boot and update fail if the model file does not match that value.
 
@@ -135,7 +145,7 @@ The signature file contains the hex encoding of the 64-byte signature.
 
 ## 6. Policy gate
 
-Default host policy allows the `stub` and `llama.cpp` drivers. The Docker image policy allows only `llama.cpp`.
+Default host policy allows the `stub`, `llama.cpp`, and `openai` drivers. The Docker image policy allows `llama.cpp` and `openai`. Host and image policy allow `*` fetch hosts in this experiment. Test policy keeps `network.allow` empty.
 
 Allowed default actions:
 
@@ -144,14 +154,49 @@ Allowed default actions:
 | `self.read` | unused | unused | Returns and writes the self-model |
 | `prompt.read` | unused | unused | Returns vault prompt text if policy allows reading `prompt` |
 | `llm.read` | unused | unused | Returns driver, model name, and hashes |
-| `mind.ask` | unused | user text | Sends the vault prompt and user text to the loaded driver |
+| `mind.ask` | unused | user text | Sends the vault prompt and user text to the loaded local driver |
+| `mind.enhance` | unused | hard task | Calls the frontier driver only when a key is stored. The local mind stays in charge. The frontier system prompt includes the Agent Skills catalog |
 | `file.read` | relative path | unused | Reads a workspace file |
 | `file.write` | relative path | file contents | Writes a workspace file and prints `wrote <relative-path>` |
-| `guest.spawn` | guest name | unused | Starts a `sleep 3600` process |
+| `file.append` | relative path | text | Appends to a workspace file |
+| `file.delete` | relative path | unused | Deletes a workspace file |
+| `file.copy` | source path | destination path | Copies a workspace file |
+| `file.move` | source path | destination path | Moves a workspace file |
+| `file.find` | search text | unused | Finds workspace names that contain the text |
+| `dir.pwd` | unused | unused | Prints the session directory, `/` at home |
+| `dir.list` | optional path | unused | Lists names in the session directory or the given path |
+| `dir.chdir` | path, `home`, or `~` | unused | Changes the session directory inside the workspace |
+| `dir.make` | path | unused | Creates a workspace folder |
+| `dir.delete` | path | unused | Deletes an empty workspace folder |
+| `skill.list` | unused | unused | Returns the skill catalog of `name` and `description` |
+| `skill.read` | skill name | unused | Returns one vault `SKILL.md` |
+| `secret.ask` | `frontier` | unused | Captures a frontier key without returning it |
+| `secret.status` | unused | unused | Says whether a frontier key is stored |
+| `net.fetch` | http or https URL | unused | Fetches the URL with `curl` if the host is allowed |
+| `guest.spawn` / `guest.build` | guest name | job text | Builds a guest agent and starts `guest-serve` |
+| `guest.tell` | guest name | message | Asks a running guest to do work and returns its reply |
 | `guest.list` | unused | unused | Returns guest records |
 | `guest.kill` | guest name | unused | Sends `SIGTERM` to that guest pid |
 
 Any other action name is denied, including `network.connect`.
+
+### Agent console
+
+`useless console` is the device terminal. Each line except `quit` or `exit` is the user prompt for the owning agent.
+
+`useless intend "<prompt>"` runs one agent turn.
+
+The body does not parse the user language. The loop does this:
+
+1. Send the prompt, plus earlier console turns, to the loaded driver. The system prompt includes `USELESS_AGENT`, the vault prompt, and the Agent Skills catalog of `name` and `description`. The agent then reads one full `SKILL.md` with `skill.read` when a skill matches.
+2. The local signed mind always handles the turn. Frontier is never an automatic fallback and never replaces the main model.
+3. If the model returns plain language, print it.
+4. If the model returns one action JSON object, execute that action through the gate and send the body result back to the agent.
+5. Repeat until the agent replies or ten body actions have run.
+
+Home is the workspace root. File and directory targets are resolved from the session cwd, then confined.
+
+The mind never receives a raw shell.
 
 ### Path rules
 
@@ -163,13 +208,13 @@ The model path in `llm.json` uses the same confinement against the trusted direc
 
 `mind.ask` requires non-empty `--text` after trimming whitespace. The body loads the vault driver and vault model. The driver name must still be allowed by vault policy.
 
-The host default driver is `stub`. The Docker image driver is `llama.cpp`, which runs `llama-cli` with the vault prompt as the system prompt. The driver strips the `llama-cli` banner and returns the model reply text.
+The host default driver is `stub`. The Docker image driver is `llama.cpp`, which runs `llama-cli` with the vault prompt as the system prompt. The driver reads the `Assistant:` section of the `llama-cli` output file and returns that reply text.
 
 ### Guest rules
 
 A guest name is required. The name cannot be empty and cannot contain `/` or `..`.
 
-The spawned process is `sleep` from `PATH`, with argument `3600`. It is not a second Useless OS mind.
+`guest.build` writes the guest prompt and reduced policy, creates `workspace/agents/<name>/`, and starts `useless guest-serve <name>`. The guest process waits for `guest.tell`, runs one agent turn in its folder, and writes the reply. A guest cannot build agents, tell agents, store secrets, or kill guests. One model runs at a time.
 
 ## 7. Drivers
 
@@ -177,18 +222,21 @@ Drivers are compiled into the body.
 
 | Driver | Purpose |
 |---|---|
-| `stub` | Deterministic host and test driver. Reads the stub weights as text |
+| `stub` | Deterministic host and test driver. Reads the stub weights as text. For intent prompts it returns JSON |
 | `llama.cpp` | Runs `llama-cli` against the vault GGUF |
+| `openai` | Calls an OpenAI-compatible `/chat/completions` endpoint |
 
 `llama-cli` is found from `USELESS_LLAMA_BIN`, then `/usr/lib/useless/bin/llama-cli`, then `/usr/local/bin/llama-cli`, then `PATH`. If `USELESS_LLAMA_BIN` is set and missing, lookup fails closed.
 
+The `openai` driver is the frontier enhancement. It needs a frontier key from `secrets/frontier.key` or `USELESS_FRONTIER_KEY`. Optional settings are `USELESS_FRONTIER_URL` default `https://api.openai.com/v1` and `USELESS_FRONTIER_MODEL` default `gpt-4.1-mini`. Boot fails if the signed driver is `openai`. The device mind stays `stub` or `llama.cpp`.
+
 An unknown driver name fails closed at manifest parse.
 
-To replace the model or switch drivers, put the new files in the trusted directory, update `llm.json`, run `sign`, then run `llm-update` if prompt and policy are unchanged.
+To replace the model or switch drivers, put the new files in the trusted directory, update `llm.json`, run `sign`, then run `llm-update` if prompt, policy, and skills are unchanged.
 
 ## 8. Self-model
 
-`self.read` builds a JSON object with device name, boot flag, prompt hash, policy hash, bundle hash, LLM driver, model name, model hash, rights, guests, and health.
+`self.read` builds a JSON object with device name, boot flag, prompt hash, policy hash, bundle hash, LLM driver, model name, model hash, skills hash, frontier-ready flag, rights, guests, and health.
 
 ## 9. Audit log
 
@@ -202,14 +250,19 @@ Each gated action appends one JSON line to `audit.jsonl`. Boot, init, sign, stat
 | `sign`, `boot`, `llm-update`, action, or `status` before init | Error: device is not initialized |
 | Action, `status`, `llm-status`, or `llm-update` after init and before boot | Error: device is not booted |
 | Missing `prompt.md`, `policy.json`, `llm.json`, or model file | Error: trusted source is missing that file |
+| Invalid skill pack | Error: skill pack is invalid |
 | Model bytes do not match `llm.json` | Error: llm model hash does not match the signed manifest |
 | Driver not in policy | Error: llm driver ... is not allowed by policy |
 | Unknown driver | Error: llm driver ... is not registered |
 | Edited trusted files without `sign` | Error: bundle signature is invalid |
-| `llm-update` after a prompt or policy change | Error: prompt or policy changed; boot is required |
+| `llm-update` after a prompt, policy, or skills change | Error: prompt, policy, or skills changed; boot is required |
 | `llama.cpp` selected and `llama-cli` missing | Error: llama.cpp driver binary is not installed |
 | Action not in policy | Error: action ... is not allowed |
 | Path escape | Error: path escapes the workspace |
+| Fetch host not in `network.allow` | Error: host ... is not allowed |
+| Fetch URL is not http or https | Error: url must be http or https |
+| Signed driver is `openai` | Error: frontier is an enhancement; the signed mind must stay local |
+| `mind.enhance` without a stored key | Error: frontier driver key is not configured |
 
 A successful command exits `0`. A runtime error exits `1`. A CLI parse error exits `2`. Help exits `0`.
 
@@ -224,14 +277,17 @@ A successful command exits `0`. A runtime error exits `1`. A CLI parse error exi
 | `src/policy.rs` | parse, validate, allow checks |
 | `src/gate.rs` | action dispatch, guests, audit, vault install |
 | `src/paths.rs` | workspace and model path confinement |
-| `src/console.rs` | CLI console |
+| `src/console.rs` | Agent console |
+| `src/agent.rs` | Agent turn loop on the local mind |
+| `src/skills.rs` | skill pack load, catalog, and vault install |
+| `src/guest.rs` | guest-serve loop |
 | `src/state.rs` | home paths and JSON state |
 | `src/selfmodel.rs` | self-model shape |
 | `src/lib.rs` | crate exports |
 
 ## 12. Tests
 
-`cargo test` runs `tests/runtime.rs` with the stub driver. The tests cover signature failure, workspace confinement, symlink and hard-link escape, network deny, guest kill, bad model hash, model symlink escape, `mind.ask`, signed LLM update, update refusal after a prompt change, and policy denial of a driver.
+`cargo test` runs unit tests in `src/llm.rs` and `tests/runtime.rs` with the stub driver. The tests cover llama reply extraction, signature failure, workspace confinement, symlink and hard-link escape, network deny, guest build/tell/kill, Agent Skills load and read, missing frontmatter, skill name mismatch, tampered skill signature, everyday file actions, secret status, bad model hash, model symlink escape, `mind.ask`, signed LLM update, update refusal after a prompt change, policy denial of a driver, gated home and list actions, agent turns that do not parse the user prompt, fetch deny, frontier deny without a key, and non-http fetch rejection.
 
 ## 13. Docker appliance
 

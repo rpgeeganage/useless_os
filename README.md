@@ -2,7 +2,7 @@
 
 Useless OS is an experimental agent-first CLI operating appliance for a small device or a shop box.
 
-The device exists to run one owning agent. The body owns storage, process control, policy, and the LLM driver. The mind asks the body to act. Prompt, policy, driver, and model load only from a trusted signed source.
+The device exists to run one owning agent. The body owns storage, process control, policy, skills, and the LLM driver. The mind asks the body to act. A user can ask the mind to build more agents. Prompt, policy, skills, driver, and model load only from a trusted signed source.
 
 This cut runs as a Debian ARM64 Docker image. It is CLI only. A graphical interface and a bootable kernel come later.
 
@@ -23,17 +23,20 @@ This cut runs as a Debian ARM64 Docker image. It is CLI only. A graphical interf
 
 ## Host development
 
-Host tests use the stub driver and do not need the 2.5 GB model.
+Host tests use the stub driver and do not need the 2.5 GB model. The stub echoes the user prompt. It does not carry out the job. Use `do` for typed body actions on the host.
 
 ```sh
 cargo test
 cargo run -- init
 cargo run -- boot
 cargo run -- self-model
-cargo run -- do mind.ask --text "status"
-cargo run -- do file.write notes.txt --text "hello"
-cargo run -- do file.read notes.txt
+cargo run -- do skill.list
+cargo run -- do dir.list
+cargo run -- intend "what can you do"
+cargo run -- console
 ```
+
+Ordinary-language jobs run on the Docker image, where the local Qwen mind is loaded.
 
 ## Docker appliance
 

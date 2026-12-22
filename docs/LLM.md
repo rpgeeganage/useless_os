@@ -31,6 +31,7 @@ The mind is a model loaded by a driver. The body owns driver selection and model
 |---|---|---|
 | `stub` | none | Host development and tests |
 | `llama.cpp` | `llama-cli` | Docker appliance and real local inference |
+| `openai` | `curl` | Enhancement only. Called by `mind.enhance` after a stored key. It does not replace the local mind |
 
 Policy `llm.drivers` is the allow list. The signed manifest must name a registered driver that policy allows.
 
@@ -39,8 +40,8 @@ Policy `llm.drivers` is the allow list. The signed manifest must name a register
 1. Place the new model file in the trusted directory.
 2. Edit `llm.json` with the new driver, name, path, and hash.
 3. Run `useless sign`.
-4. Run `useless llm-update` if prompt and policy are unchanged.
-5. Run `useless boot` if prompt or policy also changed.
+4. Run `useless llm-update` if prompt, policy, and skills are unchanged.
+5. Run `useless boot` if prompt, policy, or skills also changed.
 
 The body copies the verified model into the vault. Later `mind.ask` calls use the vault copy.
 
@@ -48,5 +49,6 @@ The body copies the verified model into the vault. Later `mind.ask` calls use th
 
 - `llm.read` reports the loaded driver and hashes.
 - `mind.ask --text "..."` asks the driver.
+- The console and `intend` send the user prompt to the agent. The agent may then request gated actions.
 
 The mind cannot write `llm.json`, replace weights, or choose a driver.

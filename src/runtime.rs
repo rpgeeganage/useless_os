@@ -69,7 +69,7 @@ impl Runtime {
         let config = self.home.load_config()?;
         let verifying_key = parse_verifying_key(&config.owner_pub)?;
         let bundle = bundle::load_verified(&config.trusted_dir, &verifying_key)?;
-        ensure_driver_ready(&bundle)?;
+        ensure_driver_ready(&self.home, &bundle)?;
         gate::install_vault(&self.home, &bundle, &config.trusted_dir)?;
         self.home.mark_booted()?;
         Ok(format!("booted {}", bundle.bundle_hash))
@@ -90,12 +90,15 @@ impl Runtime {
         let config = self.home.load_config()?;
         let verifying_key = parse_verifying_key(&config.owner_pub)?;
         let trusted = bundle::load_verified(&config.trusted_dir, &verifying_key)?;
-        if trusted.prompt_hash != vault.prompt_hash || trusted.policy_hash != vault.policy_hash {
+        if trusted.prompt_hash != vault.prompt_hash
+            || trusted.policy_hash != vault.policy_hash
+            || trusted.skills_hash != vault.skills_hash
+        {
             return Err(RuntimeError::Message(
-                "prompt or policy changed; boot is required".into(),
+                "prompt, policy, or skills changed; boot is required".into(),
             ));
         }
-        ensure_driver_ready(&trusted)?;
+        ensure_driver_ready(&self.home, &trusted)?;
         gate::install_llm(&self.home, &trusted, &config.trusted_dir)?;
         fs::write(
             self.home.vault_dir().join("bundle.hash"),
@@ -105,6 +108,14 @@ impl Runtime {
             "updated {} {}",
             trusted.llm.driver, trusted.model_hash
         ))
+    }
+
+    pub fn intend(&self, utterance: &str) -> Result<String, RuntimeError> {
+        crate::agent::intend(self, utterance)
+    }
+
+    pub fn turn(&self, utterance: &str, history: &[String]) -> Result<String, RuntimeError> {
+        crate::agent::turn(self, utterance, history)
     }
 
     pub fn execute(
@@ -130,14 +141,32 @@ impl Runtime {
         if !self.home.is_booted() {
             return Err(RuntimeError::State(StateError::NotBooted));
         }
-        Ok(gate::load_vault_bundle(&self.home)?)
+        let mut bundle = gate::load_vault_bundle(&self.home)?;
+        if let Some(name) = &self.home.guest {
+            let dir = self.home.agent_dir(name);
+            bundle.prompt = fs::read_to_string(dir.join("prompt.md"))?;
+            let policy_raw = fs::read_to_string(dir.join("policy.json"))?;
+            bundle.policy = crate::policy::Policy::parse(&policy_raw)
+                .map_err(|err| RuntimeError::Message(err.to_string()))?;
+            bundle.policy_raw = policy_raw;
+        }
+        Ok(bundle)
+    }
+
+    pub fn guest_serve(&self, name: &str) -> Result<String, RuntimeError> {
+        crate::guest::serve(self, name)
     }
 }
 
-fn ensure_driver_ready(bundle: &Bundle) -> Result<(), RuntimeError> {
+fn ensure_driver_ready(_home: &Home, bundle: &Bundle) -> Result<(), RuntimeError> {
     crate::llm::driver_by_name(&bundle.llm.driver)?;
     if bundle.llm.driver == "llama.cpp" {
         crate::llm::llama_binary()?;
+    }
+    if bundle.llm.driver == "openai" {
+        return Err(RuntimeError::Message(
+            "frontier is an enhancement; the signed mind must stay local".into(),
+        ));
     }
     Ok(())
 }

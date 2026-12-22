@@ -11,11 +11,17 @@ All mutable device state lives under `--home`, default `var/` on the host and `/
 | `vault/prompt.md` | `boot` | Verified prompt bytes |
 | `vault/policy.json` | `boot` | Verified policy bytes |
 | `vault/llm.json` | `boot` / `llm-update` | Verified LLM manifest |
+| `vault/skills/<name>/SKILL.md` | `boot` | Verified Agent Skills pack |
 | `vault/<model file>` | `boot` / `llm-update` | Verified model bytes |
 | `vault/bundle.hash` | `boot` / `llm-update` | Combined bundle hash |
 | `llm.json` | `boot` / `llm-update` / `llm.read` | Last loaded driver state |
-| `workspace/` | `init` / `boot` | Mind files |
-| `guests.json` | guest actions | Guest name, pid, alive flag |
+| `workspace/` | `init` / `boot` | Mind files. This is home |
+| `workspace/agents/<name>/` | `guest.build` | Guest workspace |
+| `agents/<name>/` | `guest.build` | Guest prompt, policy, inbox, and outbox |
+| `cwd` | `init` / `dir.chdir` | Session directory relative to the workspace |
+| `secrets/frontier.key` | `secret.ask` | Frontier API key, mode `0600` |
+| `model.lock` | driver call | Present while one mind turn is running |
+| `guests.json` | guest actions | Guest name, pid, alive flag, and job |
 | `self.json` | `self.read` | Last self-model |
 | `booted` | `boot` | Presence means actions may run |
 | `audit.jsonl` | gated actions | One JSON object per line |
@@ -26,7 +32,8 @@ All mutable device state lives under `--home`, default `var/` on the host and `/
 {
   "name": "helper",
   "pid": 12345,
-  "alive": true
+  "alive": true,
+  "job": "keep notes"
 }
 ```
 
@@ -43,6 +50,6 @@ All mutable device state lives under `--home`, default `var/` on the host and `/
 
 ## Reset
 
-This cut has no `reset` command. To start over, stop leftover `sleep` guests if needed, delete the home directory, and run `init` again.
+This cut has no `reset` command. To start over, stop leftover guest agents if needed, delete the home directory, and run `init` again.
 
 Deleting the home does not delete `bundle.sig`. A new `init` writes a new owner key and a new signature.

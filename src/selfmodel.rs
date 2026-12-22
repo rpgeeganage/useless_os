@@ -11,6 +11,8 @@ pub struct SelfModel {
     pub llm_driver: String,
     pub llm_model: String,
     pub llm_model_hash: String,
+    pub skills_hash: String,
+    pub frontier_ready: bool,
     pub rights: Vec<String>,
     pub guests: Vec<GuestRecord>,
     pub health: String,

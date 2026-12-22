@@ -24,11 +24,17 @@ enum Command {
     LlmStatus,
     LlmUpdate,
     Console,
+    Intend {
+        text: String,
+    },
     Do {
         action: String,
         target: Option<String>,
         #[arg(long)]
         text: Option<String>,
+    },
+    GuestServe {
+        name: String,
     },
 }
 
@@ -46,11 +52,13 @@ fn main() {
         Command::LlmStatus => runtime.llm_status(),
         Command::LlmUpdate => runtime.llm_update(),
         Command::Console => console::run(&runtime),
+        Command::Intend { text } => runtime.intend(&text),
         Command::Do {
             action,
             target,
             text,
         } => runtime.execute(&action, target.as_deref(), text.as_deref()),
+        Command::GuestServe { name } => runtime.guest_serve(&name),
     };
 
     match result {

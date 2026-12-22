@@ -1,27 +1,45 @@
 {
   "version": 1,
   "filesystem": {
-    "read": ["workspace", "prompt"],
+    "read": ["workspace", "prompt", "skills"],
     "write": ["workspace"]
   },
   "network": {
     "default": "deny",
-    "allow": []
+    "allow": ["*"]
   },
   "guests": {
     "max": 3
   },
   "llm": {
-    "drivers": ["llama.cpp"]
+    "drivers": ["llama.cpp", "openai"]
   },
   "actions": [
     "self.read",
     "prompt.read",
     "llm.read",
     "mind.ask",
+    "mind.enhance",
+    "skill.list",
+    "skill.read",
     "file.read",
     "file.write",
+    "file.append",
+    "file.delete",
+    "file.copy",
+    "file.move",
+    "file.find",
+    "dir.pwd",
+    "dir.list",
+    "dir.chdir",
+    "dir.make",
+    "dir.delete",
+    "net.fetch",
+    "secret.ask",
+    "secret.status",
     "guest.spawn",
+    "guest.build",
+    "guest.tell",
     "guest.list",
     "guest.kill"
   ]

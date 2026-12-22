@@ -1,6 +1,6 @@
 # Trusted source
 
-Useless OS loads prompt, policy, LLM manifest, and model only from one pinned directory.
+Useless OS loads prompt, policy, skills, LLM manifest, and model only from one pinned directory.
 
 ## Pin
 
@@ -22,6 +22,7 @@ The mind cannot change this file through `useless do`.
 | `prompt.md` | Human or later owner tool |
 | `policy.json` | Human or later owner tool |
 | `llm.json` | Human or later owner tool |
+| `skills/<name>/SKILL.md` | Human or later owner tool |
 | model file named by `llm.json` | Image build or owner update |
 | `bundle.sig` | `useless init` or `useless sign` |
 
@@ -37,6 +38,7 @@ Verification fails when:
 
 - the trusted directory is missing a required file
 - the policy or LLM manifest does not validate
+- a skill is not a directory with a valid `SKILL.md`
 - the model hash does not match
 - the driver is unknown or not allowed by policy
 - the signature is missing

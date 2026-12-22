@@ -8,34 +8,52 @@ The policy is `policy.json` in the trusted directory. Boot copies the verified b
 {
   "version": 1,
   "filesystem": {
-    "read": ["workspace", "prompt"],
+    "read": ["workspace", "prompt", "skills"],
     "write": ["workspace"]
   },
   "network": {
     "default": "deny",
-    "allow": []
+    "allow": ["*"]
   },
   "guests": {
     "max": 3
   },
   "llm": {
-    "drivers": ["stub", "llama.cpp"]
+    "drivers": ["stub", "llama.cpp", "openai"]
   },
   "actions": [
     "self.read",
     "prompt.read",
     "llm.read",
     "mind.ask",
+    "mind.enhance",
     "file.read",
     "file.write",
+    "file.append",
+    "file.delete",
+    "file.copy",
+    "file.move",
+    "file.find",
+    "dir.pwd",
+    "dir.list",
+    "dir.chdir",
+    "dir.make",
+    "dir.delete",
+    "skill.list",
+    "skill.read",
+    "net.fetch",
+    "secret.ask",
+    "secret.status",
     "guest.spawn",
+    "guest.build",
+    "guest.tell",
     "guest.list",
     "guest.kill"
   ]
 }
 ```
 
-If `llm` is omitted, this cut defaults the driver allow list to `stub` and `llama.cpp`.
+If `llm` is omitted, this cut defaults the driver allow list to `stub`, `llama.cpp`, and `openai`.
 
 ## Validation
 
@@ -47,7 +65,7 @@ The body rejects a policy when:
 - `actions` is empty
 - `llm.drivers` is empty
 
-`network.allow` is stored and unused. No network action exists in this cut.
+`network.allow` is the host allow list for `net.fetch`. `*` allows any host. An empty list denies every fetch.
 
 ## Allow list
 
@@ -58,7 +76,8 @@ Even if an action is listed, the handler still applies its own checks:
 - `prompt.read` also requires `filesystem.read` to contain `prompt`
 - `file.read` also requires `filesystem.read` to contain `workspace`
 - `file.write` also requires `filesystem.write` to contain `workspace`
-- `guest.spawn` also enforces `guests.max`
+- `skill.list` and `skill.read` also require `filesystem.read` to contain `skills`
+- `guest.spawn` and `guest.build` also enforce `guests.max`
 - `mind.ask` also requires the vault driver to be in `llm.drivers`
 
 The signed `llm.json` driver must also be in `llm.drivers` at `init`, `sign`, `boot`, and `llm-update`.
@@ -71,6 +90,7 @@ Root names are labels, not host paths.
 |---|---|
 | `workspace` | `<home>/workspace/` |
 | `prompt` | `<home>/vault/prompt.md` |
+| `skills` | `<home>/vault/skills/<name>/SKILL.md` |
 
 The mind never receives a host path for the vault, owner key, or model through a successful `file.read`. Workspace paths that are symlinks or extra hard links are rejected.
 

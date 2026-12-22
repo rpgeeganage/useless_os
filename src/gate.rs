@@ -1,5 +1,5 @@
 use crate::bundle::Bundle;
-use crate::llm::{self, LlmState};
+use crate::llm::{self, LlmDriver, LlmState};
 use crate::policy::Policy;
 use crate::selfmodel::SelfModel;
 use crate::state::{GuestRecord, Home, StateError};
@@ -46,9 +46,27 @@ pub fn execute(home: &Home, bundle: &Bundle, request: Request<'_>) -> Result<Str
         "prompt.read" => read_prompt(home, &bundle.policy),
         "llm.read" => read_llm(home, bundle),
         "mind.ask" => ask_mind(home, bundle, request.text),
+        "mind.enhance" => enhance_mind(home, bundle, request.text),
         "file.read" => read_file(home, &bundle.policy, request.target),
         "file.write" => write_file(home, &bundle.policy, request.target, request.text),
-        "guest.spawn" => spawn_guest(home, &bundle.policy, request.target),
+        "file.append" => append_file(home, &bundle.policy, request.target, request.text),
+        "file.delete" => delete_file(home, &bundle.policy, request.target),
+        "file.copy" => copy_file(home, &bundle.policy, request.target, request.text),
+        "file.move" => move_file(home, &bundle.policy, request.target, request.text),
+        "file.find" => find_file(home, &bundle.policy, request.target),
+        "dir.pwd" => pwd(home),
+        "dir.list" => list_dir(home, &bundle.policy, request.target),
+        "dir.chdir" => chdir(home, request.target),
+        "dir.make" => make_dir(home, &bundle.policy, request.target),
+        "dir.delete" => delete_dir(home, &bundle.policy, request.target),
+        "skill.list" => list_skills(bundle, &bundle.policy),
+        "skill.read" => read_skill(bundle, &bundle.policy, request.target),
+        "secret.ask" => ask_secret(home, request.target),
+        "secret.status" => secret_status(home),
+        "net.fetch" => fetch_url(&bundle.policy, request.target),
+        "guest.spawn" => build_guest(home, &bundle.policy, request.target, request.text),
+        "guest.build" => build_guest(home, &bundle.policy, request.target, request.text),
+        "guest.tell" => tell_guest(home, request.target, request.text),
         "guest.list" => list_guests(home),
         "guest.kill" => kill_guest(home, request.target),
         other => Err(GateError::Denied(format!("unknown action {other}"))),
@@ -73,6 +91,8 @@ fn read_self(home: &Home, bundle: &Bundle) -> Result<String, GateError> {
         llm_driver: bundle.llm.driver.clone(),
         llm_model: bundle.llm.model.name.clone(),
         llm_model_hash: bundle.model_hash.clone(),
+        skills_hash: bundle.skills_hash.clone(),
+        frontier_ready: llm::frontier_ready(home),
         rights: bundle.policy.actions.clone(),
         guests,
         health: "ok".into(),
@@ -99,6 +119,43 @@ fn read_llm(home: &Home, bundle: &Bundle) -> Result<String, GateError> {
     Ok(serde_json::to_string_pretty(&state)?)
 }
 
+fn enhance_mind(home: &Home, bundle: &Bundle, text: Option<&str>) -> Result<String, GateError> {
+    if home.guest.is_some() {
+        return Err(GateError::Denied(
+            "a guest cannot call the frontier enhancement".into(),
+        ));
+    }
+    let task = text.unwrap_or("").trim();
+    if task.is_empty() {
+        return Err(GateError::Denied("mind.enhance text is required".into()));
+    }
+    if !bundle.policy.allows_driver("openai") {
+        return Err(GateError::Denied(
+            "frontier enhancement is not allowed by policy".into(),
+        ));
+    }
+    if !llm::frontier_ready(home) {
+        return Err(GateError::Denied(
+            "frontier driver key is not configured".into(),
+        ));
+    }
+    let driver = llm::OpenAiDriver;
+    let _lock = ModelLock::acquire(home)?;
+    let system = format!(
+        "You enhance the local mind of Useless OS. Answer the task. Do not ask for secrets.\n\
+These Agent Skills are available. Use a skill when its description matches the task.\n\
+The local mind may include a full SKILL.md in the task when instructions are needed.\n\
+{}",
+        crate::skills::catalog(&bundle.skills)
+    );
+    Ok(driver.complete(
+        &home.vault_dir(),
+        &system,
+        task,
+        &bundle.llm.runtime,
+    )?)
+}
+
 fn ask_mind(home: &Home, bundle: &Bundle, text: Option<&str>) -> Result<String, GateError> {
     let user = text.unwrap_or("").trim();
     if user.is_empty() {
@@ -110,9 +167,275 @@ fn ask_mind(home: &Home, bundle: &Bundle, text: Option<&str>) -> Result<String, 
             bundle.llm.driver
         )));
     }
-    let model_path = llm::verify_model(&home.vault_dir(), &bundle.llm)?;
+    complete_with_driver(home, bundle, &bundle.prompt, user)
+}
+
+fn append_file(
+    home: &Home,
+    policy: &Policy,
+    target: Option<&str>,
+    text: Option<&str>,
+) -> Result<String, GateError> {
+    if !policy.can_write("workspace") {
+        return Err(GateError::Denied("workspace write is not allowed".into()));
+    }
+    let path = workspace_path(home, target)?;
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let mut file = OpenOptions::new().create(true).append(true).open(&path)?;
+    file.write_all(text.unwrap_or("").as_bytes())?;
+    Ok(format!("updated {}", target.unwrap_or("")))
+}
+
+fn delete_file(home: &Home, policy: &Policy, target: Option<&str>) -> Result<String, GateError> {
+    if !policy.can_write("workspace") {
+        return Err(GateError::Denied("workspace write is not allowed".into()));
+    }
+    let path = workspace_path(home, target)?;
+    if !path.is_file() {
+        return Err(GateError::Denied("path is not a file".into()));
+    }
+    fs::remove_file(path)?;
+    Ok(format!("deleted {}", target.unwrap_or("")))
+}
+
+fn copy_file(
+    home: &Home,
+    policy: &Policy,
+    target: Option<&str>,
+    text: Option<&str>,
+) -> Result<String, GateError> {
+    if !policy.can_read("workspace") || !policy.can_write("workspace") {
+        return Err(GateError::Denied("workspace copy is not allowed".into()));
+    }
+    let from = workspace_path(home, target)?;
+    let dest_name = text.ok_or_else(|| GateError::Denied("destination is required".into()))?;
+    let to = workspace_path(home, Some(dest_name))?;
+    if !from.is_file() {
+        return Err(GateError::Denied("path is not a file".into()));
+    }
+    if let Some(parent) = to.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    fs::copy(&from, &to)?;
+    Ok(format!("copied {} to {dest_name}", target.unwrap_or("")))
+}
+
+fn move_file(
+    home: &Home,
+    policy: &Policy,
+    target: Option<&str>,
+    text: Option<&str>,
+) -> Result<String, GateError> {
+    copy_file(home, policy, target, text)?;
+    delete_file(home, policy, target)?;
+    Ok(format!(
+        "moved {} to {}",
+        target.unwrap_or(""),
+        text.unwrap_or("")
+    ))
+}
+
+fn find_file(home: &Home, policy: &Policy, target: Option<&str>) -> Result<String, GateError> {
+    if !policy.can_read("workspace") {
+        return Err(GateError::Denied("workspace read is not allowed".into()));
+    }
+    let needle = target.unwrap_or("").trim().to_lowercase();
+    if needle.is_empty() {
+        return Err(GateError::Denied("search text is required".into()));
+    }
+    let mut hits = Vec::new();
+    find_in_dir(&home.workspace_dir(), "", &needle, &mut hits)?;
+    hits.sort();
+    if hits.is_empty() {
+        Ok("(none)".into())
+    } else {
+        Ok(hits.join("\n"))
+    }
+}
+
+fn find_in_dir(
+    dir: &Path,
+    prefix: &str,
+    needle: &str,
+    hits: &mut Vec<String>,
+) -> Result<(), GateError> {
+    crate::paths::confined_join(dir, Path::new("."))
+        .map_err(|_| GateError::Denied("path escapes the workspace".into()))?;
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let path = entry.path();
+        crate::paths::confined_join(dir, Path::new(&name))
+            .map_err(|_| GateError::Denied("path escapes the workspace".into()))?;
+        let relative = if prefix.is_empty() {
+            name.clone()
+        } else {
+            format!("{prefix}/{name}")
+        };
+        if name.to_lowercase().contains(needle) {
+            hits.push(relative.clone());
+        }
+        if path.is_dir() {
+            find_in_dir(&path, &relative, needle, hits)?;
+        }
+    }
+    Ok(())
+}
+
+fn make_dir(home: &Home, policy: &Policy, target: Option<&str>) -> Result<String, GateError> {
+    if !policy.can_write("workspace") {
+        return Err(GateError::Denied("workspace write is not allowed".into()));
+    }
+    let path = workspace_dir_path(home, target)?;
+    fs::create_dir_all(&path)?;
+    Ok(format!("made {}", target.unwrap_or(".")))
+}
+
+fn delete_dir(home: &Home, policy: &Policy, target: Option<&str>) -> Result<String, GateError> {
+    if !policy.can_write("workspace") {
+        return Err(GateError::Denied("workspace write is not allowed".into()));
+    }
+    let path = workspace_dir_path(home, target)?;
+    if path == home.workspace_dir() {
+        return Err(GateError::Denied("home cannot be deleted".into()));
+    }
+    if !path.is_dir() {
+        return Err(GateError::Denied("path is not a directory".into()));
+    }
+    fs::remove_dir(&path).map_err(|_| GateError::Denied("folder is not empty".into()))?;
+    Ok(format!("deleted {}", target.unwrap_or("")))
+}
+
+fn list_skills(bundle: &Bundle, policy: &Policy) -> Result<String, GateError> {
+    if !policy.can_read("skills") {
+        return Err(GateError::Denied("skill read is not allowed".into()));
+    }
+    Ok(crate::skills::catalog(&bundle.skills))
+}
+
+fn read_skill(bundle: &Bundle, policy: &Policy, target: Option<&str>) -> Result<String, GateError> {
+    if !policy.can_read("skills") {
+        return Err(GateError::Denied("skill read is not allowed".into()));
+    }
+    let name = target.ok_or_else(|| GateError::Denied("skill name is required".into()))?;
+    let skill = crate::skills::find(&bundle.skills, name)
+        .ok_or_else(|| GateError::Denied(format!("skill {name} was not found")))?;
+    Ok(skill.body.clone())
+}
+
+fn ask_secret(home: &Home, target: Option<&str>) -> Result<String, GateError> {
+    let name = target.unwrap_or("frontier");
+    if name != "frontier" {
+        return Err(GateError::Denied("unknown secret".into()));
+    }
+    let key = read_secret_value()?;
+    if key.trim().is_empty() {
+        return Err(GateError::Denied("secret is required".into()));
+    }
+    fs::create_dir_all(home.secrets_dir())?;
+    crate::state::write_private(&home.frontier_key_path(), key.trim())?;
+    Ok("frontier key stored".into())
+}
+
+fn secret_status(home: &Home) -> Result<String, GateError> {
+    if llm::frontier_ready(home) {
+        Ok("frontier key is stored".into())
+    } else {
+        Ok("frontier key is not stored".into())
+    }
+}
+
+fn read_secret_value() -> Result<String, GateError> {
+    use std::io::{self, BufRead, IsTerminal, Write};
+    let stdin = io::stdin();
+    if stdin.is_terminal() {
+        let mut stdout = io::stdout();
+        write!(stdout, "Paste the key. It stays with the body.\nKey: ")?;
+        stdout.flush()?;
+        let key = read_hidden_line()?;
+        writeln!(stdout)?;
+        return Ok(key);
+    }
+    if let Ok(value) = std::env::var("USELESS_FRONTIER_KEY") {
+        if !value.trim().is_empty() {
+            return Ok(value);
+        }
+    }
+    let mut line = String::new();
+    stdin.lock().read_line(&mut line)?;
+    Ok(line)
+}
+
+fn read_hidden_line() -> Result<String, GateError> {
+    use std::io::{self, BufRead};
+    use std::os::unix::io::AsRawFd;
+    let fd = io::stdin().as_raw_fd();
+    let mut term = unsafe { std::mem::zeroed::<libc::termios>() };
+    if unsafe { libc::tcgetattr(fd, &mut term) } != 0 {
+        return Err(GateError::Denied("could not hide secret input".into()));
+    }
+    let original = term;
+    term.c_lflag &= !libc::ECHO;
+    if unsafe { libc::tcsetattr(fd, libc::TCSANOW, &term) } != 0 {
+        return Err(GateError::Denied("could not hide secret input".into()));
+    }
+    let mut line = String::new();
+    let read = io::stdin().lock().read_line(&mut line);
+    unsafe {
+        libc::tcsetattr(fd, libc::TCSANOW, &original);
+    }
+    read?;
+    Ok(line)
+}
+
+pub fn complete_with_driver(
+    home: &Home,
+    bundle: &Bundle,
+    system: &str,
+    user: &str,
+) -> Result<String, GateError> {
+    if !bundle.policy.allows_driver(&bundle.llm.driver) {
+        return Err(GateError::Denied(format!(
+            "llm driver {} is not allowed by policy",
+            bundle.llm.driver
+        )));
+    }
+    let model_path = if llm::remote_driver(&bundle.llm.driver) {
+        home.vault_dir()
+    } else {
+        llm::verify_model(&home.vault_dir(), &bundle.llm)?
+    };
     let driver = llm::driver_by_name(&bundle.llm.driver)?;
-    Ok(driver.complete(&model_path, &bundle.prompt, user, &bundle.llm.runtime)?)
+    let _lock = ModelLock::acquire(home)?;
+    Ok(driver.complete(&model_path, system, user, &bundle.llm.runtime)?)
+}
+
+struct ModelLock {
+    path: PathBuf,
+}
+
+impl ModelLock {
+    fn acquire(home: &Home) -> Result<Self, GateError> {
+        let path = home.model_lock_path();
+        for _ in 0..200 {
+            match OpenOptions::new().write(true).create_new(true).open(&path) {
+                Ok(_) => return Ok(Self { path }),
+                Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {
+                    std::thread::sleep(std::time::Duration::from_millis(50));
+                }
+                Err(err) => return Err(err.into()),
+            }
+        }
+        Err(GateError::Denied("mind is busy".into()))
+    }
+}
+
+impl Drop for ModelLock {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.path);
+    }
 }
 
 fn read_file(home: &Home, policy: &Policy, target: Option<&str>) -> Result<String, GateError> {
@@ -140,10 +463,22 @@ fn write_file(
     Ok(format!("wrote {}", target.unwrap_or("")))
 }
 
-fn spawn_guest(home: &Home, policy: &Policy, target: Option<&str>) -> Result<String, GateError> {
+fn build_guest(
+    home: &Home,
+    policy: &Policy,
+    target: Option<&str>,
+    text: Option<&str>,
+) -> Result<String, GateError> {
+    if home.guest.is_some() {
+        return Err(GateError::Denied("a guest cannot build another agent".into()));
+    }
     let name = target.ok_or_else(|| GateError::Denied("guest name is required".into()))?;
-    if name.is_empty() || name.contains('/') || name.contains("..") {
+    if !valid_guest_name(name) {
         return Err(GateError::Denied("guest name is invalid".into()));
+    }
+    let job = text.unwrap_or("do the work the owner asks").trim();
+    if job.is_empty() {
+        return Err(GateError::Denied("guest job is required".into()));
     }
     let mut guests = refresh_guests(home)?;
     if guests.iter().any(|guest| guest.name == name && guest.alive) {
@@ -154,8 +489,36 @@ fn spawn_guest(home: &Home, policy: &Policy, target: Option<&str>) -> Result<Str
         return Err(GateError::Denied("guest limit reached".into()));
     }
 
-    let child = Command::new("sleep")
-        .arg("3600")
+    let agent_dir = home.agent_dir(name);
+    let work_dir = home.root.join("workspace").join("agents").join(name);
+    fs::create_dir_all(&agent_dir)?;
+    fs::create_dir_all(&work_dir)?;
+    fs::write(agent_dir.join("cwd"), b"")?;
+    fs::write(agent_dir.join("job.txt"), job)?;
+    fs::write(
+        agent_dir.join("prompt.md"),
+        format!(
+            "You are the {name} agent of Useless OS.\n\
+Your job: {job}\n\
+You work only in your own folder. Home is that folder.\n\
+You ask the body for typed actions. You do not ask for shell commands.\n\
+You cannot build other agents, store secrets, change policy, or kill guests.\n\
+The owning mind can ask you to work. The body can kill you.\n"
+        ),
+    )?;
+    fs::write(
+        agent_dir.join("policy.json"),
+        serde_json::to_vec_pretty(&policy.guest_subset())?,
+    )?;
+    let _ = fs::remove_file(agent_dir.join("inbox"));
+    let _ = fs::remove_file(agent_dir.join("outbox"));
+
+    let exe = body_binary()?;
+    let child = Command::new(exe)
+        .arg("--home")
+        .arg(&home.root)
+        .arg("guest-serve")
+        .arg(name)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -165,9 +528,73 @@ fn spawn_guest(home: &Home, policy: &Policy, target: Option<&str>) -> Result<Str
         name: name.to_string(),
         pid: child.id(),
         alive: true,
+        job: job.to_string(),
     });
     home.save_guests(&guests)?;
-    Ok(format!("spawned {name} pid {}", child.id()))
+    Ok(format!("built {name} pid {}", child.id()))
+}
+
+fn tell_guest(home: &Home, target: Option<&str>, text: Option<&str>) -> Result<String, GateError> {
+    if home.guest.is_some() {
+        return Err(GateError::Denied("a guest cannot command another agent".into()));
+    }
+    let name = target.ok_or_else(|| GateError::Denied("guest name is required".into()))?;
+    let message = text.unwrap_or("").trim();
+    if message.is_empty() {
+        return Err(GateError::Denied("guest message is required".into()));
+    }
+    let guests = refresh_guests(home)?;
+    let guest = guests
+        .iter()
+        .find(|guest| guest.name == name)
+        .ok_or_else(|| GateError::Denied(format!("guest {name} was not found")))?;
+    if !guest.alive {
+        return Err(GateError::Denied(format!("guest {name} is not running")));
+    }
+    let agent_dir = home.agent_dir(name);
+    let inbox = agent_dir.join("inbox");
+    let outbox = agent_dir.join("outbox");
+    let _ = fs::remove_file(&outbox);
+    fs::write(&inbox, message)?;
+    for _ in 0..3600 {
+        if outbox.exists() {
+            let reply = fs::read_to_string(&outbox)?;
+            let _ = fs::remove_file(&outbox);
+            return Ok(reply);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    Err(GateError::Denied(format!("guest {name} did not answer")))
+}
+
+fn body_binary() -> Result<PathBuf, GateError> {
+    if let Ok(path) = std::env::var("USELESS_BIN") {
+        let path = PathBuf::from(path);
+        if path.exists() {
+            return Ok(path);
+        }
+    }
+    let exe = std::env::current_exe()?;
+    if exe.file_name().and_then(|name| name.to_str()) == Some("useless") {
+        return Ok(exe);
+    }
+    let mut dir = exe.parent().map(Path::to_path_buf);
+    for _ in 0..8 {
+        let Some(current) = dir else { break };
+        let candidate = current.join("useless");
+        if candidate.exists() {
+            return Ok(candidate);
+        }
+        dir = current.parent().map(Path::to_path_buf);
+    }
+    Err(GateError::Denied("useless binary is not available to start a guest".into()))
+}
+
+fn valid_guest_name(name: &str) -> bool {
+    !name.is_empty()
+        && name
+            .chars()
+            .all(|ch| ch.is_ascii_lowercase() || ch.is_ascii_digit() || ch == '-')
 }
 
 fn list_guests(home: &Home) -> Result<String, GateError> {
@@ -207,10 +634,148 @@ fn pid_alive(pid: u32) -> bool {
     unsafe { libc::kill(pid as i32, 0) == 0 }
 }
 
+fn pwd(home: &Home) -> Result<String, GateError> {
+    let cwd = home.load_cwd()?;
+    if cwd.is_empty() {
+        Ok("/".into())
+    } else {
+        Ok(format!("/{cwd}"))
+    }
+}
+
+fn list_dir(home: &Home, policy: &Policy, target: Option<&str>) -> Result<String, GateError> {
+    if !policy.can_read("workspace") {
+        return Err(GateError::Denied("workspace read is not allowed".into()));
+    }
+    let path = workspace_dir_path(home, target)?;
+    if !path.is_dir() {
+        return Err(GateError::Denied("path is not a directory".into()));
+    }
+    let mut names = Vec::new();
+    for entry in fs::read_dir(path)? {
+        let entry = entry?;
+        names.push(entry.file_name().to_string_lossy().into_owned());
+    }
+    names.sort();
+    if names.is_empty() {
+        Ok("(empty)".into())
+    } else {
+        Ok(names.join("\n"))
+    }
+}
+
+fn chdir(home: &Home, target: Option<&str>) -> Result<String, GateError> {
+    let target = target.unwrap_or("home");
+    if target == "home"
+        || target == "~"
+        || target == "/"
+        || (target == "." && home.load_cwd()?.is_empty())
+    {
+        home.save_cwd("")?;
+        return Ok("/".into());
+    }
+    let path = workspace_dir_path(home, Some(target))?;
+    if !path.exists() {
+        fs::create_dir_all(&path)?;
+    }
+    if !path.is_dir() {
+        return Err(GateError::Denied("path is not a directory".into()));
+    }
+    let cwd = relative_cwd(home, &path)?;
+    home.save_cwd(&cwd)?;
+    pwd(home)
+}
+
+fn fetch_url(policy: &Policy, target: Option<&str>) -> Result<String, GateError> {
+    let raw = target.ok_or_else(|| GateError::Denied("url is required".into()))?;
+    let url = parse_fetch_url(raw)?;
+    if !policy.allows_host(&url.host) {
+        return Err(GateError::Denied(format!(
+            "host {} is not allowed",
+            url.host
+        )));
+    }
+    let output = Command::new("curl")
+        .arg("-fsSL")
+        .arg("--max-time")
+        .arg("20")
+        .arg("--max-filesize")
+        .arg("1048576")
+        .arg(&url.href)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output()?;
+    if !output.status.success() {
+        let err = String::from_utf8_lossy(&output.stderr);
+        return Err(GateError::Denied(format!("fetch failed: {}", err.trim())));
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).to_string())
+}
+
+struct FetchUrl {
+    href: String,
+    host: String,
+}
+
+fn parse_fetch_url(raw: &str) -> Result<FetchUrl, GateError> {
+    let href = raw.trim();
+    let rest = href
+        .strip_prefix("https://")
+        .or_else(|| href.strip_prefix("http://"))
+        .ok_or_else(|| GateError::Denied("url must be http or https".into()))?;
+    let hostport = rest.split('/').next().unwrap_or("");
+    let host = hostport.split('@').next_back().unwrap_or("");
+    let host = host.split(':').next().unwrap_or("");
+    if host.is_empty() || host.contains("..") {
+        return Err(GateError::Denied("url host is invalid".into()));
+    }
+    Ok(FetchUrl {
+        href: href.to_string(),
+        host: host.to_string(),
+    })
+}
+
 fn workspace_path(home: &Home, target: Option<&str>) -> Result<PathBuf, GateError> {
     let target = target.ok_or_else(|| GateError::Denied("path is required".into()))?;
-    crate::paths::confined_join(&home.workspace_dir(), Path::new(target))
+    workspace_join(home, target)
+}
+
+fn workspace_dir_path(home: &Home, target: Option<&str>) -> Result<PathBuf, GateError> {
+    match target {
+        None | Some("") | Some(".") => workspace_join(home, "."),
+        Some(value) => workspace_join(home, value),
+    }
+}
+
+fn workspace_join(home: &Home, target: &str) -> Result<PathBuf, GateError> {
+    if target == "home" || target == "~" || target == "/" {
+        return Ok(home.workspace_dir());
+    }
+    let cwd = home.load_cwd()?;
+    let relative = if target == "." {
+        if cwd.is_empty() {
+            ".".to_string()
+        } else {
+            cwd
+        }
+    } else if cwd.is_empty() || target.starts_with('/') {
+        target.trim_start_matches('/').to_string()
+    } else {
+        format!("{cwd}/{target}")
+    };
+    if relative == "." {
+        return Ok(home.workspace_dir());
+    }
+    crate::paths::confined_join(&home.workspace_dir(), Path::new(&relative))
         .map_err(|_| GateError::Denied("path escapes the workspace".into()))
+}
+
+fn relative_cwd(home: &Home, path: &Path) -> Result<String, GateError> {
+    let relative = path
+        .strip_prefix(home.workspace_dir())
+        .map_err(|_| GateError::Denied("path escapes the workspace".into()))?;
+    Ok(relative.to_string_lossy().replace('\\', "/"))
 }
 
 fn audit(home: &Home, action: &str, decision: &str, detail: &str) -> Result<(), GateError> {
@@ -230,6 +795,8 @@ fn audit(home: &Home, action: &str, decision: &str, detail: &str) -> Result<(), 
 pub fn install_vault(home: &Home, bundle: &Bundle, trusted_dir: &Path) -> Result<(), GateError> {
     fs::write(home.vault_dir().join("prompt.md"), &bundle.prompt)?;
     fs::write(home.vault_dir().join("policy.json"), &bundle.policy_raw)?;
+    crate::skills::install_pack(trusted_dir, &home.vault_dir())
+        .map_err(|err| GateError::Denied(err.to_string()))?;
     install_llm(home, bundle, trusted_dir)?;
     fs::write(home.vault_dir().join("bundle.hash"), &bundle.bundle_hash)?;
     Ok(())
@@ -237,17 +804,19 @@ pub fn install_vault(home: &Home, bundle: &Bundle, trusted_dir: &Path) -> Result
 
 pub fn install_llm(home: &Home, bundle: &Bundle, trusted_dir: &Path) -> Result<(), GateError> {
     fs::write(home.vault_dir().join("llm.json"), &bundle.llm_raw)?;
-    let source = llm::verify_model(trusted_dir, &bundle.llm)?;
-    let dest = llm::confined_model_path(&home.vault_dir(), &bundle.llm.model.file)?;
-    if let Some(parent) = dest.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    fs::copy(&source, &dest)?;
-    let copied = llm::hash_file(&dest)?;
-    if copied != bundle.model_hash {
-        return Err(GateError::Denied(
-            "vault model hash does not match the verified bundle".into(),
-        ));
+    if !llm::remote_driver(&bundle.llm.driver) {
+        let source = llm::verify_model(trusted_dir, &bundle.llm)?;
+        let dest = llm::confined_model_path(&home.vault_dir(), &bundle.llm.model.file)?;
+        if let Some(parent) = dest.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        fs::copy(&source, &dest)?;
+        let copied = llm::hash_file(&dest)?;
+        if copied != bundle.model_hash {
+            return Err(GateError::Denied(
+                "vault model hash does not match the verified bundle".into(),
+            ));
+        }
     }
     let state = LlmState {
         driver: bundle.llm.driver.clone(),

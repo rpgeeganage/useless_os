@@ -93,6 +93,7 @@ pub trait LlmDriver: Send + Sync {
 
 pub struct StubDriver;
 pub struct LlamaCppDriver;
+pub struct OpenAiDriver;
 
 impl LlmDriver for StubDriver {
     fn name(&self) -> &'static str {
@@ -106,6 +107,9 @@ impl LlmDriver for StubDriver {
         user: &str,
         _runtime: &LlmRuntime,
     ) -> Result<String, LlmError> {
+        if system.contains("USELESS_AGENT") {
+            return Ok(stub_intent(user));
+        }
         let weights = fs::read_to_string(model_path).unwrap_or_default();
         Ok(format!(
             "stub-driver\nmodel:{}\nsystem:{}\nuser:{user}",
@@ -113,6 +117,28 @@ impl LlmDriver for StubDriver {
             system.lines().next().unwrap_or("")
         ))
     }
+}
+
+fn stub_intent(user: &str) -> String {
+    if let Some(result) = user.split("BODY_RESULT").nth(1) {
+        let text = result
+            .lines()
+            .take_while(|line| !line.starts_with("Continue."))
+            .collect::<Vec<_>>()
+            .join("\n");
+        return format!(
+            r#"{{"action":"reply","text":"{}"}}"#,
+            text.trim().replace('\\', "\\\\").replace('"', "\\\"").replace('\n', "\\n")
+        );
+    }
+    let current = user
+        .rsplit("Current user prompt:\n")
+        .next()
+        .unwrap_or(user);
+    format!(
+        r#"{{"action":"reply","text":"stub heard: {}"}}"#,
+        current.replace('"', "'")
+    )
 }
 
 impl LlmDriver for LlamaCppDriver {
@@ -128,6 +154,7 @@ impl LlmDriver for LlamaCppDriver {
         runtime: &LlmRuntime,
     ) -> Result<String, LlmError> {
         let binary = llama_binary()?;
+        let output_file = llama_output_path();
         let output = Command::new(&binary)
             .arg("-m")
             .arg(model_path)
@@ -150,10 +177,14 @@ impl LlmDriver for LlamaCppDriver {
             .arg("--simple-io")
             .arg("--reasoning")
             .arg("off")
+            .arg("--output-file")
+            .arg(&output_file)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .output()?;
+        let file_text = fs::read_to_string(&output_file).unwrap_or_default();
+        let _ = fs::remove_file(&output_file);
         if !output.status.success() {
             let err = String::from_utf8_lossy(&output.stderr);
             return Err(LlmError::Runtime(format!(
@@ -161,7 +192,11 @@ impl LlmDriver for LlamaCppDriver {
                 err.trim()
             )));
         }
-        let text = clean_llama_output(&String::from_utf8_lossy(&output.stdout), user);
+        let text = extract_llama_reply(
+            &file_text,
+            &String::from_utf8_lossy(&output.stdout),
+            user,
+        );
         if text.is_empty() {
             return Err(LlmError::Runtime("llama.cpp driver returned no text".into()));
         }
@@ -169,33 +204,123 @@ impl LlmDriver for LlamaCppDriver {
     }
 }
 
-fn clean_llama_output(stdout: &str, user: &str) -> String {
-    let marker = format!("> {user}");
-    if let Some(index) = stdout.rfind(&marker) {
-        let rest = &stdout[index + marker.len()..];
-        let reply = rest
-            .split("Exiting...")
-            .next()
-            .unwrap_or(rest)
-            .trim()
-            .to_string();
-        if !reply.is_empty() {
-            return reply;
-        }
-    }
-    stdout.trim().to_string()
+fn llama_output_path() -> PathBuf {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_nanos())
+        .unwrap_or(0);
+    std::env::temp_dir().join(format!(
+        "useless-llama-{}-{nanos}.txt",
+        std::process::id()
+    ))
 }
 
-pub fn registered_drivers() -> [&'static str; 2] {
-    ["stub", "llama.cpp"]
+fn extract_llama_reply(output_file: &str, stdout: &str, user: &str) -> String {
+    if let Some(reply) = assistant_reply(output_file) {
+        return reply;
+    }
+    clean_llama_output(stdout, user)
+}
+
+fn assistant_reply(text: &str) -> Option<String> {
+    let marker = "\nAssistant:\n";
+    let index = text.rfind(marker)?;
+    let reply = text[index + marker.len()..].trim();
+    if reply.is_empty() {
+        None
+    } else {
+        Some(reply.to_string())
+    }
+}
+
+fn clean_llama_output(stdout: &str, user: &str) -> String {
+    let mut text = stdout.replace("\r\n", "\n");
+    if let Some(index) = text.rfind("Exiting...") {
+        text.truncate(index);
+    }
+    let text = text.trim();
+    if let Some(index) = text.rfind("\n> ") {
+        return strip_echoed_prompt(&text[index + 3..], user);
+    }
+    if let Some(rest) = text.strip_prefix("> ") {
+        return strip_echoed_prompt(rest, user);
+    }
+    text.to_string()
+}
+
+fn strip_echoed_prompt(after_marker: &str, user: &str) -> String {
+    let user = user.trim();
+    if let Some(rest) = after_marker.strip_prefix(user) {
+        return rest.trim().to_string();
+    }
+    if let Some((first, remainder)) = user.split_once('\n') {
+        if let Some(rest) = after_marker.strip_prefix(first) {
+            let rest = rest.trim_start_matches('\n');
+            let remainder = remainder.trim_start_matches('\n');
+            if let Some(reply) = rest.strip_prefix(remainder) {
+                return reply.trim().to_string();
+            }
+        }
+    }
+    after_marker.trim().to_string()
+}
+
+impl LlmDriver for OpenAiDriver {
+    fn name(&self) -> &'static str {
+        "openai"
+    }
+
+    fn complete(
+        &self,
+        _model_path: &Path,
+        system: &str,
+        user: &str,
+        runtime: &LlmRuntime,
+    ) -> Result<String, LlmError> {
+        openai_complete(_model_path, system, user, runtime)
+    }
+}
+
+pub fn registered_drivers() -> [&'static str; 3] {
+    ["stub", "llama.cpp", "openai"]
 }
 
 pub fn driver_by_name(name: &str) -> Result<Box<dyn LlmDriver>, LlmError> {
     match name {
         "stub" => Ok(Box::new(StubDriver)),
         "llama.cpp" => Ok(Box::new(LlamaCppDriver)),
+        "openai" => Ok(Box::new(OpenAiDriver)),
         other => Err(LlmError::UnknownDriver(other.to_string())),
     }
+}
+
+pub fn frontier_configured() -> bool {
+    frontier_key(None).is_some()
+}
+
+pub fn frontier_ready(home: &crate::state::Home) -> bool {
+    frontier_key(Some(home)).is_some()
+}
+
+pub fn frontier_key(home: Option<&crate::state::Home>) -> Option<String> {
+    if let Ok(value) = std::env::var("USELESS_FRONTIER_KEY") {
+        if !value.trim().is_empty() {
+            return Some(value);
+        }
+    }
+    let home = home?;
+    let path = home.frontier_key_path();
+    let value = fs::read_to_string(path).ok()?;
+    let value = value.trim().to_string();
+    if value.is_empty() {
+        None
+    } else {
+        Some(value)
+    }
+}
+
+pub fn remote_driver(name: &str) -> bool {
+    name == "openai"
 }
 
 pub fn parse_manifest(raw: &str) -> Result<LlmManifest, LlmError> {
@@ -209,12 +334,19 @@ pub fn parse_manifest(raw: &str) -> Result<LlmManifest, LlmError> {
     if manifest.model.name.trim().is_empty() {
         return Err(LlmError::Invalid("model name is required".into()));
     }
-    if manifest.model.sha256.len() != 64
+    if remote_driver(&manifest.driver) {
+        if manifest.model.sha256 != "remote" && !manifest.model.sha256.is_empty() {
+            return Err(LlmError::Invalid(
+                "remote driver model sha256 must be remote".into(),
+            ));
+        }
+    } else if manifest.model.sha256.len() != 64
         || !manifest.model.sha256.chars().all(|ch| ch.is_ascii_hexdigit())
     {
         return Err(LlmError::Invalid("model sha256 is invalid".into()));
+    } else {
+        confined_model_path(Path::new("."), &manifest.model.file)?;
     }
-    confined_model_path(Path::new("."), &manifest.model.file)?;
     driver_by_name(&manifest.driver)?;
     Ok(manifest)
 }
@@ -234,6 +366,9 @@ pub fn confined_model_path(root: &Path, relative: &str) -> Result<PathBuf, LlmEr
 }
 
 pub fn verify_model(root: &Path, manifest: &LlmManifest) -> Result<PathBuf, LlmError> {
+    if remote_driver(&manifest.driver) {
+        return Ok(root.to_path_buf());
+    }
     let path = confined_model_path(root, &manifest.model.file)?;
     if !path.exists() {
         return Err(LlmError::Missing("model file"));
@@ -288,10 +423,95 @@ pub fn llama_binary() -> Result<PathBuf, LlmError> {
     ))
 }
 
+fn openai_complete(
+    model_path: &Path,
+    system: &str,
+    user: &str,
+    runtime: &LlmRuntime,
+) -> Result<String, LlmError> {
+    let home = model_path
+        .parent()
+        .map(crate::state::Home::new);
+    let key = frontier_key(home.as_ref()).unwrap_or_default();
+    if key.trim().is_empty() {
+        return Err(LlmError::Runtime(
+            "frontier driver key is not configured".into(),
+        ));
+    }
+    let base = std::env::var("USELESS_FRONTIER_URL")
+        .unwrap_or_else(|_| "https://api.openai.com/v1".into());
+    let model = std::env::var("USELESS_FRONTIER_MODEL").unwrap_or_else(|_| "gpt-4.1-mini".into());
+    let endpoint = format!("{}/chat/completions", base.trim_end_matches('/'));
+    let body = serde_json::json!({
+        "model": model,
+        "temperature": 0.2,
+        "max_tokens": runtime.max_tokens,
+        "messages": [
+            {"role": "system", "content": system},
+            {"role": "user", "content": user}
+        ]
+    });
+    let output = Command::new("curl")
+        .arg("-sS")
+        .arg("--fail")
+        .arg("--max-time")
+        .arg("60")
+        .arg("-H")
+        .arg("Content-Type: application/json")
+        .arg("-H")
+        .arg(format!("Authorization: Bearer {key}"))
+        .arg("-d")
+        .arg(body.to_string())
+        .arg(endpoint)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output()?;
+    if !output.status.success() {
+        return Err(LlmError::Runtime("frontier driver request failed".into()));
+    }
+    let parsed: serde_json::Value = serde_json::from_slice(&output.stdout)?;
+    let text = parsed["choices"][0]["message"]["content"]
+        .as_str()
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    if text.is_empty() {
+        return Err(LlmError::Runtime(
+            "frontier driver returned no text".into(),
+        ));
+    }
+    Ok(text)
+}
+
 fn which(name: &str) -> bool {
     std::env::var_os("PATH")
         .map(|paths| {
             std::env::split_paths(&paths).any(|dir| dir.join(name).exists())
         })
         .unwrap_or(false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{assistant_reply, extract_llama_reply};
+
+    #[test]
+    fn assistant_reply_reads_llama_output_file() {
+        let text = "User:\nhi\n\nBODY_RESULT\nhelp text\n\nAssistant:\n{\"action\":\"skill.read\",\"target\":\"help\"}\n";
+        assert_eq!(
+            assistant_reply(text).as_deref(),
+            Some("{\"action\":\"skill.read\",\"target\":\"help\"}")
+        );
+    }
+
+    #[test]
+    fn extract_llama_reply_prefers_output_file_over_banner() {
+        let file = "User:\nwhat can you do\n\nAssistant:\nI can manage files.\n";
+        let stdout = "Loading model...\n> what can you do\nI can manage files.\nExiting...\n";
+        assert_eq!(
+            extract_llama_reply(file, stdout, "what can you do"),
+            "I can manage files."
+        );
+    }
 }

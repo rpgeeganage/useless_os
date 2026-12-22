@@ -26,16 +26,29 @@ pub struct GuestRecord {
     pub name: String,
     pub pid: u32,
     pub alive: bool,
+    #[serde(default)]
+    pub job: String,
 }
 
 #[derive(Debug, Clone)]
 pub struct Home {
     pub root: PathBuf,
+    pub guest: Option<String>,
 }
 
 impl Home {
     pub fn new(root: impl Into<PathBuf>) -> Self {
-        Self { root: root.into() }
+        Self {
+            root: root.into(),
+            guest: None,
+        }
+    }
+
+    pub fn for_guest(root: impl Into<PathBuf>, name: impl Into<String>) -> Self {
+        Self {
+            root: root.into(),
+            guest: Some(name.into()),
+        }
     }
 
     pub fn config_path(&self) -> PathBuf {
@@ -55,7 +68,33 @@ impl Home {
     }
 
     pub fn workspace_dir(&self) -> PathBuf {
+        match &self.guest {
+            Some(name) => self.root.join("workspace").join("agents").join(name),
+            None => self.root.join("workspace"),
+        }
+    }
+
+    pub fn owner_workspace_dir(&self) -> PathBuf {
         self.root.join("workspace")
+    }
+
+    pub fn agents_dir(&self) -> PathBuf {
+        self.root.join("agents")
+    }
+
+    pub fn agent_dir(&self, name: &str) -> PathBuf {
+        self.agents_dir().join(name)
+    }
+
+    pub fn cwd_path(&self) -> PathBuf {
+        match &self.guest {
+            Some(name) => self.agent_dir(name).join("cwd"),
+            None => self.root.join("cwd"),
+        }
+    }
+
+    pub fn model_lock_path(&self) -> PathBuf {
+        self.root.join("model.lock")
     }
 
     pub fn guests_path(&self) -> PathBuf {
@@ -74,10 +113,39 @@ impl Home {
         self.root.join("audit.jsonl")
     }
 
+    pub fn secrets_dir(&self) -> PathBuf {
+        self.root.join("secrets")
+    }
+
+    pub fn frontier_key_path(&self) -> PathBuf {
+        self.secrets_dir().join("frontier.key")
+    }
+
     pub fn ensure_layout(&self) -> Result<(), StateError> {
         fs::create_dir_all(&self.root)?;
         fs::create_dir_all(self.vault_dir())?;
+        fs::create_dir_all(self.owner_workspace_dir())?;
         fs::create_dir_all(self.workspace_dir())?;
+        fs::create_dir_all(self.agents_dir())?;
+        fs::create_dir_all(self.secrets_dir())?;
+        if !self.cwd_path().exists() {
+            if let Some(parent) = self.cwd_path().parent() {
+                fs::create_dir_all(parent)?;
+            }
+            fs::write(self.cwd_path(), b"")?;
+        }
+        Ok(())
+    }
+
+    pub fn load_cwd(&self) -> Result<String, StateError> {
+        if !self.cwd_path().exists() {
+            return Ok(String::new());
+        }
+        Ok(fs::read_to_string(self.cwd_path())?.trim().to_string())
+    }
+
+    pub fn save_cwd(&self, cwd: &str) -> Result<(), StateError> {
+        fs::write(self.cwd_path(), cwd)?;
         Ok(())
     }
 

@@ -1,0 +1,120 @@
+use crate::bundle::Bundle;
+use crate::gate;
+use crate::runtime::{Runtime, RuntimeError};
+use crate::state::Home;
+use serde::Deserialize;
+
+const MAX_STEPS: usize = 10;
+
+#[derive(Debug, Deserialize)]
+struct Intent {
+    action: String,
+    target: Option<String>,
+    text: Option<String>,
+}
+
+pub fn intend(runtime: &Runtime, utterance: &str) -> Result<String, RuntimeError> {
+    turn(runtime, utterance, &[])
+}
+
+pub fn turn(
+    runtime: &Runtime,
+    utterance: &str,
+    history: &[String],
+) -> Result<String, RuntimeError> {
+    let utterance = utterance.trim();
+    if utterance.is_empty() {
+        return Err(RuntimeError::Message("user prompt is required".into()));
+    }
+    let bundle = runtime.current_bundle()?;
+    let system = agent_system(&runtime.home, &bundle)?;
+    let mut prompt = render_prompt(history, utterance);
+
+    for _ in 0..MAX_STEPS {
+        let reply = complete(runtime, &bundle, &system, &prompt)?;
+        let Some(intent) = parse_model_action(&reply) else {
+            return Ok(reply);
+        };
+        if intent.action == "reply" {
+            return Ok(intent.text.unwrap_or(reply));
+        }
+        let observation = match runtime.execute(
+            &intent.action,
+            intent.target.as_deref(),
+            intent.text.as_deref(),
+        ) {
+            Ok(output) => output,
+            Err(err) => format!("error: {err}"),
+        };
+        prompt = format!(
+            "{prompt}\n\nBODY_RESULT\n{observation}\n\nContinue. If the request is done, reply to the user."
+        );
+    }
+    Err(RuntimeError::Message(
+        "agent stopped after too many body actions".into(),
+    ))
+}
+
+fn complete(
+    runtime: &Runtime,
+    bundle: &Bundle,
+    system: &str,
+    prompt: &str,
+) -> Result<String, RuntimeError> {
+    Ok(gate::complete_with_driver(
+        &runtime.home,
+        bundle,
+        system,
+        prompt,
+    )?)
+}
+
+fn agent_system(home: &Home, bundle: &Bundle) -> Result<String, RuntimeError> {
+    let cwd = home.load_cwd()?;
+    let cwd = if cwd.is_empty() { "/" } else { cwd.as_str() };
+    let role = if home.guest.is_some() {
+        "You are a guest agent of this device."
+    } else {
+        "You are the owning agent of this device."
+    };
+    let catalog = crate::skills::catalog(&bundle.skills);
+    Ok(format!(
+        "USELESS_AGENT\n{}\n\n{role}\n\
+The user line is the prompt. Do not ask the user for shell commands.\n\
+You may answer in plain language, or request one body action as JSON.\n\
+These are Agent Skills. Use a skill when its description matches the task.\n\
+Load only name and description from the catalog first. Then read the full SKILL.md with skill.read.\n\
+Allowed actions: skill.list, skill.read, dir.pwd, dir.list, dir.chdir, dir.make, dir.delete, file.read, file.write, file.append, file.delete, file.copy, file.move, file.find, net.fetch, self.read, prompt.read, llm.read, mind.enhance, secret.ask, secret.status, guest.build, guest.tell, guest.list, guest.kill, reply.\n\
+You are the local mind. Do trivial work yourself. Ask mind.enhance only when the local mind cannot finish the job and a frontier key is stored.\n\
+Home is your workspace root. Current directory is {cwd}.\n\
+Action JSON: {{\"action\":\"skill.read\",\"target\":\"help\"}}\n\
+Final JSON: {{\"action\":\"reply\",\"text\":\"...\"}}\n\
+Never ask the user to paste an API key into the chat. Request secret.ask instead.\n\
+The body enforces policy. If an action is denied, explain that to the user.\n\
+Skill catalog:\n{catalog}",
+        bundle.prompt
+    ))
+}
+
+fn render_prompt(history: &[String], utterance: &str) -> String {
+    if history.is_empty() {
+        return utterance.to_string();
+    }
+    format!(
+        "Previous turns:\n{}\n\nCurrent user prompt:\n{utterance}",
+        history.join("\n")
+    )
+}
+
+fn parse_model_action(raw: &str) -> Option<Intent> {
+    let trimmed = raw.trim();
+    if !(trimmed.starts_with('{') && trimmed.ends_with('}')) {
+        let start = trimmed.find('{')?;
+        let end = trimmed.rfind('}')?;
+        if end <= start {
+            return None;
+        }
+        return serde_json::from_str(&trimmed[start..=end]).ok();
+    }
+    serde_json::from_str(trimmed).ok()
+}

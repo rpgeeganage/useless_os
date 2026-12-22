@@ -1,5 +1,6 @@
 use crate::llm::{self, LlmManifest};
 use crate::policy::Policy;
+use crate::skills::{self, SkillPack};
 use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
 use sha2::{Digest, Sha256};
 use std::fs;
@@ -23,6 +24,8 @@ pub enum BundleError {
     #[error(transparent)]
     Llm(#[from] crate::llm::LlmError),
     #[error(transparent)]
+    Skill(#[from] crate::skills::SkillError),
+    #[error(transparent)]
     Json(#[from] serde_json::Error),
 }
 
@@ -33,9 +36,11 @@ pub struct Bundle {
     pub policy_raw: String,
     pub llm: LlmManifest,
     pub llm_raw: String,
+    pub skills: SkillPack,
     pub prompt_hash: String,
     pub policy_hash: String,
     pub llm_hash: String,
+    pub skills_hash: String,
     pub model_hash: String,
     pub bundle_hash: String,
 }
@@ -70,9 +75,16 @@ pub fn load_unsigned(dir: &Path) -> Result<Bundle, BundleError> {
             llm.driver.clone(),
         )));
     }
-    let model_path = llm::verify_model(dir, &llm)?;
-    let model_hash = llm::hash_file(&model_path)?;
-    Ok(finish(prompt, policy, policy_raw, llm, llm_raw, model_hash))
+    let model_hash = if llm::remote_driver(&llm.driver) {
+        "remote".into()
+    } else {
+        let model_path = llm::verify_model(dir, &llm)?;
+        llm::hash_file(&model_path)?
+    };
+    let skills = skills::load_pack(dir)?;
+    Ok(finish(
+        prompt, policy, policy_raw, llm, llm_raw, skills, model_hash,
+    ))
 }
 
 pub fn load_verified(dir: &Path, verifying_key: &VerifyingKey) -> Result<Bundle, BundleError> {
@@ -108,17 +120,21 @@ fn finish(
     policy_raw: String,
     llm: LlmManifest,
     llm_raw: String,
+    skills: SkillPack,
     model_hash: String,
 ) -> Bundle {
     let prompt_hash = hash_bytes(prompt.as_bytes());
     let policy_hash = hash_bytes(policy_raw.as_bytes());
     let llm_hash = hash_bytes(llm_raw.as_bytes());
+    let skills_hash = skills.hash.clone();
     let mut hasher = Sha256::new();
     hasher.update(prompt.as_bytes());
     hasher.update([0]);
     hasher.update(policy_raw.as_bytes());
     hasher.update([0]);
     hasher.update(llm_raw.as_bytes());
+    hasher.update([0]);
+    hasher.update(&skills.blob);
     let bundle_hash = hex::encode(hasher.finalize());
     Bundle {
         prompt,
@@ -126,9 +142,11 @@ fn finish(
         policy_raw,
         llm,
         llm_raw,
+        skills,
         prompt_hash,
         policy_hash,
         llm_hash,
+        skills_hash,
         model_hash,
         bundle_hash,
     }

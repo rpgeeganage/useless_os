@@ -17,13 +17,14 @@ RUN cmake -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DLLAMA_CU
 
 FROM debian:trixie
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    ca-certificates libgomp1 \
+    ca-certificates curl libgomp1 \
     && rm -rf /var/lib/apt/lists/* \
-    && mkdir -p /usr/lib/useless/bin /usr/lib/useless/trusted/models /var/lib/useless
+    && mkdir -p /usr/lib/useless/bin /usr/lib/useless/trusted/models /usr/lib/useless/trusted/skills /var/lib/useless
 
 COPY --from=body /src/target/release/useless /usr/local/bin/useless
 COPY --from=llama /src/llama.cpp/build/bin/llama-cli /usr/lib/useless/bin/llama-cli
 COPY trusted/prompt.md /usr/lib/useless/trusted/prompt.md
+COPY trusted/skills /usr/lib/useless/trusted/skills
 COPY image/policy.json /usr/lib/useless/trusted/policy.json
 COPY image/llm.json /usr/lib/useless/trusted/llm.json
 COPY image/cache/mind.gguf /usr/lib/useless/trusted/models/mind.gguf

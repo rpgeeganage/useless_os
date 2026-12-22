@@ -32,7 +32,9 @@ The image contains:
 - Debian 13
 - `useless`
 - `llama-cli`
-- `trusted/prompt.md`, image policy, image `llm.json`
+- `trusted/prompt.md`, trusted Agent Skills, image policy, image `llm.json`
+
+`.dockerignore` excludes markdown except `trusted/prompt.md` and `trusted/skills/**/SKILL.md`.
 - `models/mind.gguf` for Qwen3-4B-Instruct-2507 Q4_K_M
 
 ## Run
@@ -47,7 +49,9 @@ One-shot commands:
 
 ```sh
 docker run --rm --platform linux/arm64 --memory 8g useless-os:cli llm-status
-docker run --rm --platform linux/arm64 --memory 8g useless-os:cli do mind.ask --text "Who owns this device?"
+docker run --rm --platform linux/arm64 --memory 8g useless-os:cli intend "what can you do"
+docker run --rm --platform linux/arm64 --memory 8g useless-os:cli intend "goto my home folder"
+docker run --rm --platform linux/arm64 --memory 8g useless-os:cli intend "get me https://example.com"
 ```
 
 Each `docker run --rm` starts with an empty home, so the entrypoint runs `init` and `boot` again.
@@ -61,6 +65,6 @@ The trusted directory inside the image is `/usr/lib/useless/trusted`.
 3. Run `useless --home /var/lib/useless sign`.
 4. Run `useless --home /var/lib/useless llm-update`.
 
-If prompt or policy also changed, run `boot` instead of `llm-update`.
+If prompt, policy, or skills also changed, run `boot` instead of `llm-update`.
 
 The mind cannot perform this update through `do`.

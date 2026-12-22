@@ -69,7 +69,7 @@ Requires boot. Prints the vault driver, model name, model hash, and manifest has
 
 ### `llm-update`
 
-Owner command. Requires boot. Re-verifies the trusted source and installs a new driver or model when prompt and policy are unchanged.
+Owner command. Requires boot. Re-verifies the trusted source and installs a new driver or model when prompt, policy, and skills are unchanged.
 
 Success output:
 
@@ -79,7 +79,15 @@ updated <driver> <model_hash>
 
 ### `console`
 
-Requires boot. Opens a CLI prompt. Commands: `help`, `status`, `self`, `prompt`, `llm`, `ask`, `read`, `write`, `spawn`, `guests`, `kill`, `quit`.
+Requires boot. Opens the agent terminal. Each line is the user prompt. `quit` and `exit` close the console.
+
+### `intend`
+
+```sh
+useless intend "goto my home folder"
+```
+
+Requires boot. Sends one user prompt to the agent.
 
 ### `do`
 
@@ -93,9 +101,26 @@ useless do <ACTION> [TARGET] [--text TEXT]
 | `prompt.read` | no | no |
 | `llm.read` | no | no |
 | `mind.ask` | no | user text |
+| `mind.enhance` | no | hard task |
+| `skill.list` | no | no |
+| `skill.read` | skill name | no |
 | `file.read` | relative workspace path | no |
 | `file.write` | relative workspace path | file contents, default empty |
-| `guest.spawn` | guest name | no |
+| `file.append` | relative workspace path | text to add |
+| `file.delete` | relative workspace path | no |
+| `file.copy` | source path | destination path |
+| `file.move` | source path | destination path |
+| `file.find` | search text | no |
+| `dir.pwd` | no | no |
+| `dir.list` | optional path | no |
+| `dir.chdir` | path, `home`, or `~` | no |
+| `dir.make` | path | no |
+| `dir.delete` | path | no |
+| `net.fetch` | http or https URL | no |
+| `secret.ask` | `frontier` | no |
+| `secret.status` | no | no |
+| `guest.spawn` / `guest.build` | guest name | job text |
+| `guest.tell` | guest name | message |
 | `guest.list` | no | no |
 | `guest.kill` | guest name | no |
 
@@ -109,7 +134,12 @@ useless do <ACTION> [TARGET] [--text TEXT]
 | `mind.ask` | Driver reply text |
 | `file.read` | File contents |
 | `file.write` | `wrote <relative-path>` |
-| `guest.spawn` | `spawned <name> pid <pid>` |
+| `skill.list` | Agent Skills catalog of `name` and `description` |
+| `skill.read` | Full vault `SKILL.md` |
+| `secret.ask` | `frontier key stored` |
+| `secret.status` | Whether a frontier key is stored |
+| `guest.spawn` / `guest.build` | `built <name> pid <pid>` |
+| `guest.tell` | Guest reply text |
 | `guest.list` | Pretty-printed guest JSON |
 | `guest.kill` | `killed <name>` |
 
