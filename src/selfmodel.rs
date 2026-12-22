@@ -16,4 +16,10 @@ pub struct SelfModel {
     pub rights: Vec<String>,
     pub guests: Vec<GuestRecord>,
     pub health: String,
+    #[serde(default)]
+    pub owner_alive: bool,
+    #[serde(default)]
+    pub model_resident: bool,
+    #[serde(default)]
+    pub history_turns: usize,
 }

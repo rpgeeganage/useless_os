@@ -32,6 +32,7 @@ The image contains:
 - Debian 13, including the normal `apt` package manager
 - `useless`
 - `llama-cli`
+- `llama-server`
 - `trusted/prompt.md`, trusted Agent Skills, image policy, image `llm.json`
 - `models/mind.gguf` for Qwen3-4B-Instruct-2507 Q4_K_M
 
@@ -43,7 +44,7 @@ The image contains:
 docker run --rm -it --platform linux/arm64 --memory 8g useless-os:cli
 ```
 
-The entrypoint initializes the device on first start, boots, and opens the console.
+The entrypoint initializes the device on first start, boots, starts the resident owner, and opens the console.
 
 Web console:
 

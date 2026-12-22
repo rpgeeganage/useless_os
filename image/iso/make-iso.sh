@@ -46,7 +46,9 @@ install -d "$ROOTFS/usr/lib/useless/bin" \
 
 install -m 0755 /payload/useless "$ROOTFS/usr/local/bin/useless"
 install -m 0755 /payload/llama-cli "$ROOTFS/usr/lib/useless/bin/llama-cli"
+install -m 0755 /payload/llama-server "$ROOTFS/usr/lib/useless/bin/llama-server"
 ln -sf /usr/lib/useless/bin/llama-cli "$ROOTFS/usr/local/bin/llama-cli"
+ln -sf /usr/lib/useless/bin/llama-server "$ROOTFS/usr/local/bin/llama-server"
 cp /payload/prompt.md "$ROOTFS/usr/lib/useless/trusted/prompt.md"
 cp /payload/policy.json "$ROOTFS/usr/lib/useless/trusted/policy.json"
 cp /payload/llm.json "$ROOTFS/usr/lib/useless/trusted/llm.json"
@@ -60,11 +62,10 @@ set -eu
 export USELESS_HOME=/var/lib/useless
 export USELESS_TRUSTED=/usr/lib/useless/trusted
 export USELESS_LLAMA_BIN=/usr/lib/useless/bin/llama-cli
-mkdir -p "$USELESS_HOME"
-if [ ! -f "$USELESS_HOME/config.json" ]; then
-  useless --home "$USELESS_HOME" --trusted "$USELESS_TRUSTED" init
-fi
-useless --home "$USELESS_HOME" boot
+export USELESS_LLAMA_SERVER=/usr/lib/useless/bin/llama-server
+until [ -f "$USELESS_HOME/owner.port" ]; do
+  sleep 1
+done
 exec useless --home "$USELESS_HOME" console
 EOF
 chmod 0755 "$ROOTFS/usr/local/bin/useless-session"
@@ -72,7 +73,8 @@ chmod 0755 "$ROOTFS/usr/local/bin/useless-session"
 cat > "$ROOTFS/etc/systemd/system/useless-console.service" <<'EOF'
 [Unit]
 Description=Useless OS agent console
-After=systemd-user-sessions.service
+After=useless-owner.service systemd-user-sessions.service
+Requires=useless-owner.service
 Conflicts=getty@tty1.service
 
 [Service]
@@ -92,13 +94,15 @@ EOF
 cat > "$ROOTFS/etc/systemd/system/useless-web.service" <<'EOF'
 [Unit]
 Description=Useless OS agent web console
-After=network-online.target
+After=useless-owner.service network-online.target
+Requires=useless-owner.service
 Wants=network-online.target
 
 [Service]
 Environment=USELESS_HOME=/var/lib/useless
 Environment=USELESS_TRUSTED=/usr/lib/useless/trusted
 Environment=USELESS_LLAMA_BIN=/usr/lib/useless/bin/llama-cli
+Environment=USELESS_LLAMA_SERVER=/usr/lib/useless/bin/llama-server
 Environment=USELESS_WEB_LISTEN=0.0.0.0:8787
 ExecStartPre=/bin/sh -c 'until useless --home /var/lib/useless status >/dev/null 2>&1; do sleep 1; done'
 ExecStart=/usr/local/bin/useless --home /var/lib/useless web
@@ -109,6 +113,26 @@ RestartSec=2
 WantedBy=multi-user.target
 EOF
 
+cat > "$ROOTFS/etc/systemd/system/useless-owner.service" <<'EOF'
+[Unit]
+Description=Useless OS resident owning agent
+After=local-fs.target
+
+[Service]
+Environment=USELESS_HOME=/var/lib/useless
+Environment=USELESS_TRUSTED=/usr/lib/useless/trusted
+Environment=USELESS_LLAMA_BIN=/usr/lib/useless/bin/llama-cli
+Environment=USELESS_LLAMA_SERVER=/usr/lib/useless/bin/llama-server
+ExecStartPre=/bin/sh -c 'mkdir -p /var/lib/useless; if [ ! -f /var/lib/useless/config.json ]; then useless --home /var/lib/useless --trusted /usr/lib/useless/trusted init; fi; useless --home /var/lib/useless boot'
+ExecStart=/usr/local/bin/useless --home /var/lib/useless owner
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+chroot "$ROOTFS" systemctl enable useless-owner.service
 chroot "$ROOTFS" systemctl enable useless-console.service
 chroot "$ROOTFS" systemctl enable useless-web.service
 chroot "$ROOTFS" systemctl mask getty@tty1.service

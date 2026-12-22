@@ -79,7 +79,11 @@ updated <driver> <model_hash>
 
 ### `console`
 
-Requires boot. Opens the agent terminal. Each line is the user prompt. `quit` and `exit` close the console.
+Requires boot. Opens the agent terminal. Each line is the user prompt. `quit` and `exit` close the console. The console attaches to the resident owner.
+
+### `owner`
+
+Requires boot. Starts the resident owning agent on localhost. Writes `owner.pid` and `owner.port`. Console, web, and `intend` start this process if it is not already running.
 
 ### `web`
 
@@ -87,7 +91,7 @@ Requires boot. Opens the agent terminal. Each line is the user prompt. `quit` an
 useless web [--listen 127.0.0.1:8787]
 ```
 
-Requires boot. Serves the owning-agent web console. The default listen address is `127.0.0.1:8787`, or `USELESS_WEB_LISTEN` when that variable is set. Each submitted line is a user prompt. The page is not a shell.
+Requires boot. Serves the owning-agent web console. The default listen address is `127.0.0.1:8787`, or `USELESS_WEB_LISTEN` when that variable is set. Each submitted line is a user prompt sent to the resident owner. The page is not a shell.
 
 ### `guest-serve`
 
@@ -103,7 +107,7 @@ Internal command. `guest.build` starts this loop. A guest waits for `guest.tell`
 useless intend "goto my home folder"
 ```
 
-Requires boot. Sends one user prompt to the agent.
+Requires boot. Sends one user prompt to the resident owner. The owner keeps history across `intend` calls.
 
 ### `do`
 
@@ -137,6 +141,11 @@ useless do <ACTION> [TARGET] [--text TEXT]
 | `dir.delete` | path | no |
 | `net.fetch` | http or https URL | no |
 | `net.status` | no | no |
+| `net.conn` | no | no |
+| `svc.list` | no | no |
+| `svc.status` | service name | no |
+| `user.list` | no | no |
+| `sys.log` | optional count | no |
 | `time.read` | no | no |
 | `health.read` | no | no |
 | `disk.read` | optional folder | no |
@@ -167,6 +176,11 @@ useless do <ACTION> [TARGET] [--text TEXT]
 | `health.read` | Pretty-printed health JSON |
 | `disk.read` | Pretty-printed disk JSON |
 | `net.status` | Pretty-printed network JSON |
+| `net.conn` | Pretty-printed connection JSON |
+| `svc.list` | Pretty-printed service JSON |
+| `svc.status` | Pretty-printed service state JSON |
+| `user.list` | Pretty-printed user JSON |
+| `sys.log` | Recent machine log lines |
 | `proc.list` | Pretty-printed process JSON |
 | `log.read` | Recent audit lines |
 | `file.stat` | Pretty-printed file JSON |

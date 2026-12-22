@@ -64,7 +64,7 @@ That writes:
 - `image/cache/useless-os-arm64.img`
 - `image/cache/SHA256SUMS`
 
-The ISO is a live ARM64 EFI image. The `.img` file is a persistent VM disk. Both keep Debian underneath, start the agent console on tty1, and serve the web console on port 8787. A local build produced a 2.8G ISO marked bootable and an 8.0G disk with GRUB EFI. Booting that ISO in a VM is still a separate check.
+The ISO is a live ARM64 EFI image. The `.img` file is a persistent VM disk. Both keep Debian underneath, start the resident owner, start the agent console on tty1, and serve the web console on port 8787. A local build produced a 2.8G ISO marked bootable and an 8.0G disk with GRUB EFI. Booting that ISO in a VM is still a separate check.
 
 ## 4. Release tags
 

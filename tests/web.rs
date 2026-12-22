@@ -89,6 +89,7 @@ fn http(addr: &str, request: &str) -> String {
 #[test]
 fn web_console_serves_the_ui_and_runs_a_stub_turn() {
     let root = temp_root();
+    std::env::set_var("USELESS_BIN", env!("CARGO_BIN_EXE_useless"));
     let runtime = Runtime::new(root.join("var"), root.join("trusted"));
     runtime.init().unwrap();
     runtime.boot().unwrap();
@@ -114,6 +115,7 @@ fn web_console_serves_the_ui_and_runs_a_stub_turn() {
     );
     assert!(page.contains("Useless OS"), "{page}{last}");
     assert!(page.contains("Tell me what you want"), "{page}");
+    assert!(page.contains("Console"), "{page}");
 
     let status = http(
         &addr,
@@ -130,4 +132,5 @@ fn web_console_serves_the_ui_and_runs_a_stub_turn() {
         ),
     );
     assert!(turn.contains("stub heard: what can you do"), "{turn}");
+    useless_os::owner::stop(&useless_os::state::Home::new(root.join("var")));
 }

@@ -6,7 +6,7 @@ The device exists to run one owning agent. The body owns storage, process contro
 
 Underneath, the machine stays a normal Debian OS. User requirements are handled in user land: the mind, skills, and typed body actions. The body does not give the user a shell.
 
-This cut runs as a Debian ARM64 Docker image and can build a bootable ARM64 ISO. Talk to the owning mind from the CLI console or the web console.
+This cut runs as a Debian ARM64 Docker image and can build a bootable ARM64 ISO. Talk to the resident owning mind from the CLI console or the web console.
 
 ## Read this first
 
@@ -37,6 +37,7 @@ cargo run -- self-model
 cargo run -- do skill.list
 cargo run -- do dir.list
 cargo run -- intend "what can you do"
+cargo run -- owner
 cargo run -- console
 cargo run -- web
 ```

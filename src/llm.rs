@@ -66,7 +66,7 @@ fn default_context() -> u32 {
     2048
 }
 fn default_max_tokens() -> u32 {
-    256
+    512
 }
 fn default_threads() -> u32 {
     4
@@ -153,6 +153,9 @@ impl LlmDriver for LlamaCppDriver {
         user: &str,
         runtime: &LlmRuntime,
     ) -> Result<String, LlmError> {
+        if let Some(url) = resident_url(model_path) {
+            return llama_server_complete(&url, system, user, runtime);
+        }
         let binary = llama_binary()?;
         let output_file = llama_output_path();
         let output = Command::new(&binary)
@@ -420,6 +423,168 @@ pub fn llama_binary() -> Result<PathBuf, LlmError> {
     Err(LlmError::Runtime(
         "llama.cpp driver binary is not installed".into(),
     ))
+}
+
+pub fn llama_server_binary() -> Result<PathBuf, LlmError> {
+    if let Ok(path) = std::env::var("USELESS_LLAMA_SERVER") {
+        let path = PathBuf::from(path);
+        if path.exists() {
+            return Ok(path);
+        }
+        return Err(LlmError::Runtime(
+            "llama.cpp server binary is not installed".into(),
+        ));
+    }
+    for candidate in [
+        "/usr/lib/useless/bin/llama-server",
+        "/usr/local/bin/llama-server",
+        "llama-server",
+    ] {
+        let path = PathBuf::from(candidate);
+        if candidate == "llama-server" {
+            if which("llama-server") {
+                return Ok(path);
+            }
+        } else if path.exists() {
+            return Ok(path);
+        }
+    }
+    Err(LlmError::Runtime(
+        "llama.cpp server binary is not installed".into(),
+    ))
+}
+
+pub fn start_resident_model(runtime: &crate::runtime::Runtime) -> Result<(), LlmError> {
+    let bundle = runtime
+        .current_bundle()
+        .map_err(|err| LlmError::Runtime(err.to_string()))?;
+    if bundle.llm.driver != "llama.cpp" {
+        return Ok(());
+    }
+    let binary = match llama_server_binary() {
+        Ok(path) => path,
+        Err(_) => return Ok(()),
+    };
+    let model = verify_model(&runtime.home.vault_dir(), &bundle.llm)?;
+    let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
+    let port = listener.local_addr()?.port();
+    drop(listener);
+    let child = Command::new(binary)
+        .arg("-m")
+        .arg(&model)
+        .arg("-c")
+        .arg(bundle.llm.runtime.context.to_string())
+        .arg("-t")
+        .arg(bundle.llm.runtime.threads.to_string())
+        .arg("--host")
+        .arg("127.0.0.1")
+        .arg("--port")
+        .arg(port.to_string())
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()?;
+    fs::write(runtime.home.llama_pid_path(), format!("{}\n", child.id()))?;
+    let url = format!("http://127.0.0.1:{port}");
+    for _ in 0..360 {
+        if llama_health(&url) {
+            fs::write(runtime.home.llama_url_path(), format!("{url}\n"))?;
+            return Ok(());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(250));
+    }
+    stop_resident_model(&runtime.home);
+    Err(LlmError::Runtime(
+        "llama.cpp server did not become ready".into(),
+    ))
+}
+
+pub fn stop_resident_model(home: &crate::state::Home) {
+    if let Ok(raw) = fs::read_to_string(home.llama_pid_path()) {
+        if let Ok(pid) = raw.trim().parse::<i32>() {
+            unsafe {
+                libc::kill(pid, libc::SIGTERM);
+            }
+        }
+    }
+    let _ = fs::remove_file(home.llama_pid_path());
+    let _ = fs::remove_file(home.llama_url_path());
+}
+
+fn resident_url(model_path: &Path) -> Option<String> {
+    if let Ok(url) = std::env::var("USELESS_LLAMA_URL") {
+        if !url.trim().is_empty() {
+            return Some(url);
+        }
+    }
+    let home = model_path.parent()?.parent()?.parent()?;
+    let raw = fs::read_to_string(home.join("mind").join("llama.url")).ok()?;
+    let url = raw.trim();
+    if url.is_empty() {
+        None
+    } else {
+        Some(url.to_string())
+    }
+}
+
+fn llama_health(base: &str) -> bool {
+    Command::new("curl")
+        .arg("-sS")
+        .arg("--max-time")
+        .arg("2")
+        .arg(format!("{}/health", base.trim_end_matches('/')))
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map(|status| status.success())
+        .unwrap_or(false)
+}
+
+fn llama_server_complete(
+    base: &str,
+    system: &str,
+    user: &str,
+    runtime: &LlmRuntime,
+) -> Result<String, LlmError> {
+    let endpoint = format!("{}/v1/chat/completions", base.trim_end_matches('/'));
+    let body = serde_json::json!({
+        "temperature": 0.2,
+        "max_tokens": runtime.max_tokens,
+        "messages": [
+            {"role": "system", "content": system},
+            {"role": "user", "content": user}
+        ]
+    });
+    let output = Command::new("curl")
+        .arg("-sS")
+        .arg("--fail")
+        .arg("--max-time")
+        .arg("180")
+        .arg("-H")
+        .arg("Content-Type: application/json")
+        .arg("-d")
+        .arg(body.to_string())
+        .arg(endpoint)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output()?;
+    if !output.status.success() {
+        return Err(LlmError::Runtime("llama.cpp server request failed".into()));
+    }
+    let parsed: serde_json::Value = serde_json::from_slice(&output.stdout)?;
+    let text = parsed["choices"][0]["message"]["content"]
+        .as_str()
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    if text.is_empty() {
+        return Err(LlmError::Runtime(
+            "llama.cpp server returned no text".into(),
+        ));
+    }
+    Ok(text)
 }
 
 fn openai_complete(

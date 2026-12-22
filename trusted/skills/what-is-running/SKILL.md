@@ -7,4 +7,4 @@ compatibility: Useless OS. The mind requests typed body actions. There is no she
 # what-is-running
 
 When the user asks what is running, ask the body for proc.list.
-Say whether guest agents are alive. Do not invent other programs.
+Say whether guest agents are alive, and name the machine processes the body returned.

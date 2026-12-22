@@ -9,4 +9,4 @@ compatibility: Useless OS. The mind requests typed body actions. There is no she
 When the user asks what you can do, how this works, or asks for help, load this skill.
 Ask the body for skill.list.
 Reply in ordinary language. Do not show action names unless the user asks.
-Tell them they can ask you to manage files, check time and device health, see disk and network status, install a Debian package, fetch a page, set up Claude, or build an agent.
+Tell them they can ask you to manage files, check time and device health, see disk, network, processes, services, users, and logs, install a Debian package, fetch a page, set up Claude, or build an agent.

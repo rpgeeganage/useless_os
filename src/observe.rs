@@ -92,6 +92,224 @@ pub fn net_status() -> NetStatus {
     }
 }
 
+#[derive(Serialize)]
+pub struct ProcessInfo {
+    pub pid: u32,
+    pub name: String,
+}
+
+#[derive(Serialize)]
+pub struct ServiceInfo {
+    pub name: String,
+    pub state: String,
+}
+
+#[derive(Serialize)]
+pub struct ConnectionInfo {
+    pub local: String,
+    pub remote: String,
+    pub state: String,
+}
+
+#[derive(Serialize)]
+pub struct UserInfo {
+    pub name: String,
+    pub uid: u32,
+}
+
+pub fn process_list() -> Vec<ProcessInfo> {
+    let mut items = Vec::new();
+    #[cfg(target_os = "linux")]
+    {
+        if let Ok(entries) = fs::read_dir("/proc") {
+            for entry in entries.flatten() {
+                let name = entry.file_name();
+                let Some(pid) = name.to_str().and_then(|value| value.parse::<u32>().ok()) else {
+                    continue;
+                };
+                let comm = fs::read_to_string(entry.path().join("comm"))
+                    .unwrap_or_default()
+                    .trim()
+                    .to_string();
+                if !comm.is_empty() {
+                    items.push(ProcessInfo { pid, name: comm });
+                }
+            }
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        if let Ok(output) = std::process::Command::new("ps")
+            .args(["-axo", "pid=,comm="])
+            .output()
+        {
+            for line in String::from_utf8_lossy(&output.stdout).lines() {
+                let line = line.trim();
+                let mut parts = line.split_whitespace();
+                let Some(pid) = parts.next().and_then(|value| value.parse::<u32>().ok()) else {
+                    continue;
+                };
+                let name = parts.collect::<Vec<_>>().join(" ");
+                if !name.is_empty() {
+                    items.push(ProcessInfo { pid, name });
+                }
+            }
+        }
+    }
+    items.sort_by_key(|item| item.pid);
+    items.truncate(80);
+    items
+}
+
+pub fn service_list() -> Vec<ServiceInfo> {
+    #[cfg(target_os = "linux")]
+    {
+        let output = std::process::Command::new("systemctl")
+            .args([
+                "list-units",
+                "--type=service",
+                "--all",
+                "--no-pager",
+                "--plain",
+                "--no-legend",
+            ])
+            .output();
+        let Ok(output) = output else {
+            return Vec::new();
+        };
+        let mut items = Vec::new();
+        for line in String::from_utf8_lossy(&output.stdout).lines() {
+            let mut parts = line.split_whitespace();
+            let Some(name) = parts.next() else { continue };
+            let state = parts.nth(2).unwrap_or("unknown").to_string();
+            items.push(ServiceInfo {
+                name: name.to_string(),
+                state,
+            });
+        }
+        items.truncate(80);
+        items
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        Vec::new()
+    }
+}
+
+pub fn service_status(name: &str) -> Result<ServiceInfo, String> {
+    if !valid_service_name(name) {
+        return Err("service name is invalid".into());
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let output = std::process::Command::new("systemctl")
+            .args(["is-active", name])
+            .output()
+            .map_err(|err| err.to_string())?;
+        let state = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        Ok(ServiceInfo {
+            name: name.into(),
+            state: if state.is_empty() {
+                "unknown".into()
+            } else {
+                state
+            },
+        })
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        Ok(ServiceInfo {
+            name: name.into(),
+            state: "unavailable".into(),
+        })
+    }
+}
+
+pub fn connections() -> Vec<ConnectionInfo> {
+    #[cfg(target_os = "linux")]
+    {
+        let mut items = parse_proc_net("/proc/net/tcp");
+        items.extend(parse_proc_net("/proc/net/tcp6"));
+        items.truncate(80);
+        items
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        Vec::new()
+    }
+}
+
+pub fn user_list() -> Vec<UserInfo> {
+    let raw = fs::read_to_string("/etc/passwd").unwrap_or_default();
+    let mut items = Vec::new();
+    for line in raw.lines() {
+        let mut parts = line.split(':');
+        let Some(name) = parts.next() else { continue };
+        let _ = parts.next();
+        let Some(uid) = parts.next().and_then(|value| value.parse::<u32>().ok()) else {
+            continue;
+        };
+        items.push(UserInfo {
+            name: name.into(),
+            uid,
+        });
+    }
+    items
+}
+
+pub fn machine_log(count: usize) -> String {
+    let count = count.clamp(1, 50);
+    #[cfg(target_os = "linux")]
+    {
+        let output = std::process::Command::new("journalctl")
+            .args(["-n", &count.to_string(), "--no-pager", "-o", "short"])
+            .output();
+        if let Ok(output) = output {
+            let text = String::from_utf8_lossy(&output.stdout).trim().to_string();
+            if !text.is_empty() {
+                return text;
+            }
+        }
+        if let Ok(raw) = fs::read_to_string("/var/log/syslog") {
+            let lines: Vec<&str> = raw.lines().collect();
+            let start = lines.len().saturating_sub(count);
+            return lines[start..].join("\n");
+        }
+        "(none)".into()
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = count;
+        "machine log is available on the Debian image".into()
+    }
+}
+
+fn valid_service_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 128
+        && name
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '.' | '_' | '@' | '-'))
+}
+
+#[cfg(target_os = "linux")]
+fn parse_proc_net(path: &str) -> Vec<ConnectionInfo> {
+    let raw = fs::read_to_string(path).unwrap_or_default();
+    let mut items = Vec::new();
+    for line in raw.lines().skip(1) {
+        let parts: Vec<&str> = line.split_whitespace().collect();
+        if parts.len() < 4 {
+            continue;
+        }
+        items.push(ConnectionInfo {
+            local: parts[1].into(),
+            remote: parts[2].into(),
+            state: parts[3].into(),
+        });
+    }
+    items
+}
+
 pub fn file_stat(path: &Path, relative: &str) -> Result<FileStat, String> {
     let metadata = fs::symlink_metadata(path).map_err(|err| err.to_string())?;
     if metadata.file_type().is_symlink() {

@@ -7,8 +7,8 @@
     "sha256": "bc879712640e1db38ced6a7ab8e261a5942a0c73944baa644cfa272b1bcfc705"
   },
   "runtime": {
-    "context": 2048,
-    "max_tokens": 256,
+    "context": 8192,
+    "max_tokens": 512,
     "threads": 4
   }
 }

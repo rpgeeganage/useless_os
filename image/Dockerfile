@@ -14,7 +14,7 @@ RUN git clone https://github.com/ggml-org/llama.cpp.git
 WORKDIR /src/llama.cpp
 RUN git checkout e251ff1
 RUN cmake -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DLLAMA_CURL=OFF -DGGML_NATIVE=OFF \
-    && cmake --build build --target llama-cli -j"$(nproc)"
+    && cmake --build build --target llama-cli llama-server -j"$(nproc)"
 
 FROM debian:trixie
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -24,6 +24,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 COPY --from=body /src/target/release/useless /usr/local/bin/useless
 COPY --from=llama /src/llama.cpp/build/bin/llama-cli /usr/lib/useless/bin/llama-cli
+COPY --from=llama /src/llama.cpp/build/bin/llama-server /usr/lib/useless/bin/llama-server
 COPY trusted/prompt.md /usr/lib/useless/trusted/prompt.md
 COPY trusted/skills /usr/lib/useless/trusted/skills
 COPY image/policy.json /usr/lib/useless/trusted/policy.json
@@ -32,12 +33,14 @@ COPY image/cache/mind.gguf /usr/lib/useless/trusted/models/mind.gguf
 COPY image/entrypoint.sh /usr/local/bin/useless-entrypoint
 RUN echo "3605803b982cb64aead44f6c1b2ae36e3acdb41d8e46c8a94c6533bc4c67e597  /usr/lib/useless/trusted/models/mind.gguf" | sha256sum -c
 
-RUN chmod 0755 /usr/local/bin/useless /usr/lib/useless/bin/llama-cli /usr/local/bin/useless-entrypoint \
-    && ln -sf /usr/lib/useless/bin/llama-cli /usr/local/bin/llama-cli
+RUN chmod 0755 /usr/local/bin/useless /usr/lib/useless/bin/llama-cli /usr/lib/useless/bin/llama-server /usr/local/bin/useless-entrypoint \
+    && ln -sf /usr/lib/useless/bin/llama-cli /usr/local/bin/llama-cli \
+    && ln -sf /usr/lib/useless/bin/llama-server /usr/local/bin/llama-server
 
 ENV USELESS_HOME=/var/lib/useless
 ENV USELESS_TRUSTED=/usr/lib/useless/trusted
 ENV USELESS_LLAMA_BIN=/usr/lib/useless/bin/llama-cli
+ENV USELESS_LLAMA_SERVER=/usr/lib/useless/bin/llama-server
 ENV USELESS_WEB_LISTEN=0.0.0.0:8787
 EXPOSE 8787
 

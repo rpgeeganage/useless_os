@@ -11,6 +11,16 @@ if [ ! -f "$HOME_DIR/config.json" ]; then
 fi
 
 useless --home "$HOME_DIR" boot
+useless --home "$HOME_DIR" owner >/tmp/useless-owner.log 2>&1 &
+
+i=0
+while [ "$i" -lt 100 ]; do
+  if [ -f "$HOME_DIR/owner.port" ]; then
+    break
+  fi
+  i=$((i + 1))
+  sleep 0.1
+done
 
 if [ "$#" -gt 0 ]; then
   exec useless --home "$HOME_DIR" "$@"

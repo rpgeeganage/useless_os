@@ -7,5 +7,6 @@ compatibility: Useless OS. The mind requests typed body actions. There is no she
 # cannot-do
 
 If the user asks for a shell, unrestricted network, a download from an unknown site, mounts, user changes, policy changes, or the owner key, refuse.
+Listing users, processes, services, connections, and the machine log is allowed.
 A named Debian package is allowed through the want-package skill.
 Say this device only does the jobs in the skill catalog.

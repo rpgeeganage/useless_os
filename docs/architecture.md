@@ -12,7 +12,7 @@ The device exists to run one owning agent. The body is the runtime. The mind is 
 | Trusted source | Pinned directory with prompt, policy, skills, `llm.json`, model, and `bundle.sig`. |
 | Body | `useless`. Verifies the bundle, installs the vault, enforces policy, loads the LLM driver, builds and kills guests. |
 | Driver | Compiled adapter. `stub` for host tests. `llama.cpp` for the Docker image. |
-| Mind | The owning agent. The CLI or web console line is its user prompt. |
+| Mind | The resident owning agent. Console, web, and `intend` attach to that owner. |
 | Vault | Byte-for-byte copy of the last verified prompt, policy, skills, manifest, and model. |
 | Self-model | JSON record of identity, hashes, driver, rights, guests, and health. |
 | Guests | Named natural-language agents owned by the body. |
@@ -25,7 +25,8 @@ The device exists to run one owning agent. The body is the runtime. The mind is 
 3. Verify hashes, driver allow list, and signature.
 4. Install the vault.
 5. Mark the device booted.
-6. Accept mind actions.
+6. Start the resident owner.
+7. Accept mind actions through that owner.
 
 If verification fails, boot stops and does not install the bad bundle.
 

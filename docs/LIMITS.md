@@ -24,7 +24,11 @@ This cut is an experiment. These statements are true of the current code.
 - `mind.ask`
 - Guest build, tell, list, and kill
 - CLI console
-- Web console for the owning agent, with Talk and xterm.js Console views
+- Resident owning agent with durable history
+- Web console for the owning agent, with Talk and wterm Console views
+- Linux process, service, connection, user, and machine-log actions
+- Guest history and revive after owner start
+- Previous vault copy on boot
 - Debian ARM64 Docker image
 - Bootable ARM64 ISO and VM disk build
 - Release-tag workflow that builds those images and writes the changelog
@@ -35,7 +39,7 @@ This cut is an experiment. These statements are true of the current code.
 ## Not implemented
 
 - Replacement of the host operating system
-- A separate mind process with kernel confinement
+- Kernel confinement of the resident mind process
 - Guest agents that load a second copy of the local model
 - A graphical desktop for the agent civilization
 - Remote or phone-based trusted source
@@ -51,7 +55,7 @@ The body trusts the local user who can run `useless` and read `owner.key`. Anyon
 
 The mind is not yet isolated by a guest kernel. Confinement is the action API and path checks. In Docker, the container is the machine boundary for this cut.
 
-Guest `guest-serve` processes are ordinary processes. `guest.kill` signals the stored pid and does not yet confirm that pid is still the spawned guest.
+Guest `guest-serve` processes are ordinary processes. `guest.kill` signals the stored pid only when that pid still belongs to the named guest.
 
 `bundle.sig` is verified at boot and `llm-update`. Later actions trust the vault copy and re-check the vault model hash. Vault tampering of prompt or policy after boot is outside the current checks.
 

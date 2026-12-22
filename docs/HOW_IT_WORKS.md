@@ -9,12 +9,12 @@ Useless OS is a CLI appliance. The device exists to run one owning agent. Undern
 | Role | In this cut | Privilege |
 |---|---|---|
 | Body | The `useless` binary and the files under the home directory | Holds the owner key, vault, policy gate, LLM driver, guests, and audit log |
-| Mind | The owning agent. The console line is its user prompt | Can request typed actions only |
+| Mind | The resident owning agent. Console, web, and `intend` are surfaces of that owner | Can request typed actions only |
 | Model | A verified local weights file, or a frontier endpoint when configured | Turns language into an intent or answers `mind.ask`. It cannot change policy or drivers |
 
 The operator can use the CLI console or the web console. The shipped test image is Debian 13 ARM64 in Docker, with `llama.cpp` and a Qwen3 4B GGUF. A bootable ARM64 ISO is also built.
 
-Guest agents are natural-language programs owned by the body. Each guest has a name, a job, a folder, and a reduced policy.
+Guest agents are natural-language programs owned by the body. Each guest has a name, a job, a folder, a reduced policy, and durable history.
 
 ## 2. Design rules this cut enforces
 
@@ -27,13 +27,15 @@ Guest agents are natural-language programs owned by the body. Each guest has a n
 7. Network default is deny. `net.fetch` runs only for `http` or `https` when `network.allow` contains the host or `*`.
 8. The body can build a guest agent up to the policy maximum, run that guest, and kill it.
 9. The mind can ask the loaded driver. Only the owner can update the LLM, and only from the trusted directory after a new signature.
-10. The console sends each user line to the owning agent as a prompt. The body does not parse that language. The agent may request gated actions. Language is not authority.
+10. Console, web, and `intend` send each user line to the resident owner as a prompt. The body does not parse that language. The agent may request gated actions. Language is not authority.
 11. Every gated action writes an audit line.
 12. Skills are advice. They follow the Agent Skills standard. The agent loads them. The body does not match user phrases to skills.
 13. A frontier API key is captured by the body. The mind never receives the key.
 14. The signed driver is the local mind. Frontier setup does not replace it. The local mind may request `mind.enhance` for hard work.
-15. Linux facts such as time, memory, disk, network state, processes, and recent events enter through typed body actions. The mind does not run host tools for those jobs.
+15. Linux facts such as time, memory, disk, network state, processes, services, connections, users, and logs enter through typed body actions. The mind does not run host tools for those jobs.
 16. Package requests use the normal OS package manager. The body shows the trusted Debian source before install. Unknown download sites are refused.
+17. One owner process holds conversation history and runs one turn at a time.
+18. After boot, a previous vault is copied to `vault.prev`.
 
 ## 3. Repository layout
 
@@ -47,7 +49,7 @@ Guest agents are natural-language programs owned by the body. Each guest has a n
 | `trusted/bundle.sig` | Hex Ed25519 signature written by `init` or `sign` |
 | `src/` | Rust body |
 | `image/` | Docker appliance files, ISO builder, and the cached GGUF |
-| `web/` | Owning-agent web console, including vendored xterm.js |
+| `web/` | Owning-agent web console, including vendored wterm |
 | `var/` | Host device state created by `init` and `boot` |
 | `docs/` | This documentation |
 | `tests/runtime.rs` | Integration tests |
@@ -88,8 +90,9 @@ Signing does not install the new bundle. `boot` or `llm-update` does that.
 5. Writes the verified prompt, policy, skills, and `llm.json` into the vault.
 6. Copies the verified model bytes into the vault and checks the copied hash.
 7. Writes `bundle.hash`, `llm.json` state, and `booted`.
+8. Writes the self-model.
 
-If verification fails, boot returns an error. A previous vault may still be present from an earlier boot. This cut does not implement A/B slots.
+If a vault already exists, boot copies it to `vault.prev` before installing the new vault. If verification fails, boot returns an error. A previous vault may still be present from an earlier boot.
 
 Actions refuse to run until `booted` exists.
 
@@ -180,25 +183,36 @@ Allowed default actions:
 | `secret.status` | unused | unused | Says whether a frontier key is stored |
 | `net.fetch` | http or https URL | unused | Fetches the URL with `curl` if the host is allowed |
 | `net.status` | unused | unused | Returns hostname, default-route flag, and interface states |
+| `net.conn` | unused | unused | Returns current network connections when the host exposes them |
+| `svc.list` | unused | unused | Returns machine services when systemd is available |
+| `svc.status` | service name | unused | Returns whether that service is active |
+| `user.list` | unused | unused | Returns user names and ids. Guests are denied |
+| `sys.log` | optional count, default 20, max 50 | unused | Returns recent machine log lines. Guests are denied |
 | `time.read` | unused | unused | Returns Unix time and UTC |
 | `health.read` | unused | unused | Returns hostname, OS, load, CPU count, memory, and uptime when the host exposes them |
 | `disk.read` | optional folder | unused | Returns filesystem free space and workspace or folder size |
-| `proc.list` | unused | unused | Returns the body role and guest records. A guest sees only itself |
+| `proc.list` | unused | unused | Returns the body role, guest records, and machine processes |
 | `log.read` | optional count, default 20, max 50 | unused | Returns recent audit lines. Guests are denied |
 | `pkg.search` | package name | unused | Looks up a Debian package and returns version, sources, and download URIs |
 | `pkg.install` | package name | unused | Installs a package only from a trusted Debian archive and returns the same preview |
 | `guest.spawn` / `guest.build` | guest name | job text | Builds a guest agent and starts `guest-serve` |
 | `guest.tell` | guest name | message | Asks a running guest to do work and returns its reply |
 | `guest.list` | unused | unused | Returns guest records |
-| `guest.kill` | guest name | unused | Sends `SIGTERM` to that guest pid |
+| `guest.kill` | guest name | unused | Sends `SIGTERM` only if the stored pid is still that guest |
 
 Any other action name is denied, including `network.connect`. If the denied name is a skill in the vault, the body says it is a skill and asks for `skill.read`.
+
+### Resident owner
+
+`useless owner` is the resident owning agent. It requires boot. It starts a localhost listener, writes `owner.pid` and `owner.port`, restores guest processes that were not stopped, and writes the self-model. If the signed driver is `llama.cpp` and `llama-server` is installed, the owner starts that server against the vault model and keeps it loaded.
+
+Console, web, and `intend` attach to the owner. If the owner is not running, those commands start it. One turn runs at a time. History is stored in `mind/history.jsonl`. The model sees a trimmed working set: a short summary of older lines plus the last 12 history lines. Each body result is capped at 2000 characters. A turn times out after 300 seconds.
 
 ### Agent console
 
 `useless console` is the device terminal. Each line except `quit` or `exit` is the user prompt for the owning agent.
 
-`useless intend "<prompt>"` runs one agent turn.
+`useless intend "<prompt>"` sends one user prompt to the owner and uses the owner's history.
 
 The body does not parse the user language. The loop does this:
 
@@ -214,9 +228,9 @@ Home is the workspace root. File and directory targets are resolved from the ses
 
 The mind never receives a raw shell.
 
-`useless web` serves the same agent loop in a browser. The Talk view is a conversation. The Console view uses xterm.js as a terminal renderer. Both send each line to the owning agent. The body still does not parse that language and does not start a shell. `quit` and `exit` do not close the web console.
+`useless web` serves the same agent loop in a browser. The Console view is the main surface. It uses wterm as a terminal renderer, with a `>` prompt and Markdown replies drawn as terminal text. The Talk view is a secondary conversation. Both send each line to the owning agent. The body still does not parse that language and does not start a shell. `quit` and `exit` do not close the web console.
 
-Web library choice: ttyd, gotty, and wetty expose a PTY and look like a shell. xterm.js is used only to draw the console. The backend remains the agent turn API.
+Web library choice: ttyd, gotty, wetty, and just-bash expose or emulate a shell. wterm is used only to draw the console. The backend remains the agent turn API.
 
 ### Package rules
 
@@ -239,13 +253,13 @@ The model path in `llm.json` uses the same confinement against the trusted direc
 
 `mind.ask` requires non-empty `--text` after trimming whitespace. The body loads the vault driver and vault model. The driver name must still be allowed by vault policy.
 
-The host default driver is `stub`. The Docker image driver is `llama.cpp`, which runs `llama-cli` with the vault prompt as the system prompt. The driver reads the `Assistant:` section of the `llama-cli` output file and returns that reply text.
+The host default driver is `stub`. The Docker image driver is `llama.cpp`. When the owner has started `llama-server`, the driver calls that local server. If the server is not running, the driver falls back to `llama-cli` and reads the `Assistant:` section of the output file.
 
 ### Guest rules
 
 A guest name is required. The name cannot be empty and cannot contain `/` or `..`.
 
-`guest.build` writes the guest prompt and reduced policy, creates `workspace/agents/<name>/`, and starts `useless guest-serve <name>`. The guest process waits for `guest.tell`, runs one agent turn in its folder, and writes the reply. A guest cannot build agents, tell agents, store secrets, search or install packages, read the device log, or kill guests. One model runs at a time.
+`guest.build` writes the guest prompt and reduced policy, creates `workspace/agents/<name>/`, and starts `useless guest-serve <name>`. `guest.tell` runs one guest turn in that guest's folder and appends the guest history. A guest cannot build agents, tell agents, store secrets, search or install packages, read the device log, read the machine log, list users, or kill guests. One model runs at a time. After an owner start, guests that were not stopped are revived.
 
 ## 7. Drivers
 
@@ -254,10 +268,10 @@ Drivers are compiled into the body.
 | Driver | Purpose |
 |---|---|
 | `stub` | Deterministic host and test driver. Reads the stub weights as text. For intent prompts it returns JSON |
-| `llama.cpp` | Runs `llama-cli` against the vault GGUF |
+| `llama.cpp` | Uses resident `llama-server` when the owner started it, otherwise `llama-cli` |
 | `openai` | Calls an OpenAI-compatible `/chat/completions` endpoint |
 
-`llama-cli` is found from `USELESS_LLAMA_BIN`, then `/usr/lib/useless/bin/llama-cli`, then `/usr/local/bin/llama-cli`, then `PATH`. If `USELESS_LLAMA_BIN` is set and missing, lookup fails closed.
+`llama-cli` is found from `USELESS_LLAMA_BIN`, then `/usr/lib/useless/bin/llama-cli`, then `/usr/local/bin/llama-cli`, then `PATH`. If `USELESS_LLAMA_BIN` is set and missing, lookup fails closed. `llama-server` is found from `USELESS_LLAMA_SERVER`, then `/usr/lib/useless/bin/llama-server`, then `/usr/local/bin/llama-server`, then `PATH`.
 
 The `openai` driver is the frontier enhancement. It needs a frontier key from `secrets/frontier.key` or `USELESS_FRONTIER_KEY`. Optional settings are `USELESS_FRONTIER_URL` default `https://api.openai.com/v1` and `USELESS_FRONTIER_MODEL` default `gpt-4.1-mini`. Boot fails if the signed driver is `openai`. The device mind stays `stub` or `llama.cpp`.
 
@@ -267,7 +281,7 @@ To replace the model or switch drivers, put the new files in the trusted directo
 
 ## 8. Self-model
 
-`self.read` builds a JSON object with device name, boot flag, prompt hash, policy hash, bundle hash, LLM driver, model name, model hash, skills hash, frontier-ready flag, rights, guests, and health.
+`self.read` builds a JSON object with device name, boot flag, prompt hash, policy hash, bundle hash, LLM driver, model name, model hash, skills hash, frontier-ready flag, rights, guests, health, owner-alive flag, resident-model flag, and history turn count. The owner writes this record at start and after each turn.
 
 ## 9. Audit log
 
@@ -312,11 +326,13 @@ A successful command exits `0`. A runtime error exits `1`. A CLI parse error exi
 | `src/policy.rs` | parse, validate, allow checks |
 | `src/gate.rs` | action dispatch, guests, audit, vault install |
 | `src/paths.rs` | workspace and model path confinement |
-| `src/console.rs` | Agent console |
-| `src/web.rs` | Web console HTTP server and agent turn API |
+| `src/console.rs` | Agent console client of the owner |
+| `src/web.rs` | Web console HTTP server and owner turn API |
+| `src/owner.rs` | Resident owner process and localhost queue |
+| `src/mind.rs` | Durable history, working-set trim, and observation cap |
 | `src/agent.rs` | Agent turn loop on the local mind |
 | `src/skills.rs` | skill pack load, catalog, and vault install |
-| `src/observe.rs` | time, health, disk, network, and file facts |
+| `src/observe.rs` | time, health, disk, network, process, service, user, log, and file facts |
 | `src/archive.rs` | workspace pack and unpack |
 | `src/pkg.rs` | Debian package search, source preview, and install |
 | `src/guest.rs` | guest-serve loop |
@@ -326,8 +342,8 @@ A successful command exits `0`. A runtime error exits `1`. A CLI parse error exi
 
 ## 12. Tests
 
-`cargo test` runs unit tests in `src/llm.rs`, `src/observe.rs`, and `src/pkg.rs`, plus `tests/runtime.rs` and `tests/web.rs` with the stub driver. The tests cover llama reply extraction, UTC formatting, package-name rejection, signature failure, workspace confinement, symlink and hard-link escape, network deny, guest build/tell/kill, guest package denial, Agent Skills load and read, missing frontmatter, skill name mismatch, a skill name used as a body action, tampered skill signature, everyday file actions, Linux health jobs, archive escape rejection, package search on the host or Debian, secret status, bad model hash, model symlink escape, `mind.ask`, signed LLM update, update refusal after a prompt change, policy denial of a driver, gated home and list actions, agent turns that do not parse the user prompt, fetch deny, frontier deny without a key, non-http fetch rejection, and a web console stub turn.
+`cargo test` runs unit tests in `src/llm.rs`, `src/mind.rs`, `src/observe.rs`, and `src/pkg.rs`, plus `tests/runtime.rs` and `tests/web.rs` with the stub driver. The tests cover llama reply extraction, history trim, observation cap, UTC formatting, package-name rejection, signature failure, workspace confinement, symlink and hard-link escape, network deny, guest build/tell/kill, guest history, guest package denial, Agent Skills load and read, missing frontmatter, skill name mismatch, a skill name used as a body action, tampered skill signature, everyday file actions, Linux health jobs, the Linux capability slice, archive escape rejection, package search on the host or Debian, secret status, bad model hash, model symlink escape, `mind.ask`, signed LLM update, update refusal after a prompt change, policy denial of a driver, gated home and list actions, agent turns that do not parse the user prompt, owner history across turns, fetch deny, frontier deny without a key, non-http fetch rejection, and a web console stub turn.
 
 ## 13. Docker appliance
 
-See [Docker](DOCKER.md), [Test](TEST.md), and [Image](IMAGE.md). The image ships Debian, `useless`, `llama-cli`, the signed-at-first-boot trusted files, and the Qwen GGUF.
+See [Docker](DOCKER.md), [Test](TEST.md), and [Image](IMAGE.md). The image ships Debian, `useless`, `llama-cli`, `llama-server`, the signed-at-first-boot trusted files, and the Qwen GGUF.

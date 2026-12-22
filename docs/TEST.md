@@ -19,20 +19,25 @@ cargo run -- do health.read
 cargo run -- do disk.read
 cargo run -- do net.status
 cargo run -- do proc.list
+cargo run -- do user.list
+cargo run -- do net.conn
+cargo run -- do svc.list
+cargo run -- do sys.log
 cargo run -- do pkg.search curl
 cargo run -- intend "what can you do"
+cargo run -- intend "what did I just ask"
 ```
 
 Expected host results:
 
 | Check | Result |
 |---|---|
-| `cargo test` | 4 unit tests, 31 runtime integration tests, and 1 web console test pass |
-| `skill.list` | 42 catalog lines |
-| Linux typed actions | JSON for time, health, disk, network, and processes |
+| `cargo test` | 6 unit tests, 35 runtime integration tests, and 1 web console test pass |
+| `skill.list` | 47 catalog lines |
+| Linux typed actions | JSON for time, health, disk, network, processes, users, connections, and services |
 | `pkg.search curl` on macOS | `the package manager is not available on this machine` |
 | `pkg.search 'curl;id'` | `package name is invalid` |
-| `intend "..."` | `stub heard: ...`. The stub does not carry out the job |
+| `intend "..."` | `stub heard: ...`. The stub does not carry out the job. The resident owner keeps history in `mind/history.jsonl` |
 
 Use a throwaway home when you do not want to touch `var/`:
 
@@ -45,7 +50,7 @@ cargo run -- --home "$SMOKE" do file.write notes.txt --text hello
 cargo run -- --home "$SMOKE" do file.read notes.txt
 ```
 
-Host `intend`, `console`, and `web` only echo. They do not prove the local mind.
+Host `intend`, `console`, and `web` start the resident owner and only echo. They do not prove the local mind. Stop the owner pid in that throwaway home when the check is done.
 
 ```sh
 cargo run -- --home "$SMOKE" web
@@ -61,6 +66,8 @@ Download the GGUF, build the image, then run typed and ordinary-language checks.
 docker build --platform linux/arm64 -f image/Dockerfile -t useless-os:cli .
 docker run --rm --platform linux/arm64 --memory 8g useless-os:cli do skill.list
 docker run --rm --platform linux/arm64 --memory 8g useless-os:cli do health.read
+docker run --rm --platform linux/arm64 --memory 8g useless-os:cli do proc.list
+docker run --rm --platform linux/arm64 --memory 8g useless-os:cli do user.list
 docker run --rm --platform linux/arm64 --memory 8g useless-os:cli do net.status
 docker run --rm --platform linux/arm64 --memory 8g useless-os:cli do pkg.search curl
 docker run --rm --platform linux/arm64 --memory 8g useless-os:cli do pkg.search wget
@@ -73,8 +80,10 @@ Expected Docker results:
 
 | Check | Result |
 |---|---|
-| `skill.list` | 42 catalog lines |
+| `skill.list` | 47 catalog lines |
 | `health.read` | Debian 13 facts |
+| `proc.list` | Owner role, guests, and Debian processes |
+| `user.list` | Debian user names |
 | `pkg.search curl` | Trusted Debian source. `curl` is already installed in the image |
 | `pkg.search wget` | Trusted preview with a `deb.debian.org` download URI |
 | `pkg.install wget` | Installs wget from that URI |

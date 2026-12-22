@@ -109,7 +109,18 @@ async function refreshStatus() {
 
 function writeTerm(text) {
   if (!term) return;
-  term.write(text.replaceAll("\n", "\r\n"));
+  term.write(String(text).replaceAll("\n", "\r\n"));
+}
+
+function writeMarkdown(text) {
+  if (!term) return;
+  if (typeof MarkdownRenderer === "function") {
+    const md = new MarkdownRenderer({ width: term.cols || 80 });
+    const rendered = md.push(`${text}\n`) + md.flush();
+    term.write(rendered.replaceAll("\n", "\r\n"));
+    return;
+  }
+  writeTerm(text);
 }
 
 function promptTerm() {
@@ -134,7 +145,8 @@ async function sendTurn(text) {
       writeTerm(`error: ${data.error || "the mind could not answer"}\r\n`);
     } else {
       addMessage("agent", data.reply);
-      writeTerm(`${data.reply}\r\n`);
+      writeMarkdown(data.reply);
+      writeTerm("\r\n");
     }
   } catch (err) {
     addMessage("agent", "the web console lost the device", true);
@@ -142,78 +154,74 @@ async function sendTurn(text) {
   } finally {
     setBusy(false);
     promptTerm();
-    promptBox.focus();
+    if (work.classList.contains("console-on") && term) term.focus();
+    else promptBox.focus();
     refreshStatus();
   }
 }
 
-function setupTerm() {
+async function setupTerm() {
   if (term) return;
-  term = new Terminal({
+  term = new WTerm(document.getElementById("terminal"), {
     cursorBlink: true,
-    fontFamily: "Menlo, Consolas, monospace",
-    fontSize: 14,
-    theme: {
-      background: "#100e0b",
-      foreground: "#f4eadb",
-      cursor: "#e0a15a",
-      selectionBackground: "#5a4128",
+    autoResize: true,
+    onData(data) {
+      if (busy) return;
+      if (data === "\r") {
+        const line = termLine;
+        termLine = "";
+        sendTurn(line);
+        return;
+      }
+      if (data === "\u007f") {
+        if (termLine.length) {
+          termLine = termLine.slice(0, -1);
+          term.write("\b \b");
+        }
+        return;
+      }
+      if (data >= " ") {
+        termLine += data;
+        term.write(data);
+      }
     },
   });
-  const fit = new FitAddon.FitAddon();
-  term.loadAddon(fit);
-  term.open(document.getElementById("terminal"));
-  fit.fit();
-  window.addEventListener("resize", () => fit.fit());
-  term.writeln("Useless OS. Tell me what you want.");
-  term.writeln("This console talks to the owning mind. It is not a shell.");
-  fetch("/api/history")
-    .then((res) => res.json())
-    .then((data) => {
-      (data.turns || []).forEach((line) => {
-        term.writeln("");
-        term.writeln(line);
-      });
-      promptTerm();
-    })
-    .catch(() => promptTerm());
-  term.onData((data) => {
-    if (busy) return;
-    if (data === "\r") {
-      const line = termLine;
-      termLine = "";
-      sendTurn(line);
-      return;
-    }
-    if (data === "\u007f") {
-      if (termLine.length) {
-        termLine = termLine.slice(0, -1);
-        term.write("\b \b");
-      }
-      return;
-    }
-    if (data >= " ") {
-      termLine += data;
-      term.write(data);
-    }
+  await term.init();
+  term.write("Useless OS. Tell me what you want.\r\n");
+  term.write("This console talks to the owning mind. It is not a shell.\r\n");
+  try {
+    const data = await fetch("/api/history").then((res) => res.json());
+    (data.turns || []).forEach((line) => {
+      term.write("\r\n");
+      term.write(String(line).replaceAll("\n", "\r\n"));
+      term.write("\r\n");
+    });
+  } catch (err) {
+    // Keep the greeting if history is unavailable.
+  }
+  promptTerm();
+  term.focus();
+}
+
+function showView(name) {
+  const consoleOn = name === "console";
+  document.querySelectorAll(".tab").forEach((item) => {
+    const on = item.dataset.view === name;
+    item.classList.toggle("is-on", on);
+    item.setAttribute("aria-selected", on ? "true" : "false");
   });
+  talkView.classList.toggle("is-hidden", consoleOn);
+  consoleView.classList.toggle("is-hidden", !consoleOn);
+  work.classList.toggle("console-on", consoleOn);
+  if (consoleOn) {
+    setupTerm().then(() => term && term.focus());
+  } else {
+    promptBox.focus();
+  }
 }
 
 document.querySelectorAll(".tab").forEach((tab) => {
-  tab.addEventListener("click", () => {
-    document.querySelectorAll(".tab").forEach((item) => {
-      item.classList.toggle("is-on", item === tab);
-      item.setAttribute("aria-selected", item === tab ? "true" : "false");
-    });
-    const consoleOn = tab.dataset.view === "console";
-    talkView.classList.toggle("is-hidden", consoleOn);
-    consoleView.classList.toggle("is-hidden", !consoleOn);
-    work.classList.toggle("console-on", consoleOn);
-    if (consoleOn) {
-      setupTerm();
-      term.focus();
-    }
-  });
+  tab.addEventListener("click", () => showView(tab.dataset.view));
 });
 
 document.getElementById("composer").addEventListener("submit", (event) => {
@@ -230,7 +238,20 @@ promptBox.addEventListener("keydown", (event) => {
   }
 });
 
-addMessage("agent", "Useless OS. Tell me what you want.");
+async function loadHistory() {
+  addMessage("agent", "Useless OS. Tell me what you want.");
+  try {
+    const data = await fetch("/api/history").then((res) => res.json());
+    (data.turns || []).forEach((line) => {
+      if (line.startsWith("user: ")) addMessage("user", line.slice(6));
+      else if (line.startsWith("agent: ")) addMessage("agent", line.slice(7));
+    });
+  } catch (err) {
+    // Keep the greeting if history is unavailable.
+  }
+}
+
+loadHistory();
 refreshStatus();
 setInterval(refreshStatus, 5000);
-promptBox.focus();
+showView("console");

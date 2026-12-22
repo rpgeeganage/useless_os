@@ -54,7 +54,7 @@ fn temp_root() -> PathBuf {
           "network": { "default": "deny", "allow": [] },
           "guests": { "max": 1 },
           "llm": { "drivers": ["stub", "openai"] },
-          "actions": ["self.read", "prompt.read", "llm.read", "mind.ask", "mind.enhance", "skill.list", "skill.read", "file.read", "file.write", "file.append", "file.delete", "file.copy", "file.move", "file.find", "file.stat", "file.pack", "file.unpack", "pkg.search", "pkg.install", "dir.pwd", "dir.list", "dir.chdir", "dir.make", "dir.delete", "net.fetch", "net.status", "time.read", "health.read", "disk.read", "proc.list", "log.read", "secret.ask", "secret.status", "guest.spawn", "guest.build", "guest.tell", "guest.list", "guest.kill"]
+          "actions": ["self.read", "prompt.read", "llm.read", "mind.ask", "mind.enhance", "skill.list", "skill.read", "file.read", "file.write", "file.append", "file.delete", "file.copy", "file.move", "file.find", "file.stat", "file.pack", "file.unpack", "pkg.search", "pkg.install", "dir.pwd", "dir.list", "dir.chdir", "dir.make", "dir.delete", "net.fetch", "net.status", "net.conn", "svc.list", "svc.status", "user.list", "sys.log", "time.read", "health.read", "disk.read", "proc.list", "log.read", "secret.ask", "secret.status", "guest.spawn", "guest.build", "guest.tell", "guest.list", "guest.kill"]
         }"#,
     )
     .unwrap();
@@ -62,10 +62,15 @@ fn temp_root() -> PathBuf {
 }
 
 fn boot(root: &PathBuf) -> Runtime {
+    std::env::set_var("USELESS_BIN", env!("CARGO_BIN_EXE_useless"));
     let runtime = Runtime::new(root.join("var"), root.join("trusted"));
     runtime.init().unwrap();
     runtime.boot().unwrap();
     runtime
+}
+
+fn stop_owner(root: &PathBuf) {
+    useless_os::owner::stop(&useless_os::state::Home::new(root.join("var")));
 }
 
 #[test]
@@ -285,6 +290,7 @@ fn body_does_not_parse_the_user_prompt() {
     let reply = runtime.intend("goto my home folder").unwrap();
     assert!(reply.contains("stub heard: goto my home folder"), "{reply}");
     assert_eq!(runtime.execute("dir.pwd", None, None).unwrap(), "/docs");
+    stop_owner(&root);
 }
 
 #[test]
@@ -435,6 +441,7 @@ fn user_can_ask_to_build_an_agent() {
         .unwrap();
     assert!(built.contains("built notes"), "{built}");
     runtime.execute("guest.kill", Some("notes"), None).unwrap();
+    stop_owner(&root);
 }
 
 #[test]
@@ -609,4 +616,82 @@ fn fetch_rejects_a_non_http_url() {
         .unwrap_err()
         .to_string();
     assert!(err.contains("http or https"), "{err}");
+}
+
+#[test]
+fn owner_keeps_history_across_turns() {
+    let root = temp_root();
+    let runtime = boot(&root);
+    let first = runtime.intend("first prompt").unwrap();
+    let second = runtime.intend("second prompt").unwrap();
+    assert!(first.contains("stub heard: first prompt"), "{first}");
+    assert!(second.contains("stub heard: second prompt"), "{second}");
+    let history = useless_os::owner::history(&runtime).unwrap();
+    assert!(history.iter().any(|line| line.contains("first prompt")), "{history:?}");
+    assert!(history.iter().any(|line| line.contains("second prompt")), "{history:?}");
+    let self_model = runtime.execute("self.read", None, None).unwrap();
+    assert!(self_model.contains("owner_alive"), "{self_model}");
+    stop_owner(&root);
+}
+
+#[test]
+fn body_reports_the_linux_capability_slice() {
+    let root = temp_root();
+    let runtime = boot(&root);
+    let procs = runtime.execute("proc.list", None, None).unwrap();
+    assert!(procs.contains("processes"), "{procs}");
+    let users = runtime.execute("user.list", None, None).unwrap();
+    assert!(users.contains("name"), "{users}");
+    let connections = runtime.execute("net.conn", None, None).unwrap();
+    assert!(connections.starts_with('['), "{connections}");
+    let services = runtime.execute("svc.list", None, None).unwrap();
+    assert!(services.starts_with('['), "{services}");
+    let log = runtime.execute("sys.log", Some("5"), None).unwrap();
+    assert!(!log.is_empty(), "{log}");
+}
+
+#[test]
+fn guest_tell_keeps_guest_history() {
+    let root = temp_root();
+    let runtime = boot(&root);
+    runtime
+        .execute("guest.build", Some("helper"), Some("answer questions"))
+        .unwrap();
+    let first = runtime
+        .execute("guest.tell", Some("helper"), Some("hello guest"))
+        .unwrap();
+    assert!(first.contains("stub heard: hello guest"), "{first}");
+    let history = fs::read_to_string(root.join("var/agents/helper/history.jsonl")).unwrap();
+    assert!(history.contains("hello guest"), "{history}");
+    runtime.execute("guest.kill", Some("helper"), None).unwrap();
+}
+
+#[test]
+fn guest_cannot_list_users_or_read_the_machine_log() {
+    let root = temp_root();
+    let runtime = boot(&root);
+    runtime
+        .execute("guest.build", Some("helper"), Some("answer questions"))
+        .unwrap();
+    let guest = Runtime {
+        home: useless_os::state::Home::for_guest(root.join("var"), "helper"),
+        trusted_dir: root.join("trusted"),
+    };
+    let users_err = guest
+        .execute("user.list", None, None)
+        .unwrap_err()
+        .to_string();
+    let log_err = guest
+        .execute("sys.log", Some("5"), None)
+        .unwrap_err()
+        .to_string();
+    runtime.execute("guest.kill", Some("helper"), None).unwrap();
+    assert!(
+        users_err.contains("not allowed") || users_err.contains("guest"),
+        "{users_err}"
+    );
+    assert!(
+        log_err.contains("not allowed") || log_err.contains("guest"),
+        "{log_err}"
+    );
 }

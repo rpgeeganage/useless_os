@@ -17,13 +17,13 @@ The mind is a model loaded by a driver. The body owns driver selection and model
   },
   "runtime": {
     "context": 8192,
-    "max_tokens": 256,
+    "max_tokens": 512,
     "threads": 4
   }
 }
 ```
 
-The host stub manifest uses context `2048` and `max_tokens` `256`. The Docker image uses context `8192` and `max_tokens` `256`. If `runtime` is omitted, the body defaults to context `2048`, `max_tokens` `256`, and `4` threads.
+The host and Docker manifests use context `8192` and `max_tokens` `512`. If `runtime` is omitted, the body defaults to context `2048`, `max_tokens` `512`, and `4` threads.
 
 `file` must be a relative path inside the trusted directory. Symlinks, hard links, absolute paths, and `..` are rejected. `sha256` must match the file bytes.
 
@@ -32,7 +32,7 @@ The host stub manifest uses context `2048` and `max_tokens` `256`. The Docker im
 | Name | Binary | Use |
 |---|---|---|
 | `stub` | none | Host development and tests |
-| `llama.cpp` | `llama-cli` | Docker appliance and real local inference |
+| `llama.cpp` | `llama-server` when resident, otherwise `llama-cli` | Docker appliance and real local inference |
 | `openai` | `curl` | Enhancement only. Called by `mind.enhance` after a stored key. It does not replace the local mind |
 
 Policy `llm.drivers` is the allow list. The signed manifest must name a registered driver that policy allows.

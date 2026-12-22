@@ -1,15 +1,15 @@
 :root {
-  --bg: #12100d;
-  --panel: #1b1713;
-  --panel-2: #241e18;
-  --line: #3a3128;
-  --ink: #f4eadb;
-  --muted: #b5a48e;
-  --copper: #e0a15a;
-  --copper-dim: #8a6233;
-  --ok: #86c392;
-  --bad: #d27a64;
-  --shadow: 0 24px 60px rgba(0, 0, 0, 0.35);
+  --bg: #071016;
+  --panel: #0d1a22;
+  --panel-2: #13242e;
+  --line: #23404c;
+  --ink: #e7f6f4;
+  --muted: #8eadaf;
+  --mint: #5ee0c0;
+  --mint-dim: #2a8f7c;
+  --ok: #7ddea0;
+  --bad: #ef8b7a;
+  --shadow: 0 24px 60px rgba(0, 0, 0, 0.38);
   --serif: "Iowan Old Style", "Palatino Linotype", Palatino, "Times New Roman", serif;
   --sans: "Avenir Next", Avenir, "Segoe UI", sans-serif;
   --mono: "SF Mono", ui-monospace, Menlo, Consolas, monospace;
@@ -19,8 +19,8 @@
 html, body { margin: 0; min-height: 100%; }
 body {
   background:
-    radial-gradient(1200px 500px at 10% -10%, rgba(224, 161, 90, 0.16), transparent 55%),
-    radial-gradient(900px 400px at 100% 0%, rgba(134, 195, 146, 0.08), transparent 50%),
+    radial-gradient(1100px 480px at 8% -12%, rgba(94, 224, 192, 0.16), transparent 55%),
+    radial-gradient(800px 380px at 100% 0%, rgba(90, 160, 220, 0.12), transparent 52%),
     var(--bg);
   color: var(--ink);
   font-family: var(--sans);
@@ -45,12 +45,12 @@ body {
   height: 42px;
   border-radius: 14px;
   background:
-    linear-gradient(145deg, #f0c48a, #b56b2d 58%, #6d3d18);
+    linear-gradient(145deg, #9ff3de, #2bb89a 58%, #14685a);
   box-shadow: inset 0 1px 0 rgba(255,255,255,0.35), var(--shadow);
 }
 .eyebrow {
   margin: 0;
-  color: var(--copper);
+  color: var(--mint);
   letter-spacing: 0.16em;
   text-transform: uppercase;
   font-size: 11px;
@@ -70,15 +70,15 @@ h1 {
   padding: 6px 12px;
   font-size: 13px;
 }
-.pill.busy { color: var(--copper); border-color: var(--copper-dim); }
+.pill.busy { color: var(--mint); border-color: var(--mint-dim); }
 .pill.ready { color: var(--ok); }
 .quiet { color: var(--muted); font-size: 13px; }
 
 .stage {
   display: grid;
-  grid-template-columns: 280px 1fr;
-  gap: 18px;
-  padding: 12px 28px 28px;
+  grid-template-columns: 240px 1fr;
+  gap: 14px;
+  padding: 8px 18px 18px;
   min-height: 0;
 }
 
@@ -117,10 +117,13 @@ h1 {
 .work {
   display: grid;
   grid-template-rows: auto 1fr auto auto;
-  min-height: calc(100vh - 140px);
+  min-height: calc(100vh - 108px);
   overflow: hidden;
 }
-.tabs { display: flex; gap: 8px; padding: 16px 16px 0; }
+.work.console-on {
+  grid-template-rows: auto 1fr;
+}
+.tabs { display: flex; gap: 8px; padding: 12px 12px 0; }
 .tab {
   border: 0;
   background: transparent;
@@ -151,15 +154,15 @@ h1 {
 }
 .msg.user {
   align-self: flex-end;
-  background: #3a2a1b;
-  border: 1px solid #5a4128;
+  background: #16343a;
+  border: 1px solid #2a6a62;
 }
 .msg.agent {
   align-self: flex-start;
   background: var(--panel-2);
   border: 1px solid var(--line);
 }
-.msg.agent a { color: var(--copper); }
+.msg.agent a { color: var(--mint); }
 .msg.error { border-color: var(--bad); color: #f0c2b6; }
 .who {
   display: block;
@@ -170,13 +173,22 @@ h1 {
   margin-bottom: 6px;
 }
 
-#console-view { height: 100%; }
+#console-view {
+  height: 100%;
+  padding: 8px 8px 10px;
+}
 #terminal {
   height: 100%;
-  padding: 12px;
+  --term-bg: #061014;
+  --term-fg: #e7f6f4;
+  --term-cursor: #5ee0c0;
+  --term-color-3: #5ee0c0;
+  --term-color-6: #7ddea0;
+  border-radius: 14px;
+  box-shadow: none;
 }
-#terminal .xterm, #terminal .xterm-viewport, #terminal .xterm-screen { height: 100%; }
-.work.console-on .composer, .work.console-on .hint { display: none; }
+.work.console-on .composer,
+.work.console-on .hint { display: none; }
 
 .composer {
   display: grid;
@@ -187,17 +199,17 @@ h1 {
 textarea {
   resize: none;
   border: 1px solid var(--line);
-  background: #100e0b;
+  background: #08141a;
   color: var(--ink);
   border-radius: 16px;
   padding: 12px 14px;
   font: inherit;
 }
-textarea:focus { outline: 2px solid var(--copper-dim); }
+textarea:focus { outline: 2px solid var(--mint-dim); }
 button#send {
   border: 0;
-  background: var(--copper);
-  color: #22160c;
+  background: var(--mint);
+  color: #06211c;
   font: inherit;
   font-weight: 700;
   border-radius: 16px;

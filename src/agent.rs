@@ -28,9 +28,14 @@ pub fn turn(
     }
     let bundle = runtime.current_bundle()?;
     let system = agent_system(&runtime.home, &bundle)?;
-    let mut prompt = render_prompt(history, utterance);
+    let history = crate::mind::working_set(history);
+    let mut prompt = render_prompt(&history, utterance);
+    let started = std::time::Instant::now();
 
     for _ in 0..MAX_STEPS {
+        if started.elapsed() > std::time::Duration::from_secs(300) {
+            return Err(RuntimeError::Message("agent turn timed out".into()));
+        }
         let reply = complete(runtime, &bundle, &system, &prompt)?;
         let Some(intent) = parse_model_action(&reply) else {
             return Ok(reply);
@@ -38,14 +43,14 @@ pub fn turn(
         if intent.action == "reply" {
             return Ok(intent.text.unwrap_or(reply));
         }
-        let observation = match runtime.execute(
+        let observation = crate::mind::cap_observation(&match runtime.execute(
             &intent.action,
             intent.target.as_deref(),
             intent.text.as_deref(),
         ) {
             Ok(output) => output,
             Err(err) => format!("error: {err}"),
-        };
+        });
         let follow = if intent.action == "skill.read" && !observation.starts_with("error:") {
             "\n\nYou now have the skill text. Request the body action named in that skill. Put any needed name in target. Do not read the same skill again."
         } else if (intent.action == "pkg.search" || intent.action == "pkg.install")
@@ -90,9 +95,9 @@ fn agent_system(home: &Home, bundle: &Bundle) -> Result<String, RuntimeError> {
     };
     let catalog = crate::skills::catalog(&bundle.skills);
     let allowed = if home.guest.is_some() {
-        "skill.list, skill.read, dir.pwd, dir.list, dir.chdir, dir.make, dir.delete, file.read, file.write, file.append, file.delete, file.copy, file.move, file.find, file.stat, file.pack, file.unpack, net.fetch, net.status, time.read, health.read, disk.read, proc.list, self.read, prompt.read, llm.read, reply"
+        "skill.list, skill.read, dir.pwd, dir.list, dir.chdir, dir.make, dir.delete, file.read, file.write, file.append, file.delete, file.copy, file.move, file.find, file.stat, file.pack, file.unpack, net.fetch, net.status, net.conn, time.read, health.read, disk.read, proc.list, svc.list, svc.status, self.read, prompt.read, llm.read, reply"
     } else {
-        "skill.list, skill.read, dir.pwd, dir.list, dir.chdir, dir.make, dir.delete, file.read, file.write, file.append, file.delete, file.copy, file.move, file.find, file.stat, file.pack, file.unpack, net.fetch, net.status, time.read, health.read, disk.read, proc.list, log.read, pkg.search, pkg.install, self.read, prompt.read, llm.read, mind.enhance, secret.ask, secret.status, guest.build, guest.tell, guest.list, guest.kill, reply"
+        "skill.list, skill.read, dir.pwd, dir.list, dir.chdir, dir.make, dir.delete, file.read, file.write, file.append, file.delete, file.copy, file.move, file.find, file.stat, file.pack, file.unpack, net.fetch, net.status, net.conn, time.read, health.read, disk.read, proc.list, svc.list, svc.status, user.list, sys.log, log.read, pkg.search, pkg.install, self.read, prompt.read, llm.read, mind.enhance, secret.ask, secret.status, guest.build, guest.tell, guest.list, guest.kill, reply"
     };
     Ok(format!(
         "USELESS_AGENT\n{}\n\n{role}\n\

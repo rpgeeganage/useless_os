@@ -1,10 +1,11 @@
+use crate::owner;
 use crate::runtime::Runtime;
 use std::io::{self, BufRead, Write};
 
 pub fn run(runtime: &Runtime) -> Result<String, crate::runtime::RuntimeError> {
+    owner::ensure(runtime)?;
     let stdin = io::stdin();
     let mut stdout = io::stdout();
-    let mut history = Vec::new();
     writeln!(stdout, "Useless OS. Tell me what you want. quit exits.")?;
 
     loop {
@@ -22,12 +23,8 @@ pub fn run(runtime: &Runtime) -> Result<String, crate::runtime::RuntimeError> {
         if line == "quit" || line == "exit" {
             break;
         }
-        match runtime.turn(line, &history) {
-            Ok(output) => {
-                writeln!(stdout, "{output}")?;
-                history.push(format!("user: {line}"));
-                history.push(format!("agent: {output}"));
-            }
+        match owner::turn(runtime, line) {
+            Ok(output) => writeln!(stdout, "{output}")?,
             Err(err) => writeln!(stdout, "error: {err}")?,
         }
         stdout.flush()?;

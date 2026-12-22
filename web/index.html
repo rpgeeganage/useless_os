@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Useless OS</title>
-  <link rel="stylesheet" href="/vendor/xterm.css">
+  <link rel="stylesheet" href="/vendor/wterm.css">
   <link rel="stylesheet" href="/app.css">
 </head>
 <body>
@@ -13,7 +13,7 @@
       <div class="brand">
         <span class="mark" aria-hidden="true"></span>
         <div>
-          <p class="eyebrow">Owning mind</p>
+          <p class="eyebrow">Resident mind</p>
           <h1>Useless OS</h1>
         </div>
       </div>
@@ -36,17 +36,17 @@
         <p class="rail-note">Talk in ordinary language. This page is not a shell.</p>
       </aside>
 
-      <section class="work">
+      <section class="work console-on">
         <div class="tabs" role="tablist">
-          <button type="button" class="tab is-on" data-view="talk" role="tab" aria-selected="true">Talk</button>
-          <button type="button" class="tab" data-view="console" role="tab" aria-selected="false">Console</button>
+          <button type="button" class="tab is-on" data-view="console" role="tab" aria-selected="true">Console</button>
+          <button type="button" class="tab" data-view="talk" role="tab" aria-selected="false">Talk</button>
         </div>
 
-        <div id="talk-view" class="view">
-          <div id="transcript" class="transcript" aria-live="polite"></div>
+        <div id="console-view" class="view">
+          <div id="terminal" class="wterm"></div>
         </div>
-        <div id="console-view" class="view is-hidden">
-          <div id="terminal"></div>
+        <div id="talk-view" class="view is-hidden">
+          <div id="transcript" class="transcript" aria-live="polite"></div>
         </div>
 
         <form id="composer" class="composer">
@@ -58,8 +58,7 @@
       </section>
     </main>
   </div>
-  <script src="/vendor/xterm.js"></script>
-  <script src="/vendor/addon-fit.js"></script>
+  <script src="/vendor/wterm.js"></script>
   <script src="/app.js"></script>
 </body>
 </html>

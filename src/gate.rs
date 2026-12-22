@@ -71,10 +71,15 @@ pub fn execute(home: &Home, bundle: &Bundle, request: Request<'_>) -> Result<Str
         "secret.status" => secret_status(home),
         "net.fetch" => fetch_url(&bundle.policy, request.target),
         "net.status" => read_net_status(),
+        "net.conn" => read_connections(),
         "time.read" => read_time(),
         "health.read" => read_health(),
         "disk.read" => read_disk(home, &bundle.policy, request.target),
         "proc.list" => list_proc(home),
+        "svc.list" => list_services(),
+        "svc.status" => service_status(request.target),
+        "user.list" => list_users(home),
+        "sys.log" => read_machine_log(home, request.target),
         "log.read" => read_log(home, request.target),
         "file.stat" => stat_file(home, &bundle.policy, request.target),
         "file.pack" => pack_file(home, &bundle.policy, request.target, request.text),
@@ -113,6 +118,11 @@ fn read_self(home: &Home, bundle: &Bundle) -> Result<String, GateError> {
         rights: bundle.policy.actions.clone(),
         guests,
         health: "ok".into(),
+        owner_alive: home.owner_pid_path().exists(),
+        model_resident: home.llama_url_path().exists(),
+        history_turns: crate::mind::load_history(home)
+            .map(|lines| lines.len() / 2)
+            .unwrap_or(0),
     };
     fs::write(home.self_path(), serde_json::to_vec_pretty(&model)?)?;
     Ok(serde_json::to_string_pretty(&model)?)
@@ -433,8 +443,14 @@ impl ModelLock {
         let path = home.model_lock_path();
         for _ in 0..200 {
             match OpenOptions::new().write(true).create_new(true).open(&path) {
-                Ok(_) => return Ok(Self { path }),
+                Ok(mut file) => {
+                    let _ = writeln!(file, "{}", std::process::id());
+                    return Ok(Self { path });
+                }
                 Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {
+                    if lock_stale(&path) {
+                        let _ = fs::remove_file(&path);
+                    }
                     std::thread::sleep(std::time::Duration::from_millis(50));
                 }
                 Err(err) => return Err(err.into()),
@@ -448,6 +464,16 @@ impl Drop for ModelLock {
     fn drop(&mut self) {
         let _ = fs::remove_file(&self.path);
     }
+}
+
+fn lock_stale(path: &Path) -> bool {
+    let Ok(raw) = fs::read_to_string(path) else {
+        return true;
+    };
+    let Ok(pid) = raw.trim().parse::<i32>() else {
+        return true;
+    };
+    unsafe { libc::kill(pid, 0) != 0 }
 }
 
 fn read_file(home: &Home, policy: &Policy, target: Option<&str>) -> Result<String, GateError> {
@@ -545,6 +571,7 @@ The owning mind can ask you to work. The body can kill you.\n"
         pid: child.id(),
         alive: true,
         job: job.to_string(),
+        stopped: false,
     });
     home.save_guests(&guests)?;
     Ok(format!("built {name} pid {}", child.id()))
@@ -569,23 +596,23 @@ fn tell_guest(home: &Home, target: Option<&str>, text: Option<&str>) -> Result<S
     if !guest.alive {
         return Err(GateError::Denied(format!("guest {name} is not running")));
     }
-    let agent_dir = home.agent_dir(name);
-    let inbox = agent_dir.join("inbox");
-    let outbox = agent_dir.join("outbox");
-    let _ = fs::remove_file(&outbox);
-    fs::write(&inbox, message)?;
-    for _ in 0..3600 {
-        if outbox.exists() {
-            let reply = fs::read_to_string(&outbox)?;
-            let _ = fs::remove_file(&outbox);
-            return Ok(reply);
-        }
-        std::thread::sleep(std::time::Duration::from_millis(50));
-    }
-    Err(GateError::Denied(format!("guest {name} did not answer")))
+    let guest_home = Home::for_guest(&home.root, name);
+    guest_home.ensure_layout()?;
+    let guest_runtime = crate::runtime::Runtime {
+        home: guest_home.clone(),
+        trusted_dir: home.root.clone(),
+    };
+    let history = crate::mind::working_set(
+        &crate::mind::load_history(&guest_home).map_err(|err| GateError::Denied(err.to_string()))?,
+    );
+    let reply = crate::agent::turn(&guest_runtime, message, &history)
+        .map_err(|err| GateError::Denied(err.to_string()))?;
+    crate::mind::append_turn(&guest_home, message, &reply)
+        .map_err(|err| GateError::Denied(err.to_string()))?;
+    Ok(reply)
 }
 
-fn body_binary() -> Result<PathBuf, GateError> {
+pub fn body_binary() -> Result<PathBuf, GateError> {
     if let Ok(path) = std::env::var("USELESS_BIN") {
         let path = PathBuf::from(path);
         if path.exists() {
@@ -630,11 +657,17 @@ fn kill_guest(home: &Home, target: Option<&str>) -> Result<String, GateError> {
         .find(|guest| guest.name == name)
         .ok_or_else(|| GateError::Denied(format!("guest {name} was not found")))?;
     if guest.alive {
+        if !guest_pid_matches(guest.pid, name) {
+            return Err(GateError::Denied(format!(
+                "guest {name} pid is not the guest process"
+            )));
+        }
         unsafe {
             libc::kill(guest.pid as i32, libc::SIGTERM);
         }
         guest.alive = false;
     }
+    guest.stopped = true;
     home.save_guests(&guests)?;
     Ok(format!("killed {name}"))
 }
@@ -642,7 +675,7 @@ fn kill_guest(home: &Home, target: Option<&str>) -> Result<String, GateError> {
 fn refresh_guests(home: &Home) -> Result<Vec<GuestRecord>, GateError> {
     let mut guests = home.load_guests()?;
     for guest in &mut guests {
-        if guest.alive && !pid_alive(guest.pid) {
+        if guest.alive && (!pid_alive(guest.pid) || !guest_pid_matches(guest.pid, &guest.name)) {
             guest.alive = false;
         }
     }
@@ -652,6 +685,56 @@ fn refresh_guests(home: &Home) -> Result<Vec<GuestRecord>, GateError> {
 
 fn pid_alive(pid: u32) -> bool {
     unsafe { libc::kill(pid as i32, 0) == 0 }
+}
+
+fn guest_pid_matches(pid: u32, name: &str) -> bool {
+    let command = process_command(pid).unwrap_or_default();
+    command.contains("guest-serve") && command.contains(name)
+}
+
+fn process_command(pid: u32) -> Option<String> {
+    #[cfg(target_os = "linux")]
+    {
+        let raw = fs::read(format!("/proc/{pid}/cmdline")).ok()?;
+        Some(String::from_utf8_lossy(&raw).replace('\0', " "))
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let output = Command::new("ps")
+            .args(["-p", &pid.to_string(), "-o", "command="])
+            .output()
+            .ok()?;
+        Some(String::from_utf8_lossy(&output.stdout).trim().to_string())
+    }
+}
+
+pub fn revive_guests(home: &Home) -> Result<(), GateError> {
+    let mut guests = home.load_guests()?;
+    for guest in &mut guests {
+        if guest.stopped {
+            guest.alive = false;
+            continue;
+        }
+        if pid_alive(guest.pid) && guest_pid_matches(guest.pid, &guest.name) {
+            guest.alive = true;
+            continue;
+        }
+        let exe = body_binary()?;
+        let child = Command::new(exe)
+            .arg("--home")
+            .arg(&home.root)
+            .arg("guest-serve")
+            .arg(&guest.name)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()?;
+        guest.pid = child.id();
+        guest.alive = true;
+        guest.stopped = false;
+    }
+    home.save_guests(&guests)?;
+    Ok(())
 }
 
 fn pwd(home: &Home) -> Result<String, GateError> {
@@ -744,6 +827,7 @@ fn list_proc(home: &Home) -> Result<String, GateError> {
             "body": "useless",
             "role": "guest",
             "name": name,
+            "processes": crate::observe::process_list(),
         }))?);
     }
     let guests = refresh_guests(home)?;
@@ -751,7 +835,43 @@ fn list_proc(home: &Home) -> Result<String, GateError> {
         "body": "useless",
         "role": "owner",
         "guests": guests,
+        "processes": crate::observe::process_list(),
     }))?)
+}
+
+fn read_connections() -> Result<String, GateError> {
+    Ok(serde_json::to_string_pretty(&crate::observe::connections())?)
+}
+
+fn list_services() -> Result<String, GateError> {
+    Ok(serde_json::to_string_pretty(&crate::observe::service_list())?)
+}
+
+fn service_status(target: Option<&str>) -> Result<String, GateError> {
+    let name = target.ok_or_else(|| GateError::Denied("service name is required".into()))?;
+    let status = crate::observe::service_status(name).map_err(GateError::Denied)?;
+    Ok(serde_json::to_string_pretty(&status)?)
+}
+
+fn list_users(home: &Home) -> Result<String, GateError> {
+    if home.guest.is_some() {
+        return Err(GateError::Denied("a guest cannot list users".into()));
+    }
+    Ok(serde_json::to_string_pretty(&crate::observe::user_list())?)
+}
+
+fn read_machine_log(home: &Home, target: Option<&str>) -> Result<String, GateError> {
+    if home.guest.is_some() {
+        return Err(GateError::Denied(
+            "a guest cannot read the machine log".into(),
+        ));
+    }
+    let count = target
+        .unwrap_or("20")
+        .parse::<usize>()
+        .unwrap_or(20)
+        .clamp(1, 50);
+    Ok(crate::observe::machine_log(count))
 }
 
 fn read_log(home: &Home, target: Option<&str>) -> Result<String, GateError> {

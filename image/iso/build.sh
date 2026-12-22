@@ -24,6 +24,7 @@ trap cleanup EXIT
 
 docker cp "$CID:/usr/local/bin/useless" "$PAYLOAD/useless"
 docker cp "$CID:/usr/lib/useless/bin/llama-cli" "$PAYLOAD/llama-cli"
+docker cp "$CID:/usr/lib/useless/bin/llama-server" "$PAYLOAD/llama-server"
 docker cp "$CID:/usr/lib/useless/trusted/prompt.md" "$PAYLOAD/prompt.md"
 docker cp "$CID:/usr/lib/useless/trusted/policy.json" "$PAYLOAD/policy.json"
 docker cp "$CID:/usr/lib/useless/trusted/llm.json" "$PAYLOAD/llm.json"

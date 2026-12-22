@@ -73,8 +73,10 @@ impl Runtime {
         let verifying_key = parse_verifying_key(&config.owner_pub)?;
         let bundle = bundle::load_verified(&config.trusted_dir, &verifying_key)?;
         ensure_driver_ready(&self.home, &bundle)?;
+        backup_vault(&self.home)?;
         gate::install_vault(&self.home, &bundle, &config.trusted_dir)?;
         self.home.mark_booted()?;
+        let _ = self.execute("self.read", None, None);
         Ok(format!("booted {}", bundle.bundle_hash))
     }
 
@@ -114,7 +116,7 @@ impl Runtime {
     }
 
     pub fn intend(&self, utterance: &str) -> Result<String, RuntimeError> {
-        crate::agent::intend(self, utterance)
+        crate::owner::turn(self, utterance)
     }
 
     pub fn turn(&self, utterance: &str, history: &[String]) -> Result<String, RuntimeError> {
@@ -159,6 +161,33 @@ impl Runtime {
     pub fn guest_serve(&self, name: &str) -> Result<String, RuntimeError> {
         crate::guest::serve(self, name)
     }
+}
+
+fn backup_vault(home: &Home) -> Result<(), RuntimeError> {
+    let vault = home.vault_dir();
+    if !vault.join("bundle.hash").exists() {
+        return Ok(());
+    }
+    let previous = home.root.join("vault.prev");
+    if previous.exists() {
+        fs::remove_dir_all(&previous)?;
+    }
+    copy_dir(&vault, &previous)?;
+    Ok(())
+}
+
+fn copy_dir(from: &Path, to: &Path) -> Result<(), RuntimeError> {
+    fs::create_dir_all(to)?;
+    for entry in fs::read_dir(from)? {
+        let entry = entry?;
+        let dest = to.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            copy_dir(&entry.path(), &dest)?;
+        } else {
+            fs::copy(entry.path(), dest)?;
+        }
+    }
+    Ok(())
 }
 
 fn ensure_driver_ready(_home: &Home, bundle: &Bundle) -> Result<(), RuntimeError> {

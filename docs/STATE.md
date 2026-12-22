@@ -17,7 +17,14 @@ All mutable device state lives under `--home`, default `var/` on the host and `/
 | `llm.json` | `boot` / `llm-update` / `llm.read` | Last loaded driver state |
 | `workspace/` | `init` / `boot` | Mind files. This is home |
 | `workspace/agents/<name>/` | `guest.build` | Guest workspace |
-| `agents/<name>/` | `guest.build` | Guest prompt, policy, inbox, and outbox |
+| `agents/<name>/` | `guest.build` | Guest prompt, policy, cwd, and history |
+| `mind/history.jsonl` | owner turn | Owning-agent history, one `user:` or `agent:` line per record |
+| `mind/busy` | owner turn | Present while the owner is answering |
+| `mind/llama.url` | owner | Resident llama-server URL |
+| `mind/llama.pid` | owner | Resident llama-server pid |
+| `owner.pid` | `owner` | Resident owner pid |
+| `owner.port` | `owner` | Resident owner localhost port |
+| `vault.prev/` | `boot` | Copy of the previous vault |
 | `cwd` | `init` / `dir.chdir` | Session directory relative to the workspace |
 | `secrets/frontier.key` | `secret.ask` | Frontier API key, mode `0600` |
 | `model.lock` | driver call | Present while one mind turn is running |
@@ -33,7 +40,8 @@ All mutable device state lives under `--home`, default `var/` on the host and `/
   "name": "helper",
   "pid": 12345,
   "alive": true,
-  "job": "keep notes"
+  "job": "keep notes",
+  "stopped": false
 }
 ```
 

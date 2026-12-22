@@ -1,6 +1,7 @@
 use clap::{Parser, Subcommand};
 use std::path::PathBuf;
 use useless_os::console;
+use useless_os::owner;
 use useless_os::web;
 use useless_os::Runtime;
 
@@ -25,6 +26,7 @@ enum Command {
     LlmStatus,
     LlmUpdate,
     Console,
+    Owner,
     Web {
         #[arg(long)]
         listen: Option<String>,
@@ -57,6 +59,7 @@ fn main() {
         Command::LlmStatus => runtime.llm_status(),
         Command::LlmUpdate => runtime.llm_update(),
         Command::Console => console::run(&runtime),
+        Command::Owner => owner::run(runtime.clone()),
         Command::Web { listen } => {
             let addr = web::listen_addr(listen.as_deref());
             web::run(runtime.clone(), &addr)

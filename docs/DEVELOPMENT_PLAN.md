@@ -10,6 +10,8 @@ The operator talks in ordinary language. The body does not parse that language. 
 
 The machine underneath stays a normal Debian OS. User requirements are handled in user land.
 
+The owning agent is a resident process. Console, web, and `intend` are surfaces of that owner. The local model stays loaded. History survives a closed page and a restarted console.
+
 ## Design decisions
 
 1. Console lines except `quit` and `exit` are user prompts to the agent.
@@ -20,43 +22,58 @@ The machine underneath stays a normal Debian OS. User requirements are handled i
 6. A skill is advice. Policy and the gate remain authority.
 7. Kernel work stays typed body actions. MCP is out of this cut.
 8. Everyday file jobs are body actions: write, append, delete, copy, move, make folder, find, stat, pack, unpack.
-9. Linux facts the Debian image already exposes become typed body actions first, then Agent Skills: time, health, disk, network, processes, and recent events.
+9. Linux facts the Debian image already exposes become typed body actions first, then Agent Skills: time, health, disk, network, processes, services, connections, users, machine log, and recent events.
 10. The machine underneath stays a normal Debian OS. User requests stay in user land. A package request searches the Debian archive, shows the trusted download source, and installs only after the user agrees.
 11. Frontier setup happens in the terminal. The body captures the API key. The key never enters model context.
 12. Local Qwen stays the main mind. Frontier setup stores a key and does not replace the local model. The local mind may request `mind.enhance` for hard work. Trivial work stays on the local mind.
 13. Host tests use the stub driver as a stand-in agent.
 14. Docker remains the local test vehicle. A release tag builds the bootable ISO and writes the changelog.
 15. A free agent harness is not the OS.
-16. Guest agents are natural-language programs owned by the body. Each guest has a name, a job, a folder, and a reduced policy.
+16. Guest agents are natural-language programs owned by the body. Each guest has a name, a job, a folder, reduced policy, and durable history.
 17. Guests cannot build other agents, store secrets, enhance with frontier, read the device log, search or install packages, or change policy. The owner can tell a guest to work and can kill it.
 18. One model runs at a time. Guest turns share the device mind through a body lock.
-19. The web console talks to the same owning agent. xterm.js draws a terminal view. ttyd, gotty, and wetty are not used, because they expose a PTY and look like a shell.
+19. The web console talks to the same owning agent. wterm draws a terminal view. ttyd, gotty, wetty, and just-bash are not used, because they expose or emulate a shell.
+20. Boot marks the device ready. `useless owner` is the resident mind. Surfaces attach to that owner on localhost.
+21. Full conversation history lives on disk. The model sees a trimmed working set.
+22. Outer rails wrap the owner: one turn at a time, turn timeout, observation cap, stale lock recovery, and guest pid identity.
+23. After start, the owner writes the self-model and revives guests that were alive before a restart.
+
+## Build order
+
+1. Resident owner, queue, durable history, and surface clients.
+2. History trim, observation cap, and a larger reply budget.
+3. Resident `llama-server` when the signed driver is `llama.cpp`.
+4. Outer rails around the owner.
+5. Linux capability slice and matching skills.
+6. Guest memory and revive.
+7. Living self-model.
+8. Web console color scheme and owner-backed surfaces.
+9. Docs, host tests, secondary verification, commit, and push. No release tag.
 
 ## Status
 
 | Item | State |
 |---|---|
 | Agent console as user prompt | Done |
-| Signed skills and catalog | Done. 42 Agent Skills folders, each with `SKILL.md` |
+| Signed skills and catalog | Done. 47 Agent Skills folders |
 | Everyday body actions | Done |
-| Linux health jobs | Done. Time, health, disk, network, processes, recent events, file stat, pack, unpack |
-| Skill pack for every user job | Done. Official `skills-ref validate` passed for all 42 skills |
-| Debian package search and install | Done. Body uses apt, shows Debian sources, and installs only from a trusted archive after the user agrees |
-| Hidden frontier secret setup | Done. Enhancement only, local mind stays signed |
-| Guest agent civilization | Done. Build, tell, list, kill |
-| Phrase maps in stub | Removed |
-| Tests | `cargo test`: 4 unit tests, 31 runtime integration tests, and 1 web console test passed |
-| Docs | Refreshed for Linux jobs, packages, user-land handling, local tests, and Docker publish. LLM runtime numbers, guest policy, package failures, and the architecture action path now match the code |
-| Host smoke | Passed. `skill.list` returned 42 catalog lines. `pkg.search curl` said the package manager is not available. `pkg.search 'curl;id'` was rejected as an invalid name. Linux typed actions returned JSON. Pack and unpack worked |
-| Docker rebuild | Done. Image contains 42 `SKILL.md` files |
-| Docker typed smoke | Passed. `health.read`, `net.status`, `disk.read`, `proc.list`, and `time.read` returned Debian facts. `pkg.search curl` was trusted and already installed from `deb.debian.org`. `pkg.search wget` showed `http://deb.debian.org/debian/pool/main/w/wget/wget_1.25.0-2_arm64.deb`. `pkg.install wget` installed from that URI. An unknown package was not downloaded |
-| Docker local-model smoke | Passed for `intend "I want wget"`. Console follow-up `yes` reached the mind. `pkg.install` was requested without a package name and denied. wget was not installed. The agent loop now asks for the package name in `target` after that denial |
-| Release workflow | Added. A version tag builds the ARM64 ISO and VM disk, writes the changelog, and publishes a GitHub release |
-| ISO and VM disk | Built locally. `useless-os-arm64.iso` is 2.8G and reports as bootable ISO 9660. `useless-os-arm64.img` is 8.0G with GRUB EFI installed. QEMU boot was not run on this Mac |
-| Web console | Added. Host stub UI served Talk and Console views. A submitted line returned `stub heard: ...` |
-| Secondary validation | Passed the typed contract: host apt unavailable, guest subset omits package actions, Docker `pkg.search curl` trusted from Debian. That pass saw 4 unit and 29 integration tests. This cut then added the skill-name denial test and the NL wget smoke |
-| Earlier Docker local-model smoke | Earlier image: `intend "what can you do"` and `intend "goto my home folder"` answered in ordinary language |
+| Linux capability slice | Done. Processes, services, connections, users, and machine log |
+| Resident owner | Done. Console, web, and `intend` attach to one owner with durable history |
+| History trim and observation cap | Done |
+| Resident llama-server | Coded. Docker image rebuild in progress |
+| Outer rails | Done for turn queue, timeout, stale lock recovery, and guest pid identity |
+| Guest memory and revive | Done |
+| Living self-model | Done. Boot and owner turns write self.json |
+| Web console | Console-first wterm UI with the mint/ink color scheme |
+| Tests | `cargo test`: 6 unit tests, 35 runtime integration tests, and 1 web console test passed |
+| Host smoke | Passed. 47 skills, proc.list, user.list, and two intend turns shared owner history |
+| Docker image | Rebuilt with `llama-server`. `user.list` returned Debian users. 47 skills are in the image |
+| Docker local-model smoke | Passed. `intend "what can you do"` started the owner and answered in ordinary language |
+| Web console | Mint/ink Console UI served. Stub web turn returned `stub heard: what can you do` and owner history kept that turn |
+| Secondary verification | Runtime claims passed. Doc mismatches in TEST.md and LIMITS.md were then corrected |
+| Release workflow | Push to `main` only. No new release tag |
+| ISO and VM disk | Earlier images exist. This cut still needs a VM boot check. Live `mind.enhance` still needs a frontier key |
 
 ## Next concrete step
 
-Commit, push, and tag `v0.0.1` when asked. Retest the wget `yes` install with the package-name hint, run live `mind.enhance` when a frontier key is available, boot the ISO in a VM, and smoke the Docker web console with Qwen. Local checks are in [Test](TEST.md). Release builds are in [Image](IMAGE.md).
+Commit and push to `main`. Do not create a release tag. ISO VM boot, wget console `yes`, and live `mind.enhance` remain separate checks.

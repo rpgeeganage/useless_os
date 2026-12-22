@@ -28,6 +28,8 @@ pub struct GuestRecord {
     pub alive: bool,
     #[serde(default)]
     pub job: String,
+    #[serde(default)]
+    pub stopped: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -97,6 +99,37 @@ impl Home {
         self.root.join("model.lock")
     }
 
+    pub fn mind_dir(&self) -> PathBuf {
+        self.root.join("mind")
+    }
+
+    pub fn history_path(&self) -> PathBuf {
+        match &self.guest {
+            Some(name) => self.agent_dir(name).join("history.jsonl"),
+            None => self.mind_dir().join("history.jsonl"),
+        }
+    }
+
+    pub fn owner_pid_path(&self) -> PathBuf {
+        self.root.join("owner.pid")
+    }
+
+    pub fn owner_port_path(&self) -> PathBuf {
+        self.root.join("owner.port")
+    }
+
+    pub fn owner_busy_path(&self) -> PathBuf {
+        self.mind_dir().join("busy")
+    }
+
+    pub fn llama_url_path(&self) -> PathBuf {
+        self.mind_dir().join("llama.url")
+    }
+
+    pub fn llama_pid_path(&self) -> PathBuf {
+        self.mind_dir().join("llama.pid")
+    }
+
     pub fn guests_path(&self) -> PathBuf {
         self.root.join("guests.json")
     }
@@ -128,6 +161,7 @@ impl Home {
         fs::create_dir_all(self.workspace_dir())?;
         fs::create_dir_all(self.agents_dir())?;
         fs::create_dir_all(self.secrets_dir())?;
+        fs::create_dir_all(self.mind_dir())?;
         if !self.cwd_path().exists() {
             if let Some(parent) = self.cwd_path().parent() {
                 fs::create_dir_all(parent)?;

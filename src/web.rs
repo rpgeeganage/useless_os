@@ -2,20 +2,18 @@ use crate::runtime::{Runtime, RuntimeError};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::thread;
 use tiny_http::{Header, Method, Request, Response, Server, StatusCode};
 
 const INDEX: &str = include_str!("../web/index.html");
 const CSS: &str = include_str!("../web/app.css");
 const JS: &str = include_str!("../web/app.js");
-const XTERM_JS: &str = include_str!("../web/vendor/xterm.js");
-const XTERM_CSS: &str = include_str!("../web/vendor/xterm.css");
-const FIT_JS: &str = include_str!("../web/vendor/addon-fit.js");
+const WTERM_JS: &str = include_str!("../web/vendor/wterm.js");
+const WTERM_CSS: &str = include_str!("../web/vendor/wterm.css");
 
 struct Session {
     runtime: Runtime,
-    history: Mutex<Vec<String>>,
     busy: AtomicBool,
 }
 
@@ -33,11 +31,11 @@ pub fn listen_addr(flag: Option<&str>) -> String {
 
 pub fn run(runtime: Runtime, listen: &str) -> Result<String, RuntimeError> {
     runtime.current_bundle()?;
+    crate::owner::ensure(&runtime)?;
     let server = Server::http(listen).map_err(|err| RuntimeError::Message(err.to_string()))?;
     println!("web http://{listen}");
     let session = Arc::new(Session {
         runtime,
-        history: Mutex::new(Vec::new()),
         busy: AtomicBool::new(false),
     });
     for request in server.incoming_requests() {
@@ -54,9 +52,8 @@ fn handle(session: Arc<Session>, mut request: Request) {
         (Method::Get, "/") => html(INDEX),
         (Method::Get, "/app.css") => asset("text/css; charset=utf-8", CSS),
         (Method::Get, "/app.js") => asset("text/javascript; charset=utf-8", JS),
-        (Method::Get, "/vendor/xterm.js") => asset("text/javascript; charset=utf-8", XTERM_JS),
-        (Method::Get, "/vendor/xterm.css") => asset("text/css; charset=utf-8", XTERM_CSS),
-        (Method::Get, "/vendor/addon-fit.js") => asset("text/javascript; charset=utf-8", FIT_JS),
+        (Method::Get, "/vendor/wterm.js") => asset("text/javascript; charset=utf-8", WTERM_JS),
+        (Method::Get, "/vendor/wterm.css") => asset("text/css; charset=utf-8", WTERM_CSS),
         (Method::Get, "/api/status") => json_ok(status(&session)),
         (Method::Get, "/api/history") => json_ok(history(&session)),
         (Method::Post, "/api/turn") => match read_body(&mut request) {
@@ -89,16 +86,10 @@ fn turn(session: &Session, body: &str) -> Response<std::io::Cursor<Vec<u8>>> {
     {
         return json_err(409, "the mind is already answering");
     }
-    let history = session.history.lock().unwrap().clone();
-    let result = session.runtime.turn(text, &history);
+    let result = crate::owner::turn(&session.runtime, text);
     session.busy.store(false, Ordering::SeqCst);
     match result {
-        Ok(reply) => {
-            let mut history = session.history.lock().unwrap();
-            history.push(format!("user: {text}"));
-            history.push(format!("agent: {reply}"));
-            json_ok(json!({ "reply": reply }))
-        }
+        Ok(reply) => json_ok(json!({ "reply": reply })),
         Err(err) => json_err(500, &err.to_string()),
     }
 }
@@ -109,7 +100,7 @@ fn status(session: &Session) -> Value {
         "booted": bundle.as_ref().map(|item| item.bundle_hash.clone()),
         "driver": bundle.as_ref().map(|item| item.llm.driver.clone()),
         "model": bundle.as_ref().map(|item| item.llm.model.name.clone()),
-        "busy": session.busy.load(Ordering::SeqCst),
+        "busy": session.busy.load(Ordering::SeqCst) || crate::owner::busy(&session.runtime),
         "time": fact(session, "time.read"),
         "health": fact(session, "health.read"),
         "disk": fact(session, "disk.read"),
@@ -120,7 +111,8 @@ fn status(session: &Session) -> Value {
 }
 
 fn history(session: &Session) -> Value {
-    json!({ "turns": session.history.lock().unwrap().clone() })
+    let turns = crate::owner::history(&session.runtime).unwrap_or_default();
+    json!({ "turns": turns })
 }
 
 fn fact(session: &Session, action: &str) -> Value {
