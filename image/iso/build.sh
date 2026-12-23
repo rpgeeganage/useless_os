@@ -39,6 +39,15 @@ docker cp "$CID:/usr/lib/useless/trusted/policy.json" "$PAYLOAD/policy.json"
 docker cp "$CID:/usr/lib/useless/trusted/llm.json" "$PAYLOAD/llm.json"
 docker cp "$CID:/usr/lib/useless/trusted/skills/." "$PAYLOAD/skills/"
 cp "$CACHE/mind.gguf" "$PAYLOAD/mind.gguf"
+docker rm -f "$CID" >/dev/null
+trap - EXIT
+
+if [ "${GITHUB_ACTIONS:-}" = true ]; then
+  rm -f "$CACHE/mind.gguf"
+  docker image rm -f "$IMAGE" >/dev/null || true
+  docker builder prune -af >/dev/null || true
+  df -h
+fi
 
 docker build --platform "$PLATFORM" -t "useless-os:iso-builder-$ARCH" -f "$ROOT/image/iso/Dockerfile" "$ROOT/image/iso"
 

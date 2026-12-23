@@ -94,6 +94,8 @@ git push origin v0.1.0
 4. Builds the Raspberry Pi image on `ubuntu-24.04-arm`
 5. Creates a GitHub release with the changelog and the image parts
 
+The x86_64 runner must keep several gigabytes free while the live filesystem, squashfs, ISO, and VM disk exist together. The workflow removes large unused toolchains, deletes the CLI image and model cache after the payload is copied, and stops before `xorriso` if free space is short.
+
 GitHub release files must stay under 2 GiB, so the workflow gzips the images and splits them into parts. Reassemble with:
 
 ```sh

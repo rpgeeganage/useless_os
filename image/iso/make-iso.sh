@@ -166,6 +166,8 @@ cat > "$ROOTFS/etc/hosts" <<'EOF'
 EOF
 
 chroot "$ROOTFS" update-initramfs -u -k all
+chroot "$ROOTFS" apt-get clean
+rm -rf "$ROOTFS/var/lib/apt/lists/"* "$ROOTFS/var/cache/apt/archives/"*
 
 KERNEL=$(basename "$ROOTFS"/boot/vmlinuz-*)
 INITRD=$(basename "$ROOTFS"/boot/initrd.img-*)
@@ -203,6 +205,14 @@ mmd -i /work/efi/efi.img ::/EFI ::/EFI/BOOT
 mcopy -i /work/efi/efi.img "$ISO/EFI/BOOT/$EFI_NAME" ::/EFI/BOOT/"$EFI_NAME"
 cp /work/efi/efi.img "$ISO/efi.img"
 
+df -h /out /work
+ISO_MB=$(du -sm "$ISO" | awk '{print $1}')
+FREE_MB=$(df -Pm /out | awk 'NR==2 {print $4}')
+if [ "$FREE_MB" -lt $((ISO_MB + 256)) ]; then
+  echo "not enough disk for the ISO: ${FREE_MB}M free, need about $((ISO_MB + 256))M" >&2
+  exit 1
+fi
+
 xorriso -as mkisofs \
   -r -V USELESS_OS \
   -o "$OUT_ISO" \
@@ -211,10 +221,19 @@ xorriso -as mkisofs \
   -appended_part_as_gpt \
   "$ISO"
 
+rm -f "$ISO/live/filesystem.squashfs"
+
 ROOT_MB=$(du -sm "$ROOTFS" | awk '{print $1}')
 DISK_MB=$((ROOT_MB + 1024))
 if [ "$DISK_MB" -lt 4096 ]; then
   DISK_MB=4096
+fi
+
+df -h /out
+FREE_MB=$(df -Pm /out | awk 'NR==2 {print $4}')
+if [ "$FREE_MB" -lt $((DISK_MB + 256)) ]; then
+  echo "not enough disk for the VM image: ${FREE_MB}M free, need about $((DISK_MB + 256))M" >&2
+  exit 1
 fi
 
 truncate -s "${DISK_MB}M" "$OUT_IMG"

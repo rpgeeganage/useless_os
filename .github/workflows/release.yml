@@ -48,7 +48,10 @@ jobs:
 
       - name: Free runner disk
         run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL \
+            /usr/local/.ghcup /usr/share/swift /usr/share/miniconda /opt/microsoft /opt/google \
+            /usr/local/share/powershell /usr/local/share/chromium /usr/share/mysql
+          sudo docker system prune -af || true
           df -h
 
       - name: Download and pin the mind model
@@ -65,6 +68,7 @@ jobs:
         run: |
           chmod +x image/iso/build.sh image/iso/make-iso.sh
           USELESS_ARCH=arm64 bash image/iso/build.sh
+          df -h
           ls -lh image/cache/useless-os-arm64.iso image/cache/useless-os-arm64.img
 
       - name: Package ARM64 assets
@@ -95,7 +99,10 @@ jobs:
 
       - name: Free runner disk
         run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL \
+            /usr/local/.ghcup /usr/share/swift /usr/share/miniconda /opt/microsoft /opt/google \
+            /usr/local/share/powershell /usr/local/share/chromium /usr/share/mysql
+          sudo docker system prune -af || true
           df -h
 
       - name: Download and pin the mind model
@@ -112,6 +119,7 @@ jobs:
         run: |
           chmod +x image/iso/build.sh image/iso/make-iso.sh
           USELESS_ARCH=amd64 bash image/iso/build.sh
+          df -h
           ls -lh image/cache/useless-os-amd64.iso image/cache/useless-os-amd64.img
 
       - name: Package x86_64 assets
@@ -142,7 +150,10 @@ jobs:
 
       - name: Free runner disk
         run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL \
+            /usr/local/.ghcup /usr/share/swift /usr/share/miniconda /opt/microsoft /opt/google \
+            /usr/local/share/powershell /usr/local/share/chromium /usr/share/mysql
+          sudo docker system prune -af || true
           df -h
 
       - name: Download and pin the mind model
