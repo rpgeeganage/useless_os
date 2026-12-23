@@ -1,18 +1,12 @@
-# Trusted source
+# What the device signs
 
-Useless OS loads prompt, policy, skills, LLM manifest, and model only from one pinned directory.
+[Useless OS](../README.md) · [Docs](INDEX.md) · [State](STATE.md) · [Models](LLM.md)
 
-```mermaid
-flowchart LR
-  Trust["Pinned trusted directory"] --> Sign["init or sign"]
-  Sign --> Boot["boot verifies signature"]
-  Boot --> Vault["vault copy"]
-  Vault --> Actions["later mind actions"]
-```
+**Keep the device home and its trusted directory together.** The home holds the private key. The trusted directory holds the signed files **and their signature**. Two independent homes pointed at the same writable inputs can replace each other's signatures.
 
 ## Pin
 
-`init` stores the trusted path in `config.json`. A relative `--trusted` value is joined to the current working directory. The stored path is not canonicalized:
+`init` stores the trusted path in `config.json`. A relative `--trusted` value is joined to the current working directory. The runtime stores a path like this without resolving it to a canonical path.
 
 ```json
 {
@@ -21,43 +15,41 @@ flowchart LR
 }
 ```
 
-The mind cannot change this file through `useless do`.
+The global `--trusted` flag chooses the directory at `init`. Later `sign`, `boot` and `llm-update` use the pinned path. For experiments, [make an isolated copy](LEARN.md#1-what-this-os-is) before initializing.
 
 ## Files
 
-| File | Writer |
-|---|---|
-| `prompt.md` | Human or later owner tool |
-| `policy.json` | Human or later owner tool |
-| `llm.json` | Human or later owner tool |
-| `skills/<name>/SKILL.md` | Human or later owner tool |
-| model file named by `llm.json` | Image build or owner update |
-| `bundle.sig` | `useless init` or `useless sign` |
+| Path relative to the pinned directory | What it controls |
+| --- | --- |
+| `prompt.md` | Instructions the resident agent starts with |
+| `policy.json` | Allowed actions, filesystem labels, network hosts, driver list and guest maximum |
+| `llm.json` | Driver, relative model path, expected hash and runtime settings |
+| `skills/<name>/SKILL.md` and companion files | Catalog, guidance and supporting material |
+| Model file | Local weights checked against the manifest |
+| `bundle.sig` | Signature written by `init` or `sign` |
 
 ## Verification
 
-Boot and `llm-update` load the trusted files, check the model SHA-256, rebuild the bundle hash, and check the signature with `owner_pub`. A successful boot writes those verified bytes into the vault.
-
-The private key is used only by `init` and `sign`. It lives in `owner.key`.
+The loader checks the policy, driver, skill pack and manifest. For a local model it verifies the weights against `model.sha256`. The signed bundle includes the manifest that pins that hash. Whitespace edits to signed JSON change the signed bytes. [Bundle format](HOW_IT_WORKS.md#5-bundle-hash-and-signature) · [Loader](../src/bundle.rs)
 
 ## Fail closed
 
-Verification fails when:
+A missing or invalid input cannot become the active candidate. On first boot a bad signature or mismatched model can fail directly. On an established device, a failed candidate can leave a valid older generation available. Never use a successful exit code alone to decide which version is active.
 
-- the trusted directory is missing a required file
-- the policy or LLM manifest does not validate
-- a skill is not a directory with a valid `SKILL.md`
-- the model hash does not match
-- the driver is unknown or not allowed by policy
-- the signature is missing
-- the signature does not match the current bytes and owner key
+## Recovery
+
+| What you see | Meaning | Next check |
+| --- | --- | --- |
+| `booted <hash>` | The selected candidate installed normally | Compare the hash to the expected signed bundle. |
+| `recovered <hash> (<reason>)` | A saved signed bundle was installed after a failure | Read `mind/recovery.json` and confirm the active hash. Investigate the rejected inputs. |
+| Error or `safe stop` | Verification, staging, compatibility or driver checks prevented a normal start | Keep the evidence and inspect the input paths and recovery record before retrying. |
+
+[Generation selection](../src/generation.rs) checks the previous saved generation before the current one when attempting recovery. Incompatible data stops boot. `vault.prev/` is a separate copy of the former vault. It does not select the generation or restore user data.
 
 ## After boot
 
-Actions read the vault, not the live trusted directory. Editing the trusted model after boot does not change `mind.ask` until `llm-update` or `boot` succeeds.
+Actions load installed files from the vault. Keep it private. [The action loader](../src/gate.rs) does not repeat the original signature check on each request.
 
-A bad edit plus a failed `boot` leaves the previous vault in place if one already existed.
+To change inputs deliberately, review the pinned directory, stop active work and run `sign` against the correct home. Record the printed hash. Run `boot` for a full change or [update just the model](LLM.md#update-path). Verify the active hash with `status` and inspect `llm-status` before resuming. Signing unknown changes would authorize them.
 
-## What is not a trusted source yet
-
-This cut does not fetch from a phone or HTTPS endpoint. A local directory stands in for that later source. The signature, model hash, and pin are the trust mechanism.
+The source is a local directory. There is no remote enrollment service for trusted inputs.

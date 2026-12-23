@@ -1,67 +1,47 @@
-# LLM drivers
+# Which model is answering?
 
-The mind is a model loaded by a driver. The body owns driver selection and model bytes.
+[Useless OS](../README.md) · [Docs](INDEX.md) · [Build the image](DOCKER.md) · [Signed inputs](TRUSTED_SOURCE.md)
 
-```mermaid
-flowchart LR
-  Turn["Owner turn"] --> Local{"signed driver"}
-  Local -->|stub| Stub["Host stub"]
-  Local -->|llama.cpp| Llama["Resident llama-server or llama-cli"]
-  Llama --> Enhance{"mind.enhance and key stored?"}
-  Enhance -->|yes| Frontier["openai enhancement"]
-  Enhance -->|no| Llama
-```
+An echo proves that a prompt reached the test driver. A live investigation also needs a loaded model and a report you can read back. Check the [run 27 walkthrough](../examples/bench/README.md) for the difference.
 
 ## Manifest
 
-`llm.json` is part of the trusted source:
+| Manifest | Selected driver | Context | Max tokens | Threads |
+| --- | --- | ---: | ---: | ---: |
+| [Development host](../trusted/llm.json) | `stub` | 8192 | 512 | 4 |
+| [Development image](../image/llm.json) | `llama.cpp` | 32768 | 512 | 4 |
+| [Bench image](../profiles/bench/llm.json) | `llama.cpp` | 16384 | 512 | 4 |
 
-```json
-{
-  "version": 1,
-  "driver": "llama.cpp",
-  "model": {
-    "name": "Qwen3-4B-Instruct-2507",
-    "file": "models/mind.gguf",
-    "sha256": "<64 hex chars>"
-  },
-  "runtime": {
-    "context": 32768,
-    "max_tokens": 512,
-    "threads": 4
-  }
-}
-```
+Both image manifests pin the same Qwen3-4B-Instruct-2507 GGUF. The development image has a larger context to fit its broader tool set. ISO and Pi builders inherit the manifest from the selected image. The [bench stub](../profiles/bench/llm.stub.json) is for fixtures.
 
-The Docker, ISO, and Pi manifests use context `32768` and `max_tokens` `512`, so the local mind can hold the skill catalog, the advertised body tools, and a turn. The host stub manifest can stay smaller. If `runtime` is omitted, the body defaults to context `2048`, `max_tokens` `512`, and `4` threads.
-
-`file` must be a relative path inside the trusted directory. Symlinks, hard links, absolute paths, and `..` are rejected. `sha256` must match the file bytes.
+The manifest names a relative model file and its SHA-256. Keep the file under the trusted directory. Missing runtime settings default to a 2048-token context, 512 output tokens and four threads. [Driver implementation](../src/llm.rs)
 
 ## Registered drivers
 
-| Name | Binary | Use |
-|---|---|---|
-| `stub` | none | Host development and tests |
-| `llama.cpp` | `llama-server` when resident, otherwise `llama-cli` | Docker appliance and real local inference |
-| `openai` | `curl` | Enhancement only. Called by `mind.enhance` after a stored key. It does not replace the local mind |
+- **`stub`** lets host tests exercise prompts and storage without running Qwen. Use direct actions for repeatable results.
+- **`llama.cpp`** uses a local model. Boot checks for `llama-cli`. The resident owner starts `llama-server` with `--jinja` and checks its health. Direct completion can use the CLI when there is no resident server.
+- **`openai`** supplies optional enhancement through an OpenAI-compatible endpoint. Boot rejects it as the signed primary driver. The development policy permits the driver. Bench excludes it.
 
-Policy `llm.drivers` is the allow list. The signed manifest must name a registered driver that policy allows.
+For development, use the operator's `do secret.ask frontier` prompt for a key. A direct `do mind.enhance --text "..."` can send content outside the device when permitted. Review the endpoint and data first. See [environment variables](HOW_IT_WORKS.md#environment-variables).
+
+## Readiness
+
+Run `llm-status` for the installed driver, model name and hashes. To inspect the running service use the operator's `GET /api/status` field `model_state` or read `mind/model.state`. The first line is the state. A second line can explain it.
+
+| State | What to do |
+| --- | --- |
+| `Starting` | Wait for loading and health checks. |
+| `Ready` | Run a small real task and retrieve its output. Record the driver and device alongside it. |
+| `Degraded` | Check the reason, binaries and owner log before retrying. |
+| `Stub` | Use the host checks. Record inference as untested. |
+
+The [model supervisor](../src/model.rs) tracks the resident child. A responsive web server or the presence of `owner.port` alone does not establish readiness.
 
 ## Update path
 
-1. Place the new model file in the trusted directory.
-2. Edit `llm.json` with the new driver, name, path, and hash.
-3. Run `useless sign`.
-4. Run `useless llm-update` if prompt, policy, and skills are unchanged.
-5. Run `useless boot` if prompt, policy, or skills also changed.
+1. Stop active turns. Back up the [home and pinned directory](STATE.md#backup-and-restore).
+2. Put the new model in the pinned directory. Review `llm.json`, including its relative file name and expected digest.
+3. Run `sign` for that home. Use `llm-update` when only model inputs changed. Use `boot` when the prompt, skills or policy also changed.
+4. Compare installed hashes and restart the owner to load the chosen model. Check readiness and retrieve a new report before attributing a result to it.
 
-The body copies the verified model into the vault. Later `mind.ask` calls use the vault copy.
-
-## What the mind can do
-
-- `llm.read` reports the loaded driver and hashes.
-- `mind.ask --text "..."` asks the driver.
-- The console and `intend` send the user prompt to the agent. On `llama.cpp` and `openai`, Rig runs that turn and the body actions are native tools. Host tests use the stub driver.
-- The resident `llama-server` starts with `--jinja`.
-
-The mind cannot write `llm.json`, replace weights, or choose a driver.
+The model-only update installs the model and manifest. It does not perform the full boot generation lifecycle.

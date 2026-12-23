@@ -1,83 +1,87 @@
 # Release readiness
 
-This report is for the current working tree, not for a published tag. It does not edit version numbers, tag, publish, or declare a score.
+[Useless OS](../README.md) · [Docs](INDEX.md) · [Tests](TEST.md) · [Open work](DEVELOPMENT_PLAN.md) · [Pilot](PILOT.md)
 
-**Decision: HOLD.** Critical live, device, review, and customer evidence is missing.
-
-A development build can still be evaluated in isolation. A pilot is a separate founder-run check. A supported release needs the missing evidence below.
+> [!IMPORTANT]
+> **HOLD** · Offline checks and an isolated host demo are available. A fresh bench appliance still needs a verified way to enroll callers. There is no recorded live bench report, supported hardware target or completed pilot for this candidate.
 
 ## Candidate
 
-| Field | Value |
-|---|---|
-| Date | 2026-12-23 |
-| Commit | `a6982d3` plus a dirty working tree |
-| Package version in tree | unchanged |
-| Smallest supported profile | none claimed. Bench files exist; a signed bench image is UNRUN |
-| Smallest supported hardware | none claimed. No current-tree device boot is recorded here |
-| Hosted CI | UNRUN |
+| Field | Reviewed value |
+| --- | --- |
+| Review date | 2026-12-23 |
+| Source | [`v0.1.0` branch](https://github.com/rpgeeganage/useless_os/tree/v0.1.0) at [`75d17d1`](https://github.com/rpgeeganage/useless_os/commit/75d17d11e0cf10da5454959bb664d65c07befbdb), with local documentation edits |
+| Package | [`Cargo.toml`](../Cargo.toml) declares `0.0.3`. The [`v0.0.3` release tag](https://github.com/rpgeeganage/useless_os/tree/v0.0.3) points to an earlier commit. |
+| Local environment | macOS, development inputs, stub driver, disposable home for CLI checks |
+| Supported profile and hardware | None claimed |
 
 ## Evidence classes
 
+**PASS** applies only to the stated check. **UNRUN** means no matching run is recorded here. **BLOCKED** identifies a missing prerequisite. A failing check should keep its failure details and the revision that produced them.
+
 ### Code
 
-| Check | Result | Owner | Method |
-|---|---|---|---|
-| `cargo fmt --all -- --check` | PASS | repository maintainer | rerun on this revision |
-| `cargo clippy --locked --all-targets -- -D warnings` | PASS | repository maintainer | rerun on this revision |
-| `cargo test --locked --no-fail-fast` | PASS. 83 unit, 101 runtime, 29 web | repository maintainer | rerun the locked suite on this revision |
-| Python soak tests | PASS. Included in 35 bench tests | repository maintainer | `python3 -m unittest discover -s tests -p 'test_bench_soak.py'` |
-| Python manifest tests | PASS. 6 tests | repository maintainer | `python3 -m unittest discover -s tests -p 'test_release_manifest.py'` |
-| Bench verifier tests | PASS. 19 tests | repository maintainer | `python3 -m unittest discover -s tests -p 'test_bench_eval.py'` |
-| Demo client tests and dry run | PASS for unit tests and dry run. Live model UNRUN | repository maintainer | `python3 -m unittest discover -s tests -p 'test_bench_client.py'` and `python3 examples/bench/client.py --dry-run` |
-| Eval dry run | PASS for schema and file checks. 100 cases. Live model UNRUN | repository maintainer | `python3 scripts/bench_eval.py --dry-run` |
-| Soak unit tests and dry run | PASS. Device soak UNRUN | repository maintainer | `python3 -m unittest discover -s tests -p 'test_bench_soak.py'` |
-| Manifest unit tests | PASS. 6 tests | repository maintainer | `python3 -m unittest discover -s tests -p 'test_release_manifest.py'` |
-| Hosted check workflow | UNRUN | repository maintainer | run `.github/workflows/check.yml` on Linux and macOS for this revision |
+| Local check | Result |
+| --- | --- |
+| `cargo fmt --all -- --check` and `cargo build --locked --offline` | **PASS** |
+| [Host walkthrough](LEARN.md) | **PASS** for initialization, two boots, memory search after restart, skill list and read, file round trip, recovery status and a preview without a report write |
+| [Local enrollment](LEARN.md#2-initial-passphrases) | **PASS** for development passphrase setup, authentication status and caller issue, list and revocation via CLI |
+| [Catalog comparison](TEST.md#documentation-checks) | **PASS** for 155 actions in each development policy, 12 bench actions, 92 skill links and three driver configuration rows |
+| [Python suites](TEST.md#1-host-checks) | **PASS** for 35 bench tests and 6 release manifest tests |
+| [Client and evaluator](../examples/bench/README.md#try-it-offline) | **PASS** for the dry-run request plan and 100 case definitions |
+| [Soak](TEST.md#soak-monitor) | **PASS** for a dry-run schedule of 10,080 slots |
+| Clippy and full locked test suite | **UNRUN** in this review |
+| Hosted [Linux and macOS checks](../.github/workflows/check.yml) | **UNRUN** for this review. The maintainer should attach matching run links and commit IDs. |
+
+<details>
+<summary>Why older test counts differ</summary>
+
+The earlier development notes recorded these local locked-suite results on 2026-12-23. Both runs included uncommitted changes. They describe their own working trees.
+
+| Earlier base | Unit | Runtime | Web |
+| --- | ---: | ---: | ---: |
+| `5a4aa15` | 82 | 99 | 29 |
+| `a6982d3` | 83 | 101 | 29 |
+
+See [the development history](DEVELOPMENT_PLAN.md#earlier-observations) for older device experiments.
+
+</details>
 
 ### Live model
 
-| Check | Result | Owner | Method |
-|---|---|---|---|
-| Local Qwen bench investigation | UNRUN | device operator | boot a signed appliance with the pinned GGUF and retrieve a report file |
-| 100-case live suite | UNRUN | device operator | run `scripts/bench_eval.py --live` only after the runner exists |
-| Cold start recorded separately | UNRUN | device operator | time first model-ready on the named image |
-
-A stub or dry run is not a live-model pass.
+| Evidence needed | Status and owner |
+| --- | --- |
+| Authenticated first boot of a signed bench image | **BLOCKED** · The runtime maintainer needs to resolve [the enrollment gap](LIMITS.md#restricted-bench-profile). |
+| Qwen investigation and isolation | **UNRUN** · The device operator should retrieve a fresh report, check its reasoning, verify a second caller cannot read it and record cold start separately. |
+| Full live evaluation | **BLOCKED** · The evaluator maintainer needs a live runner. The [reference client](../examples/bench/README.md#live-reference-client) covers one workflow. The evaluator stops at preflight. |
 
 ### Device
 
-| Check | Result | Owner | Method |
-|---|---|---|---|
-| Current-tree Docker rebuild | UNRUN | image builder | build with the pinned GGUF in an isolated environment |
-| Current-tree ARM64 ISO boot | UNRUN | image builder | boot the rebuilt ISO and confirm hello plus auth |
-| x86_64 ISO boot | UNRUN | image builder | boot the x86_64 ISO on named hardware |
-| Raspberry Pi boot | UNRUN | image builder | flash and boot a Pi 4 or Pi 5 |
-| Seven-day soak | UNRUN | device operator | run `scripts/bench_soak.py` on one designated device. A fixture clock is not a device run |
-| Private bind and loopback TLS auth | UNRUN | device operator | confirm authentication behind the terminator on the named image |
+| Evidence needed | Status and owner |
+| --- | --- |
+| Rebuilt [Docker image](DOCKER.md) and [bootable images](IMAGE.md) | **UNRUN** · The image builder should record the selected inputs, model and image digests, manifest and architecture per artifact. |
+| ARM64 and x86-64 EFI, persistent VM and Pi | **UNRUN** · The builder should boot each claimed target, check login and test persistent storage where applicable. |
+| Private bind, TLS forwarding and restart | **UNRUN** · The operator should demonstrate unauthenticated refusal and credential continuity on the actual deployment. |
+| Seven days on one device | **BLOCKED** · The soak command produces a plan. The operator needs real samples, gaps, maintenance and restart records. |
+
+The [packaging workflows](IMAGE.md#verify-what-was-packaged) have different manifest requirements. A passing manifest unit test cannot establish that a workflow produced the files required by the publishing step.
 
 ### Independent review
 
-| Check | Result | Owner | Method |
-|---|---|---|---|
-| Normal run, refusal, and interrupted task | UNRUN | independent reviewer | review the intended hardware, image, model, policy, and revision |
-| Isolation and recovery | UNRUN | independent reviewer | inspect evidence without relying on the author's summary |
+**UNRUN** · An independent reviewer should see a normal investigation, a policy refusal and an interrupted task on the intended build. Include the actor, effect, output, recovery decision and any operator intervention.
 
 ### Customer evidence
 
-| Check | Result | Owner | Method |
-|---|---|---|---|
-| Five-developer pilot | UNRUN | founder | follow [Pilot](PILOT.md). Keep unobserved outcomes blank |
-| Repeat use and paid continuation | UNRUN | founder | record only observed outcomes |
+**UNRUN** · The founder should use the [five-developer worksheet](PILOT.md) to record baseline time, time to a checked result, support time, repeat use and whether anyone chooses paid continuation. Leave missing observations blank.
 
 ## Human checks
 
-Independently review a normal run, a refusal, and an interrupted task using the intended hardware, image, model, policy, and revision. Check isolation and recovery evidence. Record any routine task that forced someone to intervene as a failed autonomy test.
-
-Those reviews are UNRUN for this revision.
+Record routine intervention as a failure of independent operation even if the final report was correct. Keep contradictory findings. Report which facts came from a person, a model, the retrieved file and the runtime's own records.
 
 ## Next missing evidence
 
-The next missing piece is hosted CI on this revision, owned by the repository maintainer. After that, a named-device live model investigation is the next field check, owned by the device operator.
+1. Attach hosted results for the exact candidate, including any failures.
+2. Demonstrate first enrollment on a fresh restricted device, then retrieve a real report with two distinct callers.
+3. Fill the device and review rows with attributable evidence. Update the decision only after reviewing the outstanding risks.
 
-Until those exist, keep the status at HOLD.
+When the candidate changes, start a new record with its commit, local changes, device, profile and model. Retain the earlier evidence under its original revision.

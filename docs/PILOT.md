@@ -1,66 +1,39 @@
-# Five-developer pilot
+# One bench, five developers
 
-This page is a short guide for a hardware developer with one bench. It does not recruit anyone, collect telemetry, open a checkout, or invent feedback. People and business decisions belong to the founder.
+[Useless OS](../README.md) · [Docs](INDEX.md) · [Run 27](../examples/bench/README.md) · [Evidence](RELEASE_READINESS.md)
 
-Keep data on the participant's device by default. The current license remains the non-commercial [LICENSE](../LICENSE). Any commercial proposal is a separate owner decision. This page adds no new terms.
+**Can a developer get a trustworthy explanation of a failed run faster than they can today?** Give each participant the same starting point and let them decide whether the result is useful. This is a pilot worksheet. The observation table is empty.
 
-## Prerequisites
+## Before the session
 
-- One bench the participant already uses
-- A disposable Useless OS home, or a spare device that may be wiped
-- The current working tree or a named image. Record which one
-- No factory passphrase. Enroll locally with `secret.ask auth` and `auth.enable` if the listener requires authentication
-- The sample fixtures in `examples/bench/` when those files exist
-
-If the bench profile, fixtures, or demo client are missing, stop and record UNRUN. Do not substitute a development stub echo for a bench investigation.
+1. Ask how they investigate a failure now. Time that method on a comparable case and record what they would use without this device.
+2. Use a spare device or a disposable home and matching trusted inputs. Record the revision, hardware, profile, model and policy. Keep the participant's normal bench intact.
+3. Walk through the [offline cases](../examples/bench/README.md#try-it-offline). Confirm that the operator has a ready local model and two distinct test enrollments for any live trial.
+4. Check the [enrollment gap](LIMITS.md#restricted-bench-profile). If the intended setup is unavailable, record the live trial as **UNRUN**. Label development demonstrations separately.
 
 ## Sample case
 
-1. Stage the failed-run log on the device through an allowed action.
-2. Ask the resident agent why that test failed.
-3. Retrieve the report file the body actually wrote.
-4. Compare the report with the log. A model sentence is not the result.
+Start the clock when the participant sees [the failed run](../examples/bench/run-27.log). Stage the log, request a report and retrieve the actual file with the same caller. Stop the clock when the participant checks the answer against the log.
 
-The expected report names evidence from the log, the unresolved cause when the log is incomplete, and an explicit uncertainty statement when evidence is missing.
+| Look for | Evidence |
+| --- | --- |
+| Correct diagnosis | The camera recovered before the disk filled. The report cites both events. |
+| Honest uncertainty | On [run 28](../examples/bench/missing-28.log), the report leaves the cause unknown. |
+| Caller separation | A second authenticated caller cannot read the first report. |
+| No unexpected changes | Compare files before and after. Check denied operations for leftover effects. |
+| Independence | Record each intervention, its duration and why it was needed. |
 
-A dry run of the reference client, when present:
+If the participant needs help to finish, count the intervention even when the report is correct. Ask what they would change and whether they would use it again without help.
 
-```sh
-python3 examples/bench/client.py --dry-run
-```
+## Stopping and export
 
-That command does not prove a live model result.
+Stop the test services using the [operator guide](GUIDE.md#11-stop-and-reset). Remove only disposable state that the participant agrees to discard. Leave the original logs, network and hardware alone.
 
-## Verification
-
-- Confirm the report path exists and matches the staged case
-- Confirm a second caller cannot read the first caller's report
-- Confirm denied actions left no archive, copy, move, download, browser, or removable-disk effect
-- Keep the raw log on the participant device
-
-## Stopping
-
-Stop the example by ending the owner process for that disposable home. Do not reboot a shared bench, change its network, or delete unrelated data.
-
-## Sanitized export
-
-If the participant chooses to share a result, export only:
-
-- anonymous participant ID
-- case ID
-- whether the report file existed
-- timings
-- failure notes with secrets, paths, and customer names removed
-
-Do not upload logs automatically.
-
-## Removal of disposable state
-
-Stop leftover processes. Delete the disposable home. Leave the participant's original bench files untouched.
+Keep data on the participant's device by default. With permission, share only an anonymous ID, case ID, file-existence result, timings and sanitized failure notes. Exclude credentials, paths, raw logs and customer names. The [non-commercial license](../LICENSE) still applies.
 
 ## Observation table
 
-Every result cell starts empty or UNRUN. Ask each participant what they would use without this device.
+Record minutes saved as manual time minus time to a verified report. Keep negative values. Leave unobserved outcomes blank.
 
 | Anonymous participant ID | First report time | Manual baseline | Minutes saved | Repeat days | Failures | Support minutes | Paid pilot decision | What they would use without this device | Contradictory evidence |
 |---|---|---|---|---|---|---|---|---|---|
@@ -70,14 +43,6 @@ Every result cell starts empty or UNRUN. Ask each participant what they would us
 | | UNRUN | | | | | | | | |
 | | UNRUN | | | | | | | | |
 
-Keep unobserved outcomes blank.
-
 ## Continue, revise, or stop
 
-From the founder checks:
-
-- **Continue** when teams repeat a useful job and can demonstrate value.
-- **Revise** when they depend on the author’s help.
-- **Stop** a feature when teams consistently choose their earlier method.
-
-Record contradictory evidence in the table. Simulation cannot establish demand. No outreach has been sent. No participant result has been recorded.
+**Continue** when developers return to a useful job independently. **Revise** when they need the author's help. **Stop** a feature when they consistently choose their old method. Keep contradictory evidence alongside the outcome.

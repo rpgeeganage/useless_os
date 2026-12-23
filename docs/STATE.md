@@ -1,13 +1,45 @@
-# State
+# Where state lives
 
-All mutable device state lives under `--home`, default `var/` on the host and `/var/lib/useless` in the Docker image.
+[Useless OS](../README.md) · [Docs](INDEX.md) · [Recovery](TRUSTED_SOURCE.md#recovery) · [Docker storage](DOCKER.md#storage-and-cold-start)
 
-Keep bench and development homes separate. A profile switch must never overwrite an existing home or silently re-sign it. First start signs only when `config.json` is absent.
+**Back up two places.** Device state lives under `--home`. The signing inputs and `bundle.sig` live in the directory pinned by `config.json`. The host defaults to `var/` and `trusted/`. The image uses `/var/lib/useless` and `/usr/lib/useless/trusted`.
+
+## Who owns a file?
+
+When a report seems to disappear, check the enrollment and working directory first. The same relative path can resolve to different files.
+
+| Actor | Workspace relative to the device home | Conversation history |
+| --- | --- | --- |
+| Local operator | `workspace/` | `mind/history.jsonl` |
+| Named protocol caller | `actors/<enrollment-id>/` across A2A, ACP and A2C | Scoped by identity, protocol and session where applicable |
+| Unnamed protocol context | `actors/operator-a2a/`, `actors/operator-a2c/` or `actors/stdio/` for ACP | Separate from the local operator conversation |
+| Guest | `workspace/agents/<name>/` | `agents/<name>/history.jsonl` |
+
+See [workspace selection](../src/state.rs), [history selection](../src/mind.rs) and [token rotation](POLICY.md#caller-routes). An enrollment ID can outlive a token. Recreating a revoked name gives it a different ID.
+
+## Boot and job records
+
+| Path | Why it matters |
+| --- | --- |
+| `generations/selector.json`, `current/` and `previous/` under `generations/` | Saved input generations for recovery. Staging directories can contain additional weight copies. |
+| `mind/recovery.json` | Attempted and active generations, health, data compatibility and rollback reason |
+| `pending/pkg.json` | The local package decision, with its expiry and status |
+| `mind/observations.db` | Journal of run observations |
+| `mind/receipts.jsonl` | Action receipts. Use a request ID for `receipt.read`. |
+| `mind/previews/` and `mind/decisions/` | Simulated plans and recorded application decisions |
+| `mind/resume/` | Resumable job records and protocol operation IDs |
+| `mind/questions/`, `mind/bindings/` and `mind/watches/` | Event questions, device bindings and watch state |
+| `mind/statements/` and `mind/handovers/` | Amendments and transfers between actors |
+| `mind/fixtures/` and `mind/support/` | Local correction fixtures and support state |
 
 ## Files
 
+All paths below are relative to the home. Some appear only after a specific feature runs.
+
+### Trust and installed inputs
+
 | Path | Created by | Contents |
-|---|---|---|
+| --- | --- | --- |
 | `config.json` | `init` | Pinned trusted directory and owner public key |
 | `owner.key` | `init` | Hex Ed25519 private key, mode `0600` on Unix |
 | `vault/prompt.md` | `boot` | Verified prompt bytes |
@@ -17,36 +49,93 @@ Keep bench and development homes separate. A profile switch must never overwrite
 | `vault/<model file>` | `boot` / `llm-update` | Verified model bytes |
 | `vault/bundle.hash` | `boot` / `llm-update` | Combined bundle hash |
 | `llm.json` | `boot` / `llm-update` / `llm.read` | Last loaded driver state |
-| `workspace/` | `init` / `boot` | Mind files. This is home |
-| `workspace/agents/<name>/` | `guest.build` | Guest workspace |
-| `agents/<name>/` | `guest.build` | Guest prompt, policy, cwd, and history |
-| `mind/history.jsonl` | owner turn | Owning-agent history, one `user:` or `agent:` line per record |
+| `vault.prev/` | `boot` | Backup of the former installed vault. Generation selection uses `generations/`. |
+| `self.json` | `self.read` | Last self-model |
+| `booted` | `boot` | Installed bundle marker. Check model readiness separately. |
+
+### Processes, requests and history
+
+| Path | Created by | Contents |
+| --- | --- | --- |
+| `mind/history.jsonl` | Operator turn | Owner history shared by console, web Talk and `intend` |
 | `mind/a2a/` | A2A send, get, list, cancel | One JSON task file per A2A task id, including the creating caller |
 | `mind/acp/` | ACP `session/new` | One JSON file per ACP session id, including the creating caller |
 | `mind/busy` | owner turn | Present while the owner is answering |
-| `mind/secret.pending` | `secret.ask` during a turn | Secret target waiting for the console or web form |
+| `mind/secret.pending` | Secret exchange | Outstanding request ID and target |
 | `mind/secret.reply` | console, web `/api/secret`, or `intend` | One captured secret, mode `0600`. Deleted after the body stores it |
 | `mind/llama.url` | owner | Resident llama-server URL |
 | `mind/llama.pid` | owner | Resident llama-server pid |
-| `mind/model.ready` | owner | Present when the owner finished model load |
-| `secrets/smtp.json` | `mail.setup` | SMTP host, user, and from address |
-| `secrets/smtp.pass` | `secret.ask smtp` | SMTP password |
-| `secrets/peer.tokens` | `peer.login` | Peer caller tokens |
-| `mail.stub` | test or host check | Keeps internet mail on the device and writes `mind/mail.outbox` |
-| `mind/mail.outbox` | internet `mail.send` with `mail.stub` | Last stub internet letter |
-| `mind/flipper-console.json` | `flipper.console` | Last Flipper remote prompt and reply |
-| `mind/events.jsonl` | owner watch and patrol | Device attach, detach, network, and patrol notices |
+| `mind/model.state` | Model supervisor | Current readiness state followed by an optional reason |
+| `owner.pid` | `owner` | Resident owner pid |
+| `owner.port` | Owner | Contains `unix` as a startup marker. The socket is normally `o.sock`. |
+| `mind/history/v1/<key>.jsonl` | Scoped turns | History selected by actor, channel and session |
+| `model.lock` | Model access | Coordinates use of the model |
+| `guests.json` | guest actions | Guest name, pid, alive flag, and job |
+| `audit.jsonl` | Gate | Structured request and decision records. A write can produce multiple lines. |
+
+### Workspaces and memory
+
+| Path | Created by | Contents |
+| --- | --- | --- |
+| `workspace/` | `init` / `boot` | Local operator files |
+| `workspace/agents/<name>/` | `guest.build` | Guest workspace |
+| `agents/<name>/` | `guest.build` | Guest prompt, policy, cwd, and history |
 | `mind/world.json` | `world.write` | Durable owner world facts, mirrored from SQLite |
 | `mind/agent.db` | memory, calendar, mail, peers | Owner SQLite database. Removed while the vault is locked |
 | `mind/agent.db.sealed` | `crypt.enable` | Sealed owner database |
-| `mind/capacity.json` | boot | Last capacity rank and limit notice |
+| `crypt.on` | `crypt.enable` | Present when vault encryption is on |
+| `agents/<name>/world.json` | guest `world.write` | Guest world facts |
+| `agents/<name>/agent.db` | guest memory | Guest SQLite database |
+| `agents/<name>/reminders.json` | guest `remind.set` | Guest reminders |
+| `workspace/backups/` | `world.backup` | Workspace backup archives |
+| `workspace/camera/` | `cam.snap` | Camera pictures. Live preview uses `camera/live.jpg` |
+| `workspace/screen/` | `screen.snap` | Screenshots |
+| `workspace/browse/` | `browse.open` | Saved page notes. Live view uses `browse/live.png` |
+| `cwd` | `init` / `dir.chdir` | Session directory relative to the workspace |
+
+### Credentials and configuration
+
+| Path | Created by | Contents |
+| --- | --- | --- |
+| `secrets/smtp.json` | `mail.setup` | SMTP host, user, and from address |
+| `secrets/smtp.pass` | `secret.ask smtp` | SMTP password |
+| `secrets/peer.tokens` | `peer.login` | Peer caller tokens |
+| `secrets/crypt.salt` | `crypt.enable` | Vault encryption salt |
+| `secrets/crypt.check` | `crypt.enable` | Sealed check bytes used by `crypt.unlock` |
+| `secrets/frontier.key` | `secret.ask` | Frontier API key, mode `0600` |
+| `secrets/wifi.key` | `secret.ask` wifi | Wi-Fi passphrase, mode `0600` |
+| `secrets/vault.key` | `secret.ask` vault | Vault passphrase, mode `0600` |
+| `secrets/auth.pass` | `secret.ask auth` | Temporary enrollment input. Removed by `auth.enable`. |
+| `secrets/auth.hash` | `auth.enable` | Caller authentication verifier. Its presence enables authentication. |
+| `secrets/web.token` | web login | Operator web token |
+| `secrets/callers.json` | Token issuance | Enrollment records, bearer tokens, labels and provisioning grants |
+
+### Test fixtures
+
+| Path | Created by | Contents |
+| --- | --- | --- |
+| `mail.stub` | test or host check | Keeps internet mail on the device and writes `mind/mail.outbox` |
 | `capacity.stub` | test or host check | Forces RAM, CPU, or disk numbers for capacity ranking |
 | `wifi.stub` | test or host check | Stub Wi-Fi network names |
 | `speech.stub` | test or host check | Stub speech text |
 | `peer.stub` | test or host check | Makes peer ping succeed without a live device |
-| `crypt.on` | `crypt.enable` | Present when vault encryption is on |
-| `secrets/crypt.salt` | `crypt.enable` | Vault encryption salt |
-| `secrets/crypt.check` | `crypt.enable` | Sealed check bytes used by `crypt.unlock` |
+| `media.stub` | test or host check | Stub removable disk directory |
+| `clip.stub` | test or host check | Stub clipboard file |
+| `audio.stub` | test or host check | Present when sound play should stay on the stub |
+| `browse.stub` | test or host check | Present when browse should write a stub frame instead of launching the device browser |
+| `camera.stub` | test or host check | Present when the body should use the stub camera |
+| `devices.stub` | test or host check | Stub device lines used instead of live USB, disk, and network scans |
+| `flipper.stub` | test or host check | Present when the body should use the Flipper stub. Guests cannot call Flipper actions |
+| `discover.stub` | test or host check | Stub LAN discovery lines |
+
+### Monitoring and desktop
+
+| Path | Created by | Contents |
+| --- | --- | --- |
+| `mind/mail.outbox` | internet `mail.send` with `mail.stub` | Last stub internet letter |
+| `mind/flipper-console.json` | `flipper.console` | Last Flipper remote prompt and reply |
+| `mind/events.jsonl` | owner watch and patrol | Device attach, detach, network, and patrol notices |
+| `mind/capacity.json` | boot | Last capacity rank and limit notice |
 | `mind/reminders.json` | `remind.set` | Owner reminders |
 | `mind/gaps.json` | `gap.record` | Jobs the catalog could not do |
 | `mind/patrol.json` | owner patrol | Last sentinel snapshot |
@@ -54,42 +143,10 @@ Keep bench and development homes separate. A profile switch must never overwrite
 | `mind/watch.json` | `watch.set` | Named watch guest |
 | `mind/watch.jsonl` | owner watch | Notices logged for the watch guest |
 | `mind/played.txt` | `audio.play` stub | Last stub-played sound path |
-| `agents/<name>/world.json` | guest `world.write` | Guest world facts |
-| `agents/<name>/agent.db` | guest memory | Guest SQLite database |
-| `agents/<name>/reminders.json` | guest `remind.set` | Guest reminders |
-| `workspace/backups/` | `world.backup` | Workspace backup archives |
-| `media.stub` | test or host check | Stub removable disk directory |
-| `clip.stub` | test or host check | Stub clipboard file |
-| `audio.stub` | test or host check | Present when sound play should stay on the stub |
 | `mind/devices.json` | owner watch | Last scanned device snapshot |
 | `mind/view.json` | browse, camera, media, screen | Current desktop viewer state |
 | `mind/cookies.txt` | browse and download | Cookie jar for page fetches and file downloads |
 | `mind/chrome/` | browse render | Headless browser profile for device-side page capture |
-| `workspace/camera/` | `cam.snap` | Camera pictures. Live preview uses `camera/live.jpg` |
-| `workspace/screen/` | `screen.snap` | Screenshots |
-| `workspace/browse/` | `browse.open` | Saved page notes. Live view uses `browse/live.png` |
-| `browse.stub` | test or host check | Present when browse should write a stub frame instead of launching the device browser |
-| `camera.stub` | test or host check | Present when the body should use the stub camera |
-| `devices.stub` | test or host check | Stub device lines used instead of live USB, disk, and network scans |
-| `flipper.stub` | test or host check | Present when the body should use the Flipper stub. Guests cannot call Flipper actions |
-| `owner.pid` | `owner` | Resident owner pid |
-| `owner.port` | `owner` | Resident owner localhost port |
-| `vault.prev/` | `boot` | Copy of the previous vault |
-| `cwd` | `init` / `dir.chdir` | Session directory relative to the workspace |
-| `secrets/frontier.key` | `secret.ask` | Frontier API key, mode `0600` |
-| `secrets/wifi.key` | `secret.ask` wifi | Wi-Fi passphrase, mode `0600` |
-| `secrets/vault.key` | `secret.ask` vault | Vault passphrase, mode `0600` |
-| `secrets/auth.pass` | `secret.ask` auth | Caller passphrase, mode `0600`. Absent on first boot |
-| `secrets/auth.hash` | `auth.enable` | Caller passphrase hash. Absent until authentication is turned on |
-| `secrets/web.token` | web login | Operator web token |
-| `secrets/callers.json` | `caller.add` or login with `caller` | Per-caller tokens |
-| `mind/callers/<name>/history.jsonl` | A2A or ACP turn with a caller token | That caller's transcript |
-| `discover.stub` | test or host check | Stub LAN discovery lines |
-| `model.lock` | driver call | Present while one mind turn is running |
-| `guests.json` | guest actions | Guest name, pid, alive flag, and job |
-| `self.json` | `self.read` | Last self-model |
-| `booted` | `boot` | Presence means actions may run |
-| `audit.jsonl` | gated actions | One JSON object per line |
 
 ## Guest record
 
@@ -114,8 +171,15 @@ Keep bench and development homes separate. A profile switch must never overwrite
 }
 ```
 
+## Backup and restore
+
+1. Stop writes and verify that the owner, web server and guests for this device are stopped. Record the image revision, profile and active hash.
+2. Preserve the whole home and the matching signed source with permissions intact. Keep keys, tokens, SQLite data, transcripts and logs private. A workspace archive alone omits the device identity.
+3. Restore into unused storage with the same pinned trusted path. Keep the original backup intact. Do not run `init` over restored state.
+4. Boot in isolation. Check the active hash, recovery record, expected authentication and model state. Read back one known file before serving callers.
+
+The memory lock seals the owner database. It leaves other state, including workspace files and JSON mirrors, outside that protection.
+
 ## Reset
 
-This cut has no `reset` command. To start over, stop leftover guest agents if needed, delete the disposable home directory, and run `init` again.
-
-Deleting the home does not delete `bundle.sig`. A new `init` writes a new owner key and a new signature. Restore a backup onto a fresh unused home and the last known good image. Never reset credentials silently. See [Docker](DOCKER.md).
+There is no reset command. For another experiment, create a fresh home and a new copy of the trusted inputs. Retire only the disposable pair after [stopping its processes](GUIDE.md#11-stop-and-reset).
