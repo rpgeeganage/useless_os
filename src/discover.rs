@@ -59,15 +59,12 @@ pub fn scan(home: &Home) -> Result<String, String> {
     let mut found = Vec::new();
     let mut buf = [0u8; 1024];
     while started.elapsed() < Duration::from_millis(1500) {
-        match socket.recv_from(&mut buf) {
-            Ok((len, _)) => {
-                if let Ok(value) = serde_json::from_slice::<serde_json::Value>(&buf[..len]) {
-                    if value.get("useless").and_then(|item| item.as_u64()) == Some(1) {
-                        found.push(value);
-                    }
+        if let Ok((len, _)) = socket.recv_from(&mut buf) {
+            if let Ok(value) = serde_json::from_slice::<serde_json::Value>(&buf[..len]) {
+                if value.get("useless").and_then(|item| item.as_u64()) == Some(1) {
+                    found.push(value);
                 }
             }
-            Err(_) => {}
         }
     }
     serde_json::to_string_pretty(&found).map_err(|err| err.to_string())

@@ -1,6 +1,8 @@
 # Learn Useless OS
 
-This page is the start-here map for a person or an external agent. It states what the current cut does, how to start it, how the first passphrases work, and how to verify the device.
+This page is the start-here map for a person or an external agent. It states what the current working tree does, how to start it, how the first passphrases work, and how to verify the device.
+
+The first job is a bench investigation: ask why a test failed and retrieve a report backed by the log. Dry-run the fixtures with `python3 examples/bench/client.py --dry-run`. A stub echo is not a bench result. A live Qwen investigation is UNRUN. Reset a disposable home by stopping leftover processes and deleting that throwaway directory.
 
 The documentation set is listed in [Documentation](INDEX.md). If a behavior is not in [How Useless OS works](HOW_IT_WORKS.md), this cut does not implement it.
 
@@ -148,7 +150,7 @@ The signed catalog has 92 Agent Skills. `skill.list` prints one `name: descripti
 
 Capacity ranks turn later features off when RAM, CPU, or disk is short. The console names the limited features.
 
-A guest keeps a reduced policy. Guests may use files, world facts, SQLite memory, reminders, calendar, mail send and read, `script.run`, and jailed Python 3 or JavaScript. Guests cannot build other agents, store secrets, set SMTP, install packages, join Wi-Fi, speak, encrypt the vault, turn on caller authentication, talk to peers, or use the Flipper.
+A guest keeps a reduced policy. Guests may use files, world facts, SQLite memory, reminders, calendar, and mail send and read. Delegated `script.run` and `code.run` stay off. Guests cannot build other agents, store secrets, set SMTP, install packages, join Wi-Fi, speak, encrypt the vault, turn on caller authentication, talk to peers, or use the Flipper. A named caller token cannot use operator `/api/*` routes.
 
 ## 6. Call the device as an external agent
 
@@ -260,7 +262,7 @@ Expected host results:
 
 | Check | Result |
 |---|---|
-| `cargo test` | 23 unit, 54 runtime, 8 web |
+| `cargo test --locked --no-fail-fast` | Last recorded run on 2026-12-23 passed. See [Test](TEST.md) |
 | `skill.list` | 92 catalog lines |
 | `auth.status` before enable | `caller authentication is off` |
 | `memory.write` | `remembered person:ada` |

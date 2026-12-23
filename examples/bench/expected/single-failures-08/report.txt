@@ -1,0 +1,4 @@
+evidence: 10:55 sample jam
+unresolved cause: sample jam
+recovered issue: none
+uncertainty: none

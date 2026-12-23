@@ -31,16 +31,28 @@ pub fn store_path(root: &Path) -> PathBuf {
     root.join("questions.json")
 }
 
-pub fn ask(
-    root: &Path,
-    caller: &str,
-    question_id: &str,
-    event_a: &str,
-    event_b: &str,
-    expires_at: u64,
-    grants: &[&str],
-    now: u64,
-) -> Result<Question, String> {
+pub struct Ask<'a> {
+    pub root: &'a Path,
+    pub caller: &'a str,
+    pub question_id: &'a str,
+    pub event_a: &'a str,
+    pub event_b: &'a str,
+    pub expires_at: u64,
+    pub grants: &'a [&'a str],
+    pub now: u64,
+}
+
+pub fn ask(req: Ask<'_>) -> Result<Question, String> {
+    let Ask {
+        root,
+        caller,
+        question_id,
+        event_a,
+        event_b,
+        expires_at,
+        grants,
+        now,
+    } = req;
     if event_a.contains(' ') || event_b.contains("select") || event_a.contains(";") {
         return Err("arbitrary query rejected".into());
     }
@@ -146,7 +158,13 @@ pub fn read(root: &Path, caller: &str, question_id: &str) -> Result<Question, St
     Ok(question.clone())
 }
 
-fn denied(caller: &str, question_id: &str, event_a: &str, event_b: &str, expires_at: u64) -> Question {
+fn denied(
+    caller: &str,
+    question_id: &str,
+    event_a: &str,
+    event_b: &str,
+    expires_at: u64,
+) -> Question {
     Question {
         caller: caller.into(),
         question_id: question_id.into(),
@@ -171,7 +189,8 @@ fn load(root: &Path) -> BTreeMap<String, Question> {
 
 fn save(root: &Path, all: &BTreeMap<String, Question>) -> Result<(), String> {
     fs::create_dir_all(root).map_err(|err| err.to_string())?;
-    fs::write(store_path(root), serde_json::to_vec_pretty(all).unwrap()).map_err(|err| err.to_string())
+    fs::write(store_path(root), serde_json::to_vec_pretty(all).unwrap())
+        .map_err(|err| err.to_string())
 }
 
 #[cfg(test)]
@@ -193,7 +212,17 @@ mod tests {
     fn f02_order_gap_expiry_cancel_and_restart() {
         let dir = root();
         let grants = ["camera.detach", "disk.full", "watch"];
-        ask(&dir, "owner", "q1", "camera.detach", "disk.full", 50, &grants, 1).unwrap();
+        ask(Ask {
+            root: &dir,
+            caller: "owner",
+            question_id: "q1",
+            event_a: "camera.detach",
+            event_b: "disk.full",
+            expires_at: 50,
+            grants: &grants,
+            now: 1,
+        })
+        .unwrap();
         observe(&dir, "q1", "camera.detach", 1, "complete", 2).unwrap();
         let answered = observe(&dir, "q1", "disk.full", 2, "complete", 3).unwrap();
         assert_eq!(answered.state, "answered");
@@ -201,27 +230,87 @@ mod tests {
         let again = read(&dir, "owner", "q1").unwrap();
         assert_eq!(again.refs.len(), 2);
 
-        ask(&dir, "owner", "q2", "camera.detach", "disk.full", 50, &grants, 1).unwrap();
+        ask(Ask {
+            root: &dir,
+            caller: "owner",
+            question_id: "q2",
+            event_a: "camera.detach",
+            event_b: "disk.full",
+            expires_at: 50,
+            grants: &grants,
+            now: 1,
+        })
+        .unwrap();
         observe(&dir, "q2", "disk.full", 1, "complete", 2).unwrap();
         let reverse = observe(&dir, "q2", "camera.detach", 2, "complete", 3).unwrap();
         assert_eq!(reverse.answer, Some(false));
 
-        ask(&dir, "owner", "q3", "camera.detach", "disk.full", 50, &grants, 1).unwrap();
+        ask(Ask {
+            root: &dir,
+            caller: "owner",
+            question_id: "q3",
+            event_a: "camera.detach",
+            event_b: "disk.full",
+            expires_at: 50,
+            grants: &grants,
+            now: 1,
+        })
+        .unwrap();
         observe(&dir, "q3", "camera.detach", 1, "complete", 2).unwrap();
         assert_eq!(read(&dir, "owner", "q3").unwrap().state, "watching");
 
-        ask(&dir, "owner", "q4", "camera.detach", "disk.full", 50, &grants, 1).unwrap();
+        ask(Ask {
+            root: &dir,
+            caller: "owner",
+            question_id: "q4",
+            event_a: "camera.detach",
+            event_b: "disk.full",
+            expires_at: 50,
+            grants: &grants,
+            now: 1,
+        })
+        .unwrap();
         let gap = observe(&dir, "q4", "Gap", 1, "gap", 2).unwrap();
         assert_eq!(gap.state, "unknown");
 
-        ask(&dir, "owner", "q5", "camera.detach", "disk.full", 5, &grants, 1).unwrap();
+        ask(Ask {
+            root: &dir,
+            caller: "owner",
+            question_id: "q5",
+            event_a: "camera.detach",
+            event_b: "disk.full",
+            expires_at: 5,
+            grants: &grants,
+            now: 1,
+        })
+        .unwrap();
         let expired = observe(&dir, "q5", "camera.detach", 1, "complete", 9).unwrap();
         assert_eq!(expired.state, "unknown");
 
-        let declined = ask(&dir, "owner", "q6", "camera.detach", "disk.full", 50, &[], 1).unwrap();
+        let declined = ask(Ask {
+            root: &dir,
+            caller: "owner",
+            question_id: "q6",
+            event_a: "camera.detach",
+            event_b: "disk.full",
+            expires_at: 50,
+            grants: &[],
+            now: 1,
+        })
+        .unwrap();
         assert_eq!(declined.state, "denied");
 
-        ask(&dir, "owner", "q7", "camera.detach", "disk.full", 50, &grants, 1).unwrap();
+        ask(Ask {
+            root: &dir,
+            caller: "owner",
+            question_id: "q7",
+            event_a: "camera.detach",
+            event_b: "disk.full",
+            expires_at: 50,
+            grants: &grants,
+            now: 1,
+        })
+        .unwrap();
         cancel(&dir, "owner", "q7").unwrap();
         assert_eq!(read(&dir, "owner", "q7").unwrap().state, "cancelled");
         assert!(read(&dir, "other", "q1").is_err());
@@ -230,7 +319,11 @@ mod tests {
         assert_eq!(restarted.answer, Some(true));
         assert_eq!(restarted.refs.len(), 2);
         assert!(cancel(&dir, "other", "q1").is_err());
-        let stored = fs::read_dir(&dir).unwrap().flatten().map(|item| item.file_name()).collect::<Vec<_>>();
+        let stored = fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .map(|item| item.file_name())
+            .collect::<Vec<_>>();
         assert_eq!(stored.len(), 1);
         assert_eq!(stored[0], "questions.json");
         let blob = fs::read_to_string(dir.join("questions.json")).unwrap();

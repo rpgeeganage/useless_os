@@ -1,0 +1,4 @@
+evidence: door ajar; door closed; interlock opened
+unresolved cause: interlock opened
+recovered issue: door ajar
+uncertainty: none

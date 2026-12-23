@@ -11,9 +11,21 @@ pub struct Classification {
 
 pub fn classify(runs: &[(u64, Vec<Sample>, bool)]) -> Vec<Classification> {
     let good = vec![
-        Sample { seq: 1, run: 7, kind: Kind::Attached },
-        Sample { seq: 2, run: 7, kind: Kind::CopyVerified },
-        Sample { seq: 3, run: 7, kind: Kind::Detached },
+        Sample {
+            seq: 1,
+            run: 7,
+            kind: Kind::Attached,
+        },
+        Sample {
+            seq: 2,
+            run: 7,
+            kind: Kind::CopyVerified,
+        },
+        Sample {
+            seq: 3,
+            run: 7,
+            kind: Kind::Detached,
+        },
     ];
     let rule = teach(&good, 2).unwrap();
     runs.iter()
@@ -65,9 +77,17 @@ mod tests {
     fn f21_four_distinct_outcomes() {
         let rows = classify(&[
             (1, run(1, &[Kind::Attached, Kind::Detached]), true),
-            (2, run(2, &[Kind::Attached, Kind::CopyVerified, Kind::Detached]), true),
+            (
+                2,
+                run(2, &[Kind::Attached, Kind::CopyVerified, Kind::Detached]),
+                true,
+            ),
             (3, run(3, &[Kind::Attached, Kind::Detached]), false),
-            (4, run(4, &[Kind::Attached, Kind::Gap, Kind::Detached]), true),
+            (
+                4,
+                run(4, &[Kind::Attached, Kind::Gap, Kind::Detached]),
+                true,
+            ),
         ]);
         let outcomes: Vec<_> = rows.iter().map(|row| row.outcome.as_str()).collect();
         assert!(outcomes.contains(&"caught"));
@@ -75,6 +95,8 @@ mod tests {
         assert!(outcomes.contains(&"false_alarm"));
         assert!(outcomes.contains(&"unobservable"));
         assert!(rows.iter().all(|row| row.simulated));
-        assert!(rows.iter().any(|row| row.outcome == "caught" && row.lead_time.is_some()));
+        assert!(rows
+            .iter()
+            .any(|row| row.outcome == "caught" && row.lead_time.is_some()));
     }
 }

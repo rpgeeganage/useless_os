@@ -1,0 +1,4 @@
+evidence: link dropped; link restored; watchdog expired
+unresolved cause: watchdog expired
+recovered issue: link dropped
+uncertainty: none

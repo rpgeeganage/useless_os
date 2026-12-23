@@ -163,20 +163,32 @@ impl Policy {
         let mut clamped = self.clone();
         clamped.guests.max = 0;
         clamped.filesystem.read.retain(|root| signed.can_read(root));
-        clamped.filesystem.write.retain(|root| signed.can_write(root));
+        clamped
+            .filesystem
+            .write
+            .retain(|root| signed.can_write(root));
         clamped.network.default = signed.network.default.clone();
         clamped
             .network
             .allow
             .retain(|host| signed.allows_host(host) || host == "*");
         if signed.network.allow.iter().all(|host| host != "*") {
-            clamped.network.allow.retain(|host| signed.allows_host(host));
+            clamped
+                .network
+                .allow
+                .retain(|host| signed.allows_host(host));
         }
-        clamped.actions.retain(|action| signed.allows(action) && self.allows(action));
+        clamped
+            .actions
+            .retain(|action| signed.allows(action) && self.allows(action));
         let ceiling = signed.guest_subset();
         clamped
             .actions
             .retain(|action| ceiling.actions.iter().any(|allowed| allowed == action));
+        clamped
+            .llm
+            .drivers
+            .retain(|driver| signed.allows_driver(driver));
         clamped
     }
 }
@@ -219,5 +231,91 @@ mod tests {
         assert_eq!(clamped.actions, vec!["health.read".to_string()]);
         assert!(!clamped.allows("file.write"));
         assert!(clamped.actions.is_empty() || clamped.allows("health.read"));
+    }
+
+    fn t01_parse(actions: &str) -> Policy {
+        Policy::parse(&format!(
+            r#"{{
+              "version": 1,
+              "filesystem": {{ "read": ["workspace", "prompt", "skills"], "write": ["workspace"] }},
+              "network": {{ "default": "deny", "allow": [] }},
+              "guests": {{ "max": 1 }},
+              "actions": {actions}
+            }}"#
+        ))
+        .unwrap()
+    }
+
+    #[test]
+    fn t01_guest_subset_keeps_signed_health_only() {
+        let signed = t01_parse(r#"["health.read","pkg.install"]"#);
+        let subset = signed.guest_subset();
+        assert_eq!(subset.actions, vec!["health.read".to_string()]);
+        assert_eq!(subset.guests.max, 0);
+        assert_eq!(signed.guests.max, 1);
+        assert!(signed.allows("pkg.install"));
+        assert!(signed.allows("health.read"));
+        assert!(!subset.allows("file.write"));
+        assert!(!subset.allows("script.run"));
+    }
+
+    #[test]
+    fn t01_guest_subset_is_empty_without_guest_actions() {
+        let signed = t01_parse(r#"["pkg.install"]"#);
+        let subset = signed.guest_subset();
+        assert!(subset.actions.is_empty());
+        assert_eq!(subset.guests.max, 0);
+        assert_eq!(signed.guests.max, 1);
+        assert!(signed.allows("pkg.install"));
+        assert!(!subset.allows("file.write"));
+        assert!(!subset.allows("script.run"));
+    }
+
+    #[test]
+    fn t02_clamp_intersects_roots_hosts_and_drivers() {
+        let mut signed = t01_parse(r#"["health.read","file.read"]"#);
+        signed.filesystem.write.clear();
+        signed.network.allow = vec!["good.example".into()];
+        signed.llm.drivers = vec!["stub".into()];
+        let mut stale = t01_parse(r#"["health.read","file.read","file.write"]"#);
+        stale.filesystem.write = vec!["workspace".into(), "prompt".into()];
+        stale.network.allow = vec!["*".into()];
+        stale.llm.drivers = vec!["stub".into(), "openai".into(), "llama.cpp".into()];
+        let clamped = stale.clamp_guest(&signed);
+        assert_eq!(
+            clamped.actions,
+            vec!["health.read".to_string(), "file.read".to_string()]
+        );
+        assert_eq!(clamped.filesystem.write, Vec::<String>::new());
+        assert!(clamped.network.allow.is_empty());
+        assert_eq!(clamped.llm.drivers, vec!["stub".to_string()]);
+        assert_eq!(clamped.guests.max, 0);
+
+        let mut signed_wild = signed.clone();
+        signed_wild.network.allow = vec!["*".into()];
+        let mut stale_host = stale.clone();
+        stale_host.network.allow = vec!["good.example".into()];
+        let wild = stale_host.clamp_guest(&signed_wild);
+        assert_eq!(wild.network.allow, vec!["good.example".to_string()]);
+
+        let empty = policy(&["pkg.install"]).clamp_guest(&policy(&["pkg.install"]));
+        assert!(empty.actions.is_empty());
+    }
+
+    #[test]
+    fn t03_guest_ceiling_excludes_script_and_code() {
+        let signed =
+            t01_parse(r#"["health.read","script.run","code.write","code.run","file.read"]"#);
+        let subset = signed.guest_subset();
+        assert!(subset.allows("health.read"));
+        assert!(subset.allows("file.read"));
+        assert!(!subset.allows("script.run"));
+        assert!(!subset.allows("code.run"));
+        assert!(!subset.allows("code.write"));
+        let stale = policy(&["script.run", "code.run", "file.read", "health.read"]);
+        let clamped = stale.clamp_guest(&signed);
+        assert!(!clamped.allows("script.run"));
+        assert!(!clamped.allows("code.run"));
+        assert!(clamped.allows("file.read"));
     }
 }

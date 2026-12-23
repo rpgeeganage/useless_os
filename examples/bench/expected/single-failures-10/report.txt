@@ -1,0 +1,4 @@
+evidence: 12:46 filter clogged
+unresolved cause: filter clogged
+recovered issue: none
+uncertainty: none

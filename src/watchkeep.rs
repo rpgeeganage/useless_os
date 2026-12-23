@@ -96,9 +96,21 @@ pub fn evaluate_watch(samples: &[Sample], revoked: bool, expired: bool) -> Optio
         return None;
     }
     let good = vec![
-        Sample { seq: 1, run: 7, kind: Kind::Attached },
-        Sample { seq: 2, run: 7, kind: Kind::CopyVerified },
-        Sample { seq: 3, run: 7, kind: Kind::Detached },
+        Sample {
+            seq: 1,
+            run: 7,
+            kind: Kind::Attached,
+        },
+        Sample {
+            seq: 2,
+            run: 7,
+            kind: Kind::CopyVerified,
+        },
+        Sample {
+            seq: 3,
+            run: 7,
+            kind: Kind::Detached,
+        },
     ];
     let rule = teach(&good, 2).ok()?;
     let run = samples.first().map(|item| item.run).unwrap_or(0);
@@ -153,15 +165,32 @@ mod tests {
         assert_eq!(probe(true, true, false), DriverState::Degraded);
         assert_eq!(probe(true, false, true), DriverState::Degraded);
         assert_eq!(probe(true, false, false), DriverState::Ready);
-        assert_eq!(probe_phase(true, false, true, false, false), DriverState::Starting);
-        assert_eq!(probe_phase(false, true, true, false, false), DriverState::Stub);
+        assert_eq!(
+            probe_phase(true, false, true, false, false),
+            DriverState::Starting
+        );
+        assert_eq!(
+            probe_phase(false, true, true, false, false),
+            DriverState::Stub
+        );
         assert!(!reasoning_available(DriverState::Stub));
         assert!(!reasoning_available(DriverState::Starting));
         let omitted = vec![
-            Sample { seq: 1, run: 8, kind: Kind::Attached },
-            Sample { seq: 3, run: 8, kind: Kind::Detached },
+            Sample {
+                seq: 1,
+                run: 8,
+                kind: Kind::Attached,
+            },
+            Sample {
+                seq: 3,
+                run: 8,
+                kind: Kind::Detached,
+            },
         ];
-        assert_eq!(evaluate_watch(&omitted, false, false), Some(Verdict::Missing));
+        assert_eq!(
+            evaluate_watch(&omitted, false, false),
+            Some(Verdict::Missing)
+        );
         assert_eq!(evaluate_watch(&omitted, true, false), None);
         assert!(!reasoning_available(DriverState::Degraded));
         assert!(reasoning_available(DriverState::Ready));

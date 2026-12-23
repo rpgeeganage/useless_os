@@ -1,0 +1,4 @@
+evidence: camera disconnected; camera restored; disk full while saving
+unresolved cause: disk full while saving
+recovered issue: camera disconnected
+uncertainty: none

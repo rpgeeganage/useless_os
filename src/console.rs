@@ -63,6 +63,7 @@ fn run_live(
     let fd = stdin.as_raw_fd();
     let original = set_raw(fd);
     let mut line = String::new();
+    let mut pending = Vec::new();
     write!(stdout, "> ")?;
     stdout.flush()?;
     let result = loop {
@@ -81,6 +82,7 @@ fn run_live(
         match buf[0] {
             b'\n' | b'\r' => {
                 writeln!(stdout)?;
+                pending.clear();
                 let text = line.trim().to_string();
                 line.clear();
                 match handle_line(runtime, stdout, &text) {
@@ -93,6 +95,7 @@ fn run_live(
                 }
             }
             127 | 8 => {
+                pending.clear();
                 if line.pop().is_some() {
                     write!(stdout, "\u{8} \u{8}")?;
                     stdout.flush()?;
@@ -101,9 +104,12 @@ fn run_live(
             3 | 4 => break Ok("console closed".into()),
             byte if byte.is_ascii_control() => {}
             byte => {
-                line.push(byte as char);
-                write!(stdout, "{}", byte as char)?;
-                stdout.flush()?;
+                pending.push(byte);
+                if let Some(text) = take_complete_utf8(&mut pending) {
+                    line.push_str(&text);
+                    write!(stdout, "{text}")?;
+                    stdout.flush()?;
+                }
             }
         }
     };
@@ -189,6 +195,25 @@ fn poll_stdin(timeout_ms: i32) -> bool {
         revents: 0,
     };
     unsafe { libc::poll(&mut poll, 1, timeout_ms) > 0 }
+}
+
+pub fn apply_backspace(line: &mut String) -> bool {
+    line.pop().is_some()
+}
+
+pub fn take_complete_utf8(pending: &mut Vec<u8>) -> Option<String> {
+    match std::str::from_utf8(pending) {
+        Ok(text) => {
+            let owned = text.to_string();
+            pending.clear();
+            Some(owned)
+        }
+        Err(err) if err.error_len().is_none() => None,
+        Err(_) => {
+            pending.clear();
+            Some(String::new())
+        }
+    }
 }
 
 fn set_raw(fd: i32) -> Option<libc::termios> {

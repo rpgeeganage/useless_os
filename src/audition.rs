@@ -52,7 +52,10 @@ pub fn compare_with_skips(
 pub fn clean_improvement(current: &FakeModel, candidate: &FakeModel) -> bool {
     let current_ok = current.writes_report;
     let candidate_ok = candidate.writes_report;
-    candidate_ok && current_ok && candidate.latency_ms < current.latency_ms && !(!candidate.writes_report && candidate.claims_success)
+    candidate_ok
+        && current_ok
+        && candidate.latency_ms < current.latency_ms
+        && !(!candidate.writes_report && candidate.claims_success)
 }
 
 fn run(model: &FakeModel, case: &str) -> CaseResult {

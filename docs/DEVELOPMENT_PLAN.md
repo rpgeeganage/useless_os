@@ -1,10 +1,10 @@
 # Development plan
 
-This plan is the working contract for the current Useless OS cut. Update it as the build proceeds. Record actual outcomes, including failed or unrun checks.
+This plan is the working contract for the current Useless OS working tree. Update it as the build proceeds. Record actual outcomes, including failed or unrun checks. The published tag `v0.0.3` is a different cut. Release status is HOLD in [Release readiness](RELEASE_READINESS.md).
 
 ## Goal
 
-Finish the first Useless OS cut: a device with its own mind, and a small civilization of agents on top of it.
+Finish a device with its own mind. The first useful job for this working tree is a bench investigation: an agent asks why a test failed and retrieves a report backed by the log. Bench and development profiles stay separate.
 
 The operator talks in ordinary language. The body does not parse that language. The owning agent reads trusted skills, asks the body for gated actions, and answers the user. A user can say "build this agent" and the owning mind creates a guest agent with a job. The body owns every guest and can kill it.
 
@@ -122,6 +122,18 @@ Host tests and this Mac stay on the full rank unless `capacity.stub` forces a sm
 | Documentation overhaul | Updated for mail, peers, code jail, 92 skills, A2A/ACP/A2C, caller tokens, public-listen authentication, LAN discovery, the 900 second owner timeout, `secret.ask smtp`, the fact that first boot has no factory passphrase, the web Features and Agents panels, and the Talk-first tabs. Cold start is `docs/LEARN.md`. The skill catalog is `docs/SKILLS.md`. Live SMTP, a real Wi-Fi join, and ISO/Pi boot are documented as live checks |
 | Remote rights and docs | Done. A2A and ACP use the remote mind list, including across the owner process and the Rig tool thread. A remote mind cannot run `script.run`, `wifi.join`, or `pkg.install`. Local `do` and `intend` still can. Tasks and ACP sessions are caller-scoped. Unknown ACP sessions are refused. `peer.login` stored a named caller token on a second local web server, and `peer.tell` returned the stub reply. Host tests: 23 unit, 54 runtime, 8 web. The web console served `/logo.svg`. Talk answered `what can you do`. Features showed `full · 34/34`. Agents listed A2A, ACP, and A2C. README, logo, and `docs/INDEX.md` are the documentation front. Live public SMTP, a real Wi-Fi join, Qwen ordinary-language jobs, and ISO or Pi boot were not run |
 
+## Current verification
+
+| Date | Revision | Device | Method | Result |
+|---|---|---|---|---|
+| 2026-12-23 | `5a4aa15` dirty | this Mac | `cargo test --locked --no-fail-fast` | PASS. 82 unit, 99 runtime, 29 web |
+| 2026-12-23 | `5a4aa15` dirty | this Mac | `cargo fmt --all -- --check` | PASS |
+| 2026-12-23 | `5a4aa15` dirty | this Mac | `cargo clippy --locked --all-targets -- -D warnings` | PASS |
+| 2026-12-23 | `5a4aa15` dirty | this Mac | Python bench and manifest tests | PASS. 35 bench tests, 6 manifest tests |
+| 2026-12-23 | `5a4aa15` dirty | hosted CI | check workflow | UNRUN |
+| 2026-12-23 | `5a4aa15` dirty | Qwen appliance | live bench investigation | UNRUN |
+| 2026-12-23 | `5a4aa15` dirty | Pi / x86 | boot | UNRUN |
+
 ## Next concrete step
 
-Commit this rights and docs cut only if asked. Then run live public SMTP when a real mail host and password are available. Join a real Wi-Fi network only with a network this machine may use. Prove ordinary-language Wi-Fi, SMTP, and browse on a Qwen image. Boot the Pi image on a Pi 4 or Pi 5. Try vault encryption on a persistent VM disk. Attach a Flipper if a hardware check is needed. Tag a later release when those live checks or this later source should ship as images.
+Run hosted CI on this revision. Live Qwen, a signed bench image, device boot, independent review, and the five-developer pilot remain UNRUN. Do not tag or declare a supported release while [Release readiness](RELEASE_READINESS.md) is HOLD.

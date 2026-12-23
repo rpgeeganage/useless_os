@@ -1,0 +1,2 @@
+unresolved cause: disco cheio ao salvar
+language: pt

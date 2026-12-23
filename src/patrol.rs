@@ -72,7 +72,7 @@ pub fn tick(home: &Home) -> Result<Vec<String>, StateError> {
         }
     }
 
-    if model_expected(home) && !home.llama_url_path().exists() {
+    if model_expected(home) && !crate::model::usable(home) {
         found.push((
             "model-down".into(),
             "The local model is not resident.".into(),
@@ -123,7 +123,7 @@ pub fn tick(home: &Home) -> Result<Vec<String>, StateError> {
             .map(|items| items.len())
             .unwrap_or(0),
         guests_dead: dead,
-        model_resident: home.llama_url_path().exists(),
+        model_resident: crate::model::usable(home),
     };
     fs::write(patrol_path(home), serde_json::to_vec_pretty(&snapshot)?)?;
     fs::write(

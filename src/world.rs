@@ -165,7 +165,10 @@ pub fn record_gap(home: &Home, target: Option<&str>, text: Option<&str>) -> Resu
                     .collect::<Vec<_>>()
             })
             .unwrap_or_default();
-        let denied = spec.get("denied").and_then(|value| value.as_bool()).unwrap_or(false);
+        let denied = spec
+            .get("denied")
+            .and_then(|value| value.as_bool())
+            .unwrap_or(false);
         crate::agentjob::remember_structured_gap(home, wanted, missing, denied);
     }
     Ok(format!("recorded missing job {wanted}"))

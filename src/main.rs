@@ -45,6 +45,13 @@ enum Command {
     GuestServe {
         name: String,
     },
+    Pending,
+    Approve {
+        id: String,
+    },
+    Reject {
+        id: String,
+    },
 }
 
 fn main() {
@@ -81,6 +88,9 @@ fn main() {
             text,
         } => runtime.execute(&action, target.as_deref(), text.as_deref()),
         Command::GuestServe { name } => runtime.guest_serve(&name),
+        Command::Pending => runtime.pending_preview(),
+        Command::Approve { id } => runtime.approve_pending(&id),
+        Command::Reject { id } => runtime.reject_pending(&id),
     };
 
     match result {

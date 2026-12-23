@@ -103,32 +103,32 @@ fn agent_system(runtime: &Runtime, bundle: &Bundle) -> Result<String, RuntimeErr
     let remote_allowed;
     let guest_allowed;
     let allowed = if home.guest.is_some() {
-        let mut actions = crate::rights::effective(
+        let mut actions = crate::rights::advertised(
             home,
             &bundle.policy,
             crate::rights::Actor::Guest,
-        )
-        .allowed_actions;
+            runtime.context.origin,
+        );
         actions.push("reply".into());
         guest_allowed = actions.join(", ");
         guest_allowed.as_str()
     } else if runtime.remote_mind() {
-        let mut actions = crate::rights::effective(
+        let mut actions = crate::rights::advertised(
             home,
             &bundle.policy,
             crate::rights::Actor::RemoteMind,
-        )
-        .allowed_actions;
+            runtime.context.origin,
+        );
         actions.push("reply".into());
         remote_allowed = actions.join(", ");
         remote_allowed.as_str()
     } else {
-        let mut actions = crate::rights::effective(
+        let mut actions = crate::rights::advertised(
             home,
             &bundle.policy,
             crate::rights::Actor::Owner,
-        )
-        .allowed_actions;
+            runtime.context.origin,
+        );
         actions.push("reply".into());
         remote_allowed = actions.join(", ");
         remote_allowed.as_str()

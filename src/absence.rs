@@ -47,12 +47,18 @@ pub fn teach(good: &[Sample], crossed_seq: u64) -> Result<Rule, String> {
             return Err("unordered sequence numbers".into());
         }
     }
-    let attached = good.iter().filter(|sample| sample.kind == Kind::Attached).count();
+    let attached = good
+        .iter()
+        .filter(|sample| sample.kind == Kind::Attached)
+        .count();
     let verified = good
         .iter()
         .filter(|sample| sample.kind == Kind::CopyVerified)
         .count();
-    let detached = good.iter().filter(|sample| sample.kind == Kind::Detached).count();
+    let detached = good
+        .iter()
+        .filter(|sample| sample.kind == Kind::Detached)
+        .count();
     if attached != 1 || verified != 1 || detached != 1 || good.len() != 3 {
         return Err("good run must be exactly Attached, CopyVerified, Detached".into());
     }
@@ -139,7 +145,10 @@ pub fn evaluate(rule: &Rule, run: u64, samples: &[Sample]) -> Verdict {
     if inside.iter().any(|sample| sample.kind == Kind::Attached) {
         return Verdict::Unknown;
     }
-    if inside.iter().any(|sample| sample.kind == Kind::CopyVerified) {
+    if inside
+        .iter()
+        .any(|sample| sample.kind == Kind::CopyVerified)
+    {
         Verdict::Satisfied
     } else {
         Verdict::Missing
@@ -181,7 +190,10 @@ mod tests {
     #[test]
     fn f01_watching_open_run() {
         let rule = teach(&good_run(), 2).unwrap();
-        let open = vec![sample(1, 9, Kind::Attached), sample(2, 9, Kind::CopyVerified)];
+        let open = vec![
+            sample(1, 9, Kind::Attached),
+            sample(2, 9, Kind::CopyVerified),
+        ];
         assert_eq!(evaluate(&rule, 9, &open), Verdict::Watching);
         let started = vec![sample(1, 10, Kind::Attached)];
         assert_eq!(evaluate(&rule, 10, &started), Verdict::Watching);
@@ -264,10 +276,7 @@ mod tests {
     #[test]
     fn f01_invalid_order_is_unknown() {
         let rule = teach(&good_run(), 2).unwrap();
-        let bad = vec![
-            sample(3, 13, Kind::Detached),
-            sample(1, 13, Kind::Attached),
-        ];
+        let bad = vec![sample(3, 13, Kind::Detached), sample(1, 13, Kind::Attached)];
         assert_eq!(evaluate(&rule, 13, &bad), Verdict::Unknown);
     }
 }

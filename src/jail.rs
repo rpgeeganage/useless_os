@@ -30,7 +30,7 @@ pub fn confine(
     #[cfg(target_os = "macos")]
     {
         wrap_macos(command, &workspace, interpreter, &home_root)?;
-        return Ok(());
+        Ok(())
     }
     #[cfg(target_os = "linux")]
     {

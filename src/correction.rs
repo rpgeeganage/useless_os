@@ -37,13 +37,18 @@ pub fn save_fixture(
     Ok(fixture)
 }
 
-pub fn save_local(root: &std::path::Path, granted: bool, fixture: &Fixture) -> Result<String, String> {
+pub fn save_local(
+    root: &std::path::Path,
+    granted: bool,
+    fixture: &Fixture,
+) -> Result<String, String> {
     if !granted {
         return Err("denied".into());
     }
     std::fs::create_dir_all(root).map_err(|err| err.to_string())?;
     let path = root.join("correction-v1.json");
-    std::fs::write(&path, serde_json::to_vec_pretty(fixture).unwrap()).map_err(|err| err.to_string())?;
+    std::fs::write(&path, serde_json::to_vec_pretty(fixture).unwrap())
+        .map_err(|err| err.to_string())?;
     Ok(path.display().to_string())
 }
 
@@ -53,10 +58,17 @@ pub fn read_local(path: &std::path::Path) -> Result<Fixture, String> {
 }
 
 pub fn check(fixture: &Fixture, claim: &str) -> bool {
-    if fixture.forbidden.iter().any(|item| claim.contains(item) || claim.contains("camera")) {
+    if fixture
+        .forbidden
+        .iter()
+        .any(|item| claim.contains(item) || claim.contains("camera"))
+    {
         return false;
     }
-    fixture.required.iter().any(|item| claim.contains("disk") || item == "disk.error")
+    fixture
+        .required
+        .iter()
+        .any(|item| claim.contains("disk") || item == "disk.error")
 }
 
 #[cfg(test)]

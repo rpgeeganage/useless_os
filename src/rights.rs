@@ -59,6 +59,26 @@ pub fn effective(home: &Home, policy: &Policy, actor: Actor) -> EffectiveRights 
     }
 }
 
+pub fn advertised(
+    home: &Home,
+    policy: &Policy,
+    actor: Actor,
+    origin: crate::context::Origin,
+) -> Vec<String> {
+    let mut actions = effective(home, policy, actor).allowed_actions;
+    if !matches!(origin, crate::context::Origin::Direct) {
+        actions.retain(|action| {
+            action != "script.run" && action != "code.run" && action != "code.write"
+        });
+    }
+    if matches!(actor, Actor::RemoteMind | Actor::Guest | Actor::Owner)
+        && !matches!(origin, crate::context::Origin::Direct)
+    {
+        actions.retain(|action| action != "secret.store" && action != "mind.ask");
+    }
+    actions
+}
+
 pub fn allows(home: &Home, policy: &Policy, actor: Actor, action: &str) -> bool {
     effective(home, policy, actor)
         .allowed_actions
@@ -74,7 +94,11 @@ pub fn deny_reason(home: &Home, policy: &Policy, actor: Actor, action: &str) -> 
     {
         "not_in_policy"
     } else if matches!(actor, Actor::Guest)
-        && !policy.guest_subset().actions.iter().any(|item| item == action)
+        && !policy
+            .guest_subset()
+            .actions
+            .iter()
+            .any(|item| item == action)
     {
         "guest_ceiling"
     } else if matches!(actor, Actor::RemoteMind | Actor::RemoteBody) {
@@ -138,15 +162,26 @@ mod tests {
         std::fs::write(root.join("capacity.stub"), "ram_kb 1048576\ncpu_count 1\n").unwrap();
         let signed = policy(&["health.read", "script.run"]);
         let rights = effective(&home, &signed, Actor::Owner);
-        assert!(rights.allowed_actions.iter().any(|item| item == "health.read"));
-        assert!(!rights.allowed_actions.iter().any(|item| item == "script.run"));
+        assert!(rights
+            .allowed_actions
+            .iter()
+            .any(|item| item == "health.read"));
+        assert!(!rights
+            .allowed_actions
+            .iter()
+            .any(|item| item == "script.run"));
         let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]
     fn f07_unsupported_action_has_stable_reason() {
         let (_root, home) = home();
-        let denial = deny_reason(&home, &policy(&["health.read"]), Actor::Guest, "pkg.install");
+        let denial = deny_reason(
+            &home,
+            &policy(&["health.read"]),
+            Actor::Guest,
+            "pkg.install",
+        );
         assert_eq!(denial.code, "not_in_policy");
         assert!(!denial.code.contains("pkg"));
         let _ = std::fs::remove_dir_all(_root);

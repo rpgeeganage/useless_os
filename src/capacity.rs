@@ -349,9 +349,15 @@ mod tests {
         let board = board(&home);
         assert_eq!(board["tier"], "survival");
         let features = board["features"].as_array().unwrap();
-        assert!(features.iter().any(|item| item["name"] == "auth" && item["active"] == true));
-        assert!(features.iter().any(|item| item["name"] == "scripts" && item["active"] == false));
-        assert!(features.iter().any(|item| item["name"] == "a2a" && item["active"] == true));
+        assert!(features
+            .iter()
+            .any(|item| item["name"] == "auth" && item["active"] == true));
+        assert!(features
+            .iter()
+            .any(|item| item["name"] == "scripts" && item["active"] == false));
+        assert!(features
+            .iter()
+            .any(|item| item["name"] == "a2a" && item["active"] == true));
         let _ = fs::remove_dir_all(&root);
     }
 }

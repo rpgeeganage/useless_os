@@ -187,7 +187,7 @@ fn debian_catalog_lookup(policy: &Policy, name: &str) -> Result<Option<RemoteHit
     }))
 }
 
-fn normalize_name(raw: &str) -> Result<String, String> {
+pub fn normalize_name(raw: &str) -> Result<String, String> {
     let name = raw.trim().to_lowercase();
     if name.is_empty()
         || name.len() > 64

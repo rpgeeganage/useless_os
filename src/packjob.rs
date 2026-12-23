@@ -9,12 +9,7 @@ pub struct Compatibility {
     pub compatible: bool,
 }
 
-pub fn assess(
-    version: &str,
-    has_media: bool,
-    example_ok: bool,
-    refusal_ok: bool,
-) -> Compatibility {
+pub fn assess(version: &str, has_media: bool, example_ok: bool, refusal_ok: bool) -> Compatibility {
     let mut missing = Vec::new();
     if !has_media {
         missing.push("media".into());

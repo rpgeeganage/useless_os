@@ -11,7 +11,13 @@ permissions:
   contents: write
 
 jobs:
+  check:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/check.yml
+
   changelog:
+    needs: check
     runs-on: ubuntu-latest
     outputs:
       tag: ${{ steps.tag.outputs.tag }}
@@ -39,7 +45,7 @@ jobs:
           path: CHANGELOG.release.md
 
   arm64:
-    needs: changelog
+    needs: [changelog, check]
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 180
     steps:
@@ -90,7 +96,7 @@ jobs:
           path: dist
 
   amd64:
-    needs: changelog
+    needs: [changelog, check]
     runs-on: ubuntu-latest
     timeout-minutes: 180
     steps:
@@ -141,7 +147,7 @@ jobs:
           path: dist
 
   pi:
-    needs: changelog
+    needs: [changelog, check]
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 180
     steps:

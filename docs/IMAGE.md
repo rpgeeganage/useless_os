@@ -13,7 +13,7 @@ flowchart LR
   Pi --> Release
 ```
 
-The published tag on `main` is `v0.0.2` until `v0.0.3` finishes. This later cut includes capacity ranks, SQLite memory, scripts, later-world jobs, jailed code, A2A, ACP, and A2C.
+The published tag on `main` is `v0.0.3`. That tag does not include this working tree. Distinguish a release tag from the current checkout. This working tree is not a supported release.
 
 ## 1. Build the appliance image
 
@@ -80,7 +80,11 @@ That writes:
 - `image/cache/useless-os-amd64.img`
 - `image/cache/SHA256SUMS`
 
-The ISO is a live EFI image. GRUB searches the ISO for `/live/vmlinuz` before it loads the kernel. The `.img` file is a persistent VM disk. Both keep Debian underneath, start the resident owner, start the agent console on tty1, and serve the web console on port 8787. The first boot hashes and copies the local model, so the owner service waits up to 15 minutes before systemd treats start as failed. The ISO installs `espeak-ng`, `python3`, `nodejs`, and NetworkManager. First boot has no factory caller passphrase. The web listener is `0.0.0.0:8787`, so it requires authentication immediately. Set the first passphrase on the tty1 console, then open the web page. The rebuilt ARM64 ISO booted in QEMU on this Mac. That boot used an earlier image. x86_64 ISO boot is still a separate check.
+The ISO is a live EFI image. GRUB searches the ISO for `/live/vmlinuz` before it loads the kernel. The `.img` file is a persistent VM disk. Both keep Debian underneath, start the resident owner, start the agent console on tty1, and serve the web console on port 8787. The first boot hashes and copies the local model, so the owner service waits up to 15 minutes before systemd treats start as failed. The ISO installs `espeak-ng`, `python3`, `nodejs`, and NetworkManager. First boot has no factory caller passphrase. Enrollment stays local.
+
+The intended bench default is a private bind. Authentication stays required even behind a loopback TLS terminator. The current ISO and Pi images still set `USELESS_WEB_LISTEN=0.0.0.0:8787`, so that public listener requires authentication immediately. Set the first passphrase on the tty1 console, then open the web page. Advertise only a configured authenticated HTTPS endpoint off the device. This page does not change host networking.
+
+The rebuilt ARM64 ISO booted in QEMU on this Mac. That boot used an earlier image. x86_64 ISO boot is still a separate check. Current-tree ISO, VM, and Pi rebuilds are UNRUN in this pass.
 
 On this Mac, boot the ARM64 ISO with QEMU. The live check is in [Test](TEST.md#iso-boot).
 
@@ -125,11 +129,14 @@ git push origin v0.0.3
 
 `.github/workflows/release.yml` then:
 
-1. Generates `CHANGELOG.md` from the commits since the previous tag
-2. Builds the ARM64 ISO and VM disk on `ubuntu-24.04-arm`
-3. Builds the x86_64 ISO and VM disk on `ubuntu-latest`
-4. Builds the Raspberry Pi image on `ubuntu-24.04-arm`
-5. Creates a GitHub release with the changelog and the image parts
+1. Runs the read-only check workflow on the same revision
+2. Generates `CHANGELOG.md` from the commits since the previous tag
+3. Builds the ARM64 ISO and VM disk on `ubuntu-24.04-arm`
+4. Builds the x86_64 ISO and VM disk on `ubuntu-latest`
+5. Builds the Raspberry Pi image on `ubuntu-24.04-arm`
+6. Creates a GitHub release with the changelog and the image parts
+
+A failed check prevents the image jobs for that revision. Artifact names stay `arm64`, `amd64`, and `pi`. Hosted CI for this working tree is UNRUN.
 
 The x86_64 runner must keep several gigabytes free while the live filesystem, squashfs, ISO, and VM disk exist together. The workflow removes large unused toolchains, deletes the CLI image and model cache after the payload is copied, and stops before `xorriso` if free space is short. The publish job uploads one image family at a time so the runner does not hold every artifact at once.
 
@@ -141,6 +148,10 @@ gunzip useless-os-arm64.iso.gz
 ```
 
 `workflow_dispatch` on `Release ISO` builds the same artifacts without creating a release. If the images built and publish failed, run `Publish release artifacts` with that run id and tag.
+
+When `USELESS_REVISION`, `USELESS_PROFILE`, `USELESS_ARCH`, or digest environment values are set, `scripts/pack-asset.sh` writes a manifest beside the split parts. `scripts/check_release_manifest.py` checks revision, profile, architecture, parts, and checksums offline. `Publish release artifacts` requires that checker before publish. A missing manifest or a mismatch fails before publication. Existing published assets stay unchanged.
+
+Restore onto a disposable target with the last known good image and a fresh unused home. Copy the backup into that home, boot, and confirm authentication before serving callers. Never reset credentials silently. Keep release credentials outside the image and the repository.
 
 ## 6. License and secrets
 

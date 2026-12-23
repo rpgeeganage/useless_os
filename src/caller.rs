@@ -8,9 +8,34 @@ use std::sync::Mutex;
 thread_local! {
     static CALLER: RefCell<Option<String>> = const { RefCell::new(None) };
     static CHANNEL: RefCell<Option<String>> = const { RefCell::new(None) };
-    static REMOTE_BODY: RefCell<bool> = const { RefCell::new(false) };
-    static REMOTE_MIND: RefCell<bool> = const { RefCell::new(false) };
+    static ORIGIN: RefCell<Option<crate::context::Origin>> = const { RefCell::new(None) };
+    static SESSION: RefCell<Option<String>> = const { RefCell::new(None) };
+    static PROVISIONING: RefCell<bool> = const { RefCell::new(false) };
+    static REQUEST: RefCell<Option<String>> = const { RefCell::new(None) };
 }
+
+const REMOTE_PRIVATE: &[&str] = &[
+    "memory.read",
+    "memory.write",
+    "memory.find",
+    "memory.forget",
+    "world.read",
+    "world.write",
+    "world.find",
+    "world.forget",
+    "remind.set",
+    "remind.list",
+    "remind.cancel",
+    "calendar.add",
+    "calendar.list",
+    "calendar.cancel",
+    "mail.send",
+    "mail.list",
+    "mail.read",
+    "mail.delete",
+    "browse.open",
+    "media.show",
+];
 
 const REMOTE_CONFIG: &[&str] = &[
     "wifi.list",
@@ -47,26 +72,64 @@ pub fn current_channel() -> String {
         .unwrap_or_else(|| "local".into())
 }
 
-pub fn with_remote_body<T>(work: impl FnOnce() -> T) -> T {
-    REMOTE_BODY.with(|slot| *slot.borrow_mut() = true);
+pub fn with_origin<T>(origin: crate::context::Origin, work: impl FnOnce() -> T) -> T {
+    ORIGIN.with(|slot| *slot.borrow_mut() = Some(origin));
     let result = work();
-    REMOTE_BODY.with(|slot| *slot.borrow_mut() = false);
+    ORIGIN.with(|slot| *slot.borrow_mut() = None);
     result
 }
 
-pub fn remote_body() -> bool {
-    REMOTE_BODY.with(|slot| *slot.borrow())
+pub fn current_origin() -> Option<crate::context::Origin> {
+    ORIGIN.with(|slot| *slot.borrow())
 }
 
-pub fn with_remote_mind<T>(work: impl FnOnce() -> T) -> T {
-    REMOTE_MIND.with(|slot| *slot.borrow_mut() = true);
+pub fn with_session<T>(session: Option<String>, work: impl FnOnce() -> T) -> T {
+    SESSION.with(|slot| *slot.borrow_mut() = session);
     let result = work();
-    REMOTE_MIND.with(|slot| *slot.borrow_mut() = false);
+    SESSION.with(|slot| *slot.borrow_mut() = None);
     result
 }
 
-pub fn remote_mind() -> bool {
-    REMOTE_MIND.with(|slot| *slot.borrow())
+pub fn current_session() -> Option<String> {
+    SESSION.with(|slot| slot.borrow().clone())
+}
+
+pub fn with_provisioning<T>(granted: bool, work: impl FnOnce() -> T) -> T {
+    let previous = PROVISIONING.with(|slot| slot.replace(granted));
+    let result = work();
+    PROVISIONING.with(|slot| *slot.borrow_mut() = previous);
+    result
+}
+
+pub fn with_request<T>(id: Option<String>, work: impl FnOnce() -> T) -> T {
+    REQUEST.with(|slot| *slot.borrow_mut() = id);
+    let result = work();
+    REQUEST.with(|slot| *slot.borrow_mut() = None);
+    result
+}
+
+pub fn current_request() -> Option<String> {
+    REQUEST.with(|slot| slot.borrow().clone())
+}
+
+pub fn provisioning_granted() -> bool {
+    if current_caller().is_none() {
+        return true;
+    }
+    PROVISIONING.with(|slot| *slot.borrow())
+}
+
+fn needs_provisioning(action: &str) -> bool {
+    matches!(
+        action,
+        "wifi.join"
+            | "wifi.list"
+            | "wifi.status"
+            | "mail.setup"
+            | "mail.status"
+            | "secret.store"
+            | "secret.status"
+    )
 }
 
 pub fn record_turn(_home: &crate::state::Home, _user: &str, _reply: &str) {
@@ -80,10 +143,17 @@ pub fn reduced_actions(policy: &Policy) -> Vec<String> {
         .guest_subset()
         .actions
         .into_iter()
-        .filter(|action| action != "script.run" && policy.allows(action))
+        .filter(|action| {
+            action != "script.run"
+                && policy.allows(action)
+                && !REMOTE_PRIVATE.iter().any(|private| private == action)
+        })
         .collect();
     for extra in REMOTE_CONFIG {
         if *extra == "watch.rehearse" && crate::caller::current_caller().is_none() {
+            continue;
+        }
+        if needs_provisioning(extra) && !provisioning_granted() {
             continue;
         }
         if policy.allows(extra) && !actions.iter().any(|item| item == extra) {
@@ -107,7 +177,11 @@ pub fn mind_actions(policy: &Policy) -> Vec<String> {
         .guest_subset()
         .actions
         .into_iter()
-        .filter(|action| action != "script.run" && policy.allows(action))
+        .filter(|action| {
+            action != "script.run"
+                && policy.allows(action)
+                && !REMOTE_PRIVATE.iter().any(|private| private == action)
+        })
         .collect()
 }
 
@@ -161,9 +235,9 @@ pub fn save_task(home: &crate::state::Home, task: &Value) -> Result<(), String> 
     if !safe_id(id) {
         return Err("task id is invalid".into());
     }
-    fs::write(
-        dir.join(format!("{id}.json")),
-        serde_json::to_vec_pretty(task).map_err(|err| err.to_string())?,
+    crate::state::write_atomic_bytes(
+        &dir.join(format!("{id}.json")),
+        &serde_json::to_vec_pretty(task).map_err(|err| err.to_string())?,
     )
     .map_err(|err| err.to_string())?;
     let mut tasks = TASKS.lock().map_err(|err| err.to_string())?;
@@ -178,7 +252,18 @@ pub fn load_task(home: &crate::state::Home, id: &str) -> Result<Value, String> {
     }
     let path = home.mind_dir().join("a2a").join(format!("{id}.json"));
     let raw = fs::read_to_string(path).map_err(|_| format!("task {id} was not found"))?;
-    serde_json::from_str(&raw).map_err(|err| err.to_string())
+    let mut task: Value = serde_json::from_str(&raw).map_err(|err| err.to_string())?;
+    let state = task
+        .pointer("/status/state")
+        .and_then(|value| value.as_str())
+        .unwrap_or("");
+    if state == "TASK_STATE_WORKING" {
+        task["status"] = json!({
+            "state": "TASK_STATE_FAILED",
+            "message": "interrupted with outcome unknown"
+        });
+    }
+    Ok(task)
 }
 
 pub fn list_tasks(home: &crate::state::Home) -> Vec<Value> {

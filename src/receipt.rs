@@ -53,18 +53,32 @@ pub fn start(
     )
 }
 
-pub fn finish(
-    home: &Home,
-    request_id: &str,
-    actor_id: &str,
-    origin: &str,
-    action: &str,
-    policy_version: u32,
-    status: &str,
-    reason: &str,
-    output_ref: Option<String>,
-    duration_ms: u64,
-) -> Result<(), String> {
+pub struct Finish<'a> {
+    pub home: &'a Home,
+    pub request_id: &'a str,
+    pub actor_id: &'a str,
+    pub origin: &'a str,
+    pub action: &'a str,
+    pub policy_version: u32,
+    pub status: &'a str,
+    pub reason: &'a str,
+    pub output_ref: Option<String>,
+    pub duration_ms: u64,
+}
+
+pub fn finish(req: Finish<'_>) -> Result<(), String> {
+    let Finish {
+        home,
+        request_id,
+        actor_id,
+        origin,
+        action,
+        policy_version,
+        status,
+        reason,
+        output_ref,
+        duration_ms,
+    } = req;
     write(
         home,
         Receipt {
@@ -115,8 +129,12 @@ fn write(home: &Home, receipt: Receipt) -> Result<(), String> {
         .append(true)
         .open(receipts_path(home))
         .map_err(|err| err.to_string())?;
-    writeln!(file, "{}", serde_json::to_string(&receipt).map_err(|err| err.to_string())?)
-        .map_err(|err| err.to_string())?;
+    writeln!(
+        file,
+        "{}",
+        serde_json::to_string(&receipt).map_err(|err| err.to_string())?
+    )
+    .map_err(|err| err.to_string())?;
     Ok(())
 }
 
@@ -158,33 +176,33 @@ mod tests {
         let (root, home) = home();
         start(&home, "req-1", "actor-a", "owner", "file.write", 1).unwrap();
         fs::write(root.join("workspace/note.txt"), "hello").unwrap();
-        finish(
-            &home,
-            "req-1",
-            "actor-a",
-            "owner",
-            "file.write",
-            1,
-            "applied",
-            "",
-            Some("workspace/note.txt".into()),
-            3,
-        )
+        finish(Finish {
+            home: &home,
+            request_id: "req-1",
+            actor_id: "actor-a",
+            origin: "owner",
+            action: "file.write",
+            policy_version: 1,
+            status: "applied",
+            reason: "",
+            output_ref: Some("workspace/note.txt".into()),
+            duration_ms: 3,
+        })
         .unwrap();
         start(&home, "req-2", "actor-a", "owner", "file.read", 1).unwrap();
         let text = fs::read_to_string(root.join("workspace/note.txt")).unwrap();
-        finish(
-            &home,
-            "req-2",
-            "actor-a",
-            "owner",
-            "file.read",
-            1,
-            "verified",
-            "",
-            Some("workspace/note.txt".into()),
-            2,
-        )
+        finish(Finish {
+            home: &home,
+            request_id: "req-2",
+            actor_id: "actor-a",
+            origin: "owner",
+            action: "file.read",
+            policy_version: 1,
+            status: "verified",
+            reason: "",
+            output_ref: Some("workspace/note.txt".into()),
+            duration_ms: 2,
+        })
         .unwrap();
         assert_eq!(text, "hello");
         let write = load(&home, "req-1", "actor-a").unwrap();
@@ -205,18 +223,18 @@ mod tests {
         fs::create_dir_all(root.join("mind")).unwrap();
         fs::write(root.join("mind/receipts.jsonl"), "not-a-problem").ok();
         let marker = "SECRET-MARKER-xyz";
-        finish(
-            &home,
-            "req-x",
-            "actor-a",
-            "owner",
-            "file.write",
-            1,
-            "denied",
-            marker,
-            None,
-            1,
-        )
+        finish(Finish {
+            home: &home,
+            request_id: "req-x",
+            actor_id: "actor-a",
+            origin: "owner",
+            action: "file.write",
+            policy_version: 1,
+            status: "denied",
+            reason: marker,
+            output_ref: None,
+            duration_ms: 1,
+        })
         .unwrap();
         let blob = serialized(&home);
         assert!(!blob.contains(marker), "{blob}");
@@ -231,36 +249,39 @@ mod tests {
         fs::write(root.join("workspace/out.txt"), "done").unwrap();
         // Simulate a failed result persist by recording unknown.
         fs::write(home.mind_dir().join("fail.finish"), "1").unwrap();
-        let failed = finish(
-            &home,
-            "req-u",
-            "actor-a",
-            "owner",
-            "file.write",
-            1,
-            "applied",
-            "",
-            Some("workspace/out.txt".into()),
-            4,
-        );
+        let failed = finish(Finish {
+            home: &home,
+            request_id: "req-u",
+            actor_id: "actor-a",
+            origin: "owner",
+            action: "file.write",
+            policy_version: 1,
+            status: "applied",
+            reason: "",
+            output_ref: Some("workspace/out.txt".into()),
+            duration_ms: 4,
+        });
         assert!(failed.is_err());
         fs::remove_file(home.mind_dir().join("fail.finish")).unwrap();
-        finish(
-            &home,
-            "req-u",
-            "actor-a",
-            "owner",
-            "file.write",
-            1,
-            "unknown",
-            "result write failed",
-            None,
-            4,
-        )
+        finish(Finish {
+            home: &home,
+            request_id: "req-u",
+            actor_id: "actor-a",
+            origin: "owner",
+            action: "file.write",
+            policy_version: 1,
+            status: "unknown",
+            reason: "result write failed",
+            output_ref: None,
+            duration_ms: 4,
+        })
         .unwrap();
         let rows = load(&home, "req-u", "actor-a").unwrap();
         assert_eq!(rows.last().unwrap().status, "unknown");
-        assert_eq!(fs::read_to_string(root.join("workspace/out.txt")).unwrap(), "done");
+        assert_eq!(
+            fs::read_to_string(root.join("workspace/out.txt")).unwrap(),
+            "done"
+        );
         let _ = fs::remove_dir_all(root);
     }
 }

@@ -33,12 +33,22 @@
         <button type="button" class="tab" data-tab="agents" id="tab-agents">Agents</button>
         <button type="button" class="tab" data-tab="device" id="tab-device">Device</button>
       </nav>
-      <button type="button" class="nav-item" id="new-thread">&gt; New thread</button>
+      <button type="button" class="nav-item" id="new-thread">&gt; Focus Talk</button>
     </header>
 
     <div class="workspace">
       <section class="talk-pane" id="talk-pane" aria-label="Talk">
         <pre id="banner" class="banner" hidden></pre>
+        <p id="bench-hint" class="bench-hint" hidden>Stage run-27.log in this workspace, then ask why the bench test failed. The report appears only after the file exists.</p>
+        <p id="report-link" hidden></p>
+        <div id="pending-panel" class="pending-panel" hidden>
+          <p id="pending-label">awaiting a decision</p>
+          <p id="pending-package"></p>
+          <p id="pending-version"></p>
+          <p id="pending-archive"></p>
+          <p id="pending-status"></p>
+          <p id="pending-commands"></p>
+        </div>
         <div id="transcript" class="transcript" aria-live="polite"></div>
         <p class="status-line" id="status-line">
           <span class="star">*</span>

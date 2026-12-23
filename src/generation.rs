@@ -147,6 +147,23 @@ pub fn prepare_boot(
     }
 }
 
+pub fn stage_verified(
+    home: &Home,
+    trusted_dir: &Path,
+    verifying_key: &VerifyingKey,
+) -> Result<(Bundle, PathBuf), String> {
+    let staging = generations_dir(home).join("staging");
+    if staging.exists() {
+        fs::remove_dir_all(&staging).map_err(|err| err.to_string())?;
+    }
+    copy_dir(trusted_dir, &staging)?;
+    if home.fault("stage.fail") || std::env::var_os("USELESS_STAGE_FAIL").is_some() {
+        return Err("staging interrupted".into());
+    }
+    let bundle = bundle::load_verified(&staging, verifying_key).map_err(|err| err.to_string())?;
+    Ok((bundle, staging))
+}
+
 pub fn remember_active(home: &Home, bundle: &Bundle, trusted_dir: &Path) -> Result<(), String> {
     let mut selector = load_selector(home);
     if !selector.current.is_empty() && selector.current != bundle.bundle_hash {
@@ -164,7 +181,12 @@ pub fn remember_active(home: &Home, bundle: &Bundle, trusted_dir: &Path) -> Resu
     if current_dir.exists() {
         fs::remove_dir_all(&current_dir).map_err(|err| err.to_string())?;
     }
-    copy_dir(trusted_dir, &current_dir)?;
+    let staging = generations_dir(home).join("staging");
+    if staging.join("bundle.sig").exists() {
+        copy_dir(&staging, &current_dir)?;
+    } else {
+        copy_dir(trusted_dir, &current_dir)?;
+    }
     selector.current = bundle.bundle_hash.clone();
     if selector.last_failed.as_deref() == Some(bundle.bundle_hash.as_str()) {
         selector.last_failed = None;
@@ -388,14 +410,20 @@ mod tests {
         fs::remove_file(trusted.join("prompt.md")).unwrap();
         let (_, staged) = prepare_boot(&home, &trusted, &key.verifying_key()).unwrap();
         assert_eq!(staged.active_generation, first.bundle_hash);
-        assert_eq!(staged.rollback_reason.as_deref(), Some("staged copy failed"));
+        assert_eq!(
+            staged.rollback_reason.as_deref(),
+            Some("staged copy failed")
+        );
         write_bundle(&trusted, "generation one\n");
         sign_dir(&trusted, &key).unwrap();
 
         fs::write(trusted.join("prompt.md"), "tampered\n").unwrap();
         let (_, signature) = prepare_boot(&home, &trusted, &key.verifying_key()).unwrap();
         assert_eq!(signature.active_generation, first.bundle_hash);
-        assert_eq!(signature.rollback_reason.as_deref(), Some("signature failed"));
+        assert_eq!(
+            signature.rollback_reason.as_deref(),
+            Some("signature failed")
+        );
         write_bundle(&trusted, "generation two\n");
         sign_dir(&trusted, &key).unwrap();
 
@@ -408,7 +436,10 @@ mod tests {
         fs::write(home.root.join("health.fail"), "1").unwrap();
         let (_, health) = prepare_boot(&home, &trusted, &key.verifying_key()).unwrap();
         assert_eq!(health.active_generation, first.bundle_hash);
-        assert_eq!(health.rollback_reason.as_deref(), Some("health check failed"));
+        assert_eq!(
+            health.rollback_reason.as_deref(),
+            Some("health check failed")
+        );
         fs::remove_file(home.root.join("health.fail")).unwrap();
 
         let (_, skipped) = prepare_boot(&home, &trusted, &key.verifying_key()).unwrap();
@@ -432,7 +463,10 @@ mod tests {
         let (bundle, stopped) = prepare_boot(&home, &trusted, &key.verifying_key()).unwrap();
         assert!(bundle.is_none());
         assert_eq!(stopped.health, "stopped");
-        assert_eq!(fs::read_to_string(root.join("var/keep.txt")).unwrap(), "same");
+        assert_eq!(
+            fs::read_to_string(root.join("var/keep.txt")).unwrap(),
+            "same"
+        );
         let _ = fs::remove_dir_all(root);
     }
 }

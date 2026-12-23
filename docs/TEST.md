@@ -1,6 +1,8 @@
 # Test Useless OS locally
 
-This cut is tested on the host and as a Debian 13 ARM64 Docker image. Host tests use the stub driver. Ordinary-language jobs need the Docker image and the Qwen GGUF.
+This working tree is checked on the host with the stub driver. Ordinary-language jobs need the Docker image and the Qwen GGUF. The first documented job is a bench failure investigation. Dry-run the fixtures before any live model check. Live rows stay UNRUN until a named device run exists.
+
+A cold-start map is in [Learn Useless OS](LEARN.md). The HOLD report is in [Release readiness](RELEASE_READINESS.md).
 
 The machine underneath stays a normal Debian OS. User land handles the user's requests. The body does not parse language and does not give the user an interactive shell.
 
@@ -11,9 +13,16 @@ A cold-start map is in [Learn Useless OS](LEARN.md). Operator steps are in [How 
 From the repository root:
 
 ```sh
-cargo test
-cargo run -- init
-cargo run -- boot
+cargo fmt --all -- --check
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked --no-fail-fast
+python3 -m unittest discover -s tests -p 'test_bench*.py'
+python3 -m unittest discover -s tests -p 'test_release_manifest.py'
+python3 scripts/bench_eval.py --dry-run
+python3 examples/bench/client.py --dry-run
+python3 scripts/bench_soak.py --dry-run
+cargo run --locked -- init
+cargo run --locked -- boot
 cargo run -- do skill.list
 cargo run -- do dir.list
 cargo run -- do time.read
@@ -40,7 +49,16 @@ Expected host results:
 
 | Check | Result |
 |---|---|
-| `cargo test` | 23 unit tests, 54 runtime integration tests, and 8 web console tests pass |
+| `cargo test --locked --no-fail-fast` | 2026-12-23 PASS on this Mac. 82 unit, 99 runtime, 29 web |
+| `cargo fmt --all -- --check` | 2026-12-23 PASS |
+| `cargo clippy --locked --all-targets -- -D warnings` | 2026-12-23 PASS |
+| `python3 scripts/bench_soak.py --dry-run` | Prints a UTC dry-run plan with 10080 slots. This is not a device soak |
+| `python3 scripts/bench_eval.py --dry-run` | Checks 100 cases. Live model UNRUN |
+| `python3 scripts/bench_eval.py --summary path/to/records.jsonl --planned examples/bench/cases.jsonl` | Offline summary. A dry run is never labeled live |
+| `python3 examples/bench/client.py --dry-run` | Prints the planned A2C/A2A sequence. Live model UNRUN |
+| `python3 -m unittest discover -s tests -p 'test_bench*.py'` | 2026-12-23 PASS. 35 tests |
+| `python3 -m unittest discover -s tests -p 'test_release_manifest.py'` | 6 passed |
+| Hosted CI | UNRUN |
 | `skill.list` | 92 catalog lines |
 | `do world.write place:desk --text "the small lamp"` | `remembered place:desk` |
 | `do remind.list` | JSON reminder list |
@@ -152,6 +170,17 @@ docker run --rm -it --platform linux/arm64 --memory 8g \
 ```
 
 Then say `I want wget`, read the Debian source, and answer `yes` if you want the install.
+
+## Soak monitor
+
+`scripts/bench_soak.py` defaults to a local dry run. It uses UTC, accepts a fixture clock, and counts 10080 minute slots per week. It never reboots, unplugs, changes networking, or deletes data. A simulation never qualifies as a device run.
+
+```sh
+python3 -m unittest discover -s tests -p 'test_bench_soak.py'
+python3 scripts/bench_soak.py --dry-run --clock 2026-12-23T00:00:00Z
+```
+
+A seven-day run on one designated device is UNRUN.
 
 ## 3. What host tests do not prove
 

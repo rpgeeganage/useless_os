@@ -2,6 +2,8 @@
 
 All mutable device state lives under `--home`, default `var/` on the host and `/var/lib/useless` in the Docker image.
 
+Keep bench and development homes separate. A profile switch must never overwrite an existing home or silently re-sign it. First start signs only when `config.json` is absent.
+
 ## Files
 
 | Path | Created by | Contents |
@@ -114,6 +116,6 @@ All mutable device state lives under `--home`, default `var/` on the host and `/
 
 ## Reset
 
-This cut has no `reset` command. To start over, stop leftover guest agents if needed, delete the home directory, and run `init` again.
+This cut has no `reset` command. To start over, stop leftover guest agents if needed, delete the disposable home directory, and run `init` again.
 
-Deleting the home does not delete `bundle.sig`. A new `init` writes a new owner key and a new signature.
+Deleting the home does not delete `bundle.sig`. A new `init` writes a new owner key and a new signature. Restore a backup onto a fresh unused home and the last known good image. Never reset credentials silently. See [Docker](DOCKER.md).

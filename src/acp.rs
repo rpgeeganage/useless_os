@@ -14,7 +14,8 @@ pub fn run_stdio(runtime: Runtime) -> Result<String, crate::runtime::RuntimeErro
         if line.trim().is_empty() {
             continue;
         }
-        let replies = handle_line(&runtime, &line);
+        let replies =
+            crate::caller::with_channel(Some("acp".into()), || handle_line(&runtime, &line));
         for reply in replies {
             writeln!(stdout, "{reply}")?;
         }
@@ -90,11 +91,18 @@ fn new_session(runtime: &Runtime) -> Value {
     let dir = runtime.home.mind_dir().join("acp");
     let _ = fs::create_dir_all(&dir);
     let record = json!({ "caller": caller::current_caller() });
-    let _ = fs::write(
-        dir.join(format!("{session_id}.json")),
-        serde_json::to_vec_pretty(&record).unwrap_or_else(|_| b"{}\n".to_vec()),
-    );
-    json!({ "sessionId": session_id })
+    crate::state::write_atomic_bytes(
+        &dir.join(format!("{session_id}.json")),
+        &serde_json::to_vec_pretty(&record).unwrap_or_else(|_| b"{}\n".to_vec()),
+    )
+    .map_err(|err| err.to_string())
+    .map(|_| json!({ "sessionId": session_id }))
+    .unwrap_or_else(|err| {
+        json!({
+            "error": err,
+            "sessionId": null
+        })
+    })
 }
 
 fn cancel(runtime: &Runtime, id: Value, params: &Value) -> Vec<Value> {
@@ -136,18 +144,51 @@ fn prompt(runtime: &Runtime, id: Value, params: &Value) -> Vec<Value> {
     let caller = crate::caller::current_caller();
     let caller_id = caller.clone().unwrap_or_else(|| "owner".into());
     let op_id = format!("{session_id}:{}", id);
-    if let Some(stored) = crate::agentjob::recall_op(&runtime.home, &caller_id, "acp", &op_id, &prompt) {
+    if let Some(stored) =
+        crate::agentjob::recall_op(&runtime.home, &caller_id, "acp", &op_id, &prompt)
+    {
         if stored.contains("\"state\":\"conflict\"") {
-            return vec![caller::jsonrpc_err(id, -32009, "operation id reused with a changed payload")];
+            return vec![caller::jsonrpc_err(
+                id,
+                -32009,
+                "operation id reused with a changed payload",
+            )];
+        }
+        if stored.contains("\"state\":\"unknown\"") {
+            return vec![caller::jsonrpc_err(
+                id,
+                -32010,
+                "operation outcome is unknown",
+            )];
         }
         if let Ok(value) = serde_json::from_str::<Vec<Value>>(&stored) {
             return value;
         }
     }
+    if crate::agentjob::claim_op(&runtime.home, &caller_id, "acp", &op_id, &prompt).is_err() {
+        return vec![caller::jsonrpc_err(
+            id,
+            -32010,
+            "operation outcome is unknown",
+        )];
+    }
     let prompt_for_turn = prompt.clone();
     match crate::secret::run_turn(
         &runtime.home,
-        move || crate::owner::turn_remote(&worker, &prompt_for_turn, caller),
+        {
+            let session = session_id.to_string();
+            move || {
+                crate::caller::with_channel(Some("acp".into()), || {
+                    crate::owner::turn_remote_ids(
+                        &worker,
+                        &prompt_for_turn,
+                        caller,
+                        None,
+                        Some(session),
+                    )
+                })
+            }
+        },
         crate::runtime::RuntimeError::Message,
     ) {
         Ok(reply) => {

@@ -29,8 +29,11 @@ pub fn path(root: &Path, statement_id: &str) -> PathBuf {
 
 pub fn save(root: &Path, statement: &Statement) -> Result<(), String> {
     fs::create_dir_all(root).map_err(|err| err.to_string())?;
-    fs::write(path(root, &statement.statement_id), serde_json::to_vec_pretty(statement).unwrap())
-        .map_err(|err| err.to_string())
+    fs::write(
+        path(root, &statement.statement_id),
+        serde_json::to_vec_pretty(statement).unwrap(),
+    )
+    .map_err(|err| err.to_string())
 }
 
 pub fn load(root: &Path, statement_id: &str) -> Result<Statement, String> {
@@ -42,7 +45,11 @@ pub fn apply(statement: &mut Statement, batch: &str, evidence_id: &str, late: bo
     if statement.cancelled || statement.expired || statement.batch != batch {
         return;
     }
-    if statement.revisions.iter().any(|item| item.evidence_id == evidence_id) {
+    if statement
+        .revisions
+        .iter()
+        .any(|item| item.evidence_id == evidence_id)
+    {
         return;
     }
     let revision = statement.revisions.len() as u64 + 1;

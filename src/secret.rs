@@ -31,10 +31,55 @@ pub fn reply_path(home: &Home) -> std::path::PathBuf {
 }
 
 pub fn pending(home: &Home) -> Option<String> {
-    fs::read_to_string(pending_path(home))
-        .ok()
-        .map(|value| value.trim().to_string())
-        .filter(|value| !value.is_empty())
+    pending_record(home).map(|record| record.0)
+}
+
+pub fn pending_id(home: &Home) -> Option<String> {
+    pending_record(home).map(|record| record.1)
+}
+
+fn pending_request(home: &Home) -> Option<String> {
+    let raw = fs::read_to_string(pending_path(home)).ok()?;
+    let value = serde_json::from_str::<serde_json::Value>(raw.trim()).ok()?;
+    value
+        .get("request_id")
+        .and_then(|item| item.as_str())
+        .map(|item| item.to_string())
+}
+
+fn pending_record(home: &Home) -> Option<(String, String)> {
+    let raw = fs::read_to_string(pending_path(home)).ok()?;
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    if let Ok(value) = serde_json::from_str::<serde_json::Value>(raw) {
+        let target = value.get("target")?.as_str()?.to_string();
+        let id = value
+            .get("id")
+            .and_then(|item| item.as_str())
+            .unwrap_or("")
+            .to_string();
+        let expires = value
+            .get("expires_ms")
+            .and_then(|item| item.as_u64())
+            .unwrap_or(u64::MAX);
+        if now_ms(home) > expires {
+            let _ = fs::remove_file(pending_path(home));
+            return None;
+        }
+        return Some((target, id));
+    }
+    Some((raw.to_string(), String::new()))
+}
+
+fn now_ms(home: &Home) -> u64 {
+    home.now_ms()
+}
+
+pub fn clear(home: &Home) {
+    let _ = fs::remove_file(pending_path(home));
+    let _ = fs::remove_file(reply_path(home));
 }
 
 pub fn label(target: &str) -> &'static str {
@@ -50,7 +95,17 @@ pub fn label(target: &str) -> &'static str {
 pub fn wait(home: &Home, target: &str) -> Result<String, String> {
     let _ = home.ensure_layout();
     let _ = fs::remove_file(reply_path(home));
-    fs::write(pending_path(home), format!("{target}\n")).map_err(|err| err.to_string())?;
+    let id = format!("sec-{}", hex::encode(rand::random::<[u8; 8]>()));
+    let expires = now_ms(home) + 180_000;
+    let request_id = crate::caller::current_request().unwrap_or_default();
+    let record = serde_json::json!({
+        "id": id,
+        "target": target,
+        "expires_ms": expires,
+        "request_id": request_id
+    });
+    crate::state::write_private(&pending_path(home), &record.to_string())
+        .map_err(|err| err.to_string())?;
     let start = Instant::now();
     loop {
         if let Ok(value) = fs::read_to_string(reply_path(home)) {
@@ -71,21 +126,44 @@ pub fn wait(home: &Home, target: &str) -> Result<String, String> {
 }
 
 pub fn provide(home: &Home, value: &str) -> Result<String, String> {
-    if pending(home).is_none() {
+    let id = pending_id(home);
+    provide_with_id(home, value, id.as_deref())
+}
+
+pub fn provide_with_id(home: &Home, value: &str, id: Option<&str>) -> Result<String, String> {
+    let Some((_, pending_id)) = pending_record(home) else {
         return Err("no secret is waiting".into());
+    };
+    if !pending_id.is_empty() && id.unwrap_or("") != pending_id {
+        return Err("pending id does not match".into());
     }
     if value.trim().is_empty() {
         return Err("secret is required".into());
+    }
+    if reply_path(home).exists() {
+        return Err("secret was already provided".into());
+    }
+    if let Some(expected) = pending_request(home) {
+        if let Some(current) = crate::caller::current_request() {
+            if !expected.is_empty() && current != expected {
+                return Err("pending request does not match".into());
+            }
+        }
     }
     crate::state::write_private(&reply_path(home), value.trim()).map_err(|err| err.to_string())?;
     Ok("secret received".into())
 }
 
-pub fn store_remote(home: &Home, target: Option<&str>, text: Option<&str>) -> Result<String, String> {
+pub fn store_remote(
+    home: &Home,
+    target: Option<&str>,
+    text: Option<&str>,
+) -> Result<String, String> {
     if home.guest.is_some() {
         return Err("a guest cannot store a secret".into());
     }
-    if !crate::caller::remote_body() {
+    let a2c = crate::caller::current_origin() == Some(crate::context::Origin::A2c);
+    if !a2c {
         return Err("secret.store is for a remote agent. Chat uses secret.ask.".into());
     }
     let name = target.unwrap_or("").trim();
@@ -138,8 +216,11 @@ pub fn status(home: &Home) -> Result<String, String> {
 pub fn capture_line(hidden: bool) -> Result<String, String> {
     if hidden && io::stdin().is_terminal() {
         let mut stdout = io::stdout();
-        write!(stdout, "Paste the secret. It stays with the body.\nSecret: ")
-            .map_err(|err| err.to_string())?;
+        write!(
+            stdout,
+            "Paste the secret. It stays with the body.\nSecret: "
+        )
+        .map_err(|err| err.to_string())?;
         stdout.flush().map_err(|err| err.to_string())?;
         let value = read_hidden_line()?;
         writeln!(stdout).map_err(|err| err.to_string())?;
@@ -163,7 +244,7 @@ pub fn serve_pending(home: &Home) -> Result<bool, String> {
     };
     println!("The body needs the {}.", label(&target));
     let value = capture_line(true)?;
-    provide(home, &value)?;
+    provide_with_id(home, &value, pending_id(home).as_deref())?;
     Ok(true)
 }
 

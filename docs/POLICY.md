@@ -2,6 +2,12 @@
 
 The policy is `policy.json` in the trusted directory. Boot copies the verified bytes to the vault.
 
+## Bench and development
+
+The development policy below is the current signed allow list for host and image inputs. A separate bench profile is selected only before signing, from `profiles/bench/policy.json`. That bench allow list is `self.read`, `skill.list`, `skill.read`, `dir.pwd`, `dir.list`, `file.read`, `file.stat`, `file.write`, `health.read`, `disk.read`, `time.read`, and `capacity.read`. Guest maximum is zero. Network allow is empty. The driver list is `llama.cpp` only. Archive, copy, move, download, browser, and removable-disk actions stay disabled on that restricted profile. A signed bench image remains UNRUN. See [Limits](LIMITS.md).
+
+Do not treat the development allow list as the bench allow list.
+
 ## Schema
 
 ```json
@@ -181,11 +187,15 @@ Even if an action is listed, the handler still applies its own checks:
 
 The signed `llm.json` driver must also be in `llm.drivers` at `init`, `sign`, `boot`, and `llm-update`.
 
-A guest does not keep the owner allow list. `guest.build` writes a reduced policy with `guests.max` `0` and these actions only: `self.read`, `prompt.read`, `skill.list`, `skill.read`, workspace file and directory actions, `file.stat`, `file.pack`, `file.unpack`, `file.download`, `dir.copy`, `net.fetch`, `browse.open`, `media.show`, `net.status`, `net.conn`, `time.read`, `health.read`, `disk.read`, `proc.list`, `svc.list`, `svc.status`, `world.read`, `world.write`, `world.find`, `world.forget`, `remind.set`, `remind.list`, `remind.cancel`, `capacity.read`, memory actions, `script.run`, `code.write`, `code.run`, calendar actions, and mail send, list, read, and delete. Guests cannot call `pkg.search`, `pkg.install`, `mail.setup`, `log.read`, `sys.log`, `user.list`, camera, screenshot, sound, clipboard, removable-disk copy, patrol, watch, backup, Flipper actions, secrets, frontier enhancement, Wi-Fi, speech, vault encryption, caller authentication, peer devices, or guest management.
+A guest does not keep the owner allow list. `guest.build` writes a reduced policy with `guests.max` `0` and these actions only: `self.read`, `prompt.read`, `skill.list`, `skill.read`, workspace file and directory actions, `file.stat`, `file.pack`, `file.unpack`, `file.download`, `dir.copy`, `net.fetch`, `browse.open`, `media.show`, `net.status`, `net.conn`, `time.read`, `health.read`, `disk.read`, `proc.list`, `svc.list`, `svc.status`, `world.read`, `world.write`, `world.find`, `world.forget`, `remind.set`, `remind.list`, `remind.cancel`, `capacity.read`, memory actions, calendar actions, and mail send, list, read, and delete. Guests cannot call `script.run`, `code.write`, `code.run`, `pkg.search`, `pkg.install`, `mail.setup`, `log.read`, `sys.log`, `user.list`, camera, screenshot, sound, clipboard, removable-disk copy, patrol, watch, backup, Flipper actions, secrets, frontier enhancement, Wi-Fi, speech, vault encryption, caller authentication, peer devices, or guest management.
 
-A remote A2C caller uses that guest list with `script.run` removed, then adds `wifi.list`, `wifi.join`, `wifi.status`, `mail.setup`, `mail.status`, `secret.store`, and `secret.status` when owner policy allows them.
+Delegated execution stays off. Fresh guests, saved guests that still list the old actions, A2A, ACP, and A2C refuse `script.run` and `code.run` before an interpreter starts. Direct local `do script.run` and `do code.run` still follow the signed development policy. Restoring delegated execution needs a reviewed isolation design.
 
-A remote A2A or ACP caller asks the owning mind. That mind may request only the guest subset, minus `script.run`, and only if owner policy also allows the action. Wi-Fi join, SMTP setup, package install, secrets, and `script.run` stay off that mind path.
+A remote A2C caller uses that guest list, then adds `wifi.list`, `wifi.join`, `wifi.status`, `mail.setup`, `mail.status`, `secret.store`, and `secret.status` when owner policy allows them. A named caller needs an explicit operator provisioning grant for those setup actions. Ordinary login never grants provisioning.
+
+Remote mind and A2C callers do not receive owner memory, world records, reminders, calendar, mail content, or shared view actions. Their `self.read` returns only effective rights, model availability, and capacity. Guest-local memory stays on the guest.
+
+A remote A2A or ACP caller asks the owning mind. That mind may request only the guest subset, and only if owner policy also allows the action. Wi-Fi join, SMTP setup, package install, secrets, `script.run`, and `code.run` stay off that mind path.
 
 ## Filesystem roots
 
@@ -206,3 +216,7 @@ The mind never receives a host path for the vault, owner key, or model through a
 3. Run `useless boot`.
 
 `llm-update` refuses a policy change and requires `boot`. Until `boot` succeeds, actions keep using the previous vault policy.
+
+## Caller routes
+
+A named caller token may use `POST /a2a`, `POST /acp`, `POST /a2c`, `GET /a2c/tools`, and the public assets, hello, login, and agent card. `/api/agent` and every other protected `/api/*` route require an operator credential or loopback development mode. A valid named token on an operator route returns 403 before the handler runs. Absent or invalid credentials return 401. The body ignores any caller name in a task payload.

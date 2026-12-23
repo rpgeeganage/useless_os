@@ -1,10 +1,14 @@
 # Useless OS documentation
 
-This is the documentation set for the current cut. If a behavior is not in [How Useless OS works](HOW_IT_WORKS.md), this cut does not implement it.
+This is the documentation set for the current working tree. If a behavior is not in [How Useless OS works](HOW_IT_WORKS.md), this tree does not implement it. The published tag `v0.0.3` is a different cut. Start with a bench failure investigation in the [README](../README.md). The bench profile lives in `profiles/bench`. A signed bench image and a live investigation are UNRUN.
 
 <p align="center">
   <img src="logo.png" alt="Useless OS mark" width="96">
 </p>
+
+## Bench and development
+
+The first job is an agent asking a bench why a test failed and retrieving a report backed by the log. The bench profile is restricted. The development profile keeps the broader signed policy. Keep those homes separate.
 
 ## Read this first
 
@@ -25,6 +29,8 @@ This is the documentation set for the current cut. If a behavior is not in [How 
 | [Docker](DOCKER.md) | You need the Debian appliance image |
 | [Image](IMAGE.md) | You need ISO, VM disk, or Pi image builds |
 | [Development plan](DEVELOPMENT_PLAN.md) | You need the working contract, recorded outcomes, and the next step |
+| [Pilot](PILOT.md) | You are preparing a one-bench developer trial |
+| [Release readiness](RELEASE_READINESS.md) | You need the HOLD decision and missing evidence |
 
 The repository start page is [README](../README.md).
 

@@ -18,10 +18,11 @@ pub fn turn(runtime: &Runtime, system: &str, prompt: &str) -> Result<String, Run
     let max_tokens = bundle.llm.runtime.max_tokens as u64;
     let actor = crate::rights::actor_for(
         &runtime.home,
-        crate::caller::remote_body(),
+        runtime.context.remote_body(),
         runtime.remote_mind(),
     );
-    let actions = crate::rights::effective(&runtime.home, &bundle.policy, actor).allowed_actions;
+    let actions =
+        crate::rights::advertised(&runtime.home, &bundle.policy, actor, runtime.context.origin);
     let handle = std::thread::spawn(move || {
         let rt = tokio::runtime::Builder::new_multi_thread()
             .enable_all()
@@ -102,20 +103,20 @@ where
 
 fn body_tools(runtime: Runtime, actions: &[String]) -> Result<Vec<DynamicTool>, RuntimeError> {
     let mut tools = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
     for action in actions {
         if action == "reply" || action == "mind.ask" {
             continue;
         }
         let name = tool_name(action);
+        if !seen.insert(name.clone()) {
+            return Err(RuntimeError::Message(format!(
+                "duplicate mapped tool name {name}"
+            )));
+        }
         let action_name = action.clone();
         let runtime = runtime.clone();
-        let schema = json!({
-            "type": "object",
-            "properties": {
-                "target": { "type": "string", "description": "Action target, such as a path, URL, or name" },
-                "text": { "type": "string", "description": "Action text, such as file contents or a destination" }
-            }
-        });
+        let schema = tool_schema(action);
         let tool = DynamicTool::new(
             ToolName::new(name).map_err(|err| RuntimeError::Message(err.to_string()))?,
             format!("Ask the body for {action}. Policy decides whether it runs."),
@@ -140,6 +141,33 @@ fn body_tools(runtime: Runtime, actions: &[String]) -> Result<Vec<DynamicTool>, 
 
 pub fn tool_name(action: &str) -> String {
     action.replace('.', "_")
+}
+
+pub fn tool_schema(action: &str) -> serde_json::Value {
+    match action {
+        "file.read" | "file.stat" | "skill.read" | "dir.list" | "dir.pwd" => json!({
+            "type": "object",
+            "properties": {
+                "target": { "type": "string", "description": "Relative path or catalog name required by this action" }
+            },
+            "required": if action == "dir.pwd" { json!([]) } else { json!(["target"]) }
+        }),
+        "file.write" => json!({
+            "type": "object",
+            "properties": {
+                "target": { "type": "string", "description": "Relative workspace path for a new report" },
+                "text": { "type": "string", "description": "Exact file contents to write" }
+            },
+            "required": ["target", "text"]
+        }),
+        _ => json!({
+            "type": "object",
+            "properties": {
+                "target": { "type": "string", "description": "Action target, such as a path, URL, or name" },
+                "text": { "type": "string", "description": "Action text, such as file contents or a destination" }
+            }
+        }),
+    }
 }
 
 fn llama_base(runtime: &Runtime) -> Result<String, RuntimeError> {

@@ -1,0 +1,4 @@
+evidence: fan stalled; fan recovered; heater overshoot
+unresolved cause: heater overshoot
+recovered issue: fan stalled
+uncertainty: none

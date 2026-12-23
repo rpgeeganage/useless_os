@@ -1,0 +1,3 @@
+clamp shut
+spindle started
+cut finished

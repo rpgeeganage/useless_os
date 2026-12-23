@@ -17,7 +17,7 @@ pub fn measure(
     coverage_complete: bool,
     retries_deduped: bool,
 ) -> Report {
-    measure_jobs(
+    measure_jobs(Jobs {
         verified,
         baseline_minutes,
         review,
@@ -25,20 +25,32 @@ pub fn measure(
         helped,
         coverage_complete,
         retries_deduped,
-        verified,
-    )
+        raw_attempts: verified,
+    })
 }
 
-pub fn measure_jobs(
-    verified: u32,
-    baseline_minutes: Option<u32>,
-    review: u32,
-    recovery: u32,
-    helped: u32,
-    coverage_complete: bool,
-    retries_deduped: bool,
-    raw_attempts: u32,
-) -> Report {
+pub struct Jobs {
+    pub verified: u32,
+    pub baseline_minutes: Option<u32>,
+    pub review: u32,
+    pub recovery: u32,
+    pub helped: u32,
+    pub coverage_complete: bool,
+    pub retries_deduped: bool,
+    pub raw_attempts: u32,
+}
+
+pub fn measure_jobs(jobs: Jobs) -> Report {
+    let Jobs {
+        verified,
+        baseline_minutes,
+        review,
+        recovery,
+        helped,
+        coverage_complete,
+        retries_deduped,
+        raw_attempts,
+    } = jobs;
     let verified = if retries_deduped {
         verified
     } else {
@@ -48,8 +60,16 @@ pub fn measure_jobs(
         return Report {
             verified_jobs: 0,
             autonomous: None,
-            saved_minutes: baseline_minutes.map(|base| -((review + recovery) as i64) + 0 * base as i64),
-            status: if baseline_minutes.is_none() { "unmeasured" } else { "ok" }.into(),
+            saved_minutes: baseline_minutes.map(|base| {
+                let _ = base;
+                -((review + recovery) as i64)
+            }),
+            status: if baseline_minutes.is_none() {
+                "unmeasured"
+            } else {
+                "ok"
+            }
+            .into(),
         };
     }
     let Some(base) = baseline_minutes else {
@@ -70,7 +90,12 @@ pub fn measure_jobs(
         verified_jobs: verified,
         autonomous,
         saved_minutes: Some(saved),
-        status: if coverage_complete { "ok" } else { "unknown_coverage" }.into(),
+        status: if coverage_complete {
+            "ok"
+        } else {
+            "unknown_coverage"
+        }
+        .into(),
     }
 }
 
@@ -84,11 +109,36 @@ mod tests {
         assert_eq!(report.saved_minutes, Some(19));
         assert_eq!(report.autonomous, Some(2.0 / 3.0));
         assert_eq!(measure(3, None, 0, 0, 0, true, true).status, "unmeasured");
-        assert!(measure(3, Some(10), 6, 5, 1, false, true).autonomous.is_none());
+        assert!(measure(3, Some(10), 6, 5, 1, false, true)
+            .autonomous
+            .is_none());
         assert_eq!(measure(0, Some(10), 0, 0, 0, true, true).verified_jobs, 0);
-        assert!(measure(1, Some(1), 5, 5, 0, true, true).saved_minutes.unwrap() < 0);
-        let deduped = measure_jobs(3, Some(10), 6, 5, 1, true, true, 5);
-        let inflated = measure_jobs(3, Some(10), 6, 5, 1, true, false, 5);
+        assert!(
+            measure(1, Some(1), 5, 5, 0, true, true)
+                .saved_minutes
+                .unwrap()
+                < 0
+        );
+        let deduped = measure_jobs(Jobs {
+            verified: 3,
+            baseline_minutes: Some(10),
+            review: 6,
+            recovery: 5,
+            helped: 1,
+            coverage_complete: true,
+            retries_deduped: true,
+            raw_attempts: 5,
+        });
+        let inflated = measure_jobs(Jobs {
+            verified: 3,
+            baseline_minutes: Some(10),
+            review: 6,
+            recovery: 5,
+            helped: 1,
+            coverage_complete: true,
+            retries_deduped: false,
+            raw_attempts: 5,
+        });
         assert_eq!(deduped.verified_jobs, 3);
         assert_eq!(inflated.verified_jobs, 5);
     }

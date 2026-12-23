@@ -1,0 +1,4 @@
+Bench shift handover
+calibration complete
+open: replace the blue USB cable
+backup complete

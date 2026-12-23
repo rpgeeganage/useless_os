@@ -25,11 +25,30 @@ pub fn enable(home: &Home) -> Result<String, String> {
         let _ = conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
     }
     encrypt_file(home, &db, &key)?;
+    if home.fault("crypt.fail") || std::env::var_os("USELESS_CRYPT_FAIL").is_some() {
+        return Err("backup interrupted before live database removal".into());
+    }
+    verify_sealed(home, &key)?;
     let _ = fs::remove_file(&db);
     let _ = fs::remove_file(db.with_extension("db-wal"));
     let _ = fs::remove_file(db.with_extension("db-shm"));
     fs::write(home.root.join("crypt.on"), b"1\n").map_err(|err| err.to_string())?;
     Ok("vault encryption is on".into())
+}
+
+fn verify_sealed(home: &Home, key: &[u8; 32]) -> Result<(), String> {
+    let sealed = sealed_path(&home.mind_dir().join("agent.db"));
+    if !sealed.exists() {
+        return Ok(());
+    }
+    let raw = hex::decode(
+        fs::read_to_string(&sealed)
+            .map_err(|err| err.to_string())?
+            .trim(),
+    )
+    .map_err(|err| err.to_string())?;
+    let _ = open_sealed(key, &raw)?;
+    Ok(())
 }
 
 pub fn locked(home: &Home) -> bool {
@@ -38,7 +57,7 @@ pub fn locked(home: &Home) -> bool {
 
 pub fn status(home: &Home) -> Result<String, String> {
     if home.root.join("crypt.on").exists() {
-        Ok("vault encryption is on".into())
+        Ok("vault encryption is on for owner memory only; files, logs, guests and credentials stay outside this lock".into())
     } else {
         Ok("vault encryption is off".into())
     }
@@ -66,7 +85,11 @@ pub fn unlock(home: &Home) -> Result<String, String> {
     if plain != b"useless-crypt-ok" {
         return Err("passphrase is wrong".into());
     }
-    decrypt_file(home, &sealed_path(&home.mind_dir().join("agent.db")), &key)?;
+    let live = home.mind_dir().join("agent.db");
+    if live.exists() {
+        return Ok("vault already has a live database".into());
+    }
+    decrypt_file(home, &sealed_path(&live), &key)?;
     Ok("vault unlocked".into())
 }
 
@@ -87,6 +110,9 @@ fn encrypt_file(home: &Home, path: &std::path::Path, key: &[u8; 32]) -> Result<(
 }
 
 fn read_passphrase_for(home: &Home) -> Result<String, String> {
+    if let Some(value) = home.fault_text("vault.secret") {
+        return Ok(value);
+    }
     if let Ok(value) = std::env::var("USELESS_VAULT_PASSPHRASE") {
         if !value.trim().is_empty() {
             return Ok(value);
@@ -111,7 +137,17 @@ fn decrypt_file(home: &Home, sealed_path: &std::path::Path, key: &[u8; 32]) -> R
     )
     .map_err(|err| err.to_string())?;
     let plain = open_sealed(key, &raw)?;
-    fs::write(home.mind_dir().join("agent.db"), plain).map_err(|err| err.to_string())?;
+    let restore = home.mind_dir().join("agent.db.restore");
+    fs::write(&restore, plain).map_err(|err| err.to_string())?;
+    if home.fault("crypt.fail") || std::env::var_os("USELESS_CRYPT_FAIL").is_some() {
+        let _ = fs::remove_file(&restore);
+        return Err("restore interrupted".into());
+    }
+    if crate::store::open_path(&restore).is_err() {
+        let _ = fs::remove_file(&restore);
+        return Err("restored database is unreadable".into());
+    }
+    fs::rename(&restore, home.mind_dir().join("agent.db")).map_err(|err| err.to_string())?;
     Ok(())
 }
 

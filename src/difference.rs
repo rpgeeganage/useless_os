@@ -26,7 +26,8 @@ pub fn compare(reference: &[Sample], candidate: &[Sample]) -> Difference {
     }
     let ref_run = reference[0].run;
     let cand_run = candidate[0].run;
-    if reference.iter().any(|item| item.run != ref_run) || candidate.iter().any(|item| item.run != cand_run)
+    if reference.iter().any(|item| item.run != ref_run)
+        || candidate.iter().any(|item| item.run != cand_run)
     {
         return status(CompareStatus::Incomparable);
     }
@@ -36,7 +37,10 @@ pub fn compare(reference: &[Sample], candidate: &[Sample]) -> Difference {
     let left = stages(reference);
     let right = stages(candidate);
     for item in &left {
-        match right.iter().find(|other| other.0 == item.0 && other.1 == item.1) {
+        match right
+            .iter()
+            .find(|other| other.0 == item.0 && other.1 == item.1)
+        {
             Some(_) => {}
             None => {
                 return Difference {
@@ -51,7 +55,10 @@ pub fn compare(reference: &[Sample], candidate: &[Sample]) -> Difference {
         }
     }
     for item in &right {
-        if !left.iter().any(|other| other.0 == item.0 && other.1 == item.1) {
+        if !left
+            .iter()
+            .any(|other| other.0 == item.0 && other.1 == item.1)
+        {
             return Difference {
                 status: CompareStatus::Different,
                 stage: Some(format!("{:?}", item.0)),

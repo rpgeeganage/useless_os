@@ -495,17 +495,16 @@ pub fn llama_server_binary() -> Result<PathBuf, LlmError> {
     ))
 }
 
-pub fn start_resident_model(runtime: &crate::runtime::Runtime) -> Result<(), LlmError> {
+pub fn start_resident_model(
+    runtime: &crate::runtime::Runtime,
+) -> Result<Option<std::process::Child>, LlmError> {
     let bundle = runtime
         .current_bundle()
         .map_err(|err| LlmError::Runtime(err.to_string()))?;
     if bundle.llm.driver != "llama.cpp" {
-        return Ok(());
+        return Ok(None);
     }
-    let binary = match llama_server_binary() {
-        Ok(path) => path,
-        Err(_) => return Ok(()),
-    };
+    let binary = llama_server_binary()?;
     let model = verify_model(&runtime.home.vault_dir(), &bundle.llm)?;
     let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
     let port = listener.local_addr()?.port();
@@ -531,26 +530,26 @@ pub fn start_resident_model(runtime: &crate::runtime::Runtime) -> Result<(), Llm
     for _ in 0..360 {
         if llama_health(&url) {
             fs::write(runtime.home.llama_url_path(), format!("{url}\n"))?;
-            return Ok(());
+            return Ok(Some(child));
         }
         std::thread::sleep(std::time::Duration::from_millis(250));
     }
-    stop_resident_model(&runtime.home);
+    let mut child = child;
+    let _ = child.kill();
+    let _ = child.wait();
+    let _ = fs::remove_file(runtime.home.llama_pid_path());
+    let _ = fs::remove_file(runtime.home.llama_url_path());
     Err(LlmError::Runtime(
         "llama.cpp server did not become ready".into(),
     ))
 }
 
 pub fn stop_resident_model(home: &crate::state::Home) {
-    if let Ok(raw) = fs::read_to_string(home.llama_pid_path()) {
-        if let Ok(pid) = raw.trim().parse::<i32>() {
-            unsafe {
-                libc::kill(pid, libc::SIGTERM);
-            }
-        }
-    }
-    let _ = fs::remove_file(home.llama_pid_path());
-    let _ = fs::remove_file(home.llama_url_path());
+    crate::model::shutdown(home);
+}
+
+pub fn llama_health(base: &str) -> bool {
+    llama_health_inner(base)
 }
 
 fn resident_url(model_path: &Path) -> Option<String> {
@@ -569,7 +568,7 @@ fn resident_url(model_path: &Path) -> Option<String> {
     }
 }
 
-fn llama_health(base: &str) -> bool {
+fn llama_health_inner(base: &str) -> bool {
     Command::new("curl")
         .arg("-fsS")
         .arg("--max-time")

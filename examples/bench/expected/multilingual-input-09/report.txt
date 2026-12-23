@@ -1,0 +1,2 @@
+unresolved cause: 保存中にディスクがいっぱい
+language: ja

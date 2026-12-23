@@ -27,7 +27,12 @@ pub fn disclose(
         });
     }
     Ok(Answer {
-        verdict: if disconnect_before_failure { "yes" } else { "no" }.into(),
+        verdict: if disconnect_before_failure {
+            "yes"
+        } else {
+            "no"
+        }
+        .into(),
         window: "t0-t1".into(),
         reference: "ref-1".into(),
     })
@@ -47,7 +52,12 @@ mod tests {
         assert!(disclose(false, false, false, true, 0, 1, true).is_err());
         assert!(disclose(true, true, false, true, 0, 1, true).is_err());
         assert!(disclose(true, false, true, true, 0, 1, true).is_err());
-        assert_eq!(disclose(true, false, false, false, 0, 1, true).unwrap().verdict, "unknown");
+        assert_eq!(
+            disclose(true, false, false, false, 0, 1, true)
+                .unwrap()
+                .verdict,
+            "unknown"
+        );
         assert!(disclose(true, false, false, true, 1, 1, true).is_err());
     }
 }

@@ -52,6 +52,7 @@ const secretForm = document.getElementById("secret-form");
 const secretLabel = document.getElementById("secret-label");
 const secretValue = document.getElementById("secret-value");
 let secretPending = "";
+let secretPendingId = "";
 let secretProvided = false;
 
 function escapeHtml(value) {
@@ -154,8 +155,39 @@ async function tokenWorks() {
   }
 }
 
+async function refreshPending() {
+  if (!unlocked) return;
+  const panel = document.getElementById("pending-panel");
+  if (!panel) return;
+  try {
+    const res = await fetch("/api/pending");
+    if (!res.ok) {
+      panel.hidden = true;
+      return;
+    }
+    const data = await res.json();
+    if (!data.pending) {
+      panel.hidden = true;
+      return;
+    }
+    panel.hidden = false;
+    document.getElementById("pending-label").textContent = data.label || "awaiting a decision";
+    document.getElementById("pending-package").textContent = data.pending.package || "";
+    document.getElementById("pending-version").textContent = data.pending.version || "";
+    document.getElementById("pending-archive").textContent = data.pending.archive || "";
+    document.getElementById("pending-status").textContent = data.pending.status || "";
+    const commands = data.commands || {};
+    document.getElementById("pending-commands").textContent = [commands.inspect, commands.approve, commands.reject]
+      .filter(Boolean)
+      .join(" · ");
+  } catch (err) {
+    panel.hidden = true;
+  }
+}
+
 async function refreshStatus() {
   if (!unlocked) return;
+  refreshPending();
   try {
     const res = await fetch("/api/status");
     if (res.status === 401) {
@@ -164,6 +196,11 @@ async function refreshStatus() {
     }
     const data = await res.json();
     modelLabel = [data.model, data.driver].filter(Boolean).join(" · ") || "mind";
+    const modelState = String(data.model_state || "Starting").toLowerCase();
+    deviceState.textContent = data.busy ? "thinking" : modelState;
+    ownerMeta.textContent = deviceState.textContent;
+    const hint = document.getElementById("bench-hint");
+    if (hint) hint.hidden = !(data.self && String(data.self).includes("health.read") && String(data.driver || "") !== "");
     if (!busy) setBusy(Boolean(data.busy));
     const list = guestRecords(data.guests);
     guestCount.textContent = String(list.length);
@@ -197,6 +234,7 @@ async function refreshSecret() {
       }
       secretProvided = false;
       secretPending = data.pending;
+      secretPendingId = data.id || "";
       secretLabel.textContent = `The body needs the ${data.label || "secret"}. It stays with the body.`;
       secretForm.hidden = false;
       setTab("talk");
@@ -204,6 +242,7 @@ async function refreshSecret() {
     } else {
       secretForm.hidden = true;
       secretPending = "";
+      secretPendingId = "";
       secretProvided = false;
     }
   } catch (err) {
@@ -213,7 +252,11 @@ async function refreshSecret() {
 
 async function sendTurn(text) {
   const line = text.trim();
-  if (!line || busy || !unlocked) return;
+  if (!line || !unlocked) return;
+  if (busy) {
+    promptBox.value = text;
+    return;
+  }
   addLine("user", line);
   sessionTurns.push(`user: ${line}`);
   renderSession();
@@ -278,7 +321,7 @@ secretForm.addEventListener("submit", async (event) => {
     const res = await fetch("/api/secret", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ value }),
+      body: JSON.stringify({ value, id: secretPendingId }),
     });
     if (res.status === 401) {
       showLogin("caller authentication is required");

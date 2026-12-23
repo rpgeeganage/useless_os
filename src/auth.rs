@@ -1,20 +1,23 @@
 use crate::state::Home;
+use argon2::password_hash::{PasswordHash, PasswordHasher, PasswordVerifier, SaltString};
+use argon2::{Algorithm, Argon2, Params, Version};
 use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
 use std::fs;
+use std::sync::Mutex;
+
+static STORE_LOCK: Mutex<()> = Mutex::new(());
 
 pub fn enable(home: &Home) -> Result<String, String> {
     if home.guest.is_some() {
         return Err("a guest cannot set caller authentication".into());
     }
     let pass = passphrase(home)?;
-    let salt = hex::encode(rand::random::<[u8; 16]>());
-    let hash = hash_pass(&salt, &pass);
     fs::create_dir_all(home.secrets_dir()).map_err(|err| err.to_string())?;
-    crate::state::write_private(
-        &home.secrets_dir().join("auth.hash"),
-        &format!("{salt}:{hash}"),
-    )
-    .map_err(|err| err.to_string())?;
+    crate::state::write_private(&home.secrets_dir().join("auth.hash"), &argon_hash(&pass)?)
+        .map_err(|err| err.to_string())?;
+    let _ = fs::remove_file(home.secrets_dir().join("auth.pass"));
+    let _ = fs::remove_file(token_path(home));
     Ok("caller authentication is on".into())
 }
 
@@ -34,13 +37,92 @@ pub fn check(home: &Home, offered: &str) -> bool {
     if !enabled(home) {
         return true;
     }
+    if throttled(home) {
+        return false;
+    }
     let Ok(raw) = fs::read_to_string(home.secrets_dir().join("auth.hash")) else {
         return false;
     };
-    let Some((salt, expected)) = raw.trim().split_once(':') else {
+    let raw = raw.trim();
+    let ok = if raw.starts_with("$argon2") {
+        argon_verify(raw, offered)
+    } else if let Some((salt, expected)) = raw.split_once(':') {
+        hash_pass(salt, offered) == expected
+    } else {
+        false
+    };
+    if ok {
+        if !raw.starts_with("$argon2") {
+            if let Ok(next) = argon_hash(offered) {
+                let _ = crate::state::write_private(&home.secrets_dir().join("auth.hash"), &next);
+            }
+        }
+        clear_throttle(home);
+        true
+    } else {
+        note_failure(home);
+        false
+    }
+}
+
+fn argon2() -> Argon2<'static> {
+    let params = Params::new(19_456, 2, 1, None).unwrap_or(Params::DEFAULT);
+    Argon2::new(Algorithm::Argon2id, Version::V0x13, params)
+}
+
+fn argon_hash(pass: &str) -> Result<String, String> {
+    let salt = SaltString::generate(&mut rand::rngs::OsRng);
+    argon2()
+        .hash_password(pass.as_bytes(), &salt)
+        .map(|hash| hash.to_string())
+        .map_err(|err| err.to_string())
+}
+
+fn argon_verify(encoded: &str, pass: &str) -> bool {
+    let Ok(parsed) = PasswordHash::new(encoded) else {
         return false;
     };
-    hash_pass(salt, offered) == expected
+    argon2().verify_password(pass.as_bytes(), &parsed).is_ok()
+}
+
+fn throttle_path(home: &Home) -> std::path::PathBuf {
+    home.secrets_dir().join("login.fail")
+}
+
+fn now_ms(home: &Home) -> u64 {
+    home.now_ms()
+}
+
+fn throttled(home: &Home) -> bool {
+    let Ok(raw) = fs::read_to_string(throttle_path(home)) else {
+        return false;
+    };
+    let mut parts = raw.split_whitespace();
+    let count = parts
+        .next()
+        .and_then(|v| v.parse::<u32>().ok())
+        .unwrap_or(0);
+    let until = parts
+        .next()
+        .and_then(|v| v.parse::<u64>().ok())
+        .unwrap_or(0);
+    count >= 5 && now_ms(home) < until
+}
+
+fn note_failure(home: &Home) {
+    let raw = fs::read_to_string(throttle_path(home)).unwrap_or_else(|_| "0 0".into());
+    let mut parts = raw.split_whitespace();
+    let count = parts
+        .next()
+        .and_then(|v| v.parse::<u32>().ok())
+        .unwrap_or(0)
+        + 1;
+    let until = now_ms(home) + 30_000;
+    let _ = crate::state::write_private(&throttle_path(home), &format!("{count} {until}"));
+}
+
+fn clear_throttle(home: &Home) {
+    let _ = fs::remove_file(throttle_path(home));
 }
 
 pub fn listen_is_public(listen: &str) -> bool {
@@ -64,6 +146,10 @@ pub fn callers_path(home: &Home) -> std::path::PathBuf {
 }
 
 pub fn issue_caller(home: &Home, name: &str) -> Result<String, String> {
+    issue_caller_with(home, name, false)
+}
+
+pub fn issue_caller_with(home: &Home, name: &str, provisioning: bool) -> Result<String, String> {
     if home.guest.is_some() {
         return Err("a guest cannot issue a caller token".into());
     }
@@ -71,31 +157,41 @@ pub fn issue_caller(home: &Home, name: &str) -> Result<String, String> {
     if !enabled(home) {
         return Err("turn caller authentication on before issuing a caller token".into());
     }
+    let _guard = STORE_LOCK.lock().map_err(|err| err.to_string())?;
     let token = hex::encode(rand::random::<[u8; 16]>());
-    let mut callers = load_records(home);
-    let enrollment = callers
-        .get(&name)
+    let mut callers = load_store(home)?;
+    let existing = callers.get(&name).cloned();
+    let enrollment = existing
+        .as_ref()
         .map(|record| record.id.clone())
-        .unwrap_or_else(|| format!("enr-{}", hex::encode(rand::random::<[u8; 8]>())));
+        .unwrap_or_else(|| format!("acct-{}", hex::encode(rand::random::<[u8; 8]>())));
+    let grant = existing
+        .as_ref()
+        .map(|record| record.provisioning)
+        .unwrap_or(false)
+        || provisioning;
     callers.insert(
         name.clone(),
         CallerRecord {
             token: token.clone(),
             id: enrollment,
+            label: name.clone(),
+            provisioning: grant,
         },
     );
     save_records(home, &callers)?;
     Ok(format!("caller {name} token {token}"))
 }
 
-fn save_records(
-    home: &Home,
-    callers: &std::collections::BTreeMap<String, CallerRecord>,
-) -> Result<(), String> {
+fn save_records(home: &Home, callers: &BTreeMap<String, CallerRecord>) -> Result<(), String> {
     fs::create_dir_all(home.secrets_dir()).map_err(|err| err.to_string())?;
-    crate::state::write_private(
+    let store = CredentialStore {
+        version: 2,
+        accounts: callers.clone(),
+    };
+    crate::state::write_atomic(
         &callers_path(home),
-        &serde_json::to_string(callers).map_err(|err| err.to_string())?,
+        &serde_json::to_string_pretty(&store).map_err(|err| err.to_string())?,
     )
     .map_err(|err| err.to_string())
 }
@@ -104,7 +200,7 @@ pub fn list_callers(home: &Home) -> Result<String, String> {
     if home.guest.is_some() {
         return Err("a guest cannot list caller tokens".into());
     }
-    let names: Vec<String> = load_records(home).into_keys().collect();
+    let names: Vec<String> = load_store(home)?.into_keys().collect();
     serde_json::to_string_pretty(&names).map_err(|err| err.to_string())
 }
 
@@ -113,7 +209,8 @@ pub fn revoke_caller(home: &Home, name: &str) -> Result<String, String> {
         return Err("a guest cannot revoke a caller token".into());
     }
     let name = clean_caller_name(name)?;
-    let mut callers = load_records(home);
+    let _guard = STORE_LOCK.lock().map_err(|err| err.to_string())?;
+    let mut callers = load_store(home)?;
     if callers.remove(&name).is_none() {
         return Err(format!("no caller named {name}"));
     }
@@ -139,7 +236,13 @@ pub fn caller_name(home: &Home, offered: &str) -> Option<String> {
     load_records(home)
         .into_iter()
         .find(|(_, record)| record.token == offered)
-        .map(|(name, _)| name)
+        .map(|(name, record)| {
+            if record.label.is_empty() {
+                name
+            } else {
+                record.label
+            }
+        })
 }
 
 pub fn enrollment_id(home: &Home, offered: &str) -> Option<String> {
@@ -153,10 +256,26 @@ pub fn named_token(home: &Home, offered: &str) -> bool {
     enrollment_id(home, offered).is_some()
 }
 
+pub fn provisioning_for(home: &Home, account_id: &str) -> bool {
+    load_records(home)
+        .values()
+        .any(|record| record.id == account_id && record.provisioning)
+}
+
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 struct CallerRecord {
     token: String,
     id: String,
+    #[serde(default)]
+    label: String,
+    #[serde(default)]
+    provisioning: bool,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+struct CredentialStore {
+    version: u32,
+    accounts: BTreeMap<String, CallerRecord>,
 }
 
 fn clean_caller_name(name: &str) -> Result<String, String> {
@@ -173,29 +292,61 @@ fn clean_caller_name(name: &str) -> Result<String, String> {
     Ok(name.to_string())
 }
 
-fn load_records(home: &Home) -> std::collections::BTreeMap<String, CallerRecord> {
-    let Ok(raw) = fs::read_to_string(callers_path(home)) else {
-        return Default::default();
-    };
-    if let Ok(records) = serde_json::from_str::<std::collections::BTreeMap<String, CallerRecord>>(&raw)
-    {
-        return records;
+fn load_records(home: &Home) -> BTreeMap<String, CallerRecord> {
+    load_store(home).unwrap_or_default()
+}
+
+fn load_store(home: &Home) -> Result<BTreeMap<String, CallerRecord>, String> {
+    let path = callers_path(home);
+    if !path.exists() {
+        return Ok(BTreeMap::new());
     }
-    let Ok(legacy) = serde_json::from_str::<std::collections::BTreeMap<String, String>>(&raw) else {
-        return Default::default();
-    };
-    legacy
-        .into_iter()
-        .map(|(name, token)| {
-            (
-                name,
-                CallerRecord {
-                    token,
-                    id: format!("enr-{}", hex::encode(rand::random::<[u8; 8]>())),
-                },
-            )
-        })
-        .collect()
+    let raw = fs::read_to_string(&path).map_err(|_| "credential file is unreadable".to_string())?;
+    if let Ok(store) = serde_json::from_str::<CredentialStore>(&raw) {
+        if store.version >= 2 {
+            return Ok(store.accounts);
+        }
+    }
+    if let Ok(records) = serde_json::from_str::<BTreeMap<String, CallerRecord>>(&raw) {
+        let upgraded = records
+            .into_iter()
+            .map(|(name, mut record)| {
+                if record.label.is_empty() {
+                    record.label = name.clone();
+                }
+                (name, record)
+            })
+            .collect::<BTreeMap<_, _>>();
+        let _ = save_records(home, &upgraded);
+        return Ok(upgraded);
+    }
+    if let Ok(legacy) = serde_json::from_str::<BTreeMap<String, String>>(&raw) {
+        let upgraded = legacy
+            .into_iter()
+            .map(|(name, token)| {
+                (
+                    name.clone(),
+                    CallerRecord {
+                        token,
+                        id: format!("acct-{}", hex::encode(rand::random::<[u8; 8]>())),
+                        label: name,
+                        provisioning: false,
+                    },
+                )
+            })
+            .collect::<BTreeMap<_, _>>();
+        let _ = save_records(home, &upgraded);
+        archive_legacy(home, &raw);
+        return Ok(upgraded);
+    }
+    Err("credential file is unreadable".into())
+}
+
+fn archive_legacy(home: &Home, raw: &str) {
+    let path = home.secrets_dir().join("callers.legacy.json");
+    if !path.exists() {
+        let _ = crate::state::write_private(&path, raw);
+    }
 }
 
 pub fn ensure_web_token(home: &Home) -> Result<String, String> {
@@ -210,7 +361,29 @@ pub fn ensure_web_token(home: &Home) -> Result<String, String> {
     Ok(token)
 }
 
+pub fn rotate(home: &Home, pass: &str) -> Result<String, String> {
+    if home.guest.is_some() {
+        return Err("a guest cannot rotate caller authentication".into());
+    }
+    if pass.trim().is_empty() {
+        return Err("caller passphrase is required".into());
+    }
+    fs::create_dir_all(home.secrets_dir()).map_err(|err| err.to_string())?;
+    crate::state::write_private(
+        &home.secrets_dir().join("auth.hash"),
+        &argon_hash(pass.trim())?,
+    )
+    .map_err(|err| err.to_string())?;
+    let _ = fs::remove_file(home.secrets_dir().join("auth.pass"));
+    let _ = fs::remove_file(token_path(home));
+    clear_throttle(home);
+    Ok("caller authentication rotated".into())
+}
+
 fn passphrase(home: &Home) -> Result<String, String> {
+    if let Some(value) = home.fault_text("auth.secret") {
+        return Ok(value);
+    }
     if let Ok(value) = std::env::var("USELESS_AUTH_PASSPHRASE") {
         if !value.trim().is_empty() {
             return Ok(value);

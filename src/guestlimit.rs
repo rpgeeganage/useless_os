@@ -13,7 +13,8 @@ pub struct GuestSummary {
 
 pub fn summary(guest_id: &str, actions: Vec<String>, timed_out: bool) -> GuestSummary {
     let mut actions = actions;
-    actions.retain(|action| action != "script.run" && action != "code.run" && action != "code.write");
+    actions
+        .retain(|action| action != "script.run" && action != "code.run" && action != "code.write");
     GuestSummary {
         guest_id: guest_id.into(),
         actions,
@@ -21,7 +22,11 @@ pub fn summary(guest_id: &str, actions: Vec<String>, timed_out: bool) -> GuestSu
         deadline: 30,
         output_limit: 4000,
         isolation: "workspace".into(),
-        stop_reason: if timed_out { Some("timeout".into()) } else { None },
+        stop_reason: if timed_out {
+            Some("timeout".into())
+        } else {
+            None
+        },
     }
 }
 
@@ -35,7 +40,11 @@ mod tests {
 
     #[test]
     fn f19_guest_limits_hide_execution() {
-        let summary = summary("notes", vec!["file.read".into(), "script.run".into(), "code.run".into()], false);
+        let summary = summary(
+            "notes",
+            vec!["file.read".into(), "script.run".into(), "code.run".into()],
+            false,
+        );
         assert!(!summary.actions.iter().any(|item| item == "script.run"));
         assert!(!summary.actions.iter().any(|item| item == "code.run"));
         assert!(allows_path("notes", "note.txt"));

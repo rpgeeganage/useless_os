@@ -110,13 +110,26 @@ fn send_message(runtime: &Runtime, id: Value, params: &Value) -> Value {
         .and_then(|value| value.as_str())
         .unwrap_or("")
         .to_string();
-    if let Some(stored) = crate::agentjob::recall_op(&runtime.home, &caller_id, "a2a", &message_id, text.trim()) {
+    if let Some(stored) =
+        crate::agentjob::recall_op(&runtime.home, &caller_id, "a2a", &message_id, text.trim())
+    {
         if stored.contains("\"state\":\"conflict\"") {
             return caller::jsonrpc_err(id, -32009, "operation id reused with a changed payload");
+        }
+        if stored.contains("\"state\":\"unknown\"") {
+            return caller::jsonrpc_err(id, -32010, "operation outcome is unknown");
         }
         if let Ok(value) = serde_json::from_str::<Value>(&stored) {
             return caller::jsonrpc_ok(id, value);
         }
+    }
+    if let Err(stored) =
+        crate::agentjob::claim_op(&runtime.home, &caller_id, "a2a", &message_id, text.trim())
+    {
+        if stored.contains("\"state\":\"conflict\"") {
+            return caller::jsonrpc_err(id, -32009, "operation id reused with a changed payload");
+        }
+        return caller::jsonrpc_err(id, -32010, "operation outcome is unknown");
     }
     let task_id = caller::new_id("task");
     let context_id = message
@@ -130,7 +143,25 @@ fn send_message(runtime: &Runtime, id: Value, params: &Value) -> Value {
         "parts": [{ "text": text }],
         "contextId": context_id
     });
-    match crate::owner::turn_remote(runtime, text.trim(), caller::current_caller()) {
+    let working = json!({
+        "id": task_id,
+        "contextId": context_id,
+        "status": { "state": "TASK_STATE_WORKING" },
+        "history": [user.clone()],
+        "caller": caller::current_caller()
+    });
+    if let Err(err) = caller::save_task(&runtime.home, &working) {
+        return caller::jsonrpc_err(id, -32011, &format!("task was not accepted: {err}"));
+    }
+    match crate::caller::with_channel(Some("a2a".into()), || {
+        crate::owner::turn_remote_ids(
+            runtime,
+            text.trim(),
+            caller::current_caller(),
+            Some(task_id.clone()),
+            Some(context_id.clone()),
+        )
+    }) {
         Ok(reply) => {
             caller::record_turn(&runtime.home, text.trim(), &reply);
             let agent = json!({
@@ -150,7 +181,9 @@ fn send_message(runtime: &Runtime, id: Value, params: &Value) -> Value {
                 }],
                 "caller": caller::current_caller()
             });
-            let _ = caller::save_task(&runtime.home, &task);
+            if let Err(err) = caller::save_task(&runtime.home, &task) {
+                return caller::jsonrpc_err(id, -32011, &format!("task outcome unknown: {err}"));
+            }
             let result = json!({ "task": task });
             crate::agentjob::store_op(
                 &runtime.home,
@@ -171,7 +204,13 @@ fn send_message(runtime: &Runtime, id: Value, params: &Value) -> Value {
                 "history": [user],
                 "caller": caller::current_caller()
             });
-            let _ = caller::save_task(&runtime.home, &task);
+            if let Err(save_err) = caller::save_task(&runtime.home, &task) {
+                return caller::jsonrpc_err(
+                    id,
+                    -32011,
+                    &format!("task outcome unknown: {save_err}"),
+                );
+            }
             let result = json!({ "task": task });
             crate::agentjob::store_op(
                 &runtime.home,

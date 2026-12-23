@@ -36,8 +36,11 @@ pub fn create(to_actor: &str, granted: bool) -> Result<Handover, String> {
 
 pub fn save(root: &Path, handover: &Handover) -> Result<(), String> {
     fs::create_dir_all(root).map_err(|err| err.to_string())?;
-    fs::write(path(root, &handover.handover_id), serde_json::to_vec_pretty(handover).unwrap())
-        .map_err(|err| err.to_string())
+    fs::write(
+        path(root, &handover.handover_id),
+        serde_json::to_vec_pretty(handover).unwrap(),
+    )
+    .map_err(|err| err.to_string())
 }
 
 pub fn load(root: &Path, handover_id: &str) -> Result<Handover, String> {
@@ -71,8 +74,14 @@ mod tests {
     #[test]
     fn f30_recipient_cannot_repeat_copy() {
         let mut handover = create("next-agent", true).unwrap();
-        assert_eq!(accept(&mut handover, "next-agent").unwrap(), "receipt.check");
-        assert_eq!(accept(&mut handover, "next-agent").unwrap(), "receipt.check");
+        assert_eq!(
+            accept(&mut handover, "next-agent").unwrap(),
+            "receipt.check"
+        );
+        assert_eq!(
+            accept(&mut handover, "next-agent").unwrap(),
+            "receipt.check"
+        );
         assert!(!can_repeat_copy(&handover));
         assert!(!can_read_unrelated(&handover, "next-agent"));
         assert!(accept(&mut handover, "other").is_err());

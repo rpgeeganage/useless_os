@@ -1,0 +1,1 @@
+difference: wifi scan skipped versus cable link stayed up

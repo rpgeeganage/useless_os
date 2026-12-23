@@ -18,9 +18,21 @@ pub struct Report {
 
 pub fn replay(examples: &[Example]) -> Result<Report, String> {
     let good = vec![
-        Sample { seq: 1, run: 7, kind: Kind::Attached },
-        Sample { seq: 2, run: 7, kind: Kind::CopyVerified },
-        Sample { seq: 3, run: 7, kind: Kind::Detached },
+        Sample {
+            seq: 1,
+            run: 7,
+            kind: Kind::Attached,
+        },
+        Sample {
+            seq: 2,
+            run: 7,
+            kind: Kind::CopyVerified,
+        },
+        Sample {
+            seq: 3,
+            run: 7,
+            kind: Kind::Detached,
+        },
     ];
     let rule = teach(&good, 2)?;
     let mut matched = 0;
@@ -48,7 +60,12 @@ pub fn replay(examples: &[Example]) -> Result<Report, String> {
     })
 }
 
-pub fn switch_route(report: &Report, owner: bool, granted: bool, guest_request: bool) -> Result<bool, String> {
+pub fn switch_route(
+    report: &Report,
+    owner: bool,
+    granted: bool,
+    guest_request: bool,
+) -> Result<bool, String> {
     if guest_request {
         return Err("a guest cannot promote itself".into());
     }
@@ -60,8 +77,11 @@ pub fn switch_route(report: &Report, owner: bool, granted: bool, guest_request: 
 
 pub fn apply_route(root: &std::path::Path, switched: bool) -> Result<(), String> {
     std::fs::create_dir_all(root).map_err(|err| err.to_string())?;
-    std::fs::write(root.join("route.txt"), if switched { "rule" } else { "guest" })
-        .map_err(|err| err.to_string())
+    std::fs::write(
+        root.join("route.txt"),
+        if switched { "rule" } else { "guest" },
+    )
+    .map_err(|err| err.to_string())
 }
 
 pub fn rollback(root: &std::path::Path, owner: bool) -> Result<(), String> {
@@ -145,7 +165,10 @@ mod tests {
         apply_route(&dir, true).unwrap();
         assert_eq!(model_calls("rule", true), 0);
         rollback(&dir, true).unwrap();
-        assert_eq!(std::fs::read_to_string(dir.join("route.txt")).unwrap(), "guest");
+        assert_eq!(
+            std::fs::read_to_string(dir.join("route.txt")).unwrap(),
+            "guest"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

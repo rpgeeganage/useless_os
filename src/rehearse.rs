@@ -11,7 +11,9 @@ pub struct Rehearsal {
     pub omitted_seq: u64,
 }
 
-pub fn samples_for(target: &str) -> Result<(Vec<Sample>, Vec<Sample>, Vec<Sample>), String> {
+pub type SampleRuns = (Vec<Sample>, Vec<Sample>, Vec<Sample>);
+
+pub fn samples_for(target: &str) -> Result<SampleRuns, String> {
     if target != "import.v1" {
         return Err("unsupported target".into());
     }
@@ -65,7 +67,11 @@ pub fn samples_for(target: &str) -> Result<(Vec<Sample>, Vec<Sample>, Vec<Sample
 }
 
 pub fn rehearse(target: &str, text: Option<&str>) -> Result<Rehearsal, String> {
-    if text.map(str::trim).filter(|value| !value.is_empty()).is_some() {
+    if text
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .is_some()
+    {
         return Err("watch.rehearse does not accept free text".into());
     }
     let (run7, run8, run9) = samples_for(target)?;
@@ -73,7 +79,8 @@ pub fn rehearse(target: &str, text: Option<&str>) -> Result<Rehearsal, String> {
     let satisfied = evaluate(&rule, 7, &run7);
     let missing = evaluate(&rule, 8, &run8);
     let unknown = evaluate(&rule, 9, &run9);
-    if satisfied != Verdict::Satisfied || missing != Verdict::Missing || unknown != Verdict::Unknown {
+    if satisfied != Verdict::Satisfied || missing != Verdict::Missing || unknown != Verdict::Unknown
+    {
         return Err("rehearsal verdicts did not match the rule".into());
     }
     Ok(Rehearsal {

@@ -172,7 +172,12 @@ fn load(home: &Home) -> Result<Vec<Letter>, String> {
     Ok(letters)
 }
 
-fn send_internet(home: &Home, recipient: &str, subject: &str, body: &str) -> Result<String, String> {
+fn send_internet(
+    home: &Home,
+    recipient: &str,
+    subject: &str,
+    body: &str,
+) -> Result<String, String> {
     if home.root.join("mail.stub").exists() {
         fs::create_dir_all(home.mind_dir()).map_err(|err| err.to_string())?;
         fs::write(

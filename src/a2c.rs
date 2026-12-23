@@ -9,27 +9,27 @@ pub fn tools(runtime: &Runtime) -> Value {
         Ok(bundle) => bundle,
         Err(err) => return json!({ "error": err.to_string() }),
     };
-    let tools = crate::rights::effective(
+    let tools = crate::rights::advertised(
         &runtime.home,
         &bundle.policy,
         crate::rights::Actor::RemoteBody,
+        crate::context::Origin::A2c,
     )
-    .allowed_actions
-        .into_iter()
-        .map(|name| {
-            json!({
-                "name": name,
-                "description": tool_help(&name),
-                "args_schema": {
-                    "type": "object",
-                    "properties": {
-                        "target": { "type": "string" },
-                        "text": { "type": "string" }
-                    }
+    .into_iter()
+    .map(|name| {
+        json!({
+            "name": name,
+            "description": tool_help(&name),
+            "args_schema": {
+                "type": "object",
+                "properties": {
+                    "target": { "type": "string" },
+                    "text": { "type": "string" }
                 }
-            })
+            }
         })
-        .collect::<Vec<_>>();
+    })
+    .collect::<Vec<_>>();
     json!({
         "protocol_version": PROTOCOL,
         "role": "body",
@@ -49,7 +49,10 @@ pub fn handle(runtime: &Runtime, body: &str) -> Value {
         .get("type")
         .and_then(|value| value.as_str())
         .unwrap_or("");
-    let seq = parsed.get("seq").and_then(|value| value.as_u64()).unwrap_or(1);
+    let seq = parsed
+        .get("seq")
+        .and_then(|value| value.as_u64())
+        .unwrap_or(1);
     match kind {
         "HANDSHAKE" => handshake(runtime, &parsed, seq),
         "ACTION" => action(runtime, &parsed, seq),
@@ -118,7 +121,11 @@ fn action(runtime: &Runtime, parsed: &Value, seq: u64) -> Value {
         .and_then(|value| value.as_str())
         .or_else(|| args.get("command").and_then(|value| value.as_str()));
     let caller_id = caller::current_caller().unwrap_or_else(|| "owner".into());
-    let payload = format!("{tool}|{}|{}", target.unwrap_or(""), text.unwrap_or(""));
+    let payload = if tool == "secret.store" || tool == "secret.ask" {
+        format!("{tool}|{}", target.unwrap_or(""))
+    } else {
+        format!("{tool}|{}|{}", target.unwrap_or(""), text.unwrap_or(""))
+    };
     match runtime.current_bundle() {
         Ok(bundle) if caller::allows(&bundle.policy, tool) => {}
         _ => {
@@ -131,7 +138,9 @@ fn action(runtime: &Runtime, parsed: &Value, seq: u64) -> Value {
             );
         }
     }
-    if let Some(stored) = crate::agentjob::recall_a2c(&runtime.home, &caller_id, tool_call_id, &payload) {
+    if let Some(stored) =
+        crate::agentjob::recall_a2c(&runtime.home, &caller_id, tool_call_id, &payload)
+    {
         if stored.contains("\"state\":\"conflict\"") {
             return tool_error(
                 seq + 1,
@@ -139,6 +148,15 @@ fn action(runtime: &Runtime, parsed: &Value, seq: u64) -> Value {
                 tool_call_id,
                 "PERMISSION_DENIED",
                 "operation id reused with a changed payload",
+            );
+        }
+        if stored.contains("\"state\":\"unknown\"") {
+            return tool_error(
+                seq + 1,
+                session_id,
+                tool_call_id,
+                "PERMISSION_DENIED",
+                "operation outcome is unknown",
             );
         }
         return json!({
@@ -150,18 +168,58 @@ fn action(runtime: &Runtime, parsed: &Value, seq: u64) -> Value {
             "output": stored
         });
     }
+    if crate::agentjob::claim_op(&runtime.home, &caller_id, "a2c", tool_call_id, &payload).is_err()
+    {
+        if let Some(stored) =
+            crate::agentjob::recall_a2c(&runtime.home, &caller_id, tool_call_id, &payload)
+        {
+            if stored.contains("\"state\":\"conflict\"") {
+                return tool_error(
+                    seq + 1,
+                    session_id,
+                    tool_call_id,
+                    "PERMISSION_DENIED",
+                    "operation id reused with a changed payload",
+                );
+            }
+            if stored.contains("\"state\":\"unknown\"") {
+                return tool_error(
+                    seq + 1,
+                    session_id,
+                    tool_call_id,
+                    "PERMISSION_DENIED",
+                    "operation outcome is unknown",
+                );
+            }
+            return json!({
+                "type": "TOOL_RESULT",
+                "seq": seq + 1,
+                "session_id": session_id,
+                "tool_call_id": tool_call_id,
+                "status": "success",
+                "output": stored
+            });
+        }
+        return tool_error(
+            seq + 1,
+            session_id,
+            tool_call_id,
+            "PERMISSION_DENIED",
+            "operation outcome is unknown",
+        );
+    }
     match caller::execute(runtime, tool, target, text) {
         Ok(output) => {
             crate::agentjob::store_a2c(&runtime.home, &caller_id, tool_call_id, &payload, &output);
             json!({
-            "type": "TOOL_RESULT",
-            "seq": seq + 1,
-            "session_id": session_id,
-            "tool_call_id": tool_call_id,
-            "status": "success",
-            "output": output
-        })
-        },
+                "type": "TOOL_RESULT",
+                "seq": seq + 1,
+                "session_id": session_id,
+                "tool_call_id": tool_call_id,
+                "status": "success",
+                "output": output
+            })
+        }
         Err(err) => {
             let code = if err.contains("not available") {
                 "TOOL_NOT_FOUND"

@@ -8,7 +8,11 @@ pub struct Observation {
     pub intrusive: u32,
 }
 
-pub fn choose(candidates: &[String], observations: &[Observation], local_settled: bool) -> Option<String> {
+pub fn choose(
+    candidates: &[String],
+    observations: &[Observation],
+    local_settled: bool,
+) -> Option<String> {
     if local_settled || candidates.len() <= 1 {
         return None;
     }
@@ -47,9 +51,7 @@ pub fn accept_reply_at(
     refused: bool,
     timed_out: bool,
 ) -> &'static str {
-    if timed_out {
-        "unresolved"
-    } else if refused || late || task != reply_task {
+    if timed_out || refused || late || task != reply_task {
         "unresolved"
     } else {
         "resolved"
@@ -89,7 +91,10 @@ mod tests {
         assert_eq!(accept_reply("t1", "t1", true, false), "unresolved");
         assert_eq!(accept_reply("t1", "t2", false, false), "unresolved");
         assert_eq!(accept_reply("t1", "t1", false, true), "unresolved");
-        assert_eq!(accept_reply_at("t1", "t1", false, false, true), "unresolved");
+        assert_eq!(
+            accept_reply_at("t1", "t1", false, false, true),
+            "unresolved"
+        );
         assert_eq!(accept_reply("t1", "t1", false, false), "resolved");
     }
 }

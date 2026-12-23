@@ -1,0 +1,4 @@
+evidence: 09:12 encoder mismatch
+unresolved cause: encoder mismatch
+recovered issue: none
+uncertainty: none

@@ -57,7 +57,11 @@ pub fn query(
 }
 
 pub fn combine(local_verified: bool, remote: &Receipt) -> (String, String, bool) {
-    let local = if local_verified { "verified" } else { "unverified" };
+    let local = if local_verified {
+        "verified"
+    } else {
+        "unverified"
+    };
     let dispute = local_verified && remote.verdict == "absent";
     (local.into(), remote.verdict.clone(), dispute)
 }

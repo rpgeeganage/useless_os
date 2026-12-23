@@ -1,7 +1,8 @@
 use crate::runtime::{Runtime, RuntimeError};
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::io::Read;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::thread;
 use tiny_http::{Header, Method, Request, Response, Server, StatusCode};
@@ -16,6 +17,7 @@ const WTERM_CSS: &str = include_str!("../web/vendor/wterm.css");
 struct Session {
     runtime: Runtime,
     busy: AtomicBool,
+    handlers: AtomicUsize,
     listen: String,
 }
 
@@ -40,20 +42,66 @@ pub fn run(runtime: Runtime, listen: &str) -> Result<String, RuntimeError> {
     let session = Arc::new(Session {
         runtime,
         busy: AtomicBool::new(false),
+        handlers: AtomicUsize::new(0),
         listen: listen.to_string(),
     });
     for request in server.incoming_requests() {
+        let path = request.url().split('?').next().unwrap_or("/").to_string();
+        let light = matches!(
+            path.as_str(),
+            "/api/status" | "/api/hello" | "/" | "/app.css" | "/app.js"
+        );
+        let cap = session
+            .runtime
+            .home
+            .fault_text("http.cap")
+            .and_then(|value| value.parse::<usize>().ok())
+            .or_else(|| {
+                std::env::var("USELESS_HTTP_CAP")
+                    .ok()
+                    .and_then(|value| value.parse::<usize>().ok())
+            })
+            .unwrap_or(32);
+        if !light && session.handlers.load(Ordering::SeqCst) >= cap {
+            let _ = request.respond(json_err(503, "the device is busy"));
+            continue;
+        }
+        if !light {
+            session.handlers.fetch_add(1, Ordering::SeqCst);
+        }
         let session = Arc::clone(&session);
-        thread::spawn(move || handle(session, request));
+        thread::spawn(move || {
+            struct HandlerGuard {
+                session: Arc<Session>,
+                light: bool,
+            }
+            impl Drop for HandlerGuard {
+                fn drop(&mut self) {
+                    if !self.light {
+                        self.session.handlers.fetch_sub(1, Ordering::SeqCst);
+                    }
+                }
+            }
+            let _guard = HandlerGuard {
+                session: session.clone(),
+                light,
+            };
+            handle(session, request);
+        });
     }
     Ok("web closed".into())
 }
 
 fn handle(session: Arc<Session>, mut request: Request) {
-    let path = request.url().split('?').next().unwrap_or("/");
+    let path = request.url().split('?').next().unwrap_or("/").to_string();
     let method = request.method().clone();
+    let method_name = match method {
+        Method::Get => "GET",
+        Method::Post => "POST",
+        _ => "OTHER",
+    };
     let protected = !matches!(
-        (method.clone(), path),
+        (method.clone(), path.as_str()),
         (Method::Get, "/")
             | (Method::Get, "/app.css")
             | (Method::Get, "/app.js")
@@ -64,29 +112,46 @@ fn handle(session: Arc<Session>, mut request: Request) {
             | (Method::Post, "/api/login")
             | (Method::Get, "/.well-known/agent-card.json")
     );
-    if protected && !caller_ok(&session, &request) {
+    let token = request_token(&request);
+    let identity = crate::identity::resolve(
+        &session.runtime.home,
+        &token,
+        &session.listen,
+        "web",
+        crate::auth::enabled(&session.runtime.home),
+    );
+    if protected && (identity.is_unauthenticated() || !caller_ok_identity(&session, &identity)) {
         let _ = request.respond(json_err(401, "caller authentication is required"));
         return;
     }
-    let token = request_token(&request);
-    if crate::auth::named_token(&session.runtime.home, &token)
-        && !crate::identity::named_route_allowed(path)
+    if identity.kind == crate::identity::IdentityKind::Named
+        && !crate::identity::named_route_allowed_for(method_name, &path)
     {
-        let _ = request.respond(json_err(403, "named caller is limited to protocol endpoints"));
+        let _ = request.respond(json_err(
+            403,
+            "named caller is limited to protocol endpoints",
+        ));
         return;
     }
-    let response = match (method, path) {
+    let named_caller = identity.named_id();
+    let provisioned = named_caller
+        .as_deref()
+        .map(|id| crate::auth::provisioning_for(&session.runtime.home, id))
+        .unwrap_or(false);
+    let path = path.as_str();
+    let response = crate::caller::with_provisioning(provisioned, || match (method, path) {
         (Method::Get, "/") => html(INDEX),
         (Method::Get, "/app.css") => asset("text/css; charset=utf-8", CSS),
         (Method::Get, "/app.js") => asset("text/javascript; charset=utf-8", JS),
         (Method::Get, "/logo.svg") => asset("image/svg+xml; charset=utf-8", LOGO),
         (Method::Get, "/vendor/wterm.js") => asset("text/javascript; charset=utf-8", WTERM_JS),
         (Method::Get, "/vendor/wterm.css") => asset("text/css; charset=utf-8", WTERM_CSS),
+        (Method::Get, "/api/pending") => pending_preview(&session, &identity),
         (Method::Get, "/api/status") => json_ok(status(&session)),
         (Method::Get, "/api/secret") => json_ok(secret_pending(&session)),
         (Method::Post, "/api/secret") => match read_body(&mut request) {
             Ok(body) => provide_secret(&session, &body),
-            Err(err) => json_err(400, &err),
+            Err(err) => body_err(&err),
         },
         (Method::Get, "/api/history") => json_ok(history(&session)),
         (Method::Get, "/api/events") => json_ok(events(&session, request.url())),
@@ -101,12 +166,29 @@ fn handle(session: Arc<Session>, mut request: Request) {
             &request_base(&request),
             auth_required(&session),
         )),
-        (Method::Get, "/a2c/tools") => json_ok(crate::caller::with_remote_body(|| {
-            crate::a2c::tools(&session.runtime)
-        })),
+        (Method::Get, "/a2c/tools") => {
+            json_ok(crate::caller::with_channel(Some("a2c".into()), || {
+                crate::caller::with_caller(named_caller.clone(), || {
+                    crate::caller::with_origin(crate::context::Origin::A2c, || {
+                        let actor = match &named_caller {
+                            Some(id) => crate::context::Actor::Named(id.clone()),
+                            None => crate::context::Actor::Operator,
+                        };
+                        let runtime =
+                            session
+                                .runtime
+                                .for_request(crate::context::RequestContext::new(
+                                    crate::context::Origin::A2c,
+                                    actor,
+                                ));
+                        crate::a2c::tools(&runtime)
+                    })
+                })
+            }))
+        }
         (Method::Post, "/a2a") => match read_body(&mut request) {
             Ok(body) => {
-                let caller = request_caller(&session, &request);
+                let caller = named_caller.clone();
                 if a2a_needs_mind(&body) {
                     mind_json(&session, || {
                         crate::caller::with_channel(Some("a2a".into()), || {
@@ -123,55 +205,70 @@ fn handle(session: Arc<Session>, mut request: Request) {
                     }))
                 }
             }
-            Err(err) => json_err(400, &err),
+            Err(err) => body_err(&err),
         },
         (Method::Post, "/acp") => match read_body(&mut request) {
             Ok(body) => {
-                let caller = request_caller(&session, &request);
+                let caller = named_caller.clone();
                 if acp_needs_mind(&body) {
                     mind_json(&session, || {
                         crate::caller::with_channel(Some("acp".into()), || {
-                            crate::caller::with_caller(caller, || {
-                                crate::acp::handle_http(&session.runtime, &body)
+                            crate::caller::with_origin(crate::context::Origin::Acp, || {
+                                crate::caller::with_caller(caller, || {
+                                    crate::acp::handle_http(&session.runtime, &body)
+                                })
                             })
                         })
                     })
                 } else {
                     json_ok(crate::caller::with_channel(Some("acp".into()), || {
-                        crate::caller::with_caller(caller, || {
-                            crate::acp::handle_http(&session.runtime, &body)
+                        crate::caller::with_origin(crate::context::Origin::Acp, || {
+                            crate::caller::with_caller(caller, || {
+                                crate::acp::handle_http(&session.runtime, &body)
+                            })
                         })
                     }))
                 }
             }
-            Err(err) => json_err(400, &err),
+            Err(err) => body_err(&err),
         },
         (Method::Post, "/a2c") => match read_body(&mut request) {
             Ok(body) => {
-                let caller = request_caller(&session, &request);
+                let caller = named_caller.clone();
                 json_ok(crate::caller::with_channel(Some("a2c".into()), || {
-                    crate::caller::with_caller(caller, || {
-                        crate::caller::with_remote_body(|| {
-                            crate::a2c::handle(&session.runtime, &body)
+                    crate::caller::with_caller(caller.clone(), || {
+                        crate::caller::with_origin(crate::context::Origin::A2c, || {
+                            let actor = match &caller {
+                                Some(id) => crate::context::Actor::Named(id.clone()),
+                                None => crate::context::Actor::Operator,
+                            };
+                            let runtime =
+                                session
+                                    .runtime
+                                    .for_request(crate::context::RequestContext::new(
+                                        crate::context::Origin::A2c,
+                                        actor,
+                                    ));
+                            crate::a2c::handle(&runtime, &body)
                         })
                     })
                 }))
             }
-            Err(err) => json_err(400, &err),
+            Err(err) => body_err(&err),
         },
         (Method::Post, "/api/login") => match read_body(&mut request) {
             Ok(body) => login(&session, &body),
-            Err(err) => json_err(400, &err),
+            Err(err) => body_err(&err),
         },
         (Method::Get, "/api/features") => json_ok(crate::capacity::board(&session.runtime.home)),
         (Method::Get, "/api/agents") => json_ok(agent_channel(&session, &request)),
         (Method::Post, "/api/callers") => match read_body(&mut request) {
             Ok(body) => issue_caller_http(&session, &body),
-            Err(err) => json_err(400, &err),
+            Err(err) => body_err(&err),
         },
         (Method::Post, "/api/callers/revoke") => match read_body(&mut request) {
             Ok(body) => revoke_caller_http(&session, &body),
-            Err(err) => json_err(400, &err),
+            Err(err) => body_err(&err),
         },
         (Method::Get, "/api/world") => json_ok(world_map(&session)),
         (Method::Get, "/api/view") => json_ok(view(&session)),
@@ -185,11 +282,21 @@ fn handle(session: Arc<Session>, mut request: Request) {
         (Method::Get, "/api/screen") => screen(&session),
         (Method::Post, "/api/turn") => match read_body(&mut request) {
             Ok(body) => turn(&session, &body),
-            Err(err) => json_err(400, &err),
+            Err(err) => body_err(&err),
         },
         _ => json_err(404, "not found"),
-    };
+    });
     let _ = request.respond(response);
+}
+
+fn body_err(err: &str) -> Response<std::io::Cursor<Vec<u8>>> {
+    if err.contains("too large") {
+        json_err(413, "request body too large")
+    } else if err.contains("UTF-8") {
+        json_err(400, "request body is not valid UTF-8")
+    } else {
+        json_err(400, "request body is invalid")
+    }
 }
 
 fn login(session: &Session, body: &str) -> Response<std::io::Cursor<Vec<u8>>> {
@@ -228,7 +335,7 @@ fn login(session: &Session, body: &str) -> Response<std::io::Cursor<Vec<u8>>> {
                     .unwrap_or_default();
                 json_ok(json!({ "ok": true, "auth": true, "caller": name, "token": token }))
             }
-            Err(err) => json_err(400, &err),
+            Err(err) => body_err(&err),
         };
     }
     match crate::auth::ensure_web_token(&session.runtime.home) {
@@ -246,18 +353,22 @@ fn auth_required(session: &Session) -> bool {
     crate::auth::required(&session.runtime.home, &session.listen)
 }
 
-fn caller_ok(session: &Session, request: &Request) -> bool {
-    if !auth_required(session) {
-        return true;
-    }
-    if !crate::auth::enabled(&session.runtime.home) {
+fn caller_ok_identity(session: &Session, identity: &crate::identity::Identity) -> bool {
+    if identity.is_unauthenticated() {
         return false;
     }
-    crate::auth::token_accepted(&session.runtime.home, &request_token(request))
-}
-
-fn request_caller(session: &Session, request: &Request) -> Option<String> {
-    crate::auth::enrollment_id(&session.runtime.home, &request_token(request))
+    if !auth_required(session) {
+        return matches!(
+            identity.kind,
+            crate::identity::IdentityKind::LocalDevelopment
+                | crate::identity::IdentityKind::Operator
+                | crate::identity::IdentityKind::Named
+        );
+    }
+    matches!(
+        identity.kind,
+        crate::identity::IdentityKind::Operator | crate::identity::IdentityKind::Named
+    )
 }
 
 fn request_token(request: &Request) -> String {
@@ -331,9 +442,21 @@ fn mind_json(
     {
         return json_err(409, "the mind is already answering");
     }
+    let _guard = SessionBusy {
+        busy: &session.busy,
+    };
     let value = work();
-    session.busy.store(false, Ordering::SeqCst);
     json_ok(value)
+}
+
+struct SessionBusy<'a> {
+    busy: &'a AtomicBool,
+}
+
+impl Drop for SessionBusy<'_> {
+    fn drop(&mut self) {
+        self.busy.store(false, Ordering::SeqCst);
+    }
 }
 
 fn turn(session: &Session, body: &str) -> Response<std::io::Cursor<Vec<u8>>> {
@@ -357,8 +480,10 @@ fn turn(session: &Session, body: &str) -> Response<std::io::Cursor<Vec<u8>>> {
     {
         return json_err(409, "the mind is already answering");
     }
+    let _guard = SessionBusy {
+        busy: &session.busy,
+    };
     let result = crate::owner::turn(&session.runtime, text);
-    session.busy.store(false, Ordering::SeqCst);
     match result {
         Ok(reply) => json_ok(json!({ "reply": reply })),
         Err(err) => json_err(500, &err.to_string()),
@@ -372,6 +497,7 @@ fn status(session: &Session) -> Value {
         "driver": bundle.as_ref().map(|item| item.llm.driver.clone()),
         "model": bundle.as_ref().map(|item| item.llm.model.name.clone()),
         "busy": session.busy.load(Ordering::SeqCst) || crate::owner::busy(&session.runtime),
+        "model_state": crate::model::read_status(&session.runtime.home).as_str(),
         "time": fact(session, "time.read"),
         "health": fact(session, "health.read"),
         "disk": fact(session, "disk.read"),
@@ -448,7 +574,11 @@ fn issue_caller_http(session: &Session, body: &str) -> Response<std::io::Cursor<
         .get("name")
         .and_then(|value| value.as_str())
         .unwrap_or("");
-    match crate::auth::issue_caller(&session.runtime.home, name) {
+    let provisioning = parsed
+        .get("provisioning")
+        .and_then(|value| value.as_bool())
+        .unwrap_or(false);
+    match crate::auth::issue_caller_with(&session.runtime.home, name, provisioning) {
         Ok(issued) => {
             let token = issued
                 .rsplit_once(" token ")
@@ -519,13 +649,39 @@ fn files(session: &Session, url: &str) -> Response<std::io::Cursor<Vec<u8>>> {
     } else {
         Some(path.as_str())
     };
+    let policy = match session.runtime.current_bundle() {
+        Ok(bundle) => bundle.policy,
+        Err(err) => return json_err(500, &err.to_string()),
+    };
+    if !policy.allows("dir.list") || !policy.can_read("workspace") {
+        return json_err(403, "listing workspace files is not allowed");
+    }
     match crate::desktop::list_files(&session.runtime.home, target) {
         Ok(text) => asset("application/json; charset=utf-8", &text),
         Err(err) => json_err(400, &err),
     }
 }
 
+fn allowed_action(
+    session: &Session,
+    action: &str,
+) -> Result<(), Response<std::io::Cursor<Vec<u8>>>> {
+    let policy = session
+        .runtime
+        .current_bundle()
+        .map_err(|err| json_err(500, &err.to_string()))?
+        .policy;
+    if policy.allows(action) {
+        Ok(())
+    } else {
+        Err(json_err(403, "that view is not allowed"))
+    }
+}
+
 fn show_media(session: &Session, url: &str) -> Response<std::io::Cursor<Vec<u8>>> {
+    if let Err(denied) = allowed_action(session, "media.show") {
+        return denied;
+    }
     let path = query_value(url, "path");
     match crate::desktop::media_show(&session.runtime.home, Some(&path)) {
         Ok(text) => json_ok(json!({ "reply": text })),
@@ -534,6 +690,9 @@ fn show_media(session: &Session, url: &str) -> Response<std::io::Cursor<Vec<u8>>
 }
 
 fn media(session: &Session, url: &str) -> Response<std::io::Cursor<Vec<u8>>> {
+    if let Err(denied) = allowed_action(session, "media.show") {
+        return denied;
+    }
     let path = query_value(url, "path");
     match crate::desktop::media_bytes(&session.runtime.home, &path) {
         Ok(bytes) => {
@@ -546,6 +705,9 @@ fn media(session: &Session, url: &str) -> Response<std::io::Cursor<Vec<u8>>> {
 }
 
 fn browse(session: &Session, url: &str) -> Response<std::io::Cursor<Vec<u8>>> {
+    if let Err(denied) = allowed_action(session, "browse.open") {
+        return denied;
+    }
     let target = query_value(url, "url");
     let policy = match session.runtime.current_bundle() {
         Ok(bundle) => bundle.policy,
@@ -558,6 +720,9 @@ fn browse(session: &Session, url: &str) -> Response<std::io::Cursor<Vec<u8>>> {
 }
 
 fn open_page(session: &Session, url: &str) -> Response<std::io::Cursor<Vec<u8>>> {
+    if let Err(denied) = allowed_action(session, "browse.open") {
+        return denied;
+    }
     let target = query_value(url, "url");
     let policy = match session.runtime.current_bundle() {
         Ok(bundle) => bundle.policy,
@@ -570,6 +735,9 @@ fn open_page(session: &Session, url: &str) -> Response<std::io::Cursor<Vec<u8>>>
 }
 
 fn browse_frame(session: &Session) -> Response<std::io::Cursor<Vec<u8>>> {
+    if let Err(denied) = allowed_action(session, "browse.open") {
+        return denied;
+    }
     let policy = match session.runtime.current_bundle() {
         Ok(bundle) => bundle.policy,
         Err(err) => return json_err(500, &err.to_string()),
@@ -581,6 +749,9 @@ fn browse_frame(session: &Session) -> Response<std::io::Cursor<Vec<u8>>> {
 }
 
 fn camera_frame(session: &Session) -> Response<std::io::Cursor<Vec<u8>>> {
+    if let Err(denied) = allowed_action(session, "cam.snap") {
+        return denied;
+    }
     match crate::desktop::cam_frame(&session.runtime.home) {
         Ok(bytes) => bytes_ok("image/jpeg", bytes),
         Err(err) => json_err(400, &err),
@@ -588,6 +759,9 @@ fn camera_frame(session: &Session) -> Response<std::io::Cursor<Vec<u8>>> {
 }
 
 fn screen(session: &Session) -> Response<std::io::Cursor<Vec<u8>>> {
+    if let Err(denied) = allowed_action(session, "screen.snap") {
+        return denied;
+    }
     match crate::desktop::screen_snap(&session.runtime.home) {
         Ok(text) => json_ok(json!({ "reply": text })),
         Err(err) => json_err(400, &err),
@@ -631,10 +805,32 @@ fn fact(session: &Session, action: &str) -> Value {
     }
 }
 
+fn pending_preview(
+    session: &Session,
+    identity: &crate::identity::Identity,
+) -> Response<std::io::Cursor<Vec<u8>>> {
+    if identity.kind == crate::identity::IdentityKind::Named {
+        return json_err(403, "named caller is limited to protocol endpoints");
+    }
+    match crate::approval::inspect(&session.runtime.home) {
+        Ok(pending) => json_ok(json!({
+            "pending": pending,
+            "commands": {
+                "inspect": "useless pending",
+                "approve": format!("useless approve {}", pending.id),
+                "reject": format!("useless reject {}", pending.id)
+            },
+            "label": "awaiting a decision"
+        })),
+        Err(_) => json_ok(json!({ "pending": null })),
+    }
+}
+
 fn secret_pending(session: &Session) -> Value {
     match crate::secret::pending(&session.runtime.home) {
         Some(target) => json!({
             "pending": target,
+            "id": crate::secret::pending_id(&session.runtime.home),
             "label": crate::secret::label(&target),
         }),
         None => json!({ "pending": null }),
@@ -650,19 +846,36 @@ fn provide_secret(session: &Session, body: &str) -> Response<std::io::Cursor<Vec
         .get("value")
         .and_then(|item| item.as_str())
         .unwrap_or("");
-    match crate::secret::provide(&session.runtime.home, value) {
+    let id = parsed.get("id").and_then(|item| item.as_str());
+    match crate::secret::provide_with_id(&session.runtime.home, value, id) {
         Ok(message) => json_ok(json!({ "ok": true, "message": message })),
         Err(err) => json_err(400, &err),
     }
 }
 
+const BODY_LIMIT: usize = 64 * 1024;
+
 fn read_body(request: &mut Request) -> Result<String, String> {
-    let mut body = String::new();
+    if let Some(declared) = request.body_length() {
+        if declared > BODY_LIMIT {
+            return Err("request body too large".into());
+        }
+    }
+    let mut bytes = Vec::new();
     request
         .as_reader()
-        .read_to_string(&mut body)
-        .map_err(|err| err.to_string())?;
-    Ok(body)
+        .take((BODY_LIMIT as u64) + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| "request body is unreadable".to_string())?;
+    if bytes.len() > BODY_LIMIT {
+        return Err("request body too large".into());
+    }
+    if let Some(declared) = request.body_length() {
+        if bytes.len() < declared {
+            return Err("request body is incomplete".into());
+        }
+    }
+    String::from_utf8(bytes).map_err(|_| "request body is not valid UTF-8".into())
 }
 
 fn html(body: &str) -> Response<std::io::Cursor<Vec<u8>>> {

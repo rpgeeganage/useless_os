@@ -1,6 +1,19 @@
 # Limits
 
-This cut is an experiment. These statements are true of the current code.
+This working tree is an experiment. These statements are true of the current code. The published tag `v0.0.3` is a different cut. Unreleased bench features are not shipped.
+
+## Restricted bench profile
+
+The intended bench profile is for investigating a failed test. Until that profile is signed and verified, treat these operations as disabled or unverified:
+
+- archive (`file.pack`, `file.unpack`, `world.backup`)
+- copy (`file.copy`, `dir.copy`, `media.copy_in`, `media.copy_out`)
+- move (`file.move`)
+- download (`file.download`)
+- browser (`browse.open`)
+- removable disk (`media.list`, `media.copy_in`, `media.copy_out`)
+
+The development profile still lists many of those actions. That does not make them verified on a bench image.
 
 ## Implemented
 
@@ -55,9 +68,16 @@ This cut is an experiment. These statements are true of the current code.
 - No factory caller passphrase. Localhost leaves authentication off until `secret.ask auth` and `auth.enable`. A public web listener requires authentication immediately
 - Per-caller tokens, per-caller A2A and ACP history, LAN peer discovery, and `peer.tell` over A2A
 - A cold-start documentation path in `docs/LEARN.md` and a 92-skill catalog in `docs/SKILLS.md`
+- A read-only check workflow file and a release-manifest checker. Hosted CI is UNRUN
+- A dry-run soak monitor. A real seven-day device soak is UNRUN
 - A web Features panel that lists every capacity feature as on or off, and a web Agents panel that shows the A2A, ACP, and A2C channel and can issue or revoke a caller token after authentication is on
 
 ## Not implemented
+
+- A signed bench image built from `profiles/bench`
+- A passing bench evaluation unit suite. Two fake-backend tests currently error
+- Hosted CI results for this working tree
+- A current-tree live Qwen bench investigation
 
 - Replacement of the host operating system
 - Kernel confinement of the resident mind process

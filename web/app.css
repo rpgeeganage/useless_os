@@ -350,6 +350,7 @@ body.locked .shell { display: none; }
   }
   .workspace { grid-template-columns: 1fr; }
   .talk-pane { border-right: 0; }
+.pending-panel { margin: 8px 12px; padding: 8px; border: 1px solid var(--line); color: var(--ink); font: 12px var(--mono); }
   body[data-tab="talk"] .tool-pane { display: none; }
   body:not([data-tab="talk"]) .talk-pane { display: none; }
 }

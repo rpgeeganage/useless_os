@@ -105,16 +105,7 @@ pub fn rotate_boot(home: &Home) -> Result<String, StateError> {
             rows.filter_map(|row| row.ok()).collect()
         };
         for (run_id, source, scope) in open_runs {
-            insert_locked(
-                &conn,
-                &next,
-                &scope,
-                &run_id,
-                &source,
-                "Gap",
-                "gap",
-                None,
-            )?;
+            insert_locked(&conn, &next, &scope, &run_id, &source, ("Gap", "gap", None))?;
             conn.execute(
                 "UPDATE runs SET coverage = 'gap', open = 0 WHERE run_id = ?1",
                 params![run_id],
@@ -148,12 +139,10 @@ pub fn appear(home: &Home, source: &str, label: &str, scope: &str) -> Result<Str
         scope,
         &run_id,
         source,
-        "Attached",
-        if ambiguous { "gap" } else { "complete" },
-        None,
+        ("Attached", if ambiguous { "gap" } else { "complete" }, None),
     )?;
     if ambiguous {
-        insert_locked(&conn, &boot, scope, &run_id, source, "Gap", "gap", None)?;
+        insert_locked(&conn, &boot, scope, &run_id, source, ("Gap", "gap", None))?;
     }
     drop(conn);
     crate::agentjob::feed_questions(home);
@@ -176,7 +165,12 @@ pub fn leave(home: &Home, run_id: &str) -> Result<(), StateError> {
         return Ok(());
     };
     insert_locked(
-        &conn, &boot, &scope, run_id, &source, "Detached", &coverage, None,
+        &conn,
+        &boot,
+        &scope,
+        run_id,
+        &source,
+        ("Detached", &coverage, None),
     )?;
     conn.execute(
         "UPDATE runs SET open = 0 WHERE run_id = ?1",
@@ -200,7 +194,7 @@ pub fn record_gap(home: &Home, run_id: &str, reason: &str) -> Result<Observation
         )
         .map_err(sql_err)?;
     let _ = reason;
-    let obs = insert_locked(&conn, &boot, &row.1, run_id, &row.0, "Gap", "gap", None)?;
+    let obs = insert_locked(&conn, &boot, &row.1, run_id, &row.0, ("Gap", "gap", None))?;
     conn.execute(
         "UPDATE runs SET coverage = 'gap' WHERE run_id = ?1",
         params![run_id],
@@ -239,9 +233,7 @@ pub fn record_kind(
         &row.1,
         run_id,
         &row.0,
-        kind,
-        coverage,
-        verification_ref,
+        (kind, coverage, verification_ref),
     )?;
     drop(conn);
     crate::agentjob::feed_questions(home);
@@ -275,25 +267,31 @@ pub fn read_run(
         )
         .map_err(sql_err)?;
     let rows = stmt
-        .query_map(params![run_id, scope, after_seq as i64, limit as i64], |row| {
-            Ok(Observation {
-                seq: row.get::<_, i64>(0)? as u64,
-                boot_id: row.get(1)?,
-                scope: row.get(2)?,
-                run_id: row.get(3)?,
-                source: row.get(4)?,
-                kind: row.get(5)?,
-                unix: row.get::<_, i64>(6)? as u64,
-                coverage: row.get(7)?,
-                verification_ref: row.get(8)?,
-            })
-        })
+        .query_map(
+            params![run_id, scope, after_seq as i64, limit as i64],
+            |row| {
+                Ok(Observation {
+                    seq: row.get::<_, i64>(0)? as u64,
+                    boot_id: row.get(1)?,
+                    scope: row.get(2)?,
+                    run_id: row.get(3)?,
+                    source: row.get(4)?,
+                    kind: row.get(5)?,
+                    unix: row.get::<_, i64>(6)? as u64,
+                    coverage: row.get(7)?,
+                    verification_ref: row.get(8)?,
+                })
+            },
+        )
         .map_err(sql_err)?;
     let mut observations = Vec::new();
     for row in rows {
         observations.push(row.map_err(sql_err)?);
     }
-    let next_seq = observations.last().map(|item| item.seq).unwrap_or(after_seq);
+    let next_seq = observations
+        .last()
+        .map(|item| item.seq)
+        .unwrap_or(after_seq);
     let verification_refs = observations
         .iter()
         .filter_map(|item| item.verification_ref.clone())
@@ -366,7 +364,11 @@ pub fn verify_regular_copy(
     Ok(true)
 }
 
-fn record_verified(home: &Home, run_id: &str, verification_ref: &str) -> Result<Observation, StateError> {
+fn record_verified(
+    home: &Home,
+    run_id: &str,
+    verification_ref: &str,
+) -> Result<Observation, StateError> {
     let _guard = JOURNAL_LOCK.lock().unwrap_or_else(|err| err.into_inner());
     let conn = open(home)?;
     let boot = current_boot_id(home)?;
@@ -383,9 +385,7 @@ fn record_verified(home: &Home, run_id: &str, verification_ref: &str) -> Result<
         &row.1,
         run_id,
         &row.0,
-        "CopyVerified",
-        "complete",
-        Some(verification_ref),
+        ("CopyVerified", "complete", Some(verification_ref)),
     )?;
     drop(conn);
     crate::agentjob::feed_questions(home);
@@ -438,7 +438,9 @@ pub fn sync_stub_sources(home: &Home, devices: &[crate::events::Device]) -> Resu
         .map(|device| (device.kind.clone(), device.name.clone()))
         .collect();
     if crate::media::stub_dir(home).is_dir()
-        && !present.iter().any(|(kind, name)| kind == "disk" && name == "stub")
+        && !present
+            .iter()
+            .any(|(kind, name)| kind == "disk" && name == "stub")
     {
         // media.stub is a simulated importer source even without a devices.stub line
     }
@@ -454,7 +456,10 @@ pub fn sync_stub_sources(home: &Home, devices: &[crate::events::Device]) -> Resu
         }
     }
     for (run_id, source, label) in open_rows.drain(..) {
-        if !wanted.iter().any(|(kind, name)| kind == &source && name == &label) {
+        if !wanted
+            .iter()
+            .any(|(kind, name)| kind == &source && name == &label)
+        {
             leave(home, &run_id)?;
         }
     }
@@ -476,10 +481,9 @@ fn insert_locked(
     scope: &str,
     run_id: &str,
     source: &str,
-    kind: &str,
-    coverage: &str,
-    verification_ref: Option<&str>,
+    mark: (&str, &str, Option<&str>),
 ) -> Result<Observation, StateError> {
+    let (kind, coverage, verification_ref) = mark;
     conn.execute(
         "INSERT INTO observations(boot_id, scope, run_id, source, kind, unix, coverage, verification_ref)
          VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
@@ -572,7 +576,11 @@ mod tests {
         #[cfg(unix)]
         {
             let _ = fs::remove_file(root.join("workspace/link.txt"));
-            std::os::unix::fs::symlink(root.join("workspace/note.txt"), root.join("workspace/link.txt")).unwrap();
+            std::os::unix::fs::symlink(
+                root.join("workspace/note.txt"),
+                root.join("workspace/link.txt"),
+            )
+            .unwrap();
             assert!(!verify_regular_copy(
                 &home,
                 &run,
@@ -590,7 +598,10 @@ mod tests {
         .unwrap();
         assert!(!verified);
         let page = read_run(&home, &run, 0, 20, "owner").unwrap();
-        assert!(!page.observations.iter().any(|item| item.kind == "CopyVerified"));
+        assert!(!page
+            .observations
+            .iter()
+            .any(|item| item.kind == "CopyVerified"));
         let _ = fs::remove_dir_all(&root);
     }
 

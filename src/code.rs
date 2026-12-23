@@ -3,7 +3,7 @@ use crate::state::Home;
 use std::fs;
 use std::path::Path;
 use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 const TIMEOUT: Duration = Duration::from_secs(30);
 const OUTPUT_CAP: usize = 8000;
@@ -160,44 +160,13 @@ fn relative(home: &Home, path: &Path) -> String {
         .to_string()
 }
 
-fn run_capped(mut command: Command) -> Result<String, String> {
-    let started = Instant::now();
-    let mut child = command.spawn().map_err(|err| err.to_string())?;
-    loop {
-        if started.elapsed() > TIMEOUT {
-            let _ = child.kill();
-            return Err("code timed out".into());
-        }
-        match child.try_wait() {
-            Ok(Some(_)) => break,
-            Ok(None) => std::thread::sleep(Duration::from_millis(20)),
-            Err(err) => return Err(err.to_string()),
-        }
-    }
-    let output = child.wait_with_output().map_err(|err| err.to_string())?;
-    let mut text = String::from_utf8_lossy(&output.stdout).to_string();
-    let err = String::from_utf8_lossy(&output.stderr);
-    if !err.trim().is_empty() {
-        if !text.is_empty() {
-            text.push('\n');
-        }
-        text.push_str(err.trim());
-    }
-    if text.len() > OUTPUT_CAP {
-        text.truncate(OUTPUT_CAP);
-        text.push_str("\n[truncated]");
-    }
-    if !output.status.success() {
-        return Err(if text.trim().is_empty() {
-            format!("code failed with {}", output.status)
-        } else {
-            text
-        });
-    }
-    if text.trim().is_empty() {
-        Ok("code finished".into())
-    } else {
-        Ok(text)
+fn run_capped(command: Command) -> Result<String, String> {
+    let home = std::env::temp_dir();
+    match crate::process::run_capped(command, TIMEOUT, OUTPUT_CAP, &home) {
+        Ok(text) if text == "command finished" => Ok("code finished".into()),
+        Ok(text) => Ok(text),
+        Err(err) if err == "command timed out" => Err("code timed out".into()),
+        Err(err) => Err(err.replace("command failed", "code failed")),
     }
 }
 

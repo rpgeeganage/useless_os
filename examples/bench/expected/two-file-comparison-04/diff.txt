@@ -1,0 +1,1 @@
+difference: left oven reached 180 versus right oven stalled at 140

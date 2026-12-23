@@ -76,7 +76,12 @@ pub fn bind(
     Ok(job)
 }
 
-pub fn after_write(home: &Home, dest: &Path, expected: &str, read_ok: bool) -> Result<Option<BoundJob>, String> {
+pub fn after_write(
+    home: &Home,
+    dest: &Path,
+    expected: &str,
+    read_ok: bool,
+) -> Result<Option<BoundJob>, String> {
     let Some(mut job) = load_job(home) else {
         return Ok(None);
     };
@@ -84,10 +89,7 @@ pub fn after_write(home: &Home, dest: &Path, expected: &str, read_ok: bool) -> R
         return Ok(None);
     }
     job.tool_count = job.tool_count.saturating_add(1);
-    let intended = job
-        .expected
-        .clone()
-        .unwrap_or_else(|| expected.to_string());
+    let intended = job.expected.clone().unwrap_or_else(|| expected.to_string());
     let companion_path = home
         .vault_dir()
         .join("skills")
@@ -117,7 +119,10 @@ pub fn last(home: &Home) -> Option<BoundJob> {
 
 fn job_path(home: &Home) -> PathBuf {
     if let Some(id) = crate::caller::current_caller() {
-        home.mind_dir().join("callers").join(id).join("skill-job.json")
+        home.mind_dir()
+            .join("callers")
+            .join(id)
+            .join("skill-job.json")
     } else {
         home.mind_dir().join("skill-job.json")
     }
@@ -159,7 +164,10 @@ mod tests {
     fn f15_only_matching_readback_is_verified() {
         assert_eq!(verify(false, "a", None, true), CheckResult::NoEffect);
         assert_eq!(verify(true, "a", Some("b"), true), CheckResult::Mismatch);
-        assert_eq!(verify(true, "a", None, false), CheckResult::AppliedUnverified);
+        assert_eq!(
+            verify(true, "a", None, false),
+            CheckResult::AppliedUnverified
+        );
         assert_eq!(verify(true, "a", Some("a"), true), CheckResult::Verified);
         assert!(load(Path::new("/no/such/companion.json")).is_err());
         let dir = std::env::temp_dir().join(format!("useless-f15-{}", std::process::id()));

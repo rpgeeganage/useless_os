@@ -17,12 +17,27 @@ pub struct Replay {
     pub simulated: bool,
 }
 
-pub fn replay(samples: &[Sample], edit: impl Fn(&[Sample]) -> Vec<Sample>) -> Result<Replay, String> {
+pub fn replay(
+    samples: &[Sample],
+    edit: impl Fn(&[Sample]) -> Vec<Sample>,
+) -> Result<Replay, String> {
     let original = samples.to_vec();
     let good = vec![
-        Sample { seq: 1, run: 7, kind: Kind::Attached },
-        Sample { seq: 2, run: 7, kind: Kind::CopyVerified },
-        Sample { seq: 3, run: 7, kind: Kind::Detached },
+        Sample {
+            seq: 1,
+            run: 7,
+            kind: Kind::Attached,
+        },
+        Sample {
+            seq: 2,
+            run: 7,
+            kind: Kind::CopyVerified,
+        },
+        Sample {
+            seq: 3,
+            run: 7,
+            kind: Kind::Detached,
+        },
     ];
     let rule = teach(&good, 2)?;
     let run = original.first().map(|item| item.run).unwrap_or(0);
@@ -42,7 +57,8 @@ pub fn replay(samples: &[Sample], edit: impl Fn(&[Sample]) -> Vec<Sample>) -> Re
             }
         });
     let mut unsupported = Vec::new();
-    if edited.iter().any(|item| item.kind == Kind::Gap) && original.iter().all(|item| item.kind != Kind::Gap)
+    if edited.iter().any(|item| item.kind == Kind::Gap)
+        && original.iter().all(|item| item.kind != Kind::Gap)
     {
         unsupported.push("gap insertion uses Unknown rather than invented evidence".into());
     }
@@ -57,7 +73,9 @@ pub fn replay(samples: &[Sample], edit: impl Fn(&[Sample]) -> Vec<Sample>) -> Re
 
 pub fn hash_samples(samples: &[Sample]) -> String {
     use sha2::{Digest, Sha256};
-    hex::encode(Sha256::digest(serde_json::to_vec(samples).unwrap_or_default()))
+    hex::encode(Sha256::digest(
+        serde_json::to_vec(samples).unwrap_or_default(),
+    ))
 }
 
 #[cfg(test)]
@@ -66,9 +84,21 @@ mod tests {
 
     fn good() -> Vec<Sample> {
         vec![
-            Sample { seq: 1, run: 7, kind: Kind::Attached },
-            Sample { seq: 2, run: 7, kind: Kind::CopyVerified },
-            Sample { seq: 3, run: 7, kind: Kind::Detached },
+            Sample {
+                seq: 1,
+                run: 7,
+                kind: Kind::Attached,
+            },
+            Sample {
+                seq: 2,
+                run: 7,
+                kind: Kind::CopyVerified,
+            },
+            Sample {
+                seq: 3,
+                run: 7,
+                kind: Kind::Detached,
+            },
         ]
     }
 
@@ -79,9 +109,21 @@ mod tests {
         let before = hash_samples(&original);
         let moved = replay(&original, |_| {
             vec![
-                Sample { seq: 1, run: 7, kind: Kind::Attached },
-                Sample { seq: 2, run: 7, kind: Kind::Detached },
-                Sample { seq: 3, run: 7, kind: Kind::CopyVerified },
+                Sample {
+                    seq: 1,
+                    run: 7,
+                    kind: Kind::Attached,
+                },
+                Sample {
+                    seq: 2,
+                    run: 7,
+                    kind: Kind::Detached,
+                },
+                Sample {
+                    seq: 3,
+                    run: 7,
+                    kind: Kind::CopyVerified,
+                },
             ]
         })
         .unwrap();
@@ -90,7 +132,14 @@ mod tests {
         assert!(moved.simulated);
         let gapped = replay(&original, |samples| {
             let mut out = samples.to_vec();
-            out.insert(1, Sample { seq: 2, run: 7, kind: Kind::Gap });
+            out.insert(
+                1,
+                Sample {
+                    seq: 2,
+                    run: 7,
+                    kind: Kind::Gap,
+                },
+            );
             out[2].seq = 3;
             out[3].seq = 4;
             out

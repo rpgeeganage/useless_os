@@ -39,7 +39,11 @@ pub fn register(root: &Path, alias: &str, recipient: &str) -> Result<Binding, St
     Ok(binding)
 }
 
-pub fn arrive(root: &Path, matches: &[&str], events_after: &[(u64, String)]) -> Result<String, String> {
+pub fn arrive(
+    root: &Path,
+    matches: &[&str],
+    events_after: &[(u64, String)],
+) -> Result<String, String> {
     if matches.len() > 1 {
         return Ok("ambiguous".into());
     }
@@ -78,7 +82,13 @@ pub fn detach(root: &Path, alias: &str) -> Result<(), String> {
     save(root, &all)
 }
 
-pub fn ack(root: &Path, caller: &str, alias: &str, arrival_id: &str, cursor: u64) -> Result<(), String> {
+pub fn ack(
+    root: &Path,
+    caller: &str,
+    alias: &str,
+    arrival_id: &str,
+    cursor: u64,
+) -> Result<(), String> {
     let mut all = load(root);
     let binding = all
         .get_mut(alias)
@@ -134,15 +144,32 @@ mod tests {
         arrive(&a, &["usb-1"], &[]).unwrap();
         detach(&a, "usb-1").unwrap();
         let report = arrive(&a, &["usb-1"], &[(1, "note".into()), (2, "note".into())]).unwrap();
-        assert!(report.contains("\"change_refs\":[1,2]") || report.contains("[1,2]"), "{report}");
+        assert!(
+            report.contains("\"change_refs\":[1,2]") || report.contains("[1,2]"),
+            "{report}"
+        );
         let pending: Arrival = serde_json::from_str(&report).unwrap();
         assert_eq!(pending.change_refs, vec![1, 2]);
         detach(&a, "usb-1").unwrap();
         let again = arrive(&a, &["usb-1"], &[(1, "note".into()), (2, "note".into())]).unwrap();
         let pending2: Arrival = serde_json::from_str(&again).unwrap();
         assert_eq!(pending2.change_refs, vec![1, 2]);
-        ack(&a, "bench", "usb-1", &pending2.arrival_id, pending2.cursor_end).unwrap();
-        assert!(ack(&a, "other", "usb-1", &pending2.arrival_id, pending2.cursor_end).is_err());
+        ack(
+            &a,
+            "bench",
+            "usb-1",
+            &pending2.arrival_id,
+            pending2.cursor_end,
+        )
+        .unwrap();
+        assert!(ack(
+            &a,
+            "other",
+            "usb-1",
+            &pending2.arrival_id,
+            pending2.cursor_end
+        )
+        .is_err());
         assert_eq!(arrive(&a, &["usb-1", "usb-2"], &[]).unwrap(), "ambiguous");
         assert_eq!(arrive(&a, &[], &[]).unwrap(), "unpaired");
         let other = load(&b);

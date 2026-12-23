@@ -21,7 +21,14 @@ pub fn simulate(ram_kb: u64, disk_free: u64, model: bool) -> Vec<Duty> {
         Duty {
             duty_id: "preview".into(),
             decision: if low_ram || low_disk { "pause" } else { "keep" }.into(),
-            limiting_resource: if low_disk { "disk" } else if low_ram { "ram" } else { "none" }.into(),
+            limiting_resource: if low_disk {
+                "disk"
+            } else if low_ram {
+                "ram"
+            } else {
+                "none"
+            }
+            .into(),
             reason: "optional views pause first".into(),
         },
         Duty {
@@ -60,13 +67,36 @@ mod tests {
         let high = simulate(8 * 1024 * 1024, 10 * 1024 * 1024 * 1024, true);
         assert!(high.iter().all(|duty| duty.decision == "keep"));
         let low = simulate(8 * 1024 * 1024, 1024, true);
-        assert_eq!(low.iter().find(|d| d.duty_id == "auth").unwrap().decision, "keep");
-        assert_eq!(low.iter().find(|d| d.duty_id == "preview").unwrap().decision, "pause");
+        assert_eq!(
+            low.iter().find(|d| d.duty_id == "auth").unwrap().decision,
+            "keep"
+        );
+        assert_eq!(
+            low.iter()
+                .find(|d| d.duty_id == "preview")
+                .unwrap()
+                .decision,
+            "pause"
+        );
         let nomodel = simulate(8 * 1024 * 1024, 10 * 1024 * 1024 * 1024, false);
-        assert_eq!(nomodel.iter().find(|d| d.duty_id == "reason").unwrap().decision, "pause");
+        assert_eq!(
+            nomodel
+                .iter()
+                .find(|d| d.duty_id == "reason")
+                .unwrap()
+                .decision,
+            "pause"
+        );
         assert_eq!(watch_verdict(false, false), "Unknown");
         let recovered = simulate(8 * 1024 * 1024, 10 * 1024 * 1024 * 1024, true);
-        assert_eq!(recovered.iter().find(|d| d.duty_id == "watch").unwrap().decision, "keep");
+        assert_eq!(
+            recovered
+                .iter()
+                .find(|d| d.duty_id == "watch")
+                .unwrap()
+                .decision,
+            "keep"
+        );
         assert_eq!(watch_verdict(true, true), "Unknown");
     }
 }

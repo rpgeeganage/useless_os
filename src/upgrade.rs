@@ -51,14 +51,42 @@ mod tests {
     #[test]
     fn f23_camera_unlocks_two_and_denied_is_ignored() {
         let jobs = vec![
-            JobGap { job_id: "a".into(), missing: vec!["camera".into()], denied: false, unknown: false },
-            JobGap { job_id: "b".into(), missing: vec!["camera".into()], denied: false, unknown: false },
-            JobGap { job_id: "c".into(), missing: vec!["camera".into(), "ram".into()], denied: false, unknown: false },
-            JobGap { job_id: "d".into(), missing: vec!["storage".into()], denied: false, unknown: false },
-            JobGap { job_id: "e".into(), missing: vec!["camera".into()], denied: true, unknown: false },
+            JobGap {
+                job_id: "a".into(),
+                missing: vec!["camera".into()],
+                denied: false,
+                unknown: false,
+            },
+            JobGap {
+                job_id: "b".into(),
+                missing: vec!["camera".into()],
+                denied: false,
+                unknown: false,
+            },
+            JobGap {
+                job_id: "c".into(),
+                missing: vec!["camera".into(), "ram".into()],
+                denied: false,
+                unknown: false,
+            },
+            JobGap {
+                job_id: "d".into(),
+                missing: vec!["storage".into()],
+                denied: false,
+                unknown: false,
+            },
+            JobGap {
+                job_id: "e".into(),
+                missing: vec!["camera".into()],
+                denied: true,
+                unknown: false,
+            },
         ];
         assert_eq!(rank(&jobs, &["camera"]).candidate_jobs.len(), 2);
         assert_eq!(rank(&jobs, &["camera", "ram"]).candidate_jobs.len(), 3);
-        assert!(!rank(&jobs, &["camera"]).candidate_jobs.iter().any(|id| id == "e"));
+        assert!(!rank(&jobs, &["camera"])
+            .candidate_jobs
+            .iter()
+            .any(|id| id == "e"));
     }
 }

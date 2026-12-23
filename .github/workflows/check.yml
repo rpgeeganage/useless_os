@@ -1,0 +1,64 @@
+name: Check
+
+on:
+  pull_request:
+  push:
+    branches:
+      - "**"
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: check (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - name: Check out the tree
+        uses: actions/checkout@v4
+
+      - name: Install the Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Install Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
+      - name: Run Clippy with warnings denied
+        run: cargo clippy --locked --all-targets -- -D warnings
+
+      - name: Run locked tests
+        run: cargo test --locked --no-fail-fast
+
+      - name: Run Python verifier tests
+        run: |
+          python3 -m unittest discover -s tests -p 'test_bench*.py' -v
+          python3 -m unittest discover -s tests -p 'test_release_manifest.py' -v
+
+      - name: Run demo dry runs
+        run: |
+          python3 scripts/bench_soak.py --dry-run
+          if [ -f scripts/bench_eval.py ]; then
+            python3 scripts/bench_eval.py --dry-run
+          else
+            echo "scripts/bench_eval.py is missing" >&2
+            exit 1
+          fi
+          if [ -f examples/bench/client.py ]; then
+            python3 examples/bench/client.py --dry-run
+          else
+            echo "examples/bench/client.py is missing" >&2
+            exit 1
+          fi

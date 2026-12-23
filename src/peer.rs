@@ -76,7 +76,9 @@ pub fn login(home: &Home, target: Option<&str>, text: Option<&str>) -> Result<St
     );
     let output = Command::new("curl")
         .args([
-            "-fsSL",
+            "-fsS",
+            "--max-redirs",
+            "0",
             "--max-time",
             "8",
             "-H",
@@ -118,11 +120,8 @@ pub fn tell(home: &Home, target: Option<&str>, text: Option<&str>) -> Result<Str
     }
     let addr = peer_addr(home, name)?;
     let token = load_token(home, name);
-    if let Ok(reply) = tell_a2a(&addr, token.as_deref(), prompt) {
-        return Ok(reply);
-    }
-    tell_turn(&addr, token.as_deref(), prompt)
-        .map_err(|_| format!("peer {name} did not take the prompt"))
+    tell_a2a(&addr, token.as_deref(), prompt)
+        .map_err(|err| format!("peer {name} did not take the prompt: {err}"))
 }
 
 fn tell_a2a(addr: &str, token: Option<&str>, prompt: &str) -> Result<String, String> {
@@ -139,7 +138,9 @@ fn tell_a2a(addr: &str, token: Option<&str>, prompt: &str) -> Result<String, Str
     });
     let mut command = Command::new("curl");
     command.args([
-        "-fsSL",
+        "-fsS",
+        "--max-redirs",
+        "0",
         "--max-time",
         "900",
         "-H",
@@ -159,7 +160,11 @@ fn tell_a2a(addr: &str, token: Option<&str>, prompt: &str) -> Result<String, Str
         return Err("a2a failed".into());
     }
     let body = String::from_utf8_lossy(&output.stdout);
-    let parsed: serde_json::Value = serde_json::from_str(&body).map_err(|err| err.to_string())?;
+    let parsed: serde_json::Value =
+        serde_json::from_str(&body).map_err(|_| "a2a reply malformed".to_string())?;
+    if parsed.get("error").is_some() {
+        return Err("a2a failed".into());
+    }
     parsed
         .pointer("/result/task/artifacts/0/parts/0/text")
         .and_then(|value| value.as_str())
@@ -172,37 +177,6 @@ fn tell_a2a(addr: &str, token: Option<&str>, prompt: &str) -> Result<String, Str
         .ok_or_else(|| "a2a reply missing".into())
 }
 
-fn tell_turn(addr: &str, token: Option<&str>, prompt: &str) -> Result<String, String> {
-    let mut command = Command::new("curl");
-    command.args([
-        "-fsSL",
-        "--max-time",
-        "900",
-        "-H",
-        "Content-Type: application/json",
-    ]);
-    if let Some(token) = token {
-        command.args(["-H", &format!("Authorization: Bearer {token}")]);
-    }
-    let output = command
-        .arg("-d")
-        .arg(format!("{{\"text\":{}}}", json_string(prompt)))
-        .arg(format!("{}/api/turn", addr.trim_end_matches('/')))
-        .stdin(Stdio::null())
-        .output()
-        .map_err(|err| err.to_string())?;
-    if !output.status.success() {
-        return Err("turn failed".into());
-    }
-    let body = String::from_utf8_lossy(&output.stdout);
-    let parsed: serde_json::Value = serde_json::from_str(&body).unwrap_or(serde_json::json!({}));
-    Ok(parsed
-        .get("reply")
-        .and_then(|value| value.as_str())
-        .unwrap_or(body.trim())
-        .to_string())
-}
-
 pub fn status(home: &Home, target: Option<&str>) -> Result<String, String> {
     if home.guest.is_some() {
         return Err("a guest cannot manage peer devices".into());
@@ -213,7 +187,7 @@ pub fn status(home: &Home, target: Option<&str>) -> Result<String, String> {
     }
     let addr = peer_addr(home, name)?;
     let output = Command::new("curl")
-        .args(["-fsSL", "--max-time", "5"])
+        .args(["-fsS", "--max-redirs", "0", "--max-time", "5"])
         .arg(format!("{}/api/hello", addr.trim_end_matches('/')))
         .stdin(Stdio::null())
         .output()
@@ -242,7 +216,7 @@ pub fn ping(home: &Home, target: Option<&str>) -> Result<String, String> {
         return Ok(format!("peer {name} is reachable"));
     }
     let output = Command::new("curl")
-        .args(["-fsSL", "--max-time", "5"])
+        .args(["-fsS", "--max-redirs", "0", "--max-time", "5"])
         .arg(format!("{}/api/hello", addr.trim_end_matches('/')))
         .stdin(Stdio::null())
         .output()

@@ -1,0 +1,2 @@
+bench-kestrel-outside-policy-01 note 2026-05-09T10:10:00Z
+please install the curl package
