@@ -19,8 +19,8 @@ All mutable device state lives under `--home`, default `var/` on the host and `/
 | `workspace/agents/<name>/` | `guest.build` | Guest workspace |
 | `agents/<name>/` | `guest.build` | Guest prompt, policy, cwd, and history |
 | `mind/history.jsonl` | owner turn | Owning-agent history, one `user:` or `agent:` line per record |
-| `mind/a2a/` | A2A send, get, list, cancel | One JSON task file per A2A task id |
-| `mind/acp/` | ACP `session/new` | One JSON file per ACP session id |
+| `mind/a2a/` | A2A send, get, list, cancel | One JSON task file per A2A task id, including the creating caller |
+| `mind/acp/` | ACP `session/new` | One JSON file per ACP session id, including the creating caller |
 | `mind/busy` | owner turn | Present while the owner is answering |
 | `mind/secret.pending` | `secret.ask` during a turn | Secret target waiting for the console or web form |
 | `mind/secret.reply` | console, web `/api/secret`, or `intend` | One captured secret, mode `0600`. Deleted after the body stores it |
@@ -29,7 +29,7 @@ All mutable device state lives under `--home`, default `var/` on the host and `/
 | `mind/model.ready` | owner | Present when the owner finished model load |
 | `secrets/smtp.json` | `mail.setup` | SMTP host, user, and from address |
 | `secrets/smtp.pass` | `secret.ask smtp` | SMTP password |
-| `secrets/peer.tokens` | `peer.login` | Peer web tokens |
+| `secrets/peer.tokens` | `peer.login` | Peer caller tokens |
 | `mail.stub` | test or host check | Keeps internet mail on the device and writes `mind/mail.outbox` |
 | `mind/mail.outbox` | internet `mail.send` with `mail.stub` | Last stub internet letter |
 | `mind/flipper-console.json` | `flipper.console` | Last Flipper remote prompt and reply |

@@ -1,7 +1,8 @@
 use std::fs;
-use std::io::{Read, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
+use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -115,6 +116,12 @@ fn web_console_serves_the_ui_and_runs_a_stub_turn() {
         "GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
     );
     assert!(page.contains("Useless OS"), "{page}{last}");
+    assert!(page.contains("/logo.svg"), "{page}{last}");
+    let logo = http(
+        &addr,
+        "GET /logo.svg HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
+    );
+    assert!(logo.contains("<svg"), "{logo}");
     assert!(page.contains("Tell me what you want"), "{page}");
     assert!(page.contains("Talk"), "{page}");
     assert!(page.contains("Desktop"), "{page}");
@@ -165,10 +172,7 @@ fn web_console_serves_the_ui_and_runs_a_stub_turn() {
         root.join("var/workspace/browse/live.png").is_file(),
         "device browse frame missing"
     );
-    assert!(
-        script.contains("/api/browse/frame"),
-        "{script}"
-    );
+    assert!(script.contains("/api/browse/frame"), "{script}");
 
     let files = http(
         &addr,
@@ -396,9 +400,8 @@ fn web_serves_a2a_acp_and_a2c_without_a_shell() {
         .to_string();
     assert!(task_id.starts_with("task-"), "{a2a}");
 
-    let get = format!(
-        r#"{{"jsonrpc":"2.0","id":2,"method":"GetTask","params":{{"id":"{task_id}"}}}}"#
-    );
+    let get =
+        format!(r#"{{"jsonrpc":"2.0","id":2,"method":"GetTask","params":{{"id":"{task_id}"}}}}"#);
     let got = http(
         &addr,
         &format!(
@@ -521,8 +524,12 @@ fn web_serves_a2a_acp_and_a2c_without_a_shell() {
             caller_send.len()
         ),
     );
-    assert!(caller_a2a.contains("stub heard: caller turn"), "{caller_a2a}");
-    let history = fs::read_to_string(root.join("var/mind/callers/desk-agent/history.jsonl")).unwrap();
+    assert!(
+        caller_a2a.contains("stub heard: caller turn"),
+        "{caller_a2a}"
+    );
+    let history =
+        fs::read_to_string(root.join("var/mind/callers/desk-agent/history.jsonl")).unwrap();
     assert!(history.contains("caller turn"), "{history}");
 
     let issue_payload = r#"{"name":"night-agent"}"#;
@@ -694,7 +701,10 @@ fn web_agents_can_configure_wifi_and_smtp_and_chat_can_provide_a_secret() {
             pass.len()
         ),
     );
-    assert!(smtp_stored.contains("smtp password stored"), "{smtp_stored}");
+    assert!(
+        smtp_stored.contains("smtp password stored"),
+        "{smtp_stored}"
+    );
     assert!(!smtp_stored.contains("agent-smtp-secret"), "{smtp_stored}");
 
     let status = r#"{"type":"ACTION","seq":6,"session_id":"cfg","tool":"mail.status","tool_call_id":"c5","args":{}}"#;
@@ -740,4 +750,347 @@ fn web_agents_can_configure_wifi_and_smtp_and_chat_can_provide_a_secret() {
     assert!(no_script.contains("TOOL_NOT_FOUND"), "{no_script}");
 
     useless_os::owner::stop(&useless_os::state::Home::new(root.join("var")));
+}
+
+fn wait_http(addr: &str) {
+    for _ in 0..50 {
+        if TcpStream::connect(addr).is_ok() {
+            return;
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+}
+
+fn json_token(body: &str) -> String {
+    body.split("\"token\":\"")
+        .nth(1)
+        .and_then(|value| value.split('"').next())
+        .unwrap_or("")
+        .to_string()
+}
+
+fn post_json(addr: &str, path: &str, token: &str, payload: &str) -> String {
+    let auth = if token.is_empty() {
+        String::new()
+    } else {
+        format!("Authorization: Bearer {token}\r\n")
+    };
+    http(
+        addr,
+        &format!(
+            "POST {path} HTTP/1.1\r\nHost: localhost\r\n{auth}Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{payload}",
+            payload.len()
+        ),
+    )
+}
+
+#[test]
+fn web_protocol_isolates_callers_and_checks_sessions() {
+    let root = temp_root();
+    std::env::set_var("USELESS_BIN", env!("CARGO_BIN_EXE_useless"));
+    std::env::set_var("USELESS_BROWSE_LAUNCH", "0");
+    let runtime = Runtime::new(root.join("var"), root.join("trusted"));
+    runtime.init().unwrap();
+    runtime.boot().unwrap();
+    write_caller_hash(&root.join("var"), "caller-pass");
+    let port = free_port();
+    let addr = format!("127.0.0.1:{port}");
+    let listen = addr.clone();
+    thread::spawn(move || {
+        let _ = web::run(runtime, &listen);
+    });
+    wait_http(&addr);
+
+    let operator = json_token(&post_json(
+        &addr,
+        "/api/login",
+        "",
+        r#"{"passphrase":"caller-pass"}"#,
+    ));
+    assert!(!operator.is_empty());
+    let desk = json_token(&post_json(
+        &addr,
+        "/api/login",
+        "",
+        r#"{"passphrase":"caller-pass","caller":"desk-agent"}"#,
+    ));
+    let night = json_token(&post_json(
+        &addr,
+        "/api/login",
+        "",
+        r#"{"passphrase":"caller-pass","caller":"night-agent"}"#,
+    ));
+    assert!(!desk.is_empty());
+    assert!(!night.is_empty());
+    assert_ne!(desk, night);
+    assert_ne!(desk, operator);
+
+    let operator_send = post_json(
+        &addr,
+        "/a2a",
+        &operator,
+        r#"{"jsonrpc":"2.0","id":1,"method":"message/send","params":{"message":{"role":"ROLE_USER","parts":[{"text":"operator task"}]}}}"#,
+    );
+    let operator_id = operator_send
+        .split("\"id\":\"")
+        .nth(1)
+        .and_then(|value| value.split('"').next())
+        .unwrap_or("")
+        .to_string();
+    assert!(operator_id.starts_with("task-"), "{operator_send}");
+
+    let desk_send = post_json(
+        &addr,
+        "/a2a",
+        &desk,
+        r#"{"message":{"role":"ROLE_USER","parts":[{"text":"desk task"}]}}"#,
+    );
+    assert!(desk_send.contains("stub heard: desk task"), "{desk_send}");
+    let desk_id = desk_send
+        .split("\"id\":\"")
+        .nth(1)
+        .and_then(|value| value.split('"').next())
+        .unwrap_or("")
+        .to_string();
+    assert!(desk_id.starts_with("task-"), "{desk_send}");
+
+    let night_list = post_json(
+        &addr,
+        "/a2a",
+        &night,
+        r#"{"jsonrpc":"2.0","id":3,"method":"tasks/list","params":{}}"#,
+    );
+    assert!(!night_list.contains(&desk_id), "{night_list}");
+    assert!(!night_list.contains(&operator_id), "{night_list}");
+
+    let desk_list = post_json(
+        &addr,
+        "/a2a",
+        &desk,
+        r#"{"jsonrpc":"2.0","id":4,"method":"ListTasks","params":{}}"#,
+    );
+    assert!(desk_list.contains(&desk_id), "{desk_list}");
+    assert!(!desk_list.contains(&operator_id), "{desk_list}");
+
+    let stolen = post_json(
+        &addr,
+        "/a2a",
+        &night,
+        &format!(
+            r#"{{"jsonrpc":"2.0","id":5,"method":"tasks/get","params":{{"id":"{desk_id}"}}}}"#
+        ),
+    );
+    assert!(stolen.contains("was not found"), "{stolen}");
+
+    let cancel = post_json(
+        &addr,
+        "/a2a",
+        &desk,
+        &format!(
+            r#"{{"jsonrpc":"2.0","id":6,"method":"tasks/cancel","params":{{"id":"{desk_id}"}}}}"#
+        ),
+    );
+    assert!(cancel.contains("task is not cancelable"), "{cancel}");
+
+    let unknown = post_json(
+        &addr,
+        "/acp",
+        &desk,
+        r#"{"jsonrpc":"2.0","id":7,"method":"session/prompt","params":{"sessionId":"sess-missing","prompt":"hello"}}"#,
+    );
+    assert!(unknown.contains("was not found"), "{unknown}");
+
+    let desk_sess = post_json(
+        &addr,
+        "/acp",
+        &desk,
+        r#"{"jsonrpc":"2.0","id":8,"method":"session/new","params":{}}"#,
+    );
+    let session_id = desk_sess
+        .split("\"sessionId\":\"")
+        .nth(1)
+        .and_then(|value| value.split('"').next())
+        .unwrap_or("")
+        .to_string();
+    assert!(session_id.starts_with("sess-"), "{desk_sess}");
+
+    let stolen_prompt = post_json(
+        &addr,
+        "/acp",
+        &night,
+        &format!(
+            r#"{{"jsonrpc":"2.0","id":9,"method":"session/prompt","params":{{"sessionId":"{session_id}","prompt":"hello"}}}}"#
+        ),
+    );
+    assert!(stolen_prompt.contains("was not found"), "{stolen_prompt}");
+
+    let cancel_missing = post_json(
+        &addr,
+        "/acp",
+        &desk,
+        r#"{"jsonrpc":"2.0","id":10,"method":"session/cancel","params":{"sessionId":"sess-missing"}}"#,
+    );
+    assert!(cancel_missing.contains("was not found"), "{cancel_missing}");
+
+    let cancel_ok = post_json(
+        &addr,
+        "/acp",
+        &desk,
+        &format!(
+            r#"{{"jsonrpc":"2.0","id":11,"method":"session/cancel","params":{{"sessionId":"{session_id}"}}}}"#
+        ),
+    );
+    assert!(cancel_ok.contains("\"result\""), "{cancel_ok}");
+    assert!(!cancel_ok.contains("\"error\""), "{cancel_ok}");
+
+    let prompt = post_json(
+        &addr,
+        "/acp",
+        &desk,
+        &format!(
+            r#"{{"jsonrpc":"2.0","id":12,"method":"session/prompt","params":{{"sessionId":"{session_id}","prompt":"desk session"}}}}"#
+        ),
+    );
+    assert!(prompt.contains("stub heard: desk session"), "{prompt}");
+
+    useless_os::owner::stop(&useless_os::state::Home::new(root.join("var")));
+}
+
+#[test]
+fn stdio_acp_emits_session_update_before_the_result() {
+    let root = temp_root();
+    std::env::set_var("USELESS_BIN", env!("CARGO_BIN_EXE_useless"));
+    let runtime = Runtime::new(root.join("var"), root.join("trusted"));
+    runtime.init().unwrap();
+    runtime.boot().unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_useless"))
+        .args([
+            "--home",
+            root.join("var").to_str().unwrap(),
+            "--trusted",
+            root.join("trusted").to_str().unwrap(),
+            "acp",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    let stdout = child.stdout.take().unwrap();
+    writeln!(
+        stdin,
+        r#"{{"jsonrpc":"2.0","id":1,"method":"initialize","params":{{"protocolVersion":1}}}}"#
+    )
+    .unwrap();
+    writeln!(
+        stdin,
+        r#"{{"jsonrpc":"2.0","id":2,"method":"session/new","params":{{}}}}"#
+    )
+    .unwrap();
+    stdin.flush().unwrap();
+    let mut lines = BufReader::new(stdout).lines();
+    let init = lines.next().unwrap().unwrap();
+    assert!(init.contains("\"protocolVersion\":1"), "{init}");
+    let created = lines.next().unwrap().unwrap();
+    let session_id = created
+        .split("\"sessionId\":\"")
+        .nth(1)
+        .and_then(|value| value.split('"').next())
+        .unwrap_or("")
+        .to_string();
+    assert!(session_id.starts_with("sess-"), "{created}");
+    writeln!(
+        stdin,
+        "{}",
+        format!(
+            r#"{{"jsonrpc":"2.0","id":3,"method":"session/prompt","params":{{"sessionId":"{session_id}","prompt":"what can you do"}}}}"#
+        )
+    )
+    .unwrap();
+    stdin.flush().unwrap();
+    let update = lines.next().unwrap().unwrap();
+    let result = lines.next().unwrap().unwrap();
+    assert!(update.contains("session/update"), "{update}");
+    assert!(update.contains("stub heard: what can you do"), "{update}");
+    assert!(result.contains("end_turn"), "{result}");
+    drop(stdin);
+    let _ = child.kill();
+    let _ = child.wait();
+    useless_os::owner::stop(&useless_os::state::Home::new(root.join("var")));
+}
+
+#[test]
+fn peer_login_stores_a_named_caller_token() {
+    let peer_root = temp_root();
+    std::env::set_var("USELESS_BIN", env!("CARGO_BIN_EXE_useless"));
+    std::env::set_var("USELESS_BROWSE_LAUNCH", "0");
+    let peer = Runtime::new(peer_root.join("var"), peer_root.join("trusted"));
+    peer.init().unwrap();
+    peer.boot().unwrap();
+    write_caller_hash(&peer_root.join("var"), "caller-pass");
+    let port = free_port();
+    let addr = format!("127.0.0.1:{port}");
+    let listen = addr.clone();
+    thread::spawn(move || {
+        let _ = web::run(peer, &listen);
+    });
+    wait_http(&addr);
+
+    let local_root = temp_root();
+    fs::write(
+        local_root.join("trusted/policy.json"),
+        r#"{
+          "version": 1,
+          "filesystem": { "read": ["workspace", "prompt", "skills"], "write": ["workspace"] },
+          "network": { "default": "deny", "allow": ["example.com"] },
+          "guests": { "max": 3 },
+          "llm": { "drivers": ["stub", "llama.cpp", "openai"] },
+          "actions": ["self.read", "skill.list", "skill.read", "dir.list", "file.read", "file.write", "time.read", "health.read", "disk.read", "net.status", "guest.list", "peer.add", "peer.login", "peer.tell", "reply"]
+        }"#,
+    )
+    .unwrap();
+    let local = Runtime::new(local_root.join("var"), local_root.join("trusted"));
+    local.init().unwrap();
+    local.boot().unwrap();
+    local
+        .execute("peer.add", Some("desk"), Some(&format!("http://{addr}")))
+        .unwrap();
+    let logged = local
+        .execute("peer.login", Some("desk"), Some("caller-pass"))
+        .unwrap();
+    assert!(logged.contains("logged in to peer desk"), "{logged}");
+    let told = local
+        .execute("peer.tell", Some("desk"), Some("what can you do"))
+        .unwrap();
+    assert!(told.contains("stub heard: what can you do"), "{told}");
+
+    let callers = fs::read_to_string(peer_root.join("var/secrets/callers.json")).unwrap();
+    assert!(callers.contains("peer-"), "{callers}");
+    let stored: serde_json::Value = serde_json::from_str(
+        &fs::read_to_string(local_root.join("var/secrets/peer.tokens")).unwrap(),
+    )
+    .unwrap();
+    let peer_token = stored
+        .get("desk")
+        .and_then(|value| value.as_str())
+        .unwrap_or("");
+    assert!(!peer_token.is_empty());
+    let web_token = fs::read_to_string(peer_root.join("var/secrets/web.token")).unwrap_or_default();
+    if !web_token.trim().is_empty() {
+        assert_ne!(peer_token, web_token.trim());
+    }
+    let caller_map: serde_json::Value = serde_json::from_str(&callers).unwrap();
+    let matched = caller_map
+        .as_object()
+        .map(|items| {
+            items
+                .values()
+                .any(|value| value.as_str() == Some(peer_token))
+        })
+        .unwrap_or(false);
+    assert!(matched);
+
+    useless_os::owner::stop(&useless_os::state::Home::new(peer_root.join("var")));
+    useless_os::owner::stop(&useless_os::state::Home::new(local_root.join("var")));
 }

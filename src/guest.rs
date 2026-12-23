@@ -6,10 +6,7 @@ use std::time::Duration;
 pub fn serve(runtime: &Runtime, name: &str) -> Result<String, RuntimeError> {
     let home = crate::state::Home::for_guest(&runtime.home.root, name);
     home.ensure_layout()?;
-    let guest = Runtime {
-        home,
-        trusted_dir: runtime.trusted_dir.clone(),
-    };
+    let guest = Runtime::from_home(home, runtime.trusted_dir.clone());
     let inbox = guest.home.agent_dir(name).join("inbox");
     let outbox = guest.home.agent_dir(name).join("outbox");
     loop {

@@ -576,10 +576,10 @@ fn guest_cannot_search_or_install_packages() {
     runtime
         .execute("guest.build", Some("helper"), Some("answer questions"))
         .unwrap();
-    let guest = Runtime {
-        home: useless_os::state::Home::for_guest(root.join("var"), "helper"),
-        trusted_dir: root.join("trusted"),
-    };
+    let guest = Runtime::from_home(
+        useless_os::state::Home::for_guest(root.join("var"), "helper"),
+        root.join("trusted"),
+    );
     let search_err = guest
         .execute("pkg.search", Some("curl"), None)
         .unwrap_err()
@@ -716,10 +716,10 @@ fn guest_cannot_list_users_or_read_the_machine_log() {
     runtime
         .execute("guest.build", Some("helper"), Some("answer questions"))
         .unwrap();
-    let guest = Runtime {
-        home: useless_os::state::Home::for_guest(root.join("var"), "helper"),
-        trusted_dir: root.join("trusted"),
-    };
+    let guest = Runtime::from_home(
+        useless_os::state::Home::for_guest(root.join("var"), "helper"),
+        root.join("trusted"),
+    );
     let users_err = guest
         .execute("user.list", None, None)
         .unwrap_err()
@@ -909,10 +909,10 @@ fn guest_cannot_use_the_camera() {
     runtime
         .execute("guest.build", Some("helper"), Some("answer questions"))
         .unwrap();
-    let guest = Runtime {
-        home: useless_os::state::Home::for_guest(root.join("var"), "helper"),
-        trusted_dir: root.join("trusted"),
-    };
+    let guest = Runtime::from_home(
+        useless_os::state::Home::for_guest(root.join("var"), "helper"),
+        root.join("trusted"),
+    );
     let err = guest
         .execute("cam.list", None, None)
         .unwrap_err()
@@ -931,10 +931,10 @@ fn guest_cannot_list_host_devices() {
     runtime
         .execute("guest.build", Some("helper"), Some("answer questions"))
         .unwrap();
-    let guest = Runtime {
-        home: useless_os::state::Home::for_guest(root.join("var"), "helper"),
-        trusted_dir: root.join("trusted"),
-    };
+    let guest = Runtime::from_home(
+        useless_os::state::Home::for_guest(root.join("var"), "helper"),
+        root.join("trusted"),
+    );
     let err = guest
         .execute("usb.list", None, None)
         .unwrap_err()
@@ -954,10 +954,10 @@ fn guest_cannot_control_a_flipper() {
     runtime
         .execute("guest.build", Some("helper"), Some("answer questions"))
         .unwrap();
-    let guest = Runtime {
-        home: useless_os::state::Home::for_guest(root.join("var"), "helper"),
-        trusted_dir: root.join("trusted"),
-    };
+    let guest = Runtime::from_home(
+        useless_os::state::Home::for_guest(root.join("var"), "helper"),
+        root.join("trusted"),
+    );
     let err = guest
         .execute("flipper.list", None, None)
         .unwrap_err()
@@ -1064,10 +1064,10 @@ fn guest_can_remember_but_cannot_patrol_or_copy_a_disk() {
     runtime.execute("watch.set", Some("helper"), None).unwrap();
     let watch = runtime.execute("watch.read", None, None).unwrap();
     assert!(watch.contains("helper"), "{watch}");
-    let guest = Runtime {
-        home: useless_os::state::Home::for_guest(root.join("var"), "helper"),
-        trusted_dir: root.join("trusted"),
-    };
+    let guest = Runtime::from_home(
+        useless_os::state::Home::for_guest(root.join("var"), "helper"),
+        root.join("trusted"),
+    );
     guest
         .execute("world.write", Some("job:notes"), Some("keep the list"))
         .unwrap();
@@ -1266,10 +1266,7 @@ fn chat_secret_wait_stores_wifi_without_echoing_it() {
         }
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
-    assert_eq!(
-        useless_os::secret::pending(&home).as_deref(),
-        Some("wifi")
-    );
+    assert_eq!(useless_os::secret::pending(&home).as_deref(), Some("wifi"));
     useless_os::secret::provide(&home, "wifi-secret-value").unwrap();
     let stored = handle.join().unwrap().unwrap();
     assert_eq!(stored, "wifi passphrase stored");
@@ -1319,4 +1316,49 @@ fn remote_agent_can_store_wifi_and_smtp_secrets() {
     assert!(wifi.contains("home-net"), "{wifi}");
     assert!(wifi.contains("\"passphrase_stored\": true"), "{wifi}");
     assert!(!wifi.contains("agent-wifi-secret"), "{wifi}");
+}
+
+#[test]
+fn remote_mind_refuses_owner_jobs() {
+    let root = temp_root();
+    let runtime = boot(&root);
+    fs::write(root.join("var/wifi.stub"), "home-net\n").unwrap();
+    runtime
+        .execute("script.run", Some("inline"), Some("echo owner-ok"))
+        .unwrap();
+    runtime
+        .execute("wifi.join", Some("home-net"), None)
+        .unwrap();
+    useless_os::caller::with_remote_mind(|| {
+        let script = runtime
+            .execute("script.run", Some("inline"), Some("echo remote"))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            script.contains("not available to a remote caller"),
+            "{script}"
+        );
+        let wifi = runtime
+            .execute("wifi.join", Some("home-net"), None)
+            .unwrap_err()
+            .to_string();
+        assert!(wifi.contains("not available to a remote caller"), "{wifi}");
+        runtime
+            .execute("file.write", Some("remote.txt"), Some("ok"))
+            .unwrap();
+    });
+    runtime.set_remote_mind(true);
+    let pkg = runtime
+        .execute("pkg.install", Some("curl"), None)
+        .unwrap_err()
+        .to_string();
+    assert!(pkg.contains("not available to a remote caller"), "{pkg}");
+    runtime.set_remote_mind(false);
+    let reply =
+        useless_os::owner::turn_remote(&runtime, "what can you do", Some("desk-agent".into()))
+            .unwrap();
+    assert!(reply.contains("stub heard: what can you do"), "{reply}");
+    let again = runtime.intend("what can you do").unwrap();
+    assert!(again.contains("stub heard: what can you do"), "{again}");
+    stop_owner(&root);
 }

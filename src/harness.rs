@@ -16,7 +16,11 @@ pub fn turn(runtime: &Runtime, system: &str, prompt: &str) -> Result<String, Run
     let driver = bundle.llm.driver.clone();
     let model_name = bundle.llm.model.name.clone();
     let max_tokens = bundle.llm.runtime.max_tokens as u64;
-    let actions = bundle.policy.actions.clone();
+    let actions = if runtime.remote_mind() {
+        crate::caller::mind_actions(&bundle.policy)
+    } else {
+        bundle.policy.actions.clone()
+    };
     let handle = std::thread::spawn(move || {
         let rt = tokio::runtime::Builder::new_multi_thread()
             .enable_all()

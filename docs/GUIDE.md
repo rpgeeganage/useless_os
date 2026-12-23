@@ -2,7 +2,7 @@
 
 This is the operator guide for the current cut. The body does not parse your language. You talk to the owning mind. The mind asks the body for typed actions.
 
-A cold-start map, including the first passphrase, is in [Learn Useless OS](LEARN.md). If a behavior is not in [How Useless OS works](HOW_IT_WORKS.md), this cut does not implement it.
+A cold-start map, including the first passphrase, is in [Learn Useless OS](LEARN.md). The full documentation set is in [Documentation](INDEX.md). If a behavior is not in [How Useless OS works](HOW_IT_WORKS.md), this cut does not implement it.
 
 ## 1. Choose a machine
 
@@ -197,7 +197,7 @@ These need the nice-to-have or good-to-have rank, and the matching host tool.
 | Vault encryption | Passphrase in `USELESS_VAULT_PASSPHRASE` or `secret.ask` vault | Host check can enable, lock, and unlock |
 | Caller authentication | First store a passphrase with `secret.ask auth` or `USELESS_AUTH_PASSPHRASE`, then `auth.enable` | CLI console and web page ask for the passphrase. There is no factory default. A public listen requires this immediately |
 | Caller token | `caller.add NAME`, or issue one on the web Agents panel, after authentication is on | One external agent gets its own token |
-| Peer devices | Another Useless OS web address, `peer.scan`, or `peer.stub` | `peer.login`, `peer.status`, and `peer.tell` talk to that device. `peer.tell` uses A2A |
+| Peer devices | Another Useless OS web address, `peer.scan`, or `peer.stub` | `peer.login` stores a named caller token. `peer.status` and `peer.tell` talk to that device. `peer.tell` uses A2A |
 
 On localhost this cut ships with caller authentication off. `auth.status` prints `caller authentication is off` until you enable it. A public listen asks for the passphrase immediately, even before `auth.enable`. When authentication is on, the CLI console and the web page both ask for the caller passphrase before the mind answers. Do not paste that passphrase into the chat.
 

@@ -14,11 +14,15 @@ const TURN_TIMEOUT: Duration = Duration::from_secs(900);
 const MODEL_WAIT: Duration = Duration::from_secs(900);
 const PING_TIMEOUT: Duration = Duration::from_secs(2);
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Default, Serialize, Deserialize)]
 struct Request {
     op: String,
     #[serde(default)]
     text: String,
+    #[serde(default)]
+    rights: String,
+    #[serde(default)]
+    caller: String,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -129,12 +133,31 @@ pub fn ensure(runtime: &Runtime) -> Result<(), RuntimeError> {
 }
 
 pub fn turn(runtime: &Runtime, text: &str) -> Result<String, RuntimeError> {
+    turn_with(runtime, text, "", None)
+}
+
+pub fn turn_remote(
+    runtime: &Runtime,
+    text: &str,
+    caller: Option<String>,
+) -> Result<String, RuntimeError> {
+    turn_with(runtime, text, "remote", caller)
+}
+
+fn turn_with(
+    runtime: &Runtime,
+    text: &str,
+    rights: &str,
+    caller: Option<String>,
+) -> Result<String, RuntimeError> {
     ensure(runtime)?;
     let reply = call(
         &runtime.home,
         Request {
             op: "turn".into(),
             text: text.into(),
+            rights: rights.into(),
+            caller: caller.unwrap_or_default(),
         },
     )?;
     if reply.ok {
@@ -153,6 +176,7 @@ pub fn history(runtime: &Runtime) -> Result<Vec<String>, RuntimeError> {
         Request {
             op: "history".into(),
             text: String::new(),
+            ..Request::default()
         },
     )?;
     if reply.ok {
@@ -176,6 +200,7 @@ pub fn events(
         Request {
             op: "events".into(),
             text: after.to_string(),
+            ..Request::default()
         },
     )?;
     if reply.ok {
@@ -249,7 +274,12 @@ fn handle(state: Arc<Mutex<OwnerState>>, mut stream: TcpStream) -> Result<(), Ru
                 events: Vec::new(),
             }
         }
-        "turn" => run_turn(&state, request.text.trim()),
+        "turn" => run_turn(
+            &state,
+            request.text.trim(),
+            request.rights.trim(),
+            request.caller.trim(),
+        ),
         other => Reply {
             ok: false,
             reply: String::new(),
@@ -263,7 +293,7 @@ fn handle(state: Arc<Mutex<OwnerState>>, mut stream: TcpStream) -> Result<(), Ru
     Ok(())
 }
 
-fn run_turn(state: &Arc<Mutex<OwnerState>>, text: &str) -> Reply {
+fn run_turn(state: &Arc<Mutex<OwnerState>>, text: &str, rights: &str, caller: &str) -> Reply {
     if text.is_empty() {
         return fail("user prompt is required");
     }
@@ -284,14 +314,29 @@ fn run_turn(state: &Arc<Mutex<OwnerState>>, text: &str) -> Reply {
     }
 
     let runtime = state.lock().unwrap().runtime.clone();
-    let result = (|| {
-        wait_for_model(&runtime.home)?;
-        let history = mind::working_set(&mind::load_history(&runtime.home)?);
-        let reply = runtime.turn(text, &history)?;
-        mind::append_turn(&runtime.home, text, &reply)?;
-        let _ = runtime.execute("self.read", None, None);
-        Ok::<String, RuntimeError>(reply)
-    })();
+    let remote = rights == "remote";
+    let caller_name = if caller.is_empty() {
+        None
+    } else {
+        Some(caller.to_string())
+    };
+    runtime.set_remote_mind(remote);
+    let result = crate::caller::with_caller(caller_name, || {
+        let work = || {
+            wait_for_model(&runtime.home)?;
+            let history = mind::working_set(&mind::load_history(&runtime.home)?);
+            let reply = runtime.turn(text, &history)?;
+            mind::append_turn(&runtime.home, text, &reply)?;
+            let _ = runtime.execute("self.read", None, None);
+            Ok::<String, RuntimeError>(reply)
+        };
+        if remote {
+            crate::caller::with_remote_mind(work)
+        } else {
+            work()
+        }
+    });
+    runtime.set_remote_mind(false);
 
     {
         let mut guard = state.lock().unwrap();
@@ -329,6 +374,7 @@ fn ping(home: &Home) -> bool {
         Request {
             op: "ping".into(),
             text: String::new(),
+            ..Request::default()
         },
         PING_TIMEOUT,
     )

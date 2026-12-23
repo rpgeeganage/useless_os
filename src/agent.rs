@@ -1,7 +1,6 @@
 use crate::bundle::Bundle;
 use crate::gate;
 use crate::runtime::{Runtime, RuntimeError};
-use crate::state::Home;
 use serde::Deserialize;
 
 const MAX_STEPS: usize = 10;
@@ -27,7 +26,7 @@ pub fn turn(
         return Err(RuntimeError::Message("user prompt is required".into()));
     }
     let bundle = runtime.current_bundle()?;
-    let system = agent_system(&runtime.home, &bundle)?;
+    let system = agent_system(runtime, &bundle)?;
     let history = crate::mind::working_set(history);
     let prompt = render_prompt(&history, utterance);
     if bundle.llm.driver != "stub" {
@@ -89,17 +88,26 @@ fn complete(
     )?)
 }
 
-fn agent_system(home: &Home, bundle: &Bundle) -> Result<String, RuntimeError> {
+fn agent_system(runtime: &Runtime, bundle: &Bundle) -> Result<String, RuntimeError> {
+    let home = &runtime.home;
     let cwd = home.load_cwd()?;
     let cwd = if cwd.is_empty() { "/" } else { cwd.as_str() };
     let role = if home.guest.is_some() {
         "You are a guest agent of this device."
+    } else if runtime.remote_mind() {
+        "You are answering a remote caller of this device."
     } else {
         "You are the owning agent of this device."
     };
     let catalog = crate::skills::catalog(&bundle.skills);
+    let remote_allowed;
     let allowed = if home.guest.is_some() {
         "skill.list, skill.read, dir.pwd, dir.list, dir.chdir, dir.make, dir.delete, dir.copy, file.read, file.write, file.append, file.delete, file.copy, file.move, file.find, file.stat, file.pack, file.unpack, file.download, net.fetch, browse.open, media.show, net.status, net.conn, time.read, health.read, disk.read, proc.list, svc.list, svc.status, world.read, world.write, world.find, world.forget, remind.set, remind.list, remind.cancel, capacity.read, memory.read, memory.write, memory.find, memory.forget, script.run, code.write, code.run, calendar.add, calendar.list, calendar.cancel, mail.send, mail.list, mail.read, mail.delete, self.read, prompt.read, llm.read, reply"
+    } else if runtime.remote_mind() {
+        let mut actions = crate::caller::mind_actions(&bundle.policy);
+        actions.push("reply".into());
+        remote_allowed = actions.join(", ");
+        remote_allowed.as_str()
     } else {
         "skill.list, skill.read, dir.pwd, dir.list, dir.chdir, dir.make, dir.delete, dir.copy, file.read, file.write, file.append, file.delete, file.copy, file.move, file.find, file.stat, file.pack, file.unpack, file.download, net.fetch, browse.open, media.show, cam.list, cam.snap, screen.snap, audio.list, audio.play, clip.read, clip.write, net.status, net.conn, time.read, health.read, disk.read, proc.list, svc.list, svc.status, user.list, sys.log, log.read, pkg.search, pkg.install, world.read, world.write, world.find, world.forget, world.backup, gap.record, remind.set, remind.list, remind.cancel, patrol.read, media.list, media.copy_in, media.copy_out, watch.set, watch.read, capacity.read, memory.read, memory.write, memory.find, memory.forget, script.run, code.write, code.run, calendar.add, calendar.list, calendar.cancel, mail.setup, mail.status, mail.send, mail.list, mail.read, mail.delete, wifi.list, wifi.join, wifi.status, speech.speak, speech.listen, crypt.enable, crypt.status, crypt.unlock, auth.enable, auth.status, caller.add, caller.list, caller.revoke, peer.add, peer.list, peer.scan, peer.ping, peer.login, peer.tell, peer.status, self.read, prompt.read, llm.read, mind.enhance, secret.ask, secret.status, guest.build, guest.tell, guest.list, guest.kill, flipper.list, flipper.status, flipper.storage, flipper.gpio, flipper.nfc.read, flipper.nfc.write, flipper.ir, flipper.subghz, flipper.hid, flipper.console, usb.list, event.list, reply"
     };

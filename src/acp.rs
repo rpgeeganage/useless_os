@@ -52,7 +52,7 @@ fn handle_line(runtime: &Runtime, line: &str) -> Vec<Value> {
         "authenticate" => vec![caller::jsonrpc_ok(id, json!({}))],
         "session/new" => vec![caller::jsonrpc_ok(id, new_session(runtime))],
         "session/prompt" => prompt(runtime, id, &params),
-        "session/cancel" => vec![caller::jsonrpc_ok(id, json!({}))],
+        "session/cancel" => cancel(runtime, id, &params),
         _ => vec![caller::jsonrpc_err(id, -32601, "method not found")],
     }
 }
@@ -85,8 +85,30 @@ fn new_session(runtime: &Runtime) -> Value {
     let session_id = caller::new_id("sess");
     let dir = runtime.home.mind_dir().join("acp");
     let _ = fs::create_dir_all(&dir);
-    let _ = fs::write(dir.join(format!("{session_id}.json")), b"{}\n");
+    let record = json!({ "caller": caller::current_caller() });
+    let _ = fs::write(
+        dir.join(format!("{session_id}.json")),
+        serde_json::to_vec_pretty(&record).unwrap_or_else(|_| b"{}\n".to_vec()),
+    );
     json!({ "sessionId": session_id })
+}
+
+fn cancel(runtime: &Runtime, id: Value, params: &Value) -> Vec<Value> {
+    let session_id = params
+        .get("sessionId")
+        .and_then(|value| value.as_str())
+        .unwrap_or("");
+    if let Err(err) = require_session(runtime, session_id) {
+        return vec![caller::jsonrpc_err(id, -32001, &err)];
+    }
+    if crate::owner::busy(runtime) {
+        return vec![caller::jsonrpc_err(
+            id,
+            -32000,
+            "this cut finishes the turn before it replies; cancel cannot stop a live turn",
+        )];
+    }
+    vec![caller::jsonrpc_ok(id, json!({}))]
 }
 
 fn prompt(runtime: &Runtime, id: Value, params: &Value) -> Vec<Value> {
@@ -94,8 +116,8 @@ fn prompt(runtime: &Runtime, id: Value, params: &Value) -> Vec<Value> {
         .get("sessionId")
         .and_then(|value| value.as_str())
         .unwrap_or("");
-    if session_id.is_empty() {
-        return vec![caller::jsonrpc_err(id, -32602, "sessionId is required")];
+    if let Err(err) = require_session(runtime, session_id) {
+        return vec![caller::jsonrpc_err(id, -32001, &err)];
     }
     let text = match params.get("prompt") {
         Some(Value::String(value)) => value.clone(),
@@ -107,9 +129,10 @@ fn prompt(runtime: &Runtime, id: Value, params: &Value) -> Vec<Value> {
     }
     let worker = runtime.clone();
     let prompt = text.trim().to_string();
+    let caller = crate::caller::current_caller();
     match crate::secret::run_turn(
         &runtime.home,
-        move || crate::owner::turn(&worker, &prompt),
+        move || crate::owner::turn_remote(&worker, &prompt, caller),
         crate::runtime::RuntimeError::Message,
     ) {
         Ok(reply) => {
@@ -131,4 +154,36 @@ fn prompt(runtime: &Runtime, id: Value, params: &Value) -> Vec<Value> {
         }
         Err(err) => vec![caller::jsonrpc_err(id, -32000, &err.to_string())],
     }
+}
+
+fn require_session(runtime: &Runtime, session_id: &str) -> Result<(), String> {
+    if session_id.is_empty() {
+        return Err("sessionId is required".into());
+    }
+    if !caller::safe_id(session_id) {
+        return Err(format!("session {session_id} was not found"));
+    }
+    let path = runtime
+        .home
+        .mind_dir()
+        .join("acp")
+        .join(format!("{session_id}.json"));
+    let raw =
+        fs::read_to_string(&path).map_err(|_| format!("session {session_id} was not found"))?;
+    let record: Value = serde_json::from_str(&raw).unwrap_or(json!({}));
+    if session_visible(&record) {
+        Ok(())
+    } else {
+        Err(format!("session {session_id} was not found"))
+    }
+}
+
+fn session_visible(record: &Value) -> bool {
+    let Some(name) = caller::current_caller() else {
+        return true;
+    };
+    record
+        .get("caller")
+        .and_then(|value| value.as_str())
+        .is_some_and(|caller| caller == name)
 }

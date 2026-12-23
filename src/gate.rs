@@ -29,9 +29,26 @@ pub struct Request<'a> {
     pub text: Option<&'a str>,
 }
 
-pub fn execute(home: &Home, bundle: &Bundle, request: Request<'_>) -> Result<String, GateError> {
+pub fn execute(
+    home: &Home,
+    bundle: &Bundle,
+    request: Request<'_>,
+    remote_mind: bool,
+) -> Result<String, GateError> {
     if !home.is_booted() {
         return Err(GateError::State(StateError::NotBooted));
+    }
+    if remote_mind && !crate::caller::mind_allows(&bundle.policy, request.action) {
+        audit(
+            home,
+            request.action,
+            "deny",
+            "action not available to a remote caller",
+        )?;
+        return Err(GateError::Denied(format!(
+            "{} is not available to a remote caller",
+            request.action
+        )));
     }
     if !bundle.policy.allows(request.action) {
         audit(home, request.action, "deny", "action not in policy")?;
@@ -179,7 +196,9 @@ pub fn execute(home: &Home, bundle: &Bundle, request: Request<'_>) -> Result<Str
         "code.write" => {
             crate::code::write(home, request.target, request.text).map_err(GateError::Denied)
         }
-        "code.run" => crate::code::run(home, request.target, request.text).map_err(GateError::Denied),
+        "code.run" => {
+            crate::code::run(home, request.target, request.text).map_err(GateError::Denied)
+        }
         "calendar.add" => {
             crate::calendar::add(home, request.target, request.text).map_err(GateError::Denied)
         }
@@ -890,10 +909,7 @@ fn tell_guest(home: &Home, target: Option<&str>, text: Option<&str>) -> Result<S
     }
     let guest_home = Home::for_guest(&home.root, name);
     guest_home.ensure_layout()?;
-    let guest_runtime = crate::runtime::Runtime {
-        home: guest_home.clone(),
-        trusted_dir: home.root.clone(),
-    };
+    let guest_runtime = crate::runtime::Runtime::from_home(guest_home.clone(), home.root.clone());
     let history = crate::mind::working_set(
         &crate::mind::load_history(&guest_home)
             .map_err(|err| GateError::Denied(err.to_string()))?,

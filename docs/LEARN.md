@@ -2,7 +2,7 @@
 
 This page is the start-here map for a person or an external agent. It states what the current cut does, how to start it, how the first passphrases work, and how to verify the device.
 
-If a behavior is not in [How Useless OS works](HOW_IT_WORKS.md), this cut does not implement it.
+The documentation set is listed in [Documentation](INDEX.md). If a behavior is not in [How Useless OS works](HOW_IT_WORKS.md), this cut does not implement it.
 
 ## 1. What this OS is
 
@@ -155,7 +155,7 @@ A guest keeps a reduced policy. Guests may use files, world facts, SQLite memory
 The web listener serves three doors. When caller authentication is required, these paths stay public:
 
 - `GET /`
-- `GET /app.css`, `/app.js`, `/vendor/wterm.js`, `/vendor/wterm.css`
+- `GET /app.css`, `/app.js`, `/logo.svg`, `/vendor/wterm.js`, `/vendor/wterm.css`
 - `GET /api/hello`
 - `POST /api/login`
 - `GET /.well-known/agent-card.json`
@@ -189,7 +189,7 @@ curl -sS -H 'Content-Type: application/json' \
   http://127.0.0.1:8787/a2a
 ```
 
-This cut finishes the owner turn before it replies. A successful send stores a task with `TASK_STATE_COMPLETED` under `mind/a2a/`. `GetTask` and `ListTasks` read those files. `CancelTask` succeeds only while a task is still in progress. A finished task returns `task is not cancelable`.
+This cut finishes the owner turn before it replies. A successful send stores a task with `TASK_STATE_COMPLETED` under `mind/a2a/`, bound to the creating caller. `GetTask` and `ListTasks` hide another caller's task. The operator token can see every task. `CancelTask` succeeds only while a task is still in progress. A finished task returns `task is not cancelable`. The remote mind may use the guest subset minus `script.run`. It cannot join Wi-Fi, install packages, or run `script.run`. Those jobs stay on the local operator surfaces, or on A2C for Wi-Fi and SMTP config.
 
 If caller authentication is on, add `-b /tmp/useless.jar` after login.
 
@@ -206,7 +206,7 @@ printf '%s\n' \
   | cargo run -- acp
 ```
 
-A later `session/prompt` needs the `sessionId` from `session/new` and a `prompt` string. HTTP uses the same methods at `POST /acp`. Session ids are stored under `mind/acp/`. Stdio ACP is a local owner command. It does not ask for the web caller passphrase.
+A later `session/prompt` needs the `sessionId` from `session/new` and a `prompt` string. An unknown session is refused. HTTP uses the same methods at `POST /acp`. Session ids are stored under `mind/acp/` with the creating caller. `session/cancel` needs that same `sessionId`. Stdio ACP is a local command. It does not ask for the web caller passphrase. It still uses the remote mind list.
 
 ### A2C: use the typed body
 
@@ -260,7 +260,7 @@ Expected host results:
 
 | Check | Result |
 |---|---|
-| `cargo test` | 22 unit, 53 runtime, 5 web |
+| `cargo test` | 23 unit, 54 runtime, 8 web |
 | `skill.list` | 92 catalog lines |
 | `auth.status` before enable | `caller authentication is off` |
 | `memory.write` | `remembered person:ada` |

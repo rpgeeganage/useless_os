@@ -108,7 +108,7 @@ flowchart LR
   Audit --> Result["result"]
 ```
 
-The mind never opens the owner key, never writes the vault, and never selects a driver. Network, package, script, and code work go through typed body actions. `script.run` starts `/bin/sh` in user land. `code.run` runs Python 3 or JavaScript in a user-land jail. The console still does not become a shell. External agents reach the mind over A2A or ACP, or the typed body over A2C. Those callers do not receive a shell. A2C can configure Wi-Fi and SMTP. Chat asks the body to capture those secrets. First boot has no factory caller passphrase. Localhost stays open until `secret.ask auth` and `auth.enable`. A public web listener requires authentication immediately. Each external agent can receive its own caller token.
+The mind never opens the owner key, never writes the vault, and never selects a driver. Network, package, script, and code work go through typed body actions. `script.run` starts `/bin/sh` in user land. `code.run` runs Python 3 or JavaScript in a user-land jail. The console still does not become a shell. External agents reach the mind over A2A or ACP, or the typed body over A2C. Those callers do not receive a shell or owner rights. A2A and ACP use the guest subset minus `script.run`. A2C can configure Wi-Fi and SMTP. Chat asks the body to capture those secrets. First boot has no factory caller passphrase. Localhost stays open until `secret.ask auth` and `auth.enable`. A public web listener requires authentication immediately. Each external agent can receive its own caller token.
 
 ## Capacity ranks
 

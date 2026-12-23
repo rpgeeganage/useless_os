@@ -8,6 +8,7 @@ use std::sync::Mutex;
 thread_local! {
     static CALLER: RefCell<Option<String>> = const { RefCell::new(None) };
     static REMOTE_BODY: RefCell<bool> = const { RefCell::new(false) };
+    static REMOTE_MIND: RefCell<bool> = const { RefCell::new(false) };
 }
 
 const REMOTE_CONFIG: &[&str] = &[
@@ -40,6 +41,17 @@ pub fn with_remote_body<T>(work: impl FnOnce() -> T) -> T {
 
 pub fn remote_body() -> bool {
     REMOTE_BODY.with(|slot| *slot.borrow())
+}
+
+pub fn with_remote_mind<T>(work: impl FnOnce() -> T) -> T {
+    REMOTE_MIND.with(|slot| *slot.borrow_mut() = true);
+    let result = work();
+    REMOTE_MIND.with(|slot| *slot.borrow_mut() = false);
+    result
+}
+
+pub fn remote_mind() -> bool {
+    REMOTE_MIND.with(|slot| *slot.borrow())
 }
 
 pub fn record_turn(home: &crate::state::Home, user: &str, reply: &str) {
@@ -80,6 +92,36 @@ pub fn allows(policy: &Policy, action: &str) -> bool {
     reduced_actions(policy).iter().any(|item| item == action)
 }
 
+pub fn mind_actions(policy: &Policy) -> Vec<String> {
+    policy
+        .guest_subset()
+        .actions
+        .into_iter()
+        .filter(|action| action != "script.run" && policy.allows(action))
+        .collect()
+}
+
+pub fn mind_allows(policy: &Policy, action: &str) -> bool {
+    mind_actions(policy).iter().any(|item| item == action)
+}
+
+pub fn task_visible(task: &Value) -> bool {
+    let Some(name) = current_caller() else {
+        return true;
+    };
+    task.get("caller")
+        .and_then(|value| value.as_str())
+        .is_some_and(|caller| caller == name)
+}
+
+pub fn safe_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 80
+        && id
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || ch == '-' || ch == '_')
+}
+
 pub fn execute(
     runtime: &Runtime,
     action: &str,
@@ -106,6 +148,9 @@ pub fn save_task(home: &crate::state::Home, task: &Value) -> Result<(), String> 
         .get("id")
         .and_then(|value| value.as_str())
         .ok_or_else(|| "task id is required".to_string())?;
+    if !safe_id(id) {
+        return Err("task id is invalid".into());
+    }
     fs::write(
         dir.join(format!("{id}.json")),
         serde_json::to_vec_pretty(task).map_err(|err| err.to_string())?,
@@ -118,6 +163,9 @@ pub fn save_task(home: &crate::state::Home, task: &Value) -> Result<(), String> 
 }
 
 pub fn load_task(home: &crate::state::Home, id: &str) -> Result<Value, String> {
+    if !safe_id(id) {
+        return Err(format!("task {id} was not found"));
+    }
     let path = home.mind_dir().join("a2a").join(format!("{id}.json"));
     let raw = fs::read_to_string(path).map_err(|_| format!("task {id} was not found"))?;
     serde_json::from_str(&raw).map_err(|err| err.to_string())
@@ -206,5 +254,26 @@ mod tests {
         assert!(actions.iter().any(|item| item == "mail.setup"));
         assert!(actions.iter().any(|item| item == "secret.store"));
         assert!(!actions.iter().any(|item| item == "script.run"));
+    }
+
+    #[test]
+    fn remote_mind_list_drops_owner_jobs() {
+        let policy: Policy = serde_json::from_str(
+            r#"{
+              "version": 1,
+              "filesystem": { "read": ["workspace"], "write": ["workspace"] },
+              "network": { "default": "deny", "allow": [] },
+              "guests": { "max": 1 },
+              "actions": ["health.read", "script.run", "wifi.join", "pkg.install", "file.read"]
+            }"#,
+        )
+        .unwrap();
+        let actions = mind_actions(&policy);
+        assert!(actions.iter().any(|item| item == "health.read"));
+        assert!(actions.iter().any(|item| item == "file.read"));
+        assert!(!actions.iter().any(|item| item == "script.run"));
+        assert!(!actions.iter().any(|item| item == "wifi.join"));
+        assert!(!actions.iter().any(|item| item == "pkg.install"));
+        assert!(!mind_allows(&policy, "script.run"));
     }
 }

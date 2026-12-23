@@ -5,6 +5,8 @@ use ed25519_dalek::SigningKey;
 use rand::rngs::OsRng;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use thiserror::Error;
 
 #[derive(Debug, Error)]
@@ -29,14 +31,28 @@ pub enum RuntimeError {
 pub struct Runtime {
     pub home: Home,
     pub trusted_dir: PathBuf,
+    pub(crate) remote_mind: Arc<AtomicBool>,
 }
 
 impl Runtime {
     pub fn new(home: impl Into<PathBuf>, trusted_dir: impl Into<PathBuf>) -> Self {
+        Self::from_home(Home::new(home), trusted_dir)
+    }
+
+    pub fn from_home(home: Home, trusted_dir: impl Into<PathBuf>) -> Self {
         Self {
-            home: Home::new(home),
+            home,
             trusted_dir: trusted_dir.into(),
+            remote_mind: Arc::new(AtomicBool::new(false)),
         }
+    }
+
+    pub fn set_remote_mind(&self, on: bool) {
+        self.remote_mind.store(on, Ordering::SeqCst);
+    }
+
+    pub fn remote_mind(&self) -> bool {
+        self.remote_mind.load(Ordering::SeqCst) || crate::caller::remote_mind()
     }
 
     pub fn init(&self) -> Result<String, RuntimeError> {
@@ -147,6 +163,7 @@ impl Runtime {
                 target,
                 text,
             },
+            self.remote_mind(),
         )?)
     }
 

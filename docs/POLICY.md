@@ -183,7 +183,9 @@ The signed `llm.json` driver must also be in `llm.drivers` at `init`, `sign`, `b
 
 A guest does not keep the owner allow list. `guest.build` writes a reduced policy with `guests.max` `0` and these actions only: `self.read`, `prompt.read`, `skill.list`, `skill.read`, workspace file and directory actions, `file.stat`, `file.pack`, `file.unpack`, `file.download`, `dir.copy`, `net.fetch`, `browse.open`, `media.show`, `net.status`, `net.conn`, `time.read`, `health.read`, `disk.read`, `proc.list`, `svc.list`, `svc.status`, `world.read`, `world.write`, `world.find`, `world.forget`, `remind.set`, `remind.list`, `remind.cancel`, `capacity.read`, memory actions, `script.run`, `code.write`, `code.run`, calendar actions, and mail send, list, read, and delete. Guests cannot call `pkg.search`, `pkg.install`, `mail.setup`, `log.read`, `sys.log`, `user.list`, camera, screenshot, sound, clipboard, removable-disk copy, patrol, watch, backup, Flipper actions, secrets, frontier enhancement, Wi-Fi, speech, vault encryption, caller authentication, peer devices, or guest management.
 
-A remote A2C caller uses that guest list with `script.run` removed.
+A remote A2C caller uses that guest list with `script.run` removed, then adds `wifi.list`, `wifi.join`, `wifi.status`, `mail.setup`, `mail.status`, `secret.store`, and `secret.status` when owner policy allows them.
+
+A remote A2A or ACP caller asks the owning mind. That mind may request only the guest subset, minus `script.run`, and only if owner policy also allows the action. Wi-Fi join, SMTP setup, package install, secrets, and `script.run` stay off that mind path.
 
 ## Filesystem roots
 

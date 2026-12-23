@@ -9,6 +9,7 @@ use tiny_http::{Header, Method, Request, Response, Server, StatusCode};
 const INDEX: &str = include_str!("../web/index.html");
 const CSS: &str = include_str!("../web/app.css");
 const JS: &str = include_str!("../web/app.js");
+const LOGO: &str = include_str!("../web/logo.svg");
 const WTERM_JS: &str = include_str!("../web/vendor/wterm.js");
 const WTERM_CSS: &str = include_str!("../web/vendor/wterm.css");
 
@@ -56,6 +57,7 @@ fn handle(session: Arc<Session>, mut request: Request) {
         (Method::Get, "/")
             | (Method::Get, "/app.css")
             | (Method::Get, "/app.js")
+            | (Method::Get, "/logo.svg")
             | (Method::Get, "/vendor/wterm.js")
             | (Method::Get, "/vendor/wterm.css")
             | (Method::Get, "/api/hello")
@@ -70,6 +72,7 @@ fn handle(session: Arc<Session>, mut request: Request) {
         (Method::Get, "/") => html(INDEX),
         (Method::Get, "/app.css") => asset("text/css; charset=utf-8", CSS),
         (Method::Get, "/app.js") => asset("text/javascript; charset=utf-8", JS),
+        (Method::Get, "/logo.svg") => asset("image/svg+xml; charset=utf-8", LOGO),
         (Method::Get, "/vendor/wterm.js") => asset("text/javascript; charset=utf-8", WTERM_JS),
         (Method::Get, "/vendor/wterm.css") => asset("text/css; charset=utf-8", WTERM_CSS),
         (Method::Get, "/api/status") => json_ok(status(&session)),
@@ -298,7 +301,10 @@ fn acp_needs_mind(body: &str) -> bool {
         .unwrap_or(false)
 }
 
-fn mind_json(session: &Session, work: impl FnOnce() -> Value) -> Response<std::io::Cursor<Vec<u8>>> {
+fn mind_json(
+    session: &Session,
+    work: impl FnOnce() -> Value,
+) -> Response<std::io::Cursor<Vec<u8>>> {
     if session
         .busy
         .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)

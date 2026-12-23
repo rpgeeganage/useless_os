@@ -116,7 +116,7 @@ fn send_message(runtime: &Runtime, id: Value, params: &Value) -> Value {
         "parts": [{ "text": text }],
         "contextId": context_id
     });
-    match crate::owner::turn(runtime, text.trim()) {
+    match crate::owner::turn_remote(runtime, text.trim(), caller::current_caller()) {
         Ok(reply) => {
             caller::record_turn(&runtime.home, text.trim(), &reply);
             let agent = json!({
@@ -159,14 +159,18 @@ fn get_task(runtime: &Runtime, id: Value, params: &Value) -> Value {
         .get("id")
         .and_then(|value| value.as_str())
         .unwrap_or("");
-    match caller::load_task(&runtime.home, task_id) {
+    match load_visible_task(runtime, task_id) {
         Ok(task) => caller::jsonrpc_ok(id, json!({ "task": task })),
         Err(err) => caller::jsonrpc_err(id, -32001, &err),
     }
 }
 
 fn list_tasks(runtime: &Runtime, id: Value) -> Value {
-    caller::jsonrpc_ok(id, json!({ "tasks": caller::list_tasks(&runtime.home) }))
+    let tasks: Vec<_> = caller::list_tasks(&runtime.home)
+        .into_iter()
+        .filter(caller::task_visible)
+        .collect();
+    caller::jsonrpc_ok(id, json!({ "tasks": tasks }))
 }
 
 fn cancel_task(runtime: &Runtime, id: Value, params: &Value) -> Value {
@@ -174,7 +178,7 @@ fn cancel_task(runtime: &Runtime, id: Value, params: &Value) -> Value {
         .get("id")
         .and_then(|value| value.as_str())
         .unwrap_or("");
-    match caller::load_task(&runtime.home, task_id) {
+    match load_visible_task(runtime, task_id) {
         Ok(mut task) => {
             let state = task
                 .pointer("/status/state")
@@ -191,5 +195,17 @@ fn cancel_task(runtime: &Runtime, id: Value, params: &Value) -> Value {
             caller::jsonrpc_ok(id, json!({ "task": task }))
         }
         Err(err) => caller::jsonrpc_err(id, -32001, &err),
+    }
+}
+
+fn load_visible_task(runtime: &Runtime, task_id: &str) -> Result<Value, String> {
+    if !caller::safe_id(task_id) {
+        return Err(format!("task {task_id} was not found"));
+    }
+    let task = caller::load_task(&runtime.home, task_id)?;
+    if caller::task_visible(&task) {
+        Ok(task)
+    } else {
+        Err(format!("task {task_id} was not found"))
     }
 }

@@ -50,7 +50,8 @@ This cut is an experiment. These statements are true of the current code.
 - Chat Wi-Fi and SMTP setup through `secret.ask`. The console and the web Talk form capture the secret. The mind never receives it
 - A2C Wi-Fi and SMTP config for another agent: `wifi.list`, `wifi.join`, `wifi.status`, `mail.setup`, `mail.status`, `secret.store`, and `secret.status`
 - User-land Python 3 and JavaScript write and run, jailed away from system writes
-- A2A tasks for the owning mind, ACP sessions for an editor or client, and A2C typed body actions for a remote brain. Remote callers do not get a shell or `script.run`
+- A2A tasks for the owning mind, ACP sessions for an editor or client, and A2C typed body actions for a remote brain. Remote callers do not get a shell or `script.run`. A2A and ACP use the guest subset minus `script.run`. A2C can still configure Wi-Fi and SMTP
+- Caller-scoped A2A tasks and ACP sessions. `peer.login` stores a named caller token
 - No factory caller passphrase. Localhost leaves authentication off until `secret.ask auth` and `auth.enable`. A public web listener requires authentication immediately
 - Per-caller tokens, per-caller A2A and ACP history, LAN peer discovery, and `peer.tell` over A2A
 - A cold-start documentation path in `docs/LEARN.md` and a 92-skill catalog in `docs/SKILLS.md`
@@ -68,6 +69,8 @@ This cut is an experiment. These statements are true of the current code.
 - A live public SMTP send. Internet mail is implemented. A local SMTP sink received a letter on 23 Dec 2026. The public inbox check is in [Test](TEST.md#live-smtp)
 - A live Wi-Fi join onto a real network. Host list worked on 23 Dec 2026. A missing network is refused. This Mac was not associated with Wi-Fi during the check. The live check is in [Test](TEST.md#real-wi-fi-join)
 - An interactive user shell. Unconfined `script.run` is implemented
+- A2A or ACP streaming, and cancel of a turn that is still running. This cut finishes the turn before it replies
+- Per-caller event streams. Owner events remain the shared stream
 - Booting Useless OS on a Flipper Zero
 - Live Flipper USB HID typing while the Flipper USB CLI is open
 - A distinct live NFC card-write command beyond presenting a `.nfc` file

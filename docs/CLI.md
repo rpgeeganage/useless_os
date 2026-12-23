@@ -108,7 +108,7 @@ useless web [--listen 127.0.0.1:8787]
 
 Requires boot. Serves the owning-agent web console. The default listen address is `127.0.0.1:8787`, or `USELESS_WEB_LISTEN` when that variable is set. Talk is the home surface: a monospace transcript and a bottom `>` prompt. Desktop, Files, Features, Agents, and Device are tabs. On a wide screen Talk stays visible. The page shows the bigger-LLM notice, the capacity notice when features are limited, and live device events in Talk. Features lists which capacity features are on. Agents shows the A2A, ACP, and A2C doors and can issue or revoke a caller token after authentication is on. Browse, Camera, and Screen open pages, the webcam, and screenshots in the Desktop tab. Each submitted line is a user prompt sent to the resident owner. The page is not a shell.
 
-If caller authentication is required, the page asks for the passphrase, posts it to `/api/login`, and then keeps a `useless_web` session cookie. Later API calls also accept a `Bearer` token. A login body may include `caller` to receive a separate caller token. The same listener serves the A2A card at `/.well-known/agent-card.json`, JSON-RPC at `/a2a` and `/acp`, and A2C at `/a2c`. First boot has no factory passphrase. Localhost stays open until authentication is enabled. A listen address that is not localhost requires authentication immediately. The card, `/api/hello`, and `/api/login` stay public. See [Learn Useless OS](LEARN.md) and [How Useless OS works](HOW_IT_WORKS.md).
+If caller authentication is required, the page asks for the passphrase, posts it to `/api/login`, and then keeps a `useless_web` session cookie. Later API calls also accept a `Bearer` token. A login body may include `caller` to receive a separate caller token. The same listener serves the A2A card at `/.well-known/agent-card.json`, JSON-RPC at `/a2a` and `/acp`, and A2C at `/a2c`. First boot has no factory passphrase. Localhost stays open until authentication is enabled. A listen address that is not localhost requires authentication immediately. The card, `/api/hello`, `/api/login`, and `/logo.svg` stay public. See [Learn Useless OS](LEARN.md) and [How Useless OS works](HOW_IT_WORKS.md).
 
 ### `guest-serve`
 
@@ -249,7 +249,7 @@ useless do <ACTION> [TARGET] [--text TEXT]
 | `peer.list` | no | no |
 | `peer.scan` | no | no |
 | `peer.ping` | peer name | no |
-| `peer.login` | peer name | peer passphrase |
+| `peer.login` | peer name | peer passphrase. Stores a named caller token |
 | `peer.tell` | peer name | prompt |
 | `peer.status` | peer name | no |
 

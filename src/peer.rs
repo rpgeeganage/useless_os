@@ -68,10 +68,22 @@ pub fn login(home: &Home, target: Option<&str>, text: Option<&str>) -> Result<St
         store_token(home, name, "stub-token")?;
         return Ok(format!("logged in to peer {name}"));
     }
+    let caller = local_caller_name();
+    let payload = format!(
+        "{{\"passphrase\":{},\"caller\":{}}}",
+        json_string(pass),
+        json_string(&caller)
+    );
     let output = Command::new("curl")
-        .args(["-fsSL", "--max-time", "8", "-H", "Content-Type: application/json"])
+        .args([
+            "-fsSL",
+            "--max-time",
+            "8",
+            "-H",
+            "Content-Type: application/json",
+        ])
         .arg("-d")
-        .arg(format!("{{\"passphrase\":{}}}", json_string(pass)))
+        .arg(payload)
         .arg(format!("{}/api/login", addr.trim_end_matches('/')))
         .stdin(Stdio::null())
         .output()
@@ -126,7 +138,13 @@ fn tell_a2a(addr: &str, token: Option<&str>, prompt: &str) -> Result<String, Str
         }
     });
     let mut command = Command::new("curl");
-    command.args(["-fsSL", "--max-time", "900", "-H", "Content-Type: application/json"]);
+    command.args([
+        "-fsSL",
+        "--max-time",
+        "900",
+        "-H",
+        "Content-Type: application/json",
+    ]);
     if let Some(token) = token {
         command.args(["-H", &format!("Authorization: Bearer {token}")]);
     }
@@ -156,7 +174,13 @@ fn tell_a2a(addr: &str, token: Option<&str>, prompt: &str) -> Result<String, Str
 
 fn tell_turn(addr: &str, token: Option<&str>, prompt: &str) -> Result<String, String> {
     let mut command = Command::new("curl");
-    command.args(["-fsSL", "--max-time", "900", "-H", "Content-Type: application/json"]);
+    command.args([
+        "-fsSL",
+        "--max-time",
+        "900",
+        "-H",
+        "Content-Type: application/json",
+    ]);
     if let Some(token) = token {
         command.args(["-H", &format!("Authorization: Bearer {token}")]);
     }
@@ -275,4 +299,28 @@ fn fs_write_tokens(
 
 fn json_string(value: &str) -> String {
     serde_json::to_string(value).unwrap_or_else(|_| "\"\"".into())
+}
+
+fn local_caller_name() -> String {
+    let raw = crate::observe::hostname();
+    let mut cleaned: String = raw
+        .chars()
+        .map(|ch| {
+            if ch.is_ascii_alphanumeric() || ch == '-' || ch == '_' {
+                ch
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    cleaned = cleaned.trim_matches('-').to_string();
+    if cleaned.is_empty() {
+        cleaned = "device".into();
+    }
+    let mut name = format!("peer-{cleaned}");
+    if name.len() > 64 {
+        name.truncate(64);
+        name = name.trim_end_matches('-').to_string();
+    }
+    name
 }

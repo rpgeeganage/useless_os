@@ -40,7 +40,7 @@ Expected host results:
 
 | Check | Result |
 |---|---|
-| `cargo test` | 22 unit tests, 53 runtime integration tests, and 5 web console tests pass |
+| `cargo test` | 23 unit tests, 54 runtime integration tests, and 8 web console tests pass |
 | `skill.list` | 92 catalog lines |
 | `do world.write place:desk --text "the small lamp"` | `remembered place:desk` |
 | `do remind.list` | JSON reminder list |
@@ -90,7 +90,7 @@ cargo run -- --home "$SMOKE" do auth.enable
 
 The page should ask for the passphrase. A wrong passphrase stays on that form. The right passphrase opens the console.
 
-With authentication still on, `GET /.well-known/agent-card.json` stays public. `POST /a2a` and `POST /a2c` return 401 until `/api/login`. After login, an A2C `HANDSHAKE` returns `HANDSHAKE_ACK` and no `shell`. After authentication is on, `do caller.add desk-agent` prints a caller token. The web Agents panel can issue the same kind of token and can revoke it.
+With authentication still on, `GET /.well-known/agent-card.json` stays public. `POST /a2a` and `POST /a2c` return 401 until `/api/login`. After login, an A2C `HANDSHAKE` returns `HANDSHAKE_ACK` and no `shell`. After authentication is on, `do caller.add desk-agent` prints a caller token. The web Agents panel can issue the same kind of token and can revoke it. A caller token can list only its own A2A tasks. An unknown ACP `sessionId` is refused. `peer.login` stores a named caller token.
 
 A listen address that is not localhost requires authentication even before `auth.enable`. `/api/hello` then reports `auth_required` true, and protected paths return 401 until the passphrase is stored and authentication is on.
 
