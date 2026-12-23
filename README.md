@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="docs/logo-banner.png" alt="Useless OS" width="720">
+</p>
+
 # Useless OS
 
 Useless OS is an experimental agent-first appliance for a small device or a shop box.
