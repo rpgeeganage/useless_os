@@ -26,14 +26,14 @@ flowchart LR
     "sha256": "<64 hex chars>"
   },
   "runtime": {
-    "context": 16384,
+    "context": 32768,
     "max_tokens": 512,
     "threads": 4
   }
 }
 ```
 
-The Docker, ISO, and Pi manifests use context `16384` and `max_tokens` `512`, so the local mind can hold the skill catalog and a turn. The host stub manifest can stay smaller. If `runtime` is omitted, the body defaults to context `2048`, `max_tokens` `512`, and `4` threads.
+The Docker, ISO, and Pi manifests use context `32768` and `max_tokens` `512`, so the local mind can hold the skill catalog, the advertised body tools, and a turn. The host stub manifest can stay smaller. If `runtime` is omitted, the body defaults to context `2048`, `max_tokens` `512`, and `4` threads.
 
 `file` must be a relative path inside the trusted directory. Symlinks, hard links, absolute paths, and `..` are rejected. `sha256` must match the file bytes.
 

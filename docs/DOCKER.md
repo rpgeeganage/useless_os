@@ -61,6 +61,8 @@ The image contains:
 
 The Docker image installs NetworkManager. Live Wi-Fi join still needs a real wireless device inside the container.
 
+The container process runs as `useless`. First start writes `bundle.sig` into `/usr/lib/useless/trusted`, so that directory is owned by `useless`. Keep the owner key in the home volume. Do not publish that key or the signature from a development home.
+
 `.dockerignore` excludes `docs`, `tests`, `tmp`, credentials, and cached ISO or disk images. It keeps signing inputs: `trusted/prompt.md`, `trusted/skills/**/SKILL.md`, `image/policy.json`, `image/llm.json`, and `image/cache/mind.gguf`. Profile markdown under `profiles/` is kept so a later bench prompt can enter the build context.
 
 ## Storage and cold start

@@ -79,7 +79,7 @@ cp -a /payload/skills/. "$ROOTFS/usr/lib/useless/trusted/skills/"
 cp /payload/mind.gguf "$ROOTFS/usr/lib/useless/trusted/models/mind.gguf"
 echo "$MODEL_HASH  $ROOTFS/usr/lib/useless/trusted/models/mind.gguf" | sha256sum -c
 chroot "$ROOTFS" useradd --system --home-dir /var/lib/useless --shell /usr/sbin/nologin --no-create-home useless || true
-chroot "$ROOTFS" chown -R useless:useless /var/lib/useless
+chroot "$ROOTFS" chown -R useless:useless /var/lib/useless /usr/lib/useless/trusted
 
 cat > "$ROOTFS/usr/local/bin/useless-session" <<'EOF'
 #!/bin/sh
