@@ -46,6 +46,8 @@ let unlocked = false;
 let consoleStarted = false;
 let currentTab = "talk";
 let toolTab = "files";
+let tabSync = true;
+const TABS = ["talk", "desktop", "files", "features", "agents", "device"];
 let apiCredentials = "same-origin";
 const nativeFetch = window.fetch.bind(window);
 
@@ -464,21 +466,43 @@ function wideLayout() {
   return window.matchMedia("(min-width: 901px)").matches;
 }
 
-function setTab(next) {
-  currentTab = next;
-  if (next !== "talk") toolTab = next;
-  document.body.dataset.tab = next;
+function tabFromQuery() {
+  const tab = new URLSearchParams(window.location.search).get("tab") || "";
+  return TABS.includes(tab) ? tab : "";
+}
+
+function syncTabQuery(tab, mode) {
+  const url = new URL(window.location.href);
+  if (url.searchParams.get("tab") === tab) return;
+  url.searchParams.set("tab", tab);
+  const next = `${url.pathname}${url.search}${url.hash}`;
+  if (mode === "replace") history.replaceState({ tab }, "", next);
+  else history.pushState({ tab }, "", next);
+}
+
+function setTab(next, mode) {
+  const tab = TABS.includes(next) ? next : "talk";
+  currentTab = tab;
+  if (tab !== "talk") toolTab = tab;
+  document.body.dataset.tab = tab;
   document.querySelectorAll(".tab").forEach((button) => {
-    button.classList.toggle("is-on", button.getAttribute("data-tab") === next);
+    button.classList.toggle("is-on", button.getAttribute("data-tab") === tab);
   });
-  const shown = next === "talk" && wideLayout() ? toolTab : next === "talk" ? "desktop" : next;
+  const shown = tab === "talk" && wideLayout() ? toolTab : tab === "talk" ? "desktop" : tab;
   document.querySelectorAll(".panel").forEach((panel) => {
     panel.classList.toggle("is-on", panel.getAttribute("data-panel") === shown);
   });
-  if (next === "features") showFeatures();
-  if (next === "agents") showAgents();
-  if (next === "talk") promptBox.focus();
+  if (tabSync) syncTabQuery(tab, mode || "push");
+  if (tab === "features") showFeatures();
+  if (tab === "agents") showAgents();
+  if (tab === "talk") promptBox.focus();
 }
+
+window.addEventListener("popstate", () => {
+  tabSync = false;
+  setTab(tabFromQuery() || "talk");
+  tabSync = true;
+});
 
 document.querySelectorAll(".tab").forEach((button) => {
   button.addEventListener("click", () => {
@@ -1005,7 +1029,9 @@ async function startConsole() {
   refreshFeatures();
   refreshAgents();
   refreshSecret();
-  setTab("talk");
+  const requested = tabFromQuery();
+  if (requested && requested !== "talk") setTab(requested, "replace");
+  else setTab("talk", "replace");
   promptBox.focus();
 }
 

@@ -285,6 +285,13 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, .tab:focus-vi
   min-height: 36px;
   cursor: pointer;
 }
+.viewer-actions button {
+  font-family: var(--uos-mono);
+  font-size: 14px;
+  font-weight: 400;
+  min-height: var(--uos-target);
+  padding: 0 4px;
+}
 .browse-frame, .viewer-image, .viewer-text, .board-text {
   width: 100%;
   height: 100%;
