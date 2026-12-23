@@ -76,8 +76,17 @@ impl Runtime {
         backup_vault(&self.home)?;
         gate::install_vault(&self.home, &bundle, &config.trusted_dir)?;
         self.home.mark_booted()?;
+        let capacity = crate::capacity::remember(&self.home);
+        let _ = crate::crypt::boot_unlock(&self.home);
         let _ = self.execute("self.read", None, None);
-        Ok(format!("booted {}", bundle.bundle_hash))
+        if capacity.limited.is_empty() {
+            Ok(format!("booted {}", bundle.bundle_hash))
+        } else {
+            Ok(format!(
+                "booted {}\n{}",
+                bundle.bundle_hash, capacity.notice
+            ))
+        }
     }
 
     pub fn llm_status(&self) -> Result<String, RuntimeError> {

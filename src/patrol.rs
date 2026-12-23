@@ -93,8 +93,10 @@ pub fn tick(home: &Home) -> Result<Vec<String>, StateError> {
             ));
         }
         fire_reminders(home, Some(&guest.name), now, &mut found)?;
+        fire_calendar(home, Some(&guest.name), now, &mut found)?;
     }
     fire_reminders(home, None, now, &mut found)?;
+    fire_calendar(home, None, now, &mut found)?;
 
     let previous = load_keys(home);
     let mut keys = BTreeSet::new();
@@ -164,6 +166,32 @@ fn fire_reminders(
         };
         found.push((key, notice));
         crate::remind::mark_fired(&reminder_home, &reminder.id)?;
+    }
+    Ok(())
+}
+
+fn fire_calendar(
+    home: &Home,
+    guest: Option<&str>,
+    now: u64,
+    found: &mut Vec<(String, String)>,
+) -> Result<(), StateError> {
+    let calendar_home = match guest {
+        Some(name) => Home::for_guest(&home.root, name),
+        None => Home::new(&home.root),
+    };
+    let events = crate::calendar::due_unfired(&calendar_home, now).unwrap_or_default();
+    for event in events {
+        let key = match guest {
+            Some(name) => format!("calendar:{name}:{}", event.id),
+            None => format!("calendar:{}", event.id),
+        };
+        let notice = match guest {
+            Some(name) => format!("Guest {name} calendar {}: {}", event.id, event.title),
+            None => format!("Calendar {}: {}", event.id, event.title),
+        };
+        found.push((key, notice));
+        let _ = crate::calendar::mark_fired(&calendar_home, &event.id);
     }
     Ok(())
 }

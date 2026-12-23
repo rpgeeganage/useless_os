@@ -7,7 +7,22 @@ pub fn run(runtime: &Runtime) -> Result<String, crate::runtime::RuntimeError> {
     owner::ensure(runtime)?;
     let mut stdout = io::stdout();
     let attached = crate::events::attached_names(&runtime.home);
-    let hello = crate::banner::hello(crate::llm::frontier_ready(&runtime.home), &attached);
+    if crate::auth::enabled(&runtime.home) {
+        write!(stdout, "Caller passphrase: ")?;
+        stdout.flush()?;
+        let mut pass = String::new();
+        io::stdin().lock().read_line(&mut pass)?;
+        if !crate::auth::check(&runtime.home, pass.trim()) {
+            return Err(crate::runtime::RuntimeError::Message(
+                "caller authentication failed".into(),
+            ));
+        }
+    }
+    let hello = crate::banner::hello_with_capacity(
+        crate::llm::frontier_ready(&runtime.home),
+        &attached,
+        &crate::capacity::notice(&runtime.home),
+    );
     writeln!(stdout, "{hello}")?;
     let seen = latest_seq(runtime);
 

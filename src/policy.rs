@@ -141,6 +141,19 @@ impl Policy {
             "remind.set".into(),
             "remind.list".into(),
             "remind.cancel".into(),
+            "capacity.read".into(),
+            "memory.read".into(),
+            "memory.write".into(),
+            "memory.find".into(),
+            "memory.forget".into(),
+            "script.run".into(),
+            "calendar.add".into(),
+            "calendar.list".into(),
+            "calendar.cancel".into(),
+            "mail.send".into(),
+            "mail.list".into(),
+            "mail.read".into(),
+            "mail.delete".into(),
         ];
         subset
     }

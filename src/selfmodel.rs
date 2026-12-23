@@ -32,4 +32,10 @@ pub struct SelfModel {
     pub reminders_open: usize,
     #[serde(default)]
     pub watch_guest: String,
+    #[serde(default)]
+    pub capacity_tier: String,
+    #[serde(default)]
+    pub capacity_notice: String,
+    #[serde(default)]
+    pub memory_count: usize,
 }

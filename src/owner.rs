@@ -68,6 +68,8 @@ pub fn run(runtime: Runtime) -> Result<String, RuntimeError> {
     }
     crate::gate::revive_guests(&runtime.home).map_err(RuntimeError::from)?;
     crate::events::watch(runtime.home.clone());
+    let _ = crate::capacity::remember(&runtime.home);
+    let _ = crate::crypt::boot_unlock(&runtime.home);
     let _ = crate::patrol::tick(&runtime.home);
     let _ = runtime.execute("self.read", None, None);
 

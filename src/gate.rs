@@ -46,6 +46,10 @@ pub fn execute(home: &Home, bundle: &Bundle, request: Request<'_>) -> Result<Str
             request.action
         )));
     }
+    if let Err(reason) = crate::capacity::allows(home, request.action) {
+        audit(home, request.action, "deny", &reason)?;
+        return Err(GateError::Denied(reason));
+    }
 
     let result = match request.action {
         "self.read" => read_self(home, bundle),
@@ -154,6 +158,49 @@ pub fn execute(home: &Home, bundle: &Bundle, request: Request<'_>) -> Result<Str
         }),
         "watch.set" => owner_world(home, || crate::world::set_watch(home, request.target)),
         "watch.read" => owner_world(home, || crate::world::read_watch(home)),
+        "capacity.read" => crate::capacity::read(home).map_err(GateError::Denied),
+        "memory.read" => crate::store::read_memory(home, request.target).map_err(GateError::Denied),
+        "memory.write" => crate::store::write_memory(
+            home,
+            request.target.unwrap_or(""),
+            request.text.unwrap_or(""),
+            "note",
+        )
+        .map_err(GateError::Denied),
+        "memory.find" => crate::store::find_memory(home, request.target).map_err(GateError::Denied),
+        "memory.forget" => {
+            crate::store::forget_memory(home, request.target).map_err(GateError::Denied)
+        }
+        "script.run" => {
+            crate::script::run(home, request.target, request.text).map_err(GateError::Denied)
+        }
+        "calendar.add" => {
+            crate::calendar::add(home, request.target, request.text).map_err(GateError::Denied)
+        }
+        "calendar.list" => crate::calendar::list(home).map_err(GateError::Denied),
+        "calendar.cancel" => {
+            crate::calendar::cancel(home, request.target).map_err(GateError::Denied)
+        }
+        "mail.send" => {
+            crate::mail::send(home, request.target, request.text).map_err(GateError::Denied)
+        }
+        "mail.list" => crate::mail::list(home).map_err(GateError::Denied),
+        "mail.read" => crate::mail::read(home, request.target).map_err(GateError::Denied),
+        "mail.delete" => crate::mail::delete(home, request.target).map_err(GateError::Denied),
+        "wifi.list" => owner_world(home, || crate::wifi::list(home)),
+        "wifi.join" => owner_world(home, || crate::wifi::join(home, request.target)),
+        "speech.speak" => owner_world(home, || crate::speech::speak(home, request.text)),
+        "speech.listen" => owner_world(home, || crate::speech::listen(home)),
+        "crypt.enable" => owner_world(home, || crate::crypt::enable(home)),
+        "crypt.status" => owner_world(home, || crate::crypt::status(home)),
+        "crypt.unlock" => owner_world(home, || crate::crypt::unlock(home)),
+        "auth.enable" => owner_world(home, || crate::auth::enable(home)),
+        "auth.status" => owner_world(home, || crate::auth::status(home)),
+        "peer.add" => owner_world(home, || {
+            crate::peer::add(home, request.target, request.text)
+        }),
+        "peer.list" => owner_world(home, || crate::peer::list(home)),
+        "peer.ping" => owner_world(home, || crate::peer::ping(home, request.target)),
         other => Err(GateError::Denied(format!("unknown action {other}"))),
     };
 
@@ -215,6 +262,9 @@ fn read_self(home: &Home, bundle: &Bundle) -> Result<String, GateError> {
                 .map(|watch| watch.guest)
                 .unwrap_or_default()
         },
+        capacity_tier: format!("{:?}", crate::capacity::current(home).tier).to_ascii_lowercase(),
+        capacity_notice: crate::capacity::notice(home),
+        memory_count: crate::store::count_memories(home),
     };
     fs::write(home.self_path(), serde_json::to_vec_pretty(&model)?)?;
     Ok(serde_json::to_string_pretty(&model)?)
@@ -565,17 +615,34 @@ fn read_skill(bundle: &Bundle, policy: &Policy, target: Option<&str>) -> Result<
 }
 
 fn ask_secret(home: &Home, target: Option<&str>) -> Result<String, GateError> {
-    let name = target.unwrap_or("frontier");
-    if name != "frontier" {
-        return Err(GateError::Denied("unknown secret".into()));
+    if home.guest.is_some() {
+        return Err(GateError::Denied("a guest cannot store a secret".into()));
     }
+    let name = target.unwrap_or("frontier");
     let key = read_secret_value()?;
     if key.trim().is_empty() {
         return Err(GateError::Denied("secret is required".into()));
     }
     fs::create_dir_all(home.secrets_dir())?;
-    crate::state::write_private(&home.frontier_key_path(), key.trim())?;
-    Ok("frontier key stored".into())
+    match name {
+        "frontier" => {
+            crate::state::write_private(&home.frontier_key_path(), key.trim())?;
+            Ok("frontier key stored".into())
+        }
+        "wifi" => {
+            crate::state::write_private(&home.secrets_dir().join("wifi.key"), key.trim())?;
+            Ok("wifi passphrase stored".into())
+        }
+        "vault" => {
+            crate::state::write_private(&home.secrets_dir().join("vault.key"), key.trim())?;
+            Ok("vault passphrase stored".into())
+        }
+        "auth" => {
+            crate::state::write_private(&home.secrets_dir().join("auth.pass"), key.trim())?;
+            Ok("caller passphrase stored".into())
+        }
+        _ => Err(GateError::Denied("unknown secret".into())),
+    }
 }
 
 fn secret_status(home: &Home) -> Result<String, GateError> {
@@ -760,7 +827,8 @@ fn build_guest(
             "You are the {name} agent of Useless OS.\n\
 Your job: {job}\n\
 You work only in your own folder. Home is that folder.\n\
-You ask the body for typed actions. You do not ask for shell commands.\n\
+You ask the body for typed actions. You do not ask for an interactive shell.\n\
+You may ask the body to run a workspace script.\n\
 You cannot build other agents, store secrets, change policy, search or install packages, read the device log, or kill guests.\n\
 The owning mind can ask you to work. The body can kill you.\n"
         ),

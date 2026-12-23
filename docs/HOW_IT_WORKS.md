@@ -2,6 +2,8 @@
 
 This document describes the current Useless OS cut in full. If a behavior is not listed here, this cut does not implement it.
 
+Operator steps are in [How to use Useless OS](GUIDE.md). Parts and boot order are in [Architecture](architecture.md).
+
 ## 1. What Useless OS is
 
 Useless OS is a CLI appliance. The device exists to run one owning agent. Underneath, the machine remains a normal Debian OS. User requirements are handled in user land: the mind, skills, and typed body actions.
@@ -38,7 +40,11 @@ Guest agents are natural-language programs owned by the body. Each guest has a n
 17. One owner process holds conversation history and runs one turn at a time.
 18. After boot, a previous vault is copied to `vault.prev`.
 19. The owner patrols disk, memory, the local model, guests, and due reminders, and writes notices into the same event stream as device attach.
-20. World facts, reminders, gaps, backups, removable-disk copies, clipboard, and sound play stay typed body actions. There is still no shell.
+20. World facts, reminders, gaps, backups, removable-disk copies, clipboard, and sound play stay typed body actions. There is still no interactive shell.
+21. Boot ranks features as essential, good to have, and nice to have. If RAM, CPU, or disk is short, later ranks stay off and the console says which features are limited.
+22. Agent memory lives in SQLite. Owner and each guest have a database. JSON world files remain a readable mirror.
+23. `script.run` runs an unconfined user-land script. The console still does not become a shell.
+24. Later world jobs are typed actions: local mail, calendar, speech, Wi-Fi join, vault encryption, caller authentication, and peer devices.
 
 ## 3. Repository layout
 
@@ -54,7 +60,7 @@ Guest agents are natural-language programs owned by the body. Each guest has a n
 | `image/` | Docker appliance files, ISO and Pi builders, and the cached GGUF |
 | `web/` | Owning-agent web console |
 | `var/` | Host device state created by `init` and `boot` |
-| `docs/` | This documentation |
+| `docs/` | This documentation, including the operator guide |
 | `tests/runtime.rs` | Integration tests |
 
 `var/`, `target/`, `image/cache/`, `*.key`, and `*.gguf` are gitignored. `trusted/bundle.sig` is created locally by `init` or `sign`.
@@ -93,7 +99,8 @@ Signing does not install the new bundle. `boot` or `llm-update` does that.
 5. Writes the verified prompt, policy, skills, and `llm.json` into the vault.
 6. Copies the verified model bytes into the vault and checks the copied hash.
 7. Writes `bundle.hash`, `llm.json` state, and `booted`.
-8. Writes the self-model.
+8. Measures RAM, CPU, and free disk, writes `mind/capacity.json`, and unlocks the vault when encryption is on and a passphrase is available.
+9. Writes the self-model.
 
 If a vault already exists, boot copies it to `vault.prev` before installing the new vault. If verification fails, boot returns an error. A previous vault may still be present from an earlier boot.
 
@@ -122,9 +129,12 @@ The body:
 2. Rejects the call if `booted` is missing: device is not booted.
 3. Loads the vault bundle, including a fresh model-hash check.
 4. Rejects the call if the action is not in `policy.actions`.
-5. Dispatches the action.
-6. Appends an audit record.
-7. Prints the result or exits non-zero.
+5. Rejects the call if the boot capacity rank has limited that action.
+6. Dispatches the action.
+7. Appends an audit record.
+8. Prints the result or exits non-zero.
+
+If the capacity rank limited the action, the error starts with `limited on this machine`.
 
 `useless self-model` is the same as `useless do self.read`.
 `useless status` prints the vault bundle hash after boot.
@@ -184,7 +194,7 @@ Allowed default actions:
 | `dir.copy` | folder path | destination folder | Copies a workspace folder and its contents |
 | `skill.list` | unused | unused | Returns the skill catalog of `name` and `description` |
 | `skill.read` | skill name | unused | Returns one vault `SKILL.md` |
-| `secret.ask` | `frontier` | unused | Captures a frontier key without returning it |
+| `secret.ask` | `frontier`, `wifi`, `vault`, or `auth` | unused | Captures a secret without returning it. Default target is `frontier` |
 | `secret.status` | unused | unused | Says whether a frontier key is stored |
 | `net.fetch` | http or https URL | unused | Fetches the URL with `curl` if the host is allowed. Browse and download also keep cookies in `mind/cookies.txt` |
 | `net.status` | unused | unused | Returns hostname, default-route flag, and interface states |
@@ -240,8 +250,35 @@ Allowed default actions:
 | `media.copy_out` | workspace path | `disk/path` | Copies from the workspace onto a removable disk. Guests are denied |
 | `watch.set` | guest name, or empty to clear | unused | Names a guest as the watcher. Notices are logged. The body does not start a guest turn. Guests are denied |
 | `watch.read` | unused | unused | Returns the watch guest and recent watch notices. Guests are denied |
+| `capacity.read` | unused | unused | Returns the boot capacity rank, limited features, and the user notice |
+| `memory.read` | optional memory name | unused | Reads one SQLite memory or the whole memory list |
+| `memory.write` | memory name | memory text | Stores agent memory in SQLite |
+| `memory.find` | search text | unused | Finds memories by name or text |
+| `memory.forget` | memory name | unused | Deletes one memory |
+| `script.run` | workspace script or `inline` | command or args | Runs an unconfined user-land script. The console is still not a shell |
+| `calendar.add` | event name | time then title | Adds a calendar event |
+| `calendar.list` | unused | unused | Lists calendar events |
+| `calendar.cancel` | event name | unused | Cancels a calendar event |
+| `mail.send` | recipient | subject and body | Sends local device mail |
+| `mail.list` | unused | unused | Lists local mail |
+| `mail.read` | mail id | unused | Reads one local message |
+| `mail.delete` | mail id | unused | Deletes one local message |
+| `wifi.list` | unused | unused | Lists Wi-Fi networks. Guests are denied |
+| `wifi.join` | network name | unused | Joins a Wi-Fi network. Guests are denied |
+| `speech.speak` | unused | words to say | Speaks a short message. Guests are denied |
+| `speech.listen` | unused | unused | Listens for a short phrase. Guests are denied |
+| `crypt.enable` | unused | unused | Turns vault encryption on. Guests are denied |
+| `crypt.status` | unused | unused | Reports vault encryption. Guests are denied |
+| `crypt.unlock` | unused | unused | Unlocks the vault. Guests are denied |
+| `auth.enable` | unused | unused | Turns caller authentication on. Guests are denied |
+| `auth.status` | unused | unused | Reports caller authentication. Guests are denied |
+| `peer.add` | peer name | http or https address | Adds a peer device. Guests are denied |
+| `peer.list` | unused | unused | Lists peer devices. Guests are denied |
+| `peer.ping` | peer name | unused | Checks a peer device. Guests are denied |
 
 Any other action name is denied, including `network.connect`. If the denied name is a skill in the vault, the body says it is a skill and asks for `skill.read`.
+
+Boot measures RAM, CPU count, and free disk. Essential features always stay on. Good-to-have features need at least 2 GiB RAM. Nice-to-have features need at least 6 GiB RAM and 2 CPUs. If free disk is under 256 MiB, backup, download, and speech stay off. The console and web page tell the user which features are limited.
 
 ### Resident owner
 
@@ -251,7 +288,7 @@ Console, web, and `intend` attach to the owner. If the owner is not running, tho
 
 ### Agent console
 
-`useless console` is the device terminal. It prints the Useless OS ASCII banner, says whether a bigger LLM is connected, and asks about any device that is already attached. Each line except `quit` or `exit` is the user prompt for the owning agent. The owner watches USB, removable disks, network links, and Flipper attach or detach. A new USB, disk, or Flipper prints `There is a connected device: <name>. Do you want me to show them?` on the open console. The body does not parse the user's answer. The next line still goes to the owning mind.
+`useless console` is the device terminal. It prints the Useless OS ASCII banner, says whether a bigger LLM is connected, names any features limited by capacity, and asks about any device that is already attached. If caller authentication is on, the console asks for the passphrase first. Each line except `quit` or `exit` is the user prompt for the owning agent. The owner watches USB, removable disks, network links, and Flipper attach or detach. A new USB, disk, or Flipper prints `There is a connected device: <name>. Do you want me to show them?` on the open console. The body does not parse the user's answer. The next line still goes to the owning mind.
 
 `useless intend "<prompt>"` sends one user prompt to the owner and uses the owner's history.
 
@@ -266,9 +303,11 @@ The body does not parse the user language. The loop does this:
 
 Home is the workspace root. File and directory targets are resolved from the session cwd, then confined.
 
-The mind never receives a raw shell.
+The console is not a shell. The mind may still ask the body for `script.run`. That action starts `/bin/sh` in user land. A named script must stay inside the workspace. An inline command is unconfined after it starts.
 
-`useless web` serves the same agent loop in a browser. The page is a Codex-style terminal: a left sidebar of device, guest, session, and file threads, the same ASCII banner as the CLI, a monospace transcript, a status line, and a bottom `>` prompt. The page shows the bigger-LLM notice and connected-device notices. User lines appear as `> text`. Agent replies appear as plain terminal text. Device events are polled and drawn in the transcript while the user keeps chatting. The page sends each line to the owning agent. The body still does not parse that language and does not start a shell. `quit` and `exit` do not close the web console.
+`useless web` serves the same agent loop in a browser. The page is a Codex-style terminal: a left sidebar of device, guest, session, and file threads, the same ASCII banner as the CLI, a monospace transcript, a status line, and a bottom `>` prompt. The page shows the bigger-LLM notice, the capacity notice when features are limited, and connected-device notices. User lines appear as `> text`. Agent replies appear as plain terminal text. Device events are polled and drawn in the transcript while the user keeps chatting. The page sends each line to the owning agent. The body still does not parse that language and does not start a shell. `quit` and `exit` do not close the web console.
+
+If caller authentication is on, the web backend requires `POST /api/login` with the passphrase, then a `Bearer` token on later API calls. `/api/hello` stays public. The current web page does not collect the passphrase or send the token. Until that page work lands, turn caller authentication on only when you can use the CLI console, or call `/api/login` yourself.
 
 The web console also has a desktop viewer. Browse opens a policy-checked page through `/api/browse` and keeps that page in `mind/view.json`. Camera shows live frames from `workspace/camera/live.jpg`. Files lists the workspace. Pictures and screenshots appear in the viewer. The CLI reports the same jobs as text and saved paths.
 
@@ -301,7 +340,7 @@ The host default driver is `stub`. The Docker image driver is `llama.cpp`. When 
 
 A guest name is required. The name cannot be empty and cannot contain `/` or `..`.
 
-`guest.build` writes the guest prompt and reduced policy, creates `workspace/agents/<name>/`, and starts `useless guest-serve <name>`. `guest.tell` runs one guest turn in that guest's folder and appends the guest history. A guest cannot build agents, tell agents, store secrets, search or install packages, read the device log, read the machine log, list users, control a Flipper, or kill guests. One model runs at a time. After an owner start, guests that were not stopped are revived.
+`guest.build` writes the guest prompt and reduced policy, creates `workspace/agents/<name>/`, and starts `useless guest-serve <name>`. `guest.tell` runs one guest turn in that guest's folder and appends the guest history. A guest may use files, world facts, SQLite memory, reminders, calendar, local mail, capacity notice, and `script.run`. A guest cannot build agents, tell agents, store secrets, search or install packages, read the device log, read the machine log, list users, control a Flipper, use Wi-Fi, speech, vault encryption, caller authentication, peers, or kill guests. One model runs at a time. After an owner start, guests that were not stopped are revived.
 
 ## 7. Drivers
 
@@ -323,7 +362,7 @@ To replace the model or switch drivers, put the new files in the trusted directo
 
 ## 8. Self-model
 
-`self.read` builds a JSON object with device name, boot flag, prompt hash, policy hash, bundle hash, LLM driver, model name, model hash, skills hash, frontier-ready flag, rights, guests, health, owner-alive flag, resident-model flag, and history turn count. The owner writes this record at start and after each turn.
+`self.read` builds a JSON object with device name, boot flag, prompt hash, policy hash, bundle hash, LLM driver, model name, model hash, skills hash, frontier-ready flag, rights, guests, health, owner-alive flag, resident-model flag, history turn count, free disk, attached devices, world-fact count, open reminders, watch guest, capacity tier, capacity notice, and SQLite memory count. The owner writes this record at start and after each turn.
 
 ## 9. Audit log
 
@@ -345,6 +384,8 @@ Each gated action appends one JSON line to `audit.jsonl`. Boot, init, sign, stat
 | `llm-update` after a prompt, policy, or skills change | Error: prompt, policy, or skills changed; boot is required |
 | `llama.cpp` selected and `llama-cli` missing | Error: llama.cpp driver binary is not installed |
 | Action not in policy | Error: action ... is not allowed |
+| Action limited by capacity | Error: limited on this machine: ... |
+| Vault locked | Error: vault is locked. Unlock it before memory work. |
 | Action name is a vault skill | Error: ... is a skill, not a body action. Request skill.read with that name. |
 | Package name is not a plain Debian name | Error: package name is invalid |
 | Host has no `apt-get` | Error: the package manager is not available on this machine |
@@ -380,10 +421,20 @@ A successful command exits `0`. A runtime error exits `1`. A CLI parse error exi
 | `src/events.rs` | USB, disk, network, and Flipper watch, plus event notices |
 | `src/desktop.rs` | Browse, camera, pictures, screenshots, sound, and clipboard |
 | `src/world.rs` | Durable world facts, gaps, backup, and the watch guest |
+| `src/store.rs` | SQLite agent memory, and the calendar, mail, and peer tables |
+| `src/capacity.rs` | Boot capacity rank, feature limits, and the user notice |
+| `src/script.rs` | Unconfined user-land `script.run` |
+| `src/calendar.rs` | Calendar events |
+| `src/mail.rs` | Local device mail |
+| `src/wifi.rs` | Wi-Fi list and join |
+| `src/speech.rs` | Speech speak and listen |
+| `src/crypt.rs` | Vault encryption, lock, and unlock |
+| `src/auth.rs` | Caller authentication |
+| `src/peer.rs` | Peer device list and ping |
 | `src/remind.rs` | Reminders |
-| `src/patrol.rs` | Sentinel patrol of disk, memory, model, guests, and due reminders |
+| `src/patrol.rs` | Sentinel patrol of disk, memory, model, guests, due reminders, and due calendar events |
 | `src/media.rs` | Removable-disk list and confined copy |
-| `src/banner.rs` | Console ASCII art and the bigger-LLM notice |
+| `src/banner.rs` | Console ASCII art, bigger-LLM notice, and capacity notice |
 | `src/archive.rs` | workspace pack and unpack |
 | `src/pkg.rs` | Debian package search, source preview, and install |
 | `src/guest.rs` | guest-serve loop |
@@ -393,7 +444,7 @@ A successful command exits `0`. A runtime error exits `1`. A CLI parse error exi
 
 ## 12. Tests
 
-`cargo test` runs unit tests in `src/llm.rs`, `src/mind.rs`, `src/observe.rs`, `src/pkg.rs`, `src/events.rs`, `src/desktop.rs`, `src/flipper.rs`, `src/harness.rs`, `src/world.rs`, `src/remind.rs`, `src/patrol.rs`, and `src/media.rs`, plus `tests/runtime.rs` and `tests/web.rs` with the stub driver. The tests cover llama reply extraction, history trim, observation cap, UTC formatting, package-name rejection, signature failure, workspace confinement, symlink and hard-link escape, network deny, guest build/tell/kill, guest history, guest package denial, Agent Skills load and read, missing frontmatter, skill name mismatch, a skill name used as a body action, tampered skill signature, everyday file actions, folder copy, download deny, Linux health jobs, the Linux capability slice, Flipper stub actions, guest Flipper denial, Flipper path and pin rejection, stub USB attach notices, guest device-list denial, stub camera snap, browse deny without an allowed host, guest camera denial, archive escape rejection, package search on the host or Debian, secret status, bad model hash, model symlink escape, `mind.ask`, signed LLM update, update refusal after a prompt change, policy denial of a driver, gated home and list actions, agent turns that do not parse the user prompt, owner history across turns, fetch deny, frontier deny without a key, non-http fetch rejection, world memory, reminders, patrol notices, stub removable-disk copy, clipboard, sound stub, workspace backup, guest world memory, guest patrol and disk denial, and a web console stub turn.
+`cargo test` runs unit tests in `src/llm.rs`, `src/mind.rs`, `src/observe.rs`, `src/pkg.rs`, `src/events.rs`, `src/desktop.rs`, `src/flipper.rs`, `src/harness.rs`, `src/world.rs`, `src/remind.rs`, `src/patrol.rs`, `src/media.rs`, `src/capacity.rs`, `src/store.rs`, and `src/script.rs`, plus `tests/runtime.rs` and `tests/web.rs` with the stub driver. The last host run was 19 unit tests, 50 runtime tests, and 1 web test. The tests cover llama reply extraction, history trim, observation cap, UTC formatting, package-name rejection, signature failure, workspace confinement, symlink and hard-link escape, network deny, guest build/tell/kill, guest history, guest package denial, Agent Skills load and read, missing frontmatter, skill name mismatch, a skill name used as a body action, tampered skill signature, everyday file actions, folder copy, download deny, Linux health jobs, the Linux capability slice, Flipper stub actions, guest Flipper denial, Flipper path and pin rejection, stub USB attach notices, guest device-list denial, stub camera snap, browse deny without an allowed host, guest camera denial, archive escape rejection, package search on the host or Debian, secret status, bad model hash, model symlink escape, `mind.ask`, signed LLM update, update refusal after a prompt change, policy denial of a driver, gated home and list actions, agent turns that do not parse the user prompt, owner history across turns, fetch deny, frontier deny without a key, non-http fetch rejection, world memory, reminders, patrol notices, stub removable-disk copy, clipboard, sound stub, workspace backup, guest world memory, guest patrol and disk denial, SQLite memory, `script.run`, calendar, local mail, stub Wi-Fi, stub speech, stub peers, vault lock and unlock, survival capacity limits, and a web console stub turn.
 
 ## 13. Docker appliance
 

@@ -2,6 +2,16 @@
 
 The mind is a model loaded by a driver. The body owns driver selection and model bytes.
 
+```mermaid
+flowchart LR
+  Turn["Owner turn"] --> Local{"signed driver"}
+  Local -->|stub| Stub["Host stub"]
+  Local -->|llama.cpp| Llama["Resident llama-server or llama-cli"]
+  Llama --> Enhance{"mind.enhance and key stored?"}
+  Enhance -->|yes| Frontier["openai enhancement"]
+  Enhance -->|no| Llama
+```
+
 ## Manifest
 
 `llm.json` is part of the trusted source:

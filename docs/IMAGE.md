@@ -2,6 +2,19 @@
 
 This cut ships as a Debian 13 Docker image and can also build a bootable ARM64 ISO, an x86_64 ISO, matching VM disks, and a Raspberry Pi ARM64 image. The machine underneath stays Debian. User land handles every user request. The images start the same `useless` console.
 
+```mermaid
+flowchart LR
+  GGUF["Qwen GGUF cache"] --> Docker["Docker CLI image"]
+  Docker --> ARM["ARM64 ISO and VM disk"]
+  Docker --> X86["x86_64 ISO and VM disk"]
+  Docker --> Pi["Raspberry Pi image"]
+  ARM --> Release["GitHub release parts"]
+  X86 --> Release
+  Pi --> Release
+```
+
+The published tag on `main` is `v0.0.2`. The capacity, SQLite, script, and later-world cut is not in that release until a later tag.
+
 ## 1. Build the appliance image
 
 ```sh
@@ -28,9 +41,9 @@ Tag the local image for the registry you own. Replace the registry, name, and ve
 
 ```sh
 docker tag useless-os:cli ghcr.io/OWNER/useless-os:cli
-docker tag useless-os:cli ghcr.io/OWNER/useless-os:0.1.0
+docker tag useless-os:cli ghcr.io/OWNER/useless-os:0.0.2
 docker push ghcr.io/OWNER/useless-os:cli
-docker push ghcr.io/OWNER/useless-os:0.1.0
+docker push ghcr.io/OWNER/useless-os:0.0.2
 ```
 
 A consumer then runs:
@@ -67,7 +80,7 @@ That writes:
 - `image/cache/useless-os-amd64.img`
 - `image/cache/SHA256SUMS`
 
-The ISO is a live EFI image. The `.img` file is a persistent VM disk. Both keep Debian underneath, start the resident owner, start the agent console on tty1, and serve the web console on port 8787. Booting those images in a VM is still a separate check.
+The ISO is a live EFI image. The `.img` file is a persistent VM disk. Both keep Debian underneath, start the resident owner, start the agent console on tty1, and serve the web console on port 8787. The ISO installs `espeak-ng`. It does not install NetworkManager. Booting those images in a VM is still a separate check.
 
 ## 4. Build the Raspberry Pi image
 
@@ -75,15 +88,15 @@ The ISO is a live EFI image. The `.img` file is a persistent VM disk. Both keep 
 bash image/pi/build.sh
 ```
 
-That writes `image/cache/useless-os-pi-arm64.img`. Flash it to a Pi 4 or Pi 5 SD card or USB disk. The Pi image uses Raspberry Pi firmware and the same owning console. An 8 GB Pi is the realistic local 4B mind floor. Booting that image on a Pi is still a separate check.
+That writes `image/cache/useless-os-pi-arm64.img`. Flash it to a Pi 4 or Pi 5 SD card or USB disk. The Pi image uses Raspberry Pi firmware, `espeak-ng`, NetworkManager, and the same owning console. An 8 GB Pi is the realistic local 4B mind floor and the full feature rank. A smaller Pi still boots. Boot then limits later feature ranks. Booting that image on a Pi is still a separate check.
 
 ## 5. Release tags
 
 Push a version tag to build and publish automatically:
 
 ```sh
-git tag v0.1.0
-git push origin v0.1.0
+git tag v0.0.3
+git push origin v0.0.3
 ```
 
 `.github/workflows/release.yml` then:

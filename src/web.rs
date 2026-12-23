@@ -48,6 +48,20 @@ pub fn run(runtime: Runtime, listen: &str) -> Result<String, RuntimeError> {
 fn handle(session: Arc<Session>, mut request: Request) {
     let path = request.url().split('?').next().unwrap_or("/");
     let method = request.method().clone();
+    let protected = !matches!(
+        (method.clone(), path),
+        (Method::Get, "/")
+            | (Method::Get, "/app.css")
+            | (Method::Get, "/app.js")
+            | (Method::Get, "/vendor/wterm.js")
+            | (Method::Get, "/vendor/wterm.css")
+            | (Method::Get, "/api/hello")
+            | (Method::Post, "/api/login")
+    );
+    if protected && !caller_ok(&session, &request) {
+        let _ = request.respond(json_err(401, "caller authentication is required"));
+        return;
+    }
     let response = match (method, path) {
         (Method::Get, "/") => html(INDEX),
         (Method::Get, "/app.css") => asset("text/css; charset=utf-8", CSS),
@@ -58,6 +72,10 @@ fn handle(session: Arc<Session>, mut request: Request) {
         (Method::Get, "/api/history") => json_ok(history(&session)),
         (Method::Get, "/api/events") => json_ok(events(&session, request.url())),
         (Method::Get, "/api/hello") => json_ok(hello(&session)),
+        (Method::Post, "/api/login") => match read_body(&mut request) {
+            Ok(body) => login(&session, &body),
+            Err(err) => json_err(400, &err),
+        },
         (Method::Get, "/api/world") => json_ok(world_map(&session)),
         (Method::Get, "/api/view") => json_ok(view(&session)),
         (Method::Get, "/api/files") => files(&session, request.url()),
@@ -74,6 +92,47 @@ fn handle(session: Arc<Session>, mut request: Request) {
         _ => json_err(404, "not found"),
     };
     let _ = request.respond(response);
+}
+
+fn login(session: &Session, body: &str) -> Response<std::io::Cursor<Vec<u8>>> {
+    let parsed: serde_json::Value = match serde_json::from_str(body) {
+        Ok(value) => value,
+        Err(_) => return json_err(400, "send JSON with a passphrase field"),
+    };
+    let pass = parsed
+        .get("passphrase")
+        .and_then(|value| value.as_str())
+        .unwrap_or("")
+        .trim();
+    if !crate::auth::enabled(&session.runtime.home) {
+        return json_ok(json!({ "ok": true, "auth": false }));
+    }
+    if !crate::auth::check(&session.runtime.home, pass) {
+        return json_err(401, "caller authentication failed");
+    }
+    match crate::auth::ensure_web_token(&session.runtime.home) {
+        Ok(token) => json_ok(json!({ "ok": true, "auth": true, "token": token })),
+        Err(err) => json_err(500, &err),
+    }
+}
+
+fn caller_ok(session: &Session, request: &Request) -> bool {
+    if !crate::auth::enabled(&session.runtime.home) {
+        return true;
+    }
+    let header = request
+        .headers()
+        .iter()
+        .find(|header| header.field.equiv("Authorization"))
+        .map(|header| header.value.as_str().to_string())
+        .unwrap_or_default();
+    let token = header
+        .strip_prefix("Bearer ")
+        .or_else(|| header.strip_prefix("bearer "))
+        .unwrap_or("")
+        .trim();
+    let expected = crate::auth::ensure_web_token(&session.runtime.home).unwrap_or_default();
+    !expected.is_empty() && token == expected
 }
 
 fn turn(session: &Session, body: &str) -> Response<std::io::Cursor<Vec<u8>>> {
@@ -120,6 +179,7 @@ fn status(session: &Session) -> Value {
         "self": fact(session, "self.read"),
         "frontier_ready": crate::llm::frontier_ready(&session.runtime.home),
         "frontier_notice": crate::banner::frontier_notice(crate::llm::frontier_ready(&session.runtime.home)),
+        "capacity_notice": crate::capacity::notice(&session.runtime.home),
         "banner": crate::banner::ART,
     })
 }
@@ -144,7 +204,13 @@ fn hello(session: &Session) -> Value {
         "frontier_ready": crate::llm::frontier_ready(&session.runtime.home),
         "frontier_notice": crate::banner::frontier_notice(crate::llm::frontier_ready(&session.runtime.home)),
         "attached": attached,
-        "hello": crate::banner::hello(crate::llm::frontier_ready(&session.runtime.home), &attached),
+        "capacity_notice": crate::capacity::notice(&session.runtime.home),
+        "auth_required": crate::auth::enabled(&session.runtime.home),
+        "hello": crate::banner::hello_with_capacity(
+            crate::llm::frontier_ready(&session.runtime.home),
+            &attached,
+            &crate::capacity::notice(&session.runtime.home),
+        ),
     })
 }
 

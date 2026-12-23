@@ -2,7 +2,9 @@
 
 This cut is tested on the host and as a Debian 13 ARM64 Docker image. Host tests use the stub driver. Ordinary-language jobs need the Docker image and the Qwen GGUF.
 
-The machine underneath stays a normal Debian OS. User land handles the user's requests. The body does not parse language and does not give the user a shell.
+The machine underneath stays a normal Debian OS. User land handles the user's requests. The body does not parse language and does not give the user an interactive shell.
+
+Operator steps are in [How to use Useless OS](GUIDE.md).
 
 ## 1. Host checks
 
@@ -27,6 +29,9 @@ cargo run -- do flipper.list
 cargo run -- do usb.list
 cargo run -- do event.list
 cargo run -- do pkg.search curl
+cargo run -- do capacity.read
+cargo run -- do memory.write person:ada --text "likes tea"
+cargo run -- do script.run inline --text "echo hello-script"
 cargo run -- intend "what can you do"
 cargo run -- intend "what did I just ask"
 ```
@@ -35,11 +40,14 @@ Expected host results:
 
 | Check | Result |
 |---|---|
-| `cargo test` | 16 unit tests, 48 runtime integration tests, and 1 web console test pass |
-| `skill.list` | 79 catalog lines |
+| `cargo test` | 19 unit tests, 50 runtime integration tests, and 1 web console test pass |
+| `skill.list` | 91 catalog lines |
 | `do world.write place:desk --text "the small lamp"` | `remembered place:desk` |
 | `do remind.list` | JSON reminder list |
 | `do patrol.read` | JSON patrol snapshot |
+| `do capacity.read` | JSON with `tier` and `notice` |
+| `do memory.find tea` | JSON that names `person:ada` |
+| `do script.run inline --text "echo hello-script"` | `hello-script` |
 | Linux typed actions | JSON for time, health, disk, network, processes, users, connections, and services |
 | `flipper.list` with no Flipper attached | `[]` or Bluetooth names only |
 | `flipper.list` after `touch "$SMOKE/flipper.stub"` | USB and Bluetooth stub devices |
@@ -67,7 +75,7 @@ Host `intend`, `console`, and `web` start the resident owner and only echo. They
 cargo run -- --home "$SMOKE" web
 ```
 
-Then open `http://127.0.0.1:8787`. The page should show the ASCII banner, the bigger-LLM notice, the Codex-style terminal, the desktop viewer, and a `>` prompt. Send a line and confirm the stub reply. Use Browse to open `https://example.com` after that host is allowed. Use Camera after `touch "$SMOKE/camera.stub"` for a stub frame.
+Then open `http://127.0.0.1:8787`. The page should show the ASCII banner, the bigger-LLM notice, the Codex-style terminal, the desktop viewer, and a `>` prompt. If `capacity.stub` forces a small machine, the page also shows the capacity notice. Send a line and confirm the stub reply. Use Browse to open `https://example.com` after that host is allowed. Use Camera after `touch "$SMOKE/camera.stub"` for a stub frame.
 
 To prove a live device notice, keep that page open and write a stub device:
 
@@ -105,7 +113,7 @@ Expected Docker results:
 
 | Check | Result |
 |---|---|
-| `skill.list` | 79 catalog lines |
+| `skill.list` | 91 catalog lines |
 | `health.read` | Debian 13 facts |
 | `proc.list` | Owner role, guests, and Debian processes |
 | `user.list` | Debian user names |
@@ -135,3 +143,6 @@ Then say `I want wget`, read the Debian source, and answer `yes` if you want the
 - macOS has no `apt-get`. Package search and install are Docker checks.
 - ISO boot is a separate check after `bash image/iso/build.sh`. See [Image](IMAGE.md).
 - Raspberry Pi boot is a separate check after `bash image/pi/build.sh`.
+- Live Wi-Fi join needs NetworkManager. The Pi image installs it. The Docker image and the ISO do not. Host checks can use `wifi.stub`.
+- Live speech needs a speaker, a recorder, and optionally a recognizer. Host checks can use `speech.stub`.
+- This cut's Docker image was not rebuilt on the last documentation pass.

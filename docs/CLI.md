@@ -1,6 +1,6 @@
 # CLI
 
-The binary is `useless`. From the repository root:
+The binary is `useless`. Operator steps are in [How to use Useless OS](GUIDE.md). From the repository root:
 
 ```sh
 cargo run -- <command>
@@ -43,12 +43,19 @@ signed <bundle_hash>
 
 ### `boot`
 
-Verifies the trusted bundle and model, installs the vault, and loads the driver.
+Verifies the trusted bundle and model, installs the vault, measures capacity, and writes the self-model.
 
-Success output:
+Success output when every feature rank stays on:
 
 ```text
 booted <bundle_hash>
+```
+
+If later ranks stay off, boot also prints the capacity notice:
+
+```text
+booted <bundle_hash>
+I am limiting these features, since this machine does not have enough capacity: ...
 ```
 
 ### `status`
@@ -79,7 +86,7 @@ updated <driver> <model_hash>
 
 ### `console`
 
-Requires boot. Opens the agent terminal. The console prints the Useless OS ASCII banner, the bigger-LLM notice, and any already attached device. Device attach and detach notices appear while the console stays open. Each line is the user prompt. `quit` and `exit` close the console. The console attaches to the resident owner.
+Requires boot. Opens the agent terminal. The console prints the Useless OS ASCII banner, the bigger-LLM notice, the capacity notice when features are limited, and any already attached device. If caller authentication is on, the console asks for the passphrase first. Device attach and detach notices appear while the console stays open. Each line is the user prompt. `quit` and `exit` close the console. The console attaches to the resident owner.
 
 ### `owner`
 
@@ -91,7 +98,9 @@ Requires boot. Starts the resident owning agent on localhost. Writes `owner.pid`
 useless web [--listen 127.0.0.1:8787]
 ```
 
-Requires boot. Serves the owning-agent web console. The default listen address is `127.0.0.1:8787`, or `USELESS_WEB_LISTEN` when that variable is set. The page is a Codex-style terminal: sidebar threads, files, the ASCII banner, a desktop viewer, a monospace transcript, and a bottom `>` prompt. It shows the bigger-LLM notice and live device events. Browse, Camera, and Screen open pages, the webcam, and screenshots in the viewer. Each submitted line is a user prompt sent to the resident owner. The page is not a shell.
+Requires boot. Serves the owning-agent web console. The default listen address is `127.0.0.1:8787`, or `USELESS_WEB_LISTEN` when that variable is set. The page is a Codex-style terminal: sidebar threads, files, the ASCII banner, a desktop viewer, a monospace transcript, and a bottom `>` prompt. It shows the bigger-LLM notice, the capacity notice when features are limited, and live device events. Browse, Camera, and Screen open pages, the webcam, and screenshots in the viewer. Each submitted line is a user prompt sent to the resident owner. The page is not a shell.
+
+If caller authentication is on, the backend requires `POST /api/login` and a later `Bearer` token. The current page does not collect the passphrase. See [How Useless OS works](HOW_IT_WORKS.md).
 
 ### `guest-serve`
 
@@ -155,7 +164,7 @@ useless do <ACTION> [TARGET] [--text TEXT]
 | `log.read` | optional count | no |
 | `pkg.search` | package name | no |
 | `pkg.install` | package name | no |
-| `secret.ask` | `frontier` | no |
+| `secret.ask` | `frontier`, `wifi`, `vault`, or `auth` | no |
 | `secret.status` | no | no |
 | `guest.spawn` / `guest.build` | guest name | job text |
 | `guest.tell` | guest name | message |
@@ -197,8 +206,33 @@ useless do <ACTION> [TARGET] [--text TEXT]
 | `media.copy_out` | workspace path | `disk/path` |
 | `watch.set` | guest name, or empty to clear | no |
 | `watch.read` | no | no |
+| `capacity.read` | no | no |
+| `memory.read` | optional memory name | no |
+| `memory.write` | memory name | memory text |
+| `memory.find` | search text | no |
+| `memory.forget` | memory name | no |
+| `script.run` | workspace script or `inline` | command or script args |
+| `calendar.add` | event name | time then title |
+| `calendar.list` | no | no |
+| `calendar.cancel` | event name | no |
+| `mail.send` | recipient | subject and body |
+| `mail.list` | no | no |
+| `mail.read` | mail id | no |
+| `mail.delete` | mail id | no |
+| `wifi.list` | no | no |
+| `wifi.join` | network name | no |
+| `speech.speak` | no | words to say |
+| `speech.listen` | no | no |
+| `crypt.enable` | no | no |
+| `crypt.status` | no | no |
+| `crypt.unlock` | no | no |
+| `auth.enable` | no | no |
+| `auth.status` | no | no |
+| `peer.add` | peer name | http or https address |
+| `peer.list` | no | no |
+| `peer.ping` | peer name | no |
 
-Guests are denied every `flipper.*` action, `usb.list`, `event.list`, `cam.list`, `cam.snap`, `screen.snap`, `audio.list`, `audio.play`, `clip.read`, `clip.write`, `world.backup`, `gap.record`, `patrol.read`, `media.list`, `media.copy_in`, `media.copy_out`, `watch.set`, and `watch.read`.
+Guests are denied every `flipper.*` action, `usb.list`, `event.list`, `cam.list`, `cam.snap`, `screen.snap`, `audio.list`, `audio.play`, `clip.read`, `clip.write`, `world.backup`, `gap.record`, `patrol.read`, `media.list`, `media.copy_in`, `media.copy_out`, `watch.set`, `watch.read`, Wi-Fi, speech, vault encryption, caller authentication, and peer devices.
 
 ## Action output
 
@@ -230,8 +264,8 @@ Guests are denied every `flipper.*` action, `usb.list`, `event.list`, `cam.list`
 | `file.unpack` | `unpacked <archive> to <folder>` |
 | `pkg.search` | Pretty-printed package preview JSON |
 | `pkg.install` | Pretty-printed package preview JSON after install |
-| `secret.ask` | `frontier key stored` |
-| `secret.status` | Whether a frontier key is stored |
+| `secret.ask` | `frontier key stored`, `wifi passphrase stored`, `vault passphrase stored`, or `caller passphrase stored` |
+| `secret.status` | Whether a frontier key is stored. It does not report wifi, vault, or caller secrets |
 | `guest.spawn` / `guest.build` | `built <name> pid <pid>` |
 | `guest.tell` | Guest reply text |
 | `guest.list` | Pretty-printed guest JSON |
@@ -254,6 +288,22 @@ Guests are denied every `flipper.*` action, `usb.list`, `event.list`, `cam.list`
 | `media.show` | `showing <path>` |
 | `screen.snap` | `saved screen/snap-<time>.png` |
 | `audio.list` | Pretty-printed sound-device JSON |
+| `audio.play` | `played <path>` |
+| `clip.read` | Clipboard text |
+| `clip.write` | `wrote the clipboard` |
+| `world.write` | `remembered <name>` |
+| `capacity.read` | Pretty-printed capacity JSON |
+| `memory.write` | `remembered <name>` |
+| `script.run` | Script stdout and stderr, or `script finished` |
+| `calendar.add` | `calendar <name> due at <unix>` |
+| `mail.send` | `sent <id> to <recipient>` |
+| `wifi.join` | `joined <name>` |
+| `speech.speak` | `spoke <text>` |
+| `crypt.enable` | `vault encryption is on` |
+| `crypt.unlock` | `vault unlocked` |
+| `auth.enable` | `caller authentication is on` |
+| `peer.add` | `added peer <name>` |
+| `peer.ping` | `peer <name> is reachable` |
 
 ## Help
 

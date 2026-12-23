@@ -24,7 +24,15 @@ All mutable device state lives under `--home`, default `var/` on the host and `/
 | `mind/llama.pid` | owner | Resident llama-server pid |
 | `mind/flipper-console.json` | `flipper.console` | Last Flipper remote prompt and reply |
 | `mind/events.jsonl` | owner watch and patrol | Device attach, detach, network, and patrol notices |
-| `mind/world.json` | `world.write` | Durable owner world facts |
+| `mind/world.json` | `world.write` | Durable owner world facts, mirrored from SQLite |
+| `mind/agent.db` | memory, calendar, mail, peers | Owner SQLite database. Removed while the vault is locked |
+| `mind/agent.db.sealed` | `crypt.enable` | Sealed owner database |
+| `mind/capacity.json` | boot | Last capacity rank and limit notice |
+| `capacity.stub` | test or host check | Forces RAM, CPU, or disk numbers for capacity ranking |
+| `wifi.stub` | test or host check | Stub Wi-Fi network names |
+| `speech.stub` | test or host check | Stub speech text |
+| `peer.stub` | test or host check | Makes peer ping succeed without a live device |
+| `crypt.on` | `crypt.enable` | Present when vault encryption is on |
 | `mind/reminders.json` | `remind.set` | Owner reminders |
 | `mind/gaps.json` | `gap.record` | Jobs the catalog could not do |
 | `mind/patrol.json` | owner patrol | Last sentinel snapshot |
@@ -33,6 +41,7 @@ All mutable device state lives under `--home`, default `var/` on the host and `/
 | `mind/watch.jsonl` | owner watch | Notices logged for the watch guest |
 | `mind/played.txt` | `audio.play` stub | Last stub-played sound path |
 | `agents/<name>/world.json` | guest `world.write` | Guest world facts |
+| `agents/<name>/agent.db` | guest memory | Guest SQLite database |
 | `agents/<name>/reminders.json` | guest `remind.set` | Guest reminders |
 | `workspace/backups/` | `world.backup` | Workspace backup archives |
 | `media.stub` | test or host check | Stub removable disk directory |
@@ -52,6 +61,11 @@ All mutable device state lives under `--home`, default `var/` on the host and `/
 | `vault.prev/` | `boot` | Copy of the previous vault |
 | `cwd` | `init` / `dir.chdir` | Session directory relative to the workspace |
 | `secrets/frontier.key` | `secret.ask` | Frontier API key, mode `0600` |
+| `secrets/wifi.key` | `secret.ask` wifi | Wi-Fi passphrase, mode `0600` |
+| `secrets/vault.key` | `secret.ask` vault | Vault passphrase, mode `0600` |
+| `secrets/auth.pass` | `secret.ask` auth | Caller passphrase, mode `0600` |
+| `secrets/auth.hash` | `auth.enable` | Caller passphrase hash |
+| `secrets/web.token` | web login | Web caller token |
 | `model.lock` | driver call | Present while one mind turn is running |
 | `guests.json` | guest actions | Guest name, pid, alive flag, and job |
 | `self.json` | `self.read` | Last self-model |

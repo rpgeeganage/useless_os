@@ -1,6 +1,8 @@
 # Docker appliance
 
-This cut is tested as a Debian 13 ARM64 container. The container is a normal Debian OS underneath. User land handles the user's requests. The default process is the CLI console. The same image can serve the web console on port 8787. Local checks are in [Test](TEST.md). Publish steps are in [Image](IMAGE.md).
+This cut is tested as a Debian 13 ARM64 container. The container is a normal Debian OS underneath. User land handles the user's requests. The default process is the CLI console. The same image can serve the web console on port 8787. Operator steps are in [How to use Useless OS](GUIDE.md). Local checks are in [Test](TEST.md). Publish steps are in [Image](IMAGE.md).
+
+Give the container at least 8 GiB of memory for the full feature rank. A smaller `--memory` still boots. Boot then limits later ranks and prints the capacity notice.
 
 ## Build
 
@@ -33,8 +35,11 @@ The image contains:
 - `useless`
 - `llama-cli`
 - `llama-server`
+- `espeak-ng` for speech playback
 - `trusted/prompt.md`, trusted Agent Skills, image policy, image `llm.json`
 - `models/mind.gguf` for Qwen3-4B-Instruct-2507 Q4_K_M
+
+The Docker image does not install NetworkManager. Live Wi-Fi join needs `nmcli` or `wifi.stub`.
 
 `.dockerignore` excludes markdown except `trusted/prompt.md` and `trusted/skills/**/SKILL.md`.
 

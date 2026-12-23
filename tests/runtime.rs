@@ -54,7 +54,7 @@ fn temp_root() -> PathBuf {
           "network": { "default": "deny", "allow": [] },
           "guests": { "max": 1 },
           "llm": { "drivers": ["stub", "openai"] },
-          "actions": ["self.read", "prompt.read", "llm.read", "mind.ask", "mind.enhance", "skill.list", "skill.read", "file.read", "file.write", "file.append", "file.delete", "file.copy", "file.move", "file.find", "file.download", "file.stat", "file.pack", "file.unpack", "pkg.search", "pkg.install", "dir.pwd", "dir.list", "dir.chdir", "dir.make", "dir.delete", "dir.copy", "net.fetch", "browse.open", "cam.list", "cam.snap", "media.show", "screen.snap", "audio.list", "audio.play", "clip.read", "clip.write", "world.read", "world.write", "world.find", "world.forget", "world.backup", "gap.record", "remind.set", "remind.list", "remind.cancel", "patrol.read", "media.list", "media.copy_in", "media.copy_out", "watch.set", "watch.read", "net.status", "net.conn", "svc.list", "svc.status", "user.list", "sys.log", "time.read", "health.read", "disk.read", "proc.list", "log.read", "secret.ask", "secret.status", "guest.spawn", "guest.build", "guest.tell", "guest.list", "guest.kill", "flipper.list", "flipper.status", "flipper.storage", "flipper.gpio", "flipper.nfc.read", "flipper.nfc.write", "flipper.ir", "flipper.subghz", "flipper.hid", "flipper.console", "usb.list", "event.list"]
+          "actions": ["self.read", "prompt.read", "llm.read", "mind.ask", "mind.enhance", "skill.list", "skill.read", "file.read", "file.write", "file.append", "file.delete", "file.copy", "file.move", "file.find", "file.download", "file.stat", "file.pack", "file.unpack", "pkg.search", "pkg.install", "dir.pwd", "dir.list", "dir.chdir", "dir.make", "dir.delete", "dir.copy", "net.fetch", "browse.open", "cam.list", "cam.snap", "media.show", "screen.snap", "audio.list", "audio.play", "clip.read", "clip.write", "world.read", "world.write", "world.find", "world.forget", "world.backup", "gap.record", "remind.set", "remind.list", "remind.cancel", "patrol.read", "media.list", "media.copy_in", "media.copy_out", "watch.set", "watch.read", "capacity.read", "memory.read", "memory.write", "memory.find", "memory.forget", "script.run", "calendar.add", "calendar.list", "calendar.cancel", "mail.send", "mail.list", "mail.read", "mail.delete", "wifi.list", "wifi.join", "speech.speak", "speech.listen", "crypt.enable", "crypt.status", "crypt.unlock", "auth.enable", "auth.status", "peer.add", "peer.list", "peer.ping", "net.status", "net.conn", "svc.list", "svc.status", "user.list", "sys.log", "time.read", "health.read", "disk.read", "proc.list", "log.read", "secret.ask", "secret.status", "guest.spawn", "guest.build", "guest.tell", "guest.list", "guest.kill", "flipper.list", "flipper.status", "flipper.storage", "flipper.gpio", "flipper.nfc.read", "flipper.nfc.write", "flipper.ir", "flipper.subghz", "flipper.hid", "flipper.console", "usb.list", "event.list"]
         }"#,
     )
     .unwrap();
@@ -1052,4 +1052,99 @@ fn guest_can_remember_but_cannot_patrol_or_copy_a_disk() {
         disk_err.contains("not allowed") || disk_err.contains("guest"),
         "{disk_err}"
     );
+}
+
+#[test]
+fn sqlite_memory_scripts_and_later_world_jobs_work_on_stubs() {
+    let root = temp_root();
+    let runtime = boot(&root);
+    runtime
+        .execute("memory.write", Some("person:ada"), Some("likes tea"))
+        .unwrap();
+    let found = runtime.execute("memory.find", Some("tea"), None).unwrap();
+    assert!(found.contains("person:ada"), "{found}");
+    assert!(root.join("var/mind/agent.db").exists());
+
+    let script = runtime
+        .execute("script.run", Some("inline"), Some("echo hello-script"))
+        .unwrap();
+    assert!(script.contains("hello-script"), "{script}");
+
+    runtime
+        .execute("calendar.add", Some("meet"), Some("1h talk to ada"))
+        .unwrap();
+    let calendar = runtime.execute("calendar.list", None, None).unwrap();
+    assert!(calendar.contains("talk to ada"), "{calendar}");
+
+    runtime
+        .execute("mail.send", Some("owner"), Some("hello\nkeep the list"))
+        .unwrap();
+    let mail = runtime.execute("mail.list", None, None).unwrap();
+    assert!(mail.contains("keep the list"), "{mail}");
+
+    fs::write(root.join("var/wifi.stub"), "home-net\n").unwrap();
+    let wifi = runtime.execute("wifi.list", None, None).unwrap();
+    assert!(wifi.contains("home-net"), "{wifi}");
+    runtime
+        .execute("wifi.join", Some("home-net"), None)
+        .unwrap();
+
+    fs::write(root.join("var/speech.stub"), "heard tea\n").unwrap();
+    let spoken = runtime
+        .execute("speech.speak", None, Some("hello"))
+        .unwrap();
+    assert!(spoken.contains("hello"), "{spoken}");
+    let heard = runtime.execute("speech.listen", None, None).unwrap();
+    assert!(heard.contains("heard tea"), "{heard}");
+
+    fs::write(root.join("var/peer.stub"), "1\n").unwrap();
+    runtime
+        .execute("peer.add", Some("desk"), Some("http://127.0.0.1:8787"))
+        .unwrap();
+    let peers = runtime.execute("peer.list", None, None).unwrap();
+    assert!(peers.contains("desk"), "{peers}");
+    let ping = runtime.execute("peer.ping", Some("desk"), None).unwrap();
+    assert!(ping.contains("reachable"), "{ping}");
+
+    std::env::set_var("USELESS_VAULT_PASSPHRASE", "vault-pass");
+    let crypt = runtime.execute("crypt.enable", None, None).unwrap();
+    assert!(crypt.contains("on"), "{crypt}");
+    assert!(!root.join("var/mind/agent.db").exists());
+    let locked = runtime
+        .execute("memory.read", Some("person:ada"), None)
+        .unwrap_err()
+        .to_string();
+    assert!(locked.contains("locked"), "{locked}");
+    runtime.execute("crypt.unlock", None, None).unwrap();
+    let restored = runtime
+        .execute("memory.read", Some("person:ada"), None)
+        .unwrap();
+    assert!(restored.contains("likes tea"), "{restored}");
+    std::env::set_var("USELESS_AUTH_PASSPHRASE", "caller-pass");
+    let auth = runtime.execute("auth.enable", None, None).unwrap();
+    assert!(auth.contains("on"), "{auth}");
+
+    let capacity = runtime.execute("capacity.read", None, None).unwrap();
+    assert!(capacity.contains("tier"), "{capacity}");
+}
+
+#[test]
+fn survival_capacity_limits_scripts_and_tells_the_user() {
+    let root = temp_root();
+    let runtime = boot(&root);
+    fs::write(
+        root.join("var/capacity.stub"),
+        "ram_kb 1048576\ncpu_count 1\n",
+    )
+    .unwrap();
+    let capacity = runtime.execute("capacity.read", None, None).unwrap();
+    assert!(capacity.contains("limiting"), "{capacity}");
+    let err = runtime
+        .execute("script.run", Some("inline"), Some("echo blocked"))
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("limited"), "{err}");
+    runtime
+        .execute("file.write", Some("note.txt"), Some("still allowed"))
+        .unwrap();
 }

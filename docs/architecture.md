@@ -1,54 +1,118 @@
 # Architecture
 
-Useless OS is an experimental agent-first CLI appliance.
-
-The device exists to run one owning agent. The body is the runtime. The mind is the caller that requests actions. Prompt, policy, skills, driver, and model enter only from a trusted location. The owning mind can build guest agents. The body owns those guests.
+Useless OS is an experimental agent-first appliance. The device exists to run one owning agent. The body is the runtime. The mind requests typed actions. Prompt, policy, skills, driver, and model enter only from a trusted location.
 
 ## Parts
 
+```mermaid
+flowchart TB
+  subgraph Surfaces
+    CLI["CLI console"]
+    Web["Web console"]
+    Intend["intend"]
+  end
+  subgraph OwnerProc["Resident owner"]
+    History["History"]
+    Patrol["Patrol and device watch"]
+    Mind["Local mind"]
+  end
+  subgraph Body["useless body"]
+    Gate["Policy gate"]
+    Cap["Capacity rank"]
+    Actions["Typed actions"]
+    Vault["Vault"]
+    SQLite["SQLite memory"]
+  end
+  Debian["Debian OS"]
+  Flipper["Flipper Zero companion"]
+
+  CLI --> OwnerProc
+  Web --> OwnerProc
+  Intend --> OwnerProc
+  Mind --> Gate
+  Gate --> Cap
+  Cap --> Actions
+  Actions --> Vault
+  Actions --> SQLite
+  Actions --> Debian
+  Actions --> Flipper
+  Patrol --> Surfaces
+```
+
 | Part | Role in this cut |
 |---|---|
-| Owner | Recovery root. Represented by the Ed25519 key in `owner.key`. |
-| Trusted source | Pinned directory with prompt, policy, skills, `llm.json`, model, and `bundle.sig`. |
-| Body | `useless`. Verifies the bundle, installs the vault, enforces policy, loads the LLM driver, builds and kills guests. |
-| Driver | Compiled adapter. `stub` for host tests. `llama.cpp` for the Docker image. |
-| Mind | The resident owning agent. Console, web, and `intend` attach to that owner. |
-| Vault | Byte-for-byte copy of the last verified prompt, policy, skills, manifest, and model. |
-| Self-model | JSON record of identity, hashes, driver, rights, guests, health, disk, devices, world facts, and reminders. |
-| World | Durable facts, reminders, gaps, backup, and a named watch guest. |
-| Patrol | Owner watch of disk, memory, model, guests, and due reminders. |
-| Guests | Named natural-language agents owned by the body. |
-| Flipper | Companion device. The body talks to it. It does not run the owning mind. |
-| Events | USB, disk, network, and Flipper changes. The owner pushes a notice to the open console. |
-| Machine | Debian 13 container, ARM64 or x86_64 ISO, or Raspberry Pi image. |
+| Owner key | Ed25519 key in `owner.key`. Signs the trusted bundle |
+| Trusted source | Pinned directory with prompt, policy, skills, `llm.json`, model, and `bundle.sig` |
+| Body | `useless`. Verifies the bundle, installs the vault, enforces policy and capacity, loads the driver, builds and kills guests |
+| Driver | `stub` for host tests. `llama.cpp` for Docker, ISO, and Pi. `openai` is enhancement only |
+| Mind | Resident owning agent. Console, web, and `intend` attach to that owner |
+| Vault | Byte-for-byte copy of the last verified prompt, policy, skills, manifest, and model |
+| Memory | SQLite database per owner and per guest. JSON world files remain a readable mirror |
+| Capacity | Boot rank: survival, compact, or full. Later ranks stay off when the machine is short |
+| Patrol | Disk, memory, model, guests, due reminders, and due calendar events |
+| Guests | Named natural-language agents owned by the body |
+| Flipper | Companion device. It does not run the owning mind |
+| Machine | Host process, Debian 13 container, ARM64 or x86_64 ISO, or Raspberry Pi image |
 
 ## Boot order
+
+```mermaid
+sequenceDiagram
+  participant Op as Operator
+  participant Body as useless
+  participant Trust as Trusted source
+  participant Vault as Vault
+  Op->>Body: boot
+  Body->>Trust: load prompt, policy, skills, llm, model
+  Body->>Body: verify hashes, driver, signature
+  Body->>Vault: install verified bytes
+  Body->>Body: mark booted
+  Body->>Body: measure capacity
+  Body->>Body: unlock vault if passphrase is available
+  Body->>Body: write self-model
+  Op->>Body: owner / console / web
+```
 
 1. Load the pinned owner public key.
 2. Fetch prompt, policy, Agent Skills, LLM manifest, and model from the trusted source.
 3. Verify hashes, driver allow list, and signature.
 4. Install the vault.
 5. Mark the device booted.
-6. Start the resident owner.
-7. Accept mind actions through that owner.
+6. Measure RAM, CPU, and free disk. Write `mind/capacity.json`.
+7. Unlock the vault when encryption is on and a passphrase is available.
+8. Start the resident owner.
+9. Accept mind actions through that owner.
 
 If verification fails, boot stops and does not install the bad bundle.
 
 ## Action path
 
-```text
-mind request
-   -> init/config check
-   -> boot check
-   -> policy allow list
-   -> typed handler
-   -> driver, if the action is mind.ask or mind.enhance
-   -> OS tool, if the action is net.fetch, file.download, browse.open, cam.snap, screen.snap, pkg.search, or pkg.install
-   -> audit line
-   -> result
+```mermaid
+flowchart LR
+  Req["do / mind tool"] --> Init{"initialized?"}
+  Init -->|no| Deny1["not initialized"]
+  Init -->|yes| Boot{"booted?"}
+  Boot -->|no| Deny2["not booted"]
+  Boot -->|yes| Pol{"in policy?"}
+  Pol -->|no| Deny3["not allowed"]
+  Pol -->|yes| Rank{"capacity allows?"}
+  Rank -->|no| Deny4["limited on this machine"]
+  Rank -->|yes| Handler["typed handler"]
+  Handler --> Audit["audit line"]
+  Audit --> Result["result"]
 ```
 
-The mind never opens the owner key, never writes the vault, and never selects a driver. Network and package work go through typed body actions. The body uses the normal OS tools underneath.
+The mind never opens the owner key, never writes the vault, and never selects a driver. Network, package, and script work go through typed body actions. `script.run` starts `/bin/sh` in user land. The console still does not become a shell.
+
+## Capacity ranks
+
+| Tier | Rule | What stays on |
+|---|---|---|
+| Survival | RAM under 2 GiB | Essential |
+| Compact | RAM under 6 GiB, or fewer than 2 CPUs | Essential and good to have |
+| Full | At least 6 GiB RAM and 2 CPUs | Every rank |
+
+If free disk is under 256 MiB, backup, download, and speech stay off even on a full machine.
 
 ## LLM update path
 
@@ -65,10 +129,12 @@ owner replaces trusted model or llm.json
 
 The body is trusted for this experiment. The mind is not. The driver is a body component. The action API is the only intended path for mind effects.
 
+A guest keeps a reduced policy. Guests may use files, world facts, SQLite memory, reminders, calendar, local mail, and `script.run`. Guests cannot manage the device, secrets, Wi-Fi, speech, vault encryption, caller authentication, peers, Flipper, packages, or other guests.
+
 ## Current limits
 
-This cut runs as Debian userspace in Docker. The machine underneath stays a normal Debian OS. User requirements are handled in user land through skills and typed body actions. It does not replace the kernel. See [Limits](LIMITS.md).
+This cut runs as Debian userspace. It does not replace the kernel. See [Limits](LIMITS.md).
 
 ## Full behavior
 
-[How Useless OS works](HOW_IT_WORKS.md) is the complete description of this cut.
+[How Useless OS works](HOW_IT_WORKS.md) is the complete description of this cut. [How to use Useless OS](GUIDE.md) is the operator path.

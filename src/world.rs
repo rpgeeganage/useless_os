@@ -50,6 +50,11 @@ pub fn watch_log_path(home: &Home) -> PathBuf {
 }
 
 pub fn load_facts(home: &Home) -> Result<Vec<Fact>, StateError> {
+    if let Ok(facts) = crate::store::world_facts(home) {
+        if !facts.is_empty() {
+            return Ok(facts);
+        }
+    }
     read_json_vec(&world_path(home))
 }
 
@@ -94,6 +99,7 @@ pub fn write(home: &Home, target: Option<&str>, text: Option<&str>) -> Result<St
     }
     facts.sort_by(|left, right| left.key.cmp(&right.key));
     save_facts(home, &facts).map_err(|err| err.to_string())?;
+    let _ = crate::store::put_world_fact(home, &key, value);
     Ok(format!("remembered {key}"))
 }
 
@@ -122,6 +128,7 @@ pub fn forget(home: &Home, target: Option<&str>) -> Result<String, String> {
         return Err(format!("no world fact named {key}"));
     }
     save_facts(home, &facts).map_err(|err| err.to_string())?;
+    let _ = crate::store::delete_world_fact(home, &key);
     Ok(format!("forgot {key}"))
 }
 

@@ -182,6 +182,9 @@ async function loadHello() {
     const data = await fetch("/api/hello").then((res) => res.json());
     banner.textContent = data.banner || "";
     if (data.frontier_notice) addLine("status", data.frontier_notice);
+    if (data.capacity_notice && String(data.capacity_notice).includes("limiting")) {
+      addLine("status", data.capacity_notice);
+    }
     if (Array.isArray(data.attached) && data.attached.length) {
       addLine(
         "event",

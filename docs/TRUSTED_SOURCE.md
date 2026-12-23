@@ -2,6 +2,14 @@
 
 Useless OS loads prompt, policy, skills, LLM manifest, and model only from one pinned directory.
 
+```mermaid
+flowchart LR
+  Trust["Pinned trusted directory"] --> Sign["init or sign"]
+  Sign --> Boot["boot verifies signature"]
+  Boot --> Vault["vault copy"]
+  Vault --> Actions["later mind actions"]
+```
+
 ## Pin
 
 `init` stores the trusted path in `config.json`. A relative `--trusted` value is joined to the current working directory. The stored path is not canonicalized:

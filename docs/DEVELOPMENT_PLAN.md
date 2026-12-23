@@ -26,7 +26,7 @@ The owning agent is a resident process. Console, web, and `intend` are surfaces 
 9a. An attached Flipper Zero is a companion device. The body owns USB and Bluetooth discovery and typed Flipper actions. The Flipper does not boot Debian or the 4B mind.
 9b. The owner watches USB, removable disks, network links, and Flipper attach or detach. The open console asks whether to show a newly connected device. The body does not parse the answer.
 9c. Release builds ARM64 EFI, x86_64 EFI, and Raspberry Pi images on split native runners.
-9d. Desktop jobs stay typed body actions. The web console shows pages, the camera, files, and pictures in a viewer. `browse.open` also opens a real browser when the machine can show one. Site names such as `google` become `https` addresses. The user still talks in ordinary language. There is no shell and no full window manager.
+9d. Desktop jobs stay typed body actions. The web console shows pages, the camera, files, and pictures in a viewer. `browse.open` also opens a real browser when the machine can show one. Site names such as `google` become `https` addresses. The user still talks in ordinary language. There is no interactive user shell and no full window manager.
 10. The machine underneath stays a normal Debian OS. User requests stay in user land. A package request searches the Debian archive, shows the trusted download source, and installs only after the user agrees.
 11. Frontier setup happens in the terminal. The body captures the API key. The key never enters model context.
 12. Local Qwen stays the main mind. Frontier setup stores a key and does not replace the local model. The local mind may request `mind.enhance` for hard work. Trivial work stays on the local mind.
@@ -42,7 +42,23 @@ The owning agent is a resident process. Console, web, and `intend` are surfaces 
 22. Outer rails wrap the owner: one turn at a time, turn timeout, observation cap, stale lock recovery, and guest pid identity.
 23. After start, the owner writes the self-model and revives guests that were alive before a restart.
 24. The owner is a sentinel. It patrols disk, memory, the local model, guests, and due reminders, and writes notices into the device event stream. Patrol does not take the model lock.
-25. The device keeps a small world: durable facts, reminders, missing-job gaps, a workspace backup, removable-disk copy, clipboard, sound play, and a named watch guest. There is still no shell.
+25. The device keeps a small world: durable facts, reminders, missing-job gaps, a workspace backup, removable-disk copy, clipboard, sound play, and a named watch guest.
+26. User-land scripts are a typed `script.run` action. The console still does not become a shell. The mind may write a workspace script and ask the body to run it.
+27. Agent memory lives in SQLite. Owner and each guest have a database. JSON world files remain a readable mirror.
+28. Boot ranks features as essential, good to have, and nice to have. If RAM, CPU, or disk is short, later ranks stay off and the console tells the user which features are limited.
+29. Later world jobs in this cut: local mail, a calendar, speech, Wi-Fi join, vault encryption, caller authentication, and a peer device list.
+
+## Feature ranks
+
+| Rank | When it stays on | Features |
+|---|---|---|
+| Essential | Always | Files, skills, health, disk, network facts, world memory, SQLite memory, reminders, patrol, packages, capacity notice |
+| Good to have | Compact or full: at least 2 GiB RAM | Browse, download, camera, screenshot, sound, clipboard, removable disks, backup, guests, calendar, local mail, Wi-Fi, user-land scripts |
+| Nice to have | Full: at least 6 GiB RAM and 2 CPUs | Speech listen and speak, vault encryption, caller authentication, peer devices, frontier enhancement |
+
+If free disk is under 256 MiB, backup, download, and speech recording stay off even on a full machine.
+
+Host tests and this Mac stay on the full rank unless `capacity.stub` forces a smaller machine.
 
 ## Build order
 
@@ -59,37 +75,32 @@ The owning agent is a resident process. Console, web, and `intend` are surfaces 
 11. Non-commercial license. Owner keeps all rights.
 12. Docs, host tests, secondary verification, commit, push, and `v0.0.2`.
 13. Sentinel world: patrol, world memory, reminders, gaps, removable disks, clipboard, sound play, backup, watch guest, and the web world map.
+14. Capacity ranks and boot notices.
+15. SQLite agent memory.
+16. Unconfined user-land `script.run`.
+17. Mail, calendar, speech, Wi-Fi, encryption, authentication, and peers.
+18. Host tests, secondary verification, docs.
+19. Documentation overhaul: diagrams, operator guide, and drift fixes.
 
 ## Status
 
 | Item | State |
 |---|---|
 | Agent console as user prompt | Done |
-| Signed skills and catalog | Done. 79 Agent Skills folders |
-| Desktop jobs | Done for typed actions and the web viewer. Host stub camera, `browse.open` of `https://example.com` and `google`, `audio.list`, and CLI text output passed. Live webcam without `camera.stub`, a real screenshot, and Qwen ordinary-language desktop turns were not run |
-| Device events and console banner | Done. CLI and web print the ASCII banner, the bigger-LLM notice, and the connected-device notice |
-| Flipper companion | Done for stub and host path. This cut found no extra uncommitted Flipper patch beyond the companion already on `main`. No Flipper was attached, so live USB/HID hardware is unverified |
-| Everyday body actions | Done, including `dir.copy` and `file.download` |
-| Rig mind loop | Coded for `llama.cpp` and `openai`. Host tests still use the stub JSON loop. Live Qwen tool calling was not run on this Mac |
-| Native llama-server tools | `llama-server` starts with `--jinja`. Live tool calls against Qwen were not run |
-| Linux capability slice | Done. Processes, services, connections, users, and machine log |
-| Resident owner | Done. Console, web, and `intend` attach to one owner with durable history |
-| History trim and observation cap | Done |
-| Resident llama-server | Coded. Images from earlier cuts are stale until the `v0.0.2` workflow rebuilds them |
-| Outer rails | Done for turn queue, timeout, stale lock recovery, and guest pid identity |
-| Guest memory and revive | Done |
-| Living self-model | Done. Boot and owner turns write self.json |
-| Web console | Codex-style terminal with banner, bigger-LLM notice, live device events, script-capable viewer, stub camera, and chat. Host smoke opened Example Domain and Google in the viewer |
-| Sentinel world | Done for typed actions, 15 new skills, owner patrol, guest world memory, and the web world map. Host stub smoke passed for world facts, reminders, patrol, removable-disk copy, clipboard, sound play, backup, and gaps. Live Qwen ordinary-language sentinel turns were not run |
-| Tests | `cargo test`: 16 unit tests, 48 runtime integration tests, and 1 web console test passed |
-| Host smoke | Passed. 79 skills. World write/find, reminder set/list, patrol, stub disk copy, clipboard, sound stub, workspace backup, and gap record |
-| Docker image | Not rebuilt on this Mac in this cut. The release workflow rebuilds ARM64, x86_64, and Pi images |
-| Docker local-model smoke | Not rerun in this cut |
-| License | Non-commercial. Ruwan Geeganage keeps all rights |
-| Secondary verification | Passed. Independent check reran `cargo test`, 79-skill smoke, world memory, reminders, patrol, stub disk copy, clipboard, sound stub, backup, gaps, guest world memory, and guest patrol/disk denial. Docker, live Qwen tools, ISO boot, real clipboard hardware, and real USB disks were not run |
-| Release workflow | Run `51311561592` failed the x86_64 ISO with about 2.1 GiB free. Rebuild `51321235071` built every image. Tag publish then failed while downloading the Pi artifact. `Publish release artifacts` run `51332866920` published `v0.0.2` |
-| ISO, VM disk, and Pi image | Rebuild `51321235071` produced x86_64 ISO `2.9G`, x86_64 VM disk `4.7G`, ARM64 ISO `3.3G`, ARM64 VM disk `5.3G`, and Pi image `5.7G`. Those parts are on the `v0.0.2` GitHub release |
+| Signed skills and catalog | Done. 91 Agent Skills folders |
+| Desktop jobs | Done for typed actions and the web viewer. Live webcam, a real screenshot, and Qwen desktop turns were not run |
+| Sentinel world | Done and pushed as `9d8118f` |
+| Capacity ranks | Done. Survival stub limits scripts and prints the capacity notice |
+| SQLite agent memory | Done. Owner `mind/agent.db` and guest `agents/<name>/agent.db` |
+| User-land scripts | Done. `script.run` runs `/bin/sh`. Console stays a prompt |
+| Later world jobs | Done for typed actions and host stubs. Live Wi-Fi, speech hardware, and a second peer were not run |
+| Tests | 19 unit, 50 runtime, 1 web. Host smoke: memory, script, calendar, mail, capacity, vault lock |
+| Secondary verification | First pass failed on plaintext vault and colliding mail ids. After the fix, independent re-verify passed |
+| Docker image | Not rebuilt on this Mac in this cut |
+| Live Qwen, ISO boot, hardware | Not run |
+| `v0.0.2` images | Later main commits published v0.0.2 from rebuilt artifacts. This cut is not in that release |
+| Documentation overhaul | Done. README, operator guide, architecture diagrams, and drift fixes against the current cut |
 
 ## Next concrete step
 
-Boot the x86_64 ISO in a VM and the Pi image on a Pi. Connect a real camera and a real Flipper. Run a Qwen ordinary-language turn that uses native tools, including a reminder or world-memory job. Live `mind.enhance` still needs a frontier key.
+Commit this cut when asked. Then rebuild the Docker image. ISO and Pi images can follow. Live Wi-Fi join, speech hardware, ISO boot, and Docker rebuild were not run on this Mac. The web page still does not collect a caller passphrase.
