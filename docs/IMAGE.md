@@ -103,7 +103,7 @@ cat useless-os-arm64.iso.gz.part-* > useless-os-arm64.iso.gz
 gunzip useless-os-arm64.iso.gz
 ```
 
-`workflow_dispatch` builds the same artifacts without creating a release.
+`workflow_dispatch` on `Release ISO` builds the same artifacts without creating a release. If the images built and publish failed, run `Publish release artifacts` with that run id and tag.
 
 ## 6. License and secrets
 
