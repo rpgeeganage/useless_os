@@ -36,10 +36,11 @@ The image contains:
 - `llama-cli`
 - `llama-server`
 - `espeak-ng` for speech playback
+- `python3`, `nodejs`, and NetworkManager for user-land code and Wi-Fi
 - `trusted/prompt.md`, trusted Agent Skills, image policy, image `llm.json`
 - `models/mind.gguf` for Qwen3-4B-Instruct-2507 Q4_K_M
 
-The Docker image does not install NetworkManager. Live Wi-Fi join needs `nmcli` or `wifi.stub`.
+The Docker image installs NetworkManager. Live Wi-Fi join still needs a real wireless device inside the container.
 
 `.dockerignore` excludes markdown except `trusted/prompt.md` and `trusted/skills/**/SKILL.md`.
 
@@ -57,7 +58,15 @@ Web console:
 docker run --rm --platform linux/arm64 --memory 8g -p 8787:8787 useless-os:cli web
 ```
 
-Then open `http://127.0.0.1:8787`. The image listens on `0.0.0.0:8787`.
+Then open `http://127.0.0.1:8787`. The image listens on `0.0.0.0:8787`. That public listener requires caller authentication immediately. There is no factory passphrase. Unlock the running container from the host:
+
+```sh
+docker run -d --name useless-web --platform linux/arm64 --memory 8g -p 8787:8787 useless-os:cli web
+printf 'choose-a-passphrase\n' | docker exec -i useless-web useless --home /var/lib/useless do secret.ask auth
+docker exec useless-web useless --home /var/lib/useless do auth.enable
+```
+
+Then reload the page and enter that passphrase. See [Learn Useless OS](LEARN.md#2-initial-passphrases).
 
 One-shot commands:
 

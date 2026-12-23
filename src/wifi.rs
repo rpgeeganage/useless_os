@@ -34,6 +34,15 @@ pub fn list(home: &Home) -> Result<String, String> {
             .map_err(|err| err.to_string())?;
         return Ok(String::from_utf8_lossy(&output.stdout).to_string());
     }
+    if cfg!(target_os = "macos") && macos_networksetup() {
+        let device = macos_wifi_device()?;
+        let output = Command::new("/usr/sbin/networksetup")
+            .args(["-listpreferredwirelessnetworks", &device])
+            .stdin(Stdio::null())
+            .output()
+            .map_err(|err| err.to_string())?;
+        return Ok(String::from_utf8_lossy(&output.stdout).to_string());
+    }
     Err("no Wi-Fi manager is available on this machine".into())
 }
 
@@ -62,7 +71,70 @@ pub fn join(home: &Home, target: Option<&str>) -> Result<String, String> {
         }
         return Ok(format!("joined {ssid}"));
     }
+    if cfg!(target_os = "macos") && macos_networksetup() {
+        let device = macos_wifi_device()?;
+        let mut command = Command::new("/usr/sbin/networksetup");
+        command.args(["-setairportnetwork", &device, ssid]);
+        if !password.trim().is_empty() {
+            command.arg(password.trim());
+        }
+        let output = command
+            .stdin(Stdio::null())
+            .output()
+            .map_err(|err| err.to_string())?;
+        let text = format!(
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let lowered = text.to_ascii_lowercase();
+        if !output.status.success()
+            || lowered.contains("error")
+            || lowered.contains("fail")
+            || lowered.contains("could not")
+        {
+            return Err(if text.trim().is_empty() {
+                format!("could not join {ssid}")
+            } else {
+                text.trim().to_string()
+            });
+        }
+        let current = Command::new("/usr/sbin/networksetup")
+            .args(["-getairportnetwork", &device])
+            .stdin(Stdio::null())
+            .output()
+            .map_err(|err| err.to_string())?;
+        let now = String::from_utf8_lossy(&current.stdout);
+        if !now.contains(ssid) {
+            return Err(format!("could not join {ssid}"));
+        }
+        return Ok(format!("joined {ssid}"));
+    }
     Err("no Wi-Fi manager is available on this machine".into())
+}
+
+fn macos_networksetup() -> bool {
+    std::path::Path::new("/usr/sbin/networksetup").is_file() || which("networksetup")
+}
+
+fn macos_wifi_device() -> Result<String, String> {
+    let output = Command::new("/usr/sbin/networksetup")
+        .arg("-listallhardwareports")
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|err| err.to_string())?;
+    let text = String::from_utf8_lossy(&output.stdout);
+    let mut wifi = false;
+    for line in text.lines() {
+        if line.contains("Wi-Fi") || line.contains("AirPort") {
+            wifi = true;
+        } else if wifi {
+            if let Some(device) = line.strip_prefix("Device: ") {
+                return Ok(device.trim().to_string());
+            }
+        }
+    }
+    Ok("en0".into())
 }
 
 fn which(name: &str) -> bool {

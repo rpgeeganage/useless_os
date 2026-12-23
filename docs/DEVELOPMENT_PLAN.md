@@ -46,15 +46,18 @@ The owning agent is a resident process. Console, web, and `intend` are surfaces 
 26. User-land scripts are a typed `script.run` action. The console still does not become a shell. The mind may write a workspace script and ask the body to run it.
 27. Agent memory lives in SQLite. Owner and each guest have a database. JSON world files remain a readable mirror.
 28. Boot ranks features as essential, good to have, and nice to have. If RAM, CPU, or disk is short, later ranks stay off and the console tells the user which features are limited.
-29. Later world jobs in this cut: local mail, a calendar, speech, Wi-Fi join, vault encryption, caller authentication, and a peer device list.
+29. Later world jobs in this cut: local and internet mail, a calendar, speech, Wi-Fi join, vault encryption, caller authentication, and peer devices that can be listed, logged into, checked, and told to work.
+30. Missing jobs can be built in user land with Python 3 or JavaScript. `code.write` and `code.run` stay in the workspace. The jail blocks system writes. Only those two languages run on that path.
 
 ## Feature ranks
 
 | Rank | When it stays on | Features |
 |---|---|---|
 | Essential | Always | Files, skills, health, disk, network facts, world memory, SQLite memory, reminders, patrol, packages, capacity notice |
-| Good to have | Compact or full: at least 2 GiB RAM | Browse, download, camera, screenshot, sound, clipboard, removable disks, backup, guests, calendar, local mail, Wi-Fi, user-land scripts |
-| Nice to have | Full: at least 6 GiB RAM and 2 CPUs | Speech listen and speak, vault encryption, caller authentication, peer devices, frontier enhancement |
+| Good to have | Compact or full: at least 2 GiB RAM | Browse, download, camera, screenshot, sound, clipboard, removable disks, backup, guests, calendar, mail, Wi-Fi, user-land scripts, user-land Python 3 and JavaScript |
+| Nice to have | Full: at least 6 GiB RAM and 2 CPUs | Speech listen and speak, vault encryption, peer devices, frontier enhancement |
+
+Caller authentication stays on every rank. A public web listener requires it.
 
 If free disk is under 256 MiB, backup, download, and speech recording stay off even on a full machine.
 
@@ -81,26 +84,35 @@ Host tests and this Mac stay on the full rank unless `capacity.stub` forces a sm
 17. Mail, calendar, speech, Wi-Fi, encryption, authentication, and peers.
 18. Host tests, secondary verification, docs.
 19. Documentation overhaul: diagrams, operator guide, and drift fixes.
+20. Internet mail, live speech recognition, Wi-Fi on Docker and ISO, peer control, live later-world checks, and jailed Python 3 and JavaScript.
+21. Native agent doors: A2A for other agents, ACP for an editor or client, and A2C for typed body actions.
+22. Per-caller tokens, public-listen authentication, LAN discovery, and A2A `peer.tell`.
 
 ## Status
 
 | Item | State |
 |---|---|
 | Agent console as user prompt | Done |
-| Signed skills and catalog | Done. 91 Agent Skills folders |
-| Desktop jobs | Done for typed actions and the web viewer. Live webcam, a real screenshot, and Qwen desktop turns were not run |
+| Signed skills and catalog | Done. 92 Agent Skills folders |
+| Desktop jobs | Done. Live camera snap succeeded on this Mac after listing every camera and falling back when the first device hung |
 | Sentinel world | Done and pushed as `9d8118f` |
 | Capacity ranks | Done. Survival stub limits scripts and prints the capacity notice |
 | SQLite agent memory | Done. Owner `mind/agent.db` and guest `agents/<name>/agent.db` |
 | User-land scripts | Done. `script.run` runs `/bin/sh`. Console stays a prompt |
-| Later world jobs | Done for typed actions and host stubs. Web caller login is on the page. Live Wi-Fi, speech hardware, and a second peer were not run |
-| Tests | 19 unit, 50 runtime, 2 web. Host smoke: memory, script, calendar, mail, capacity, vault lock, web caller login |
-| Secondary verification | First pass failed on plaintext vault and colliding mail ids. After the fix, independent re-verify passed |
-| Docker image | Not rebuilt on this Mac in this cut |
-| Live Qwen, ISO boot, hardware | Not run |
-| `v0.0.2` images | Later main commits published v0.0.2 from rebuilt artifacts. This cut is not in that release |
-| Documentation overhaul | Done. README, operator guide, architecture diagrams, and drift fixes against the current cut |
+| User-land code | Done. `code.write` and `code.run` accept `.py` and `.js`. A write outside the workspace is refused |
+| Later world jobs | Done. Internet mail setup works. Live SMTP send was not run. Live speech listen transcribed with whisper.cpp. Host Wi-Fi list worked on 23 Dec 2026 and named preferred networks. A missing network join was refused. This Mac was not associated with Wi-Fi, so a real join was not run. Two local web peers answered ping, status, and tell |
+| Tests | 21 unit, 50 runtime, 4 web |
+| Native agent doors | Done. Host web tests cover the public A2A card, an A2A stub turn, ACP initialize/session/prompt, A2C handshake plus typed `time.read`, a per-caller token, and public-listen authentication. `shell` and `script.run` are refused |
+| Caller tokens and LAN discovery | Done. `caller.add` issues a token. Public web listen requires auth. `peer.scan` found a live LAN beacon on this Mac. `peer.tell` used A2A and returned the stub reply |
+| Principal-engineer host check | 23 Dec 2026. `cargo test` passed. `skill.list` printed 92 lines. Localhost hello stayed open. Public listen returned 401 until authentication. A2C handshake was `0.2.0` with no `shell` or `script.run`. ACP stdio initialized a session. A caller token wrote `mind/callers/desk-agent/history.jsonl`. Survival capacity still allowed `auth.enable` and `caller.add` |
+| Live Qwen | Host Qwen answered `what can you do` and wrote plus ran `hi.py`. The rebuilt ARM64 ISO answered the same question in owner history, then a warm A2A `what time is it` completed in about 76 seconds |
+| Docker image | Rebuilt on this Mac for this cut, including the A2A, ACP, and A2C doors |
+| Flipper hardware | Not attached. `flipper.list` returned `[]` |
+| Vault encryption boot | Host vault enable, reboot, and memory restore worked. ISO and Pi encryption boot were not run |
+| ISO / Pi | ARM64 ISO and VM disk rebuilt earlier on 23 Dec 2026. QEMU booted that ISO: kernel, systemd, web hello, A2A card, A2C `time.read` and `health.read`. That boot used the image from before public-listen authentication. This later source was not rebuilt into a local ISO because disk was tight. Pi image was not rebuilt. x86 ISO was not rebuilt |
+| `v0.0.2` images | This cut is not in that release. `v0.0.3` is the release for this cut |
+| Documentation overhaul | Updated for mail, peers, code jail, 92 skills, A2A/ACP/A2C, caller tokens, public-listen authentication, LAN discovery, the 900 second owner timeout, `secret.ask smtp`, and the fact that first boot has no factory passphrase. Cold start is `docs/LEARN.md`. The skill catalog is `docs/SKILLS.md`. Live SMTP, a real Wi-Fi join, and ISO/Pi boot are documented as live checks |
 
 ## Next concrete step
 
-Rebuild the Docker image when asked. ISO and Pi images can follow. Live Wi-Fi join, speech hardware, ISO boot, and Docker rebuild were not run on this Mac. The web page now asks for the caller passphrase. Host web tests cover login, the session cookie, and a stub turn after login. A host browser check asked for the passphrase, rejected a wrong one, opened the console after the right one, and kept the session on reload.
+Publish `v0.0.3` from this cut. After the release images exist, boot the new ARM64 ISO and confirm public-listen authentication. Rebuild is not required on this Mac. Run live SMTP when a real mail host and password are available. Join a real Wi-Fi network only with a network this machine may use. Boot the Pi image on a Pi 4 or Pi 5. Try vault encryption on a persistent VM disk. Attach a Flipper if a hardware check is needed.

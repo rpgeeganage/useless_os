@@ -383,6 +383,9 @@ pub fn verify_model(root: &Path, manifest: &LlmManifest) -> Result<PathBuf, LlmE
 }
 
 pub fn hash_file(path: &Path) -> Result<String, LlmError> {
+    if let Some(cached) = read_hash_cache(path) {
+        return Ok(cached);
+    }
     let mut file = File::open(path)?;
     let mut hasher = Sha256::new();
     let mut buffer = [0_u8; 1024 * 64];
@@ -393,7 +396,45 @@ pub fn hash_file(path: &Path) -> Result<String, LlmError> {
         }
         hasher.update(&buffer[..read]);
     }
-    Ok(hex::encode(hasher.finalize()))
+    let hash = hex::encode(hasher.finalize());
+    write_hash_cache(path, &hash);
+    Ok(hash)
+}
+
+fn hash_stamp(path: &Path) -> Option<String> {
+    let meta = fs::metadata(path).ok()?;
+    let modified = meta
+        .modified()
+        .ok()?
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?
+        .as_secs();
+    Some(format!("{}:{modified}", meta.len()))
+}
+
+fn hash_cache_path(path: &Path) -> PathBuf {
+    let mut cache = path.as_os_str().to_os_string();
+    cache.push(".sha256");
+    PathBuf::from(cache)
+}
+
+fn read_hash_cache(path: &Path) -> Option<String> {
+    let stamp = hash_stamp(path)?;
+    let raw = fs::read_to_string(hash_cache_path(path)).ok()?;
+    let mut lines = raw.lines();
+    let cached_stamp = lines.next()?;
+    let hash = lines.next()?.trim();
+    if cached_stamp == stamp && hash.len() == 64 && hash.chars().all(|ch| ch.is_ascii_hexdigit()) {
+        Some(hash.to_string())
+    } else {
+        None
+    }
+}
+
+fn write_hash_cache(path: &Path, hash: &str) {
+    if let Some(stamp) = hash_stamp(path) {
+        let _ = fs::write(hash_cache_path(path), format!("{stamp}\n{hash}\n"));
+    }
 }
 
 pub fn llama_binary() -> Result<PathBuf, LlmError> {
@@ -530,7 +571,7 @@ fn resident_url(model_path: &Path) -> Option<String> {
 
 fn llama_health(base: &str) -> bool {
     Command::new("curl")
-        .arg("-sS")
+        .arg("-fsS")
         .arg("--max-time")
         .arg("2")
         .arg(format!("{}/health", base.trim_end_matches('/')))

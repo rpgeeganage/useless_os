@@ -4,7 +4,7 @@ This cut is tested on the host and as a Debian 13 ARM64 Docker image. Host tests
 
 The machine underneath stays a normal Debian OS. User land handles the user's requests. The body does not parse language and does not give the user an interactive shell.
 
-Operator steps are in [How to use Useless OS](GUIDE.md).
+A cold-start map is in [Learn Useless OS](LEARN.md). Operator steps are in [How to use Useless OS](GUIDE.md).
 
 ## 1. Host checks
 
@@ -40,14 +40,16 @@ Expected host results:
 
 | Check | Result |
 |---|---|
-| `cargo test` | 19 unit tests, 50 runtime integration tests, and 2 web console tests pass |
-| `skill.list` | 91 catalog lines |
+| `cargo test` | 21 unit tests, 50 runtime integration tests, and 4 web console tests pass |
+| `skill.list` | 92 catalog lines |
 | `do world.write place:desk --text "the small lamp"` | `remembered place:desk` |
 | `do remind.list` | JSON reminder list |
 | `do patrol.read` | JSON patrol snapshot |
 | `do capacity.read` | JSON with `tier` and `notice` |
 | `do memory.find tea` | JSON that names `person:ada` |
 | `do script.run inline --text "echo hello-script"` | `hello-script` |
+| `do code.write hello.py --text "print('hello-code')"` then `do code.run hello.py` | `hello-code` |
+| `do code.write hello.js --text "console.log('hello-js')"` then `do code.run hello.js` | `hello-js` |
 | Linux typed actions | JSON for time, health, disk, network, processes, users, connections, and services |
 | `flipper.list` with no Flipper attached | `[]` or Bluetooth names only |
 | `flipper.list` after `touch "$SMOKE/flipper.stub"` | USB and Bluetooth stub devices |
@@ -57,6 +59,8 @@ Expected host results:
 | `pkg.search curl` on macOS | `the package manager is not available on this machine` |
 | `pkg.search 'curl;id'` | `package name is invalid` |
 | `intend "..."` | `stub heard: ...`. The stub does not carry out the job. The resident owner keeps history in `mind/history.jsonl` |
+| `do auth.status` on a fresh home | `caller authentication is off`. This cut has no factory passphrase |
+| Public `web --listen 0.0.0.0:PORT` before `auth.enable` | `/api/hello` and the A2A card stay public. `/api/status` returns 401 |
 
 Use a throwaway home when you do not want to touch `var/`:
 
@@ -77,7 +81,7 @@ cargo run -- --home "$SMOKE" web
 
 Then open `http://127.0.0.1:8787`. The page should show the ASCII banner, the bigger-LLM notice, the Codex-style terminal, the desktop viewer, and a `>` prompt. If `capacity.stub` forces a small machine, the page also shows the capacity notice. Send a line and confirm the stub reply. Use Browse to open `https://example.com` after that host is allowed. Use Camera after `touch "$SMOKE/camera.stub"` for a stub frame.
 
-To prove web caller authentication, store a passphrase, turn authentication on, reload the page, and enter that passphrase:
+To prove web caller authentication, store a first passphrase, turn authentication on, reload the page, and enter that passphrase. There is no default value:
 
 ```sh
 printf 'caller-pass\n' | cargo run -- --home "$SMOKE" do secret.ask auth
@@ -85,6 +89,10 @@ cargo run -- --home "$SMOKE" do auth.enable
 ```
 
 The page should ask for the passphrase. A wrong passphrase stays on that form. The right passphrase opens the console.
+
+With authentication still on, `GET /.well-known/agent-card.json` stays public. `POST /a2a` and `POST /a2c` return 401 until `/api/login`. After login, an A2C `HANDSHAKE` returns `HANDSHAKE_ACK` and no `shell`. After authentication is on, `do caller.add desk-agent` prints a caller token.
+
+A listen address that is not localhost requires authentication even before `auth.enable`. `/api/hello` then reports `auth_required` true, and protected paths return 401 until the passphrase is stored and authentication is on.
 
 To prove a live device notice, keep that page open and write a stub device:
 
@@ -122,7 +130,7 @@ Expected Docker results:
 
 | Check | Result |
 |---|---|
-| `skill.list` | 91 catalog lines |
+| `skill.list` | 92 catalog lines |
 | `health.read` | Debian 13 facts |
 | `proc.list` | Owner role, guests, and Debian processes |
 | `user.list` | Debian user names |
@@ -152,6 +160,91 @@ Then say `I want wget`, read the Debian source, and answer `yes` if you want the
 - macOS has no `apt-get`. Package search and install are Docker checks.
 - ISO boot is a separate check after `bash image/iso/build.sh`. See [Image](IMAGE.md).
 - Raspberry Pi boot is a separate check after `bash image/pi/build.sh`.
-- Live Wi-Fi join needs NetworkManager. The Pi image installs it. The Docker image and the ISO do not. Host checks can use `wifi.stub`.
-- Live speech needs a speaker, a recorder, and optionally a recognizer. Host checks can use `speech.stub`.
-- This cut's Docker image was not rebuilt on the last documentation pass.
+- Live Wi-Fi list works with NetworkManager or macOS `networksetup`. A join needs a real network. Host checks can use `wifi.stub`.
+- Live speech needs a speaker, a recorder, and a recognizer such as `whisper-cli` plus a GGML model. Host checks can use `speech.stub`.
+- Live Qwen needs `llama-server`, the GGUF, and a signed `llama.cpp` trusted source. Host tests still use the stub.
+- The rebuilt ARM64 ISO booted in QEMU on this Mac. Pi boot remains a separate check after `bash image/pi/build.sh`.
+- A2A, ACP, and A2C host checks use the stub. A live ISO boot can serve the A2A card and A2C typed actions after the owner finishes the first model hash.
+- Live SMTP, a real Wi-Fi join, and ISO and Pi boot are separate live checks. See [section 4](#4-live-smtp-real-wi-fi-join-and-iso-and-pi-boot).
+
+## 4. Live SMTP, real Wi-Fi join, and ISO and Pi boot
+
+These checks need a real mail host, a real wireless network, or a booted image. Host stubs do not prove them. Use a throwaway home. Do not paste a password or Wi-Fi passphrase into the chat.
+
+### Live SMTP
+
+Do not create `mail.stub`.
+
+```sh
+SMOKE=$(mktemp -d /tmp/useless-smtp-XXXXXX)
+cargo run -- --home "$SMOKE" --trusted trusted init
+cargo run -- --home "$SMOKE" boot
+cargo run -- --home "$SMOKE" do mail.setup smtp.example.com --text "user@example.com from@example.com"
+printf 'smtp-password\n' | cargo run -- --home "$SMOKE" do secret.ask smtp
+cargo run -- --home "$SMOKE" do mail.send dest@example.com --text $'useless live smtp\nhello from this device'
+```
+
+Replace every example host, account, password, and recipient with a real mail service. `mail.setup` stores the SMTP host, user, and from address. If the host has no `://`, the body dials `smtps://`. Success is `sent internet mail to dest@example.com`. Confirm the letter in the recipient inbox. This live send has not been recorded yet.
+
+### Real Wi-Fi join
+
+Do not create `wifi.stub`.
+
+```sh
+SMOKE=$(mktemp -d /tmp/useless-wifi-XXXXXX)
+cargo run -- --home "$SMOKE" --trusted trusted init
+cargo run -- --home "$SMOKE" boot
+cargo run -- --home "$SMOKE" do wifi.list
+printf 'wifi-passphrase\n' | cargo run -- --home "$SMOKE" do secret.ask wifi
+cargo run -- --home "$SMOKE" do wifi.join "RealSSID"
+cargo run -- --home "$SMOKE" do net.status
+```
+
+Use a real SSID that this machine may join. macOS uses `networksetup`. Debian uses `nmcli`. Success is `joined RealSSID`. Then `net.status` should show that the machine has a route. A missing network is refused. Host list worked on this Mac on 23 Dec 2026. This Mac was not associated with Wi-Fi, so a real join was not run.
+
+### ISO boot
+
+Build first. See [Image](IMAGE.md).
+
+```sh
+USELESS_ARCH=arm64 bash image/iso/build.sh
+```
+
+On this Mac, boot the ARM64 ISO in QEMU with at least 8 GiB:
+
+```sh
+mkdir -p /tmp/useless-iso-boot
+cp /opt/homebrew/share/qemu/edk2-aarch64-vars.fd /tmp/useless-iso-boot/vars.fd
+qemu-system-aarch64 \
+  -machine virt,accel=hvf,gic-version=3 \
+  -cpu host \
+  -m 8192 \
+  -smp 4 \
+  -drive if=pflash,format=raw,readonly=on,file=/opt/homebrew/share/qemu/edk2-aarch64-code.fd \
+  -drive if=pflash,format=raw,file=/tmp/useless-iso-boot/vars.fd \
+  -drive if=none,id=cd0,format=raw,readonly=on,file=image/cache/useless-os-arm64.iso \
+  -device virtio-scsi-pci,id=scsi \
+  -device scsi-cd,drive=cd0 \
+  -netdev user,id=n1,hostfwd=tcp:127.0.0.1:18787-:8787 \
+  -device virtio-net-pci,netdev=n1 \
+  -device virtio-rng-pci \
+  -nographic \
+  -serial mon:stdio
+```
+
+The first boot hashes the local model. Wait up to 15 minutes. Then:
+
+```sh
+curl -sS http://127.0.0.1:18787/api/hello
+curl -sS http://127.0.0.1:18787/.well-known/agent-card.json
+```
+
+The rebuilt ARM64 ISO already booted in QEMU on this Mac: kernel, systemd, web hello, A2A card, and A2C `time.read`. That boot used an earlier image. After this cut, ISO web requires caller authentication on protected paths. Hello and the A2A card stay public. Boot `image/cache/useless-os-arm64.img` the same way, with a virtio disk instead of the ISO CD. x86_64 ISO boot has not been recorded.
+
+### Pi boot
+
+```sh
+bash image/pi/build.sh
+```
+
+Flash `image/cache/useless-os-pi-arm64.img` to a Pi 4 or Pi 5 SD card or USB disk. Power the board, wait for the owner, then open `http://<pi-address>:8787` and confirm `/api/hello`. Give an 8 GB Pi for the full feature rank. The Pi image on disk is older than this later cut. Pi boot has not been recorded.

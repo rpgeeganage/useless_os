@@ -174,12 +174,19 @@ pub fn execute(home: &Home, bundle: &Bundle, request: Request<'_>) -> Result<Str
         "script.run" => {
             crate::script::run(home, request.target, request.text).map_err(GateError::Denied)
         }
+        "code.write" => {
+            crate::code::write(home, request.target, request.text).map_err(GateError::Denied)
+        }
+        "code.run" => crate::code::run(home, request.target, request.text).map_err(GateError::Denied),
         "calendar.add" => {
             crate::calendar::add(home, request.target, request.text).map_err(GateError::Denied)
         }
         "calendar.list" => crate::calendar::list(home).map_err(GateError::Denied),
         "calendar.cancel" => {
             crate::calendar::cancel(home, request.target).map_err(GateError::Denied)
+        }
+        "mail.setup" => {
+            crate::mail::setup(home, request.target, request.text).map_err(GateError::Denied)
         }
         "mail.send" => {
             crate::mail::send(home, request.target, request.text).map_err(GateError::Denied)
@@ -196,11 +203,26 @@ pub fn execute(home: &Home, bundle: &Bundle, request: Request<'_>) -> Result<Str
         "crypt.unlock" => owner_world(home, || crate::crypt::unlock(home)),
         "auth.enable" => owner_world(home, || crate::auth::enable(home)),
         "auth.status" => owner_world(home, || crate::auth::status(home)),
+        "caller.add" => owner_world(home, || {
+            crate::auth::issue_caller(home, request.target.unwrap_or(""))
+        }),
+        "caller.list" => owner_world(home, || crate::auth::list_callers(home)),
+        "caller.revoke" => owner_world(home, || {
+            crate::auth::revoke_caller(home, request.target.unwrap_or(""))
+        }),
         "peer.add" => owner_world(home, || {
             crate::peer::add(home, request.target, request.text)
         }),
         "peer.list" => owner_world(home, || crate::peer::list(home)),
+        "peer.scan" => owner_world(home, || crate::discover::scan(home)),
         "peer.ping" => owner_world(home, || crate::peer::ping(home, request.target)),
+        "peer.login" => owner_world(home, || {
+            crate::peer::login(home, request.target, request.text)
+        }),
+        "peer.tell" => owner_world(home, || {
+            crate::peer::tell(home, request.target, request.text)
+        }),
+        "peer.status" => owner_world(home, || crate::peer::status(home, request.target)),
         other => Err(GateError::Denied(format!("unknown action {other}"))),
     };
 
@@ -640,6 +662,10 @@ fn ask_secret(home: &Home, target: Option<&str>) -> Result<String, GateError> {
         "auth" => {
             crate::state::write_private(&home.secrets_dir().join("auth.pass"), key.trim())?;
             Ok("caller passphrase stored".into())
+        }
+        "smtp" => {
+            crate::state::write_private(&home.secrets_dir().join("smtp.pass"), key.trim())?;
+            Ok("smtp password stored".into())
         }
         _ => Err(GateError::Denied("unknown secret".into())),
     }

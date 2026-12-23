@@ -10,7 +10,9 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-const TURN_TIMEOUT: Duration = Duration::from_secs(300);
+const TURN_TIMEOUT: Duration = Duration::from_secs(900);
+const MODEL_WAIT: Duration = Duration::from_secs(900);
+const PING_TIMEOUT: Duration = Duration::from_secs(2);
 
 #[derive(Debug, Serialize, Deserialize)]
 struct Request {
@@ -40,7 +42,9 @@ struct OwnerState {
 }
 
 pub fn run(runtime: Runtime) -> Result<String, RuntimeError> {
-    runtime.current_bundle()?;
+    if !runtime.home.is_booted() {
+        return Err(RuntimeError::State(crate::state::StateError::NotBooted));
+    }
     runtime.home.ensure_layout()?;
     if owner_alive(&runtime.home) {
         return Err(RuntimeError::Message("owner is already running".into()));
@@ -60,18 +64,23 @@ pub fn run(runtime: Runtime) -> Result<String, RuntimeError> {
     fs::write(runtime.home.owner_port_path(), format!("{port}\n"))?;
     println!("owner 127.0.0.1:{port}");
 
-    if let Err(err) = crate::llm::start_resident_model(&runtime) {
-        let _ = fs::write(
-            runtime.home.mind_dir().join("owner.log"),
-            format!("resident model: {err}\n"),
-        );
-    }
-    crate::gate::revive_guests(&runtime.home).map_err(RuntimeError::from)?;
-    crate::events::watch(runtime.home.clone());
-    let _ = crate::capacity::remember(&runtime.home);
-    let _ = crate::crypt::boot_unlock(&runtime.home);
-    let _ = crate::patrol::tick(&runtime.home);
-    let _ = runtime.execute("self.read", None, None);
+    let _ = fs::remove_file(model_ready_path(&runtime.home));
+    let setup = runtime.clone();
+    thread::spawn(move || {
+        if let Err(err) = crate::llm::start_resident_model(&setup) {
+            let _ = fs::write(
+                setup.home.mind_dir().join("owner.log"),
+                format!("resident model: {err}\n"),
+            );
+        }
+        let _ = crate::gate::revive_guests(&setup.home);
+        crate::events::watch(setup.home.clone());
+        let _ = crate::capacity::remember(&setup.home);
+        let _ = crate::crypt::boot_unlock(&setup.home);
+        let _ = crate::patrol::tick(&setup.home);
+        let _ = setup.execute("self.read", None, None);
+        let _ = fs::write(model_ready_path(&setup.home), b"ready\n");
+    });
 
     let state = Arc::new(Mutex::new(OwnerState {
         runtime,
@@ -88,7 +97,9 @@ pub fn run(runtime: Runtime) -> Result<String, RuntimeError> {
 }
 
 pub fn ensure(runtime: &Runtime) -> Result<(), RuntimeError> {
-    runtime.current_bundle()?;
+    if !runtime.home.is_booted() {
+        return Err(RuntimeError::State(crate::state::StateError::NotBooted));
+    }
     if ping(&runtime.home) {
         return Ok(());
     }
@@ -273,6 +284,7 @@ fn run_turn(state: &Arc<Mutex<OwnerState>>, text: &str) -> Reply {
 
     let runtime = state.lock().unwrap().runtime.clone();
     let result = (|| {
+        wait_for_model(&runtime.home)?;
         let history = mind::working_set(&mind::load_history(&runtime.home)?);
         let reply = runtime.turn(text, &history)?;
         mind::append_turn(&runtime.home, text, &reply)?;
@@ -311,30 +323,65 @@ fn fail(error: &str) -> Reply {
 }
 
 fn ping(home: &Home) -> bool {
-    call(
+    call_with_timeout(
         home,
         Request {
             op: "ping".into(),
             text: String::new(),
         },
+        PING_TIMEOUT,
     )
     .map(|reply| reply.ok)
     .unwrap_or(false)
 }
 
 fn call(home: &Home, request: Request) -> Result<Reply, RuntimeError> {
+    call_with_timeout(home, request, TURN_TIMEOUT)
+}
+
+fn call_with_timeout(
+    home: &Home,
+    request: Request,
+    timeout: Duration,
+) -> Result<Reply, RuntimeError> {
     let port = fs::read_to_string(home.owner_port_path())
         .map_err(|_| RuntimeError::Message("owner is not running".into()))?;
     let port = port.trim();
     let mut stream = TcpStream::connect(format!("127.0.0.1:{port}"))
         .map_err(|_| RuntimeError::Message("owner is not running".into()))?;
-    stream.set_read_timeout(Some(TURN_TIMEOUT)).ok();
+    stream.set_read_timeout(Some(timeout)).ok();
     stream.set_write_timeout(Some(Duration::from_secs(10))).ok();
     writeln!(stream, "{}", serde_json::to_string(&request)?)?;
     let mut reader = BufReader::new(stream);
     let mut line = String::new();
-    reader.read_line(&mut line)?;
+    reader.read_line(&mut line).map_err(|err| {
+        if matches!(
+            err.kind(),
+            std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+        ) {
+            RuntimeError::Message("the mind timed out".into())
+        } else {
+            RuntimeError::Message(err.to_string())
+        }
+    })?;
     serde_json::from_str(line.trim()).map_err(|err| RuntimeError::Message(err.to_string()))
+}
+
+fn model_ready_path(home: &Home) -> std::path::PathBuf {
+    home.mind_dir().join("model.ready")
+}
+
+fn wait_for_model(home: &Home) -> Result<(), RuntimeError> {
+    let start = Instant::now();
+    while start.elapsed() < MODEL_WAIT {
+        if model_ready_path(home).exists() {
+            return Ok(());
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+    Err(RuntimeError::Message(
+        "the local model is still starting".into(),
+    ))
 }
 
 fn owner_alive(home: &Home) -> bool {
@@ -348,6 +395,7 @@ fn clear_stale(home: &Home) {
                 let _ = fs::remove_file(home.owner_pid_path());
                 let _ = fs::remove_file(home.owner_port_path());
                 let _ = fs::remove_file(home.owner_busy_path());
+                let _ = fs::remove_file(model_ready_path(home));
             }
         }
     }

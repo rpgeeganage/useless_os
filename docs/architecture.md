@@ -10,6 +10,9 @@ flowchart TB
     CLI["CLI console"]
     Web["Web console"]
     Intend["intend"]
+    A2A["A2A"]
+    ACP["ACP"]
+    A2C["A2C"]
   end
   subgraph OwnerProc["Resident owner"]
     History["History"]
@@ -29,6 +32,9 @@ flowchart TB
   CLI --> OwnerProc
   Web --> OwnerProc
   Intend --> OwnerProc
+  A2A --> OwnerProc
+  ACP --> OwnerProc
+  A2C --> Gate
   Mind --> Gate
   Gate --> Cap
   Cap --> Actions
@@ -45,7 +51,7 @@ flowchart TB
 | Trusted source | Pinned directory with prompt, policy, skills, `llm.json`, model, and `bundle.sig` |
 | Body | `useless`. Verifies the bundle, installs the vault, enforces policy and capacity, loads the driver, builds and kills guests |
 | Driver | `stub` for host tests. `llama.cpp` for Docker, ISO, and Pi. `openai` is enhancement only |
-| Mind | Resident owning agent. Console, web, and `intend` attach to that owner |
+| Mind | Resident owning agent. Console, web, `intend`, A2A, and ACP attach to that owner. A2C calls the typed body |
 | Vault | Byte-for-byte copy of the last verified prompt, policy, skills, manifest, and model |
 | Memory | SQLite database per owner and per guest. JSON world files remain a readable mirror |
 | Capacity | Boot rank: survival, compact, or full. Later ranks stay off when the machine is short |
@@ -102,7 +108,7 @@ flowchart LR
   Audit --> Result["result"]
 ```
 
-The mind never opens the owner key, never writes the vault, and never selects a driver. Network, package, and script work go through typed body actions. `script.run` starts `/bin/sh` in user land. The console still does not become a shell.
+The mind never opens the owner key, never writes the vault, and never selects a driver. Network, package, script, and code work go through typed body actions. `script.run` starts `/bin/sh` in user land. `code.run` runs Python 3 or JavaScript in a user-land jail. The console still does not become a shell. External agents reach the mind over A2A or ACP, or the typed body over A2C. Those callers do not receive a shell. First boot has no factory caller passphrase. Localhost stays open until `secret.ask auth` and `auth.enable`. A public web listener requires authentication immediately. Each external agent can receive its own caller token.
 
 ## Capacity ranks
 
@@ -129,7 +135,7 @@ owner replaces trusted model or llm.json
 
 The body is trusted for this experiment. The mind is not. The driver is a body component. The action API is the only intended path for mind effects.
 
-A guest keeps a reduced policy. Guests may use files, world facts, SQLite memory, reminders, calendar, local mail, and `script.run`. Guests cannot manage the device, secrets, Wi-Fi, speech, vault encryption, caller authentication, peers, Flipper, packages, or other guests.
+A guest keeps a reduced policy. Guests may use files, world facts, SQLite memory, reminders, calendar, mail send and read, `script.run`, and jailed Python 3 or JavaScript. Guests cannot manage the device, secrets, SMTP setup, Wi-Fi, speech, vault encryption, caller authentication, peers, Flipper, packages, or other guests.
 
 ## Current limits
 
@@ -137,4 +143,4 @@ This cut runs as Debian userspace. It does not replace the kernel. See [Limits](
 
 ## Full behavior
 
-[How Useless OS works](HOW_IT_WORKS.md) is the complete description of this cut. [How to use Useless OS](GUIDE.md) is the operator path.
+[Learn Useless OS](LEARN.md) is the cold-start map. [How Useless OS works](HOW_IT_WORKS.md) is the complete description of this cut. [How to use Useless OS](GUIDE.md) is the operator path.

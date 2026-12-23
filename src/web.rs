@@ -15,6 +15,7 @@ const WTERM_CSS: &str = include_str!("../web/vendor/wterm.css");
 struct Session {
     runtime: Runtime,
     busy: AtomicBool,
+    listen: String,
 }
 
 #[derive(Deserialize)]
@@ -32,11 +33,13 @@ pub fn listen_addr(flag: Option<&str>) -> String {
 pub fn run(runtime: Runtime, listen: &str) -> Result<String, RuntimeError> {
     runtime.current_bundle()?;
     crate::owner::ensure(&runtime)?;
+    crate::discover::advertise(&runtime.home, listen);
     let server = Server::http(listen).map_err(|err| RuntimeError::Message(err.to_string()))?;
     println!("web http://{listen}");
     let session = Arc::new(Session {
         runtime,
         busy: AtomicBool::new(false),
+        listen: listen.to_string(),
     });
     for request in server.incoming_requests() {
         let session = Arc::clone(&session);
@@ -57,6 +60,7 @@ fn handle(session: Arc<Session>, mut request: Request) {
             | (Method::Get, "/vendor/wterm.css")
             | (Method::Get, "/api/hello")
             | (Method::Post, "/api/login")
+            | (Method::Get, "/.well-known/agent-card.json")
     );
     if protected && !caller_ok(&session, &request) {
         let _ = request.respond(json_err(401, "caller authentication is required"));
@@ -72,6 +76,55 @@ fn handle(session: Arc<Session>, mut request: Request) {
         (Method::Get, "/api/history") => json_ok(history(&session)),
         (Method::Get, "/api/events") => json_ok(events(&session, request.url())),
         (Method::Get, "/api/hello") => json_ok(hello(&session)),
+        (Method::Get, "/.well-known/agent-card.json") => json_ok(crate::a2a::agent_card_for(
+            &session.runtime,
+            &request_base(&request),
+            auth_required(&session),
+        )),
+        (Method::Get, "/api/agent") => json_ok(crate::a2a::agent_card_for(
+            &session.runtime,
+            &request_base(&request),
+            auth_required(&session),
+        )),
+        (Method::Get, "/a2c/tools") => json_ok(crate::a2c::tools(&session.runtime)),
+        (Method::Post, "/a2a") => match read_body(&mut request) {
+            Ok(body) => {
+                let caller = request_caller(&session, &request);
+                if a2a_needs_mind(&body) {
+                    mind_json(&session, || {
+                        crate::caller::with_caller(caller, || {
+                            crate::a2a::handle(&session.runtime, &body)
+                        })
+                    })
+                } else {
+                    json_ok(crate::caller::with_caller(caller, || {
+                        crate::a2a::handle(&session.runtime, &body)
+                    }))
+                }
+            }
+            Err(err) => json_err(400, &err),
+        },
+        (Method::Post, "/acp") => match read_body(&mut request) {
+            Ok(body) => {
+                let caller = request_caller(&session, &request);
+                if acp_needs_mind(&body) {
+                    mind_json(&session, || {
+                        crate::caller::with_caller(caller, || {
+                            crate::acp::handle_http(&session.runtime, &body)
+                        })
+                    })
+                } else {
+                    json_ok(crate::caller::with_caller(caller, || {
+                        crate::acp::handle_http(&session.runtime, &body)
+                    }))
+                }
+            }
+            Err(err) => json_err(400, &err),
+        },
+        (Method::Post, "/a2c") => match read_body(&mut request) {
+            Ok(body) => json_ok(crate::a2c::handle(&session.runtime, &body)),
+            Err(err) => json_err(400, &err),
+        },
         (Method::Post, "/api/login") => match read_body(&mut request) {
             Ok(body) => login(&session, &body),
             Err(err) => json_err(400, &err),
@@ -105,10 +158,33 @@ fn login(session: &Session, body: &str) -> Response<std::io::Cursor<Vec<u8>>> {
         .unwrap_or("")
         .trim();
     if !crate::auth::enabled(&session.runtime.home) {
+        if auth_required(session) {
+            return json_err(
+                401,
+                "set a caller passphrase and enable authentication before using this listener",
+            );
+        }
         return json_ok(json!({ "ok": true, "auth": false }));
     }
     if !crate::auth::check(&session.runtime.home, pass) {
         return json_err(401, "caller authentication failed");
+    }
+    let caller = parsed
+        .get("caller")
+        .and_then(|value| value.as_str())
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+    if let Some(name) = caller {
+        return match crate::auth::issue_caller(&session.runtime.home, name) {
+            Ok(issued) => {
+                let token = issued
+                    .rsplit_once(" token ")
+                    .map(|(_, token)| token.to_string())
+                    .unwrap_or_default();
+                json_ok(json!({ "ok": true, "auth": true, "caller": name, "token": token }))
+            }
+            Err(err) => json_err(400, &err),
+        };
     }
     match crate::auth::ensure_web_token(&session.runtime.home) {
         Ok(token) => {
@@ -121,15 +197,22 @@ fn login(session: &Session, body: &str) -> Response<std::io::Cursor<Vec<u8>>> {
     }
 }
 
+fn auth_required(session: &Session) -> bool {
+    crate::auth::required(&session.runtime.home, &session.listen)
+}
+
 fn caller_ok(session: &Session, request: &Request) -> bool {
-    if !crate::auth::enabled(&session.runtime.home) {
+    if !auth_required(session) {
         return true;
     }
-    let expected = crate::auth::ensure_web_token(&session.runtime.home).unwrap_or_default();
-    if expected.is_empty() {
+    if !crate::auth::enabled(&session.runtime.home) {
         return false;
     }
-    request_token(request) == expected
+    crate::auth::token_accepted(&session.runtime.home, &request_token(request))
+}
+
+fn request_caller(session: &Session, request: &Request) -> Option<String> {
+    crate::auth::caller_name(&session.runtime.home, &request_token(request))
 }
 
 fn request_token(request: &Request) -> String {
@@ -159,6 +242,50 @@ fn request_token(request: &Request) -> String {
         }
     }
     String::new()
+}
+
+fn request_base(request: &Request) -> String {
+    let host = request
+        .headers()
+        .iter()
+        .find(|header| header.field.equiv("Host"))
+        .map(|header| header.value.as_str().to_string())
+        .unwrap_or_else(|| "127.0.0.1:8787".into());
+    format!("http://{host}")
+}
+
+fn a2a_needs_mind(body: &str) -> bool {
+    let parsed: Value = serde_json::from_str(body).unwrap_or(json!({}));
+    match parsed.get("method").and_then(|value| value.as_str()) {
+        Some("SendMessage" | "message/send") => true,
+        None => parsed.get("message").is_some(),
+        _ => false,
+    }
+}
+
+fn acp_needs_mind(body: &str) -> bool {
+    serde_json::from_str::<Value>(body)
+        .ok()
+        .and_then(|parsed| {
+            parsed
+                .get("method")
+                .and_then(|value| value.as_str())
+                .map(|method| method == "session/prompt")
+        })
+        .unwrap_or(false)
+}
+
+fn mind_json(session: &Session, work: impl FnOnce() -> Value) -> Response<std::io::Cursor<Vec<u8>>> {
+    if session
+        .busy
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        return json_err(409, "the mind is already answering");
+    }
+    let value = work();
+    session.busy.store(false, Ordering::SeqCst);
+    json_ok(value)
 }
 
 fn turn(session: &Session, body: &str) -> Response<std::io::Cursor<Vec<u8>>> {
@@ -231,7 +358,7 @@ fn hello(session: &Session) -> Value {
         "frontier_notice": crate::banner::frontier_notice(crate::llm::frontier_ready(&session.runtime.home)),
         "attached": attached,
         "capacity_notice": crate::capacity::notice(&session.runtime.home),
-        "auth_required": crate::auth::enabled(&session.runtime.home),
+        "auth_required": auth_required(session),
         "hello": crate::banner::hello_with_capacity(
             crate::llm::frontier_ready(&session.runtime.home),
             &attached,

@@ -6,10 +6,12 @@ You talk in ordinary language. The owning mind reads trusted skills and asks the
 
 ```mermaid
 flowchart LR
-  User["You"] --> Surface["Console / web / intend"]
+  User["You"] --> Surface["Console / web / intend / A2A / ACP"]
+  Agent["External agent"] --> A2C["A2C typed body"]
   Surface --> Owner["Resident owner"]
   Owner --> Mind["Local Qwen or stub"]
   Mind --> Gate["Policy + capacity gate"]
+  A2C --> Gate
   Gate --> Body["Typed body actions"]
   Body --> Debian["Debian underneath"]
 ```
@@ -22,6 +24,10 @@ flowchart LR
 | Web console | Same owner, Codex-style terminal, desktop viewer, world map |
 | `intend` | One prompt to the resident owner, with history |
 | `do` | Direct typed body action, used by host checks |
+| A2A / ACP | External agents and editors talk to the same owning mind |
+| A2C | A remote brain runs a reduced list of typed body actions. No shell |
+
+First boot has **no factory passphrase**. On localhost, caller authentication stays off until you store a passphrase and run `auth.enable`. Docker, ISO, and Pi web listeners are public and require that passphrase immediately. See [Learn Useless OS](docs/LEARN.md).
 
 The owner is a sentinel. It patrols disk, memory, the model, guests, reminders, and calendar events. Boot ranks features as essential, good to have, or nice to have. If the machine is short on RAM, CPU, or disk, later ranks stay off and the console names the limited features.
 
@@ -29,11 +35,16 @@ The owner is a sentinel. It patrols disk, memory, the model, guests, reminders, 
 
 | If you want to | Read |
 |---|---|
+| Learn the OS from a cold start | [Learn Useless OS](docs/LEARN.md) |
+| Set the first caller, vault, Wi-Fi, or SMTP secret | [Learn Useless OS](docs/LEARN.md#2-initial-passphrases) |
 | Try it on this machine | [How to use Useless OS](docs/GUIDE.md) |
 | Understand the whole cut | [How Useless OS works](docs/HOW_IT_WORKS.md) |
 | See parts and boot order | [Architecture](docs/architecture.md) |
 | Look up a command or action | [CLI](docs/CLI.md) |
+| See every signed skill | [Skills](docs/SKILLS.md) |
+| Call the device as another agent | [Learn Useless OS](docs/LEARN.md#6-call-the-device-as-an-external-agent) |
 | Run host or Docker checks | [Test](docs/TEST.md) |
+| Prove live SMTP, a real Wi-Fi join, and ISO and Pi boot | [Test](docs/TEST.md#4-live-smtp-real-wi-fi-join-and-iso-and-pi-boot) |
 | Build Docker, ISO, or Pi images | [Docker](docs/DOCKER.md) and [Image](docs/IMAGE.md) |
 | See what is still missing | [Limits](docs/LIMITS.md) |
 

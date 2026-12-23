@@ -32,7 +32,7 @@ EOF
 
 chroot "$ROOTFS" apt-get update
 chroot "$ROOTFS" apt-get install -y --no-install-recommends \
-  linux-image-arm64 systemd-sysv dbus ca-certificates curl ffmpeg libgomp1 chromium xdg-utils alsa-utils espeak-ng network-manager apt kmod \
+  linux-image-arm64 systemd-sysv dbus ca-certificates curl ffmpeg libgomp1 chromium xdg-utils alsa-utils espeak-ng network-manager python3 nodejs apt kmod \
   initramfs-tools dosfstools raspi-firmware
 
 install -d "$ROOTFS/usr/lib/useless/bin" \
@@ -82,6 +82,7 @@ StandardOutput=tty
 TTYPath=/dev/tty1
 TTYReset=yes
 TTYVHangup=yes
+TimeoutStartSec=900
 Restart=always
 RestartSec=1
 
@@ -104,6 +105,7 @@ Environment=USELESS_LLAMA_SERVER=/usr/lib/useless/bin/llama-server
 Environment=USELESS_WEB_LISTEN=0.0.0.0:8787
 ExecStartPre=/bin/sh -c 'until useless --home /var/lib/useless status >/dev/null 2>&1; do sleep 1; done'
 ExecStart=/usr/local/bin/useless --home /var/lib/useless web
+TimeoutStartSec=900
 Restart=always
 RestartSec=2
 
@@ -123,6 +125,7 @@ Environment=USELESS_LLAMA_BIN=/usr/lib/useless/bin/llama-cli
 Environment=USELESS_LLAMA_SERVER=/usr/lib/useless/bin/llama-server
 ExecStartPre=/bin/sh -c 'mkdir -p /var/lib/useless; if [ ! -f /var/lib/useless/config.json ]; then useless --home /var/lib/useless --trusted /usr/lib/useless/trusted init; fi; useless --home /var/lib/useless boot'
 ExecStart=/usr/local/bin/useless --home /var/lib/useless owner
+TimeoutStartSec=900
 Restart=always
 RestartSec=2
 

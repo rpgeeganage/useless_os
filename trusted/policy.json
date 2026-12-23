@@ -102,9 +102,12 @@
     "memory.find",
     "memory.forget",
     "script.run",
+    "code.write",
+    "code.run",
     "calendar.add",
     "calendar.list",
     "calendar.cancel",
+    "mail.setup",
     "mail.send",
     "mail.list",
     "mail.read",
@@ -118,8 +121,15 @@
     "crypt.unlock",
     "auth.enable",
     "auth.status",
+    "caller.add",
+    "caller.list",
+    "caller.revoke",
     "peer.add",
     "peer.list",
-    "peer.ping"
+    "peer.scan",
+    "peer.ping",
+    "peer.login",
+    "peer.tell",
+    "peer.status"
   ]
 }

@@ -46,7 +46,12 @@ This cut is an experiment. These statements are true of the current code.
 - Boot capacity ranks and a user notice when later ranks stay off
 - SQLite agent memory for the owner and each guest
 - Unconfined user-land `script.run`
-- Local mail, calendar, speech stubs, Wi-Fi stubs, vault lock and unlock, caller authentication on the CLI and the web page, and a peer list
+- Local mail, internet mail through SMTP, calendar, speech, Wi-Fi list and join, vault lock and unlock, caller authentication on the CLI and the web page, and peer list, login, status, and tell
+- User-land Python 3 and JavaScript write and run, jailed away from system writes
+- A2A tasks for the owning mind, ACP sessions for an editor or client, and A2C typed body actions for a remote brain. Remote callers do not get a shell or `script.run`
+- No factory caller passphrase. Localhost leaves authentication off until `secret.ask auth` and `auth.enable`. A public web listener requires authentication immediately
+- Per-caller tokens, per-caller A2A and ACP history, LAN peer discovery, and `peer.tell` over A2A
+- A cold-start documentation path in `docs/LEARN.md` and a 92-skill catalog in `docs/SKILLS.md`
 
 ## Not implemented
 
@@ -56,10 +61,9 @@ This cut is an experiment. These statements are true of the current code.
 - A full graphical desktop such as GNOME or a window manager
 - Booting Debian or the 4B mind on a Flipper Zero
 - A live Flipper hardware check when no Flipper is attached
-- A live Raspberry Pi, ARM64 ISO, or x86_64 ISO boot check
-- Internet email. Local device mail is implemented
-- A live Wi-Fi join when the machine has no NetworkManager and no `wifi.stub`
-- Live speech recognition when no recorder or recognizer is installed
+- A live Raspberry Pi or x86_64 ISO boot check. The rebuilt ARM64 ISO booted in QEMU on this Mac
+- A live SMTP send. Internet mail is implemented and needs `mail.setup` plus `secret.ask smtp`. The live check is in [Test](TEST.md#live-smtp)
+- A live Wi-Fi join onto a real network. Host list worked on 23 Dec 2026. A missing network is refused. This Mac was not associated with Wi-Fi during the check. The live check is in [Test](TEST.md#real-wi-fi-join)
 - An interactive user shell. Unconfined `script.run` is implemented
 - Booting Useless OS on a Flipper Zero
 - Live Flipper USB HID typing while the Flipper USB CLI is open
@@ -67,10 +71,9 @@ This cut is an experiment. These statements are true of the current code.
 - Remote or phone-based trusted source
 - A/B vault slots
 - Owner recovery hardware
-- A live peer check against a second running device
-- A live vault-encryption boot on ISO or Pi
-- NetworkManager in the Docker image and the ISO. The Pi image installs it
-- A rebuild of the Docker image, ISO, or Pi image for the capacity, SQLite, script, and later-world cut
+- Pi image rebuild and Pi boot for this later cut. Disk was 18 GiB free after the ARM64 ISO rebuilds. The Pi boot check is in [Test](TEST.md#pi-boot)
+- An x86_64 ISO rebuild and x86_64 ISO boot for this later cut. The ISO boot check is in [Test](TEST.md#iso-boot)
+- A live vault-encryption boot on ISO or Pi. The live ARM64 ISO serial login refused an empty root password, and the live overlay would not keep vault state across reboot
 
 ## Security notes for this experiment
 

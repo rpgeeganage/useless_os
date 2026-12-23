@@ -58,6 +58,7 @@ chroot "$ROOTFS" apt-get update
 chroot "$ROOTFS" apt-get install -y --no-install-recommends \
   "$KERNEL_PKG" live-boot systemd-sysv dbus \
   ca-certificates curl ffmpeg libgomp1 chromium xdg-utils alsa-utils espeak-ng apt kmod \
+  python3 nodejs network-manager \
   initramfs-tools grub-efi-"${DEB_ARCH}" grub2-common
 
 install -d "$ROOTFS/usr/lib/useless/bin" \
@@ -106,6 +107,7 @@ StandardOutput=tty
 TTYPath=/dev/tty1
 TTYReset=yes
 TTYVHangup=yes
+TimeoutStartSec=900
 Restart=always
 RestartSec=1
 
@@ -128,6 +130,7 @@ Environment=USELESS_LLAMA_SERVER=/usr/lib/useless/bin/llama-server
 Environment=USELESS_WEB_LISTEN=0.0.0.0:8787
 ExecStartPre=/bin/sh -c 'until useless --home /var/lib/useless status >/dev/null 2>&1; do sleep 1; done'
 ExecStart=/usr/local/bin/useless --home /var/lib/useless web
+TimeoutStartSec=900
 Restart=always
 RestartSec=2
 
@@ -147,6 +150,7 @@ Environment=USELESS_LLAMA_BIN=/usr/lib/useless/bin/llama-cli
 Environment=USELESS_LLAMA_SERVER=/usr/lib/useless/bin/llama-server
 ExecStartPre=/bin/sh -c 'mkdir -p /var/lib/useless; if [ ! -f /var/lib/useless/config.json ]; then useless --home /var/lib/useless --trusted /usr/lib/useless/trusted init; fi; useless --home /var/lib/useless boot'
 ExecStart=/usr/local/bin/useless --home /var/lib/useless owner
+TimeoutStartSec=900
 Restart=always
 RestartSec=2
 
@@ -182,6 +186,10 @@ mksquashfs "$ROOTFS" "$ISO/live/filesystem.squashfs" -comp xz -noappend
 cat > "$ISO/boot/grub/grub.cfg" <<'EOF'
 set timeout=3
 set default=0
+insmod iso9660
+insmod part_gpt
+insmod part_msdos
+search --no-floppy --file --set=root /live/vmlinuz
 menuentry "Useless OS" {
   linux /live/vmlinuz boot=live components hostname=useless-os console=tty0 console=ttyAMA0
   initrd /live/initrd.img
@@ -196,6 +204,7 @@ grub-mkstandalone \
   --output="$ISO/EFI/BOOT/$EFI_NAME" \
   --locales="" \
   --fonts="" \
+  --modules="part_gpt part_msdos iso9660 fat search search_fs_file linux echo normal configfile" \
   "boot/grub/grub.cfg=$ISO/boot/grub/grub.cfg"
 
 mkdir -p /work/efi

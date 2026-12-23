@@ -205,9 +205,10 @@ const GOOD_FEATURES: &[&str] = &[
     "mail",
     "wifi",
     "scripts",
+    "code",
 ];
 
-const NICE_FEATURES: &[&str] = &["speech", "encryption", "auth", "peers", "frontier"];
+const NICE_FEATURES: &[&str] = &["speech", "encryption", "peers", "frontier"];
 
 fn feature_actions(feature: &str) -> &'static [&'static str] {
     match feature {
@@ -227,13 +228,34 @@ fn feature_actions(feature: &str) -> &'static [&'static str] {
             "guest.kill",
         ],
         "calendar" => &["calendar.add", "calendar.list", "calendar.cancel"],
-        "mail" => &["mail.send", "mail.list", "mail.read", "mail.delete"],
+        "mail" => &[
+            "mail.setup",
+            "mail.send",
+            "mail.list",
+            "mail.read",
+            "mail.delete",
+        ],
         "wifi" => &["wifi.list", "wifi.join"],
         "scripts" => &["script.run"],
+        "code" => &["code.write", "code.run"],
         "speech" => &["speech.speak", "speech.listen"],
         "encryption" => &["crypt.enable", "crypt.status", "crypt.unlock"],
-        "auth" => &["auth.enable", "auth.status"],
-        "peers" => &["peer.add", "peer.list", "peer.ping"],
+        "auth" => &[
+            "auth.enable",
+            "auth.status",
+            "caller.add",
+            "caller.list",
+            "caller.revoke",
+        ],
+        "peers" => &[
+            "peer.add",
+            "peer.list",
+            "peer.scan",
+            "peer.ping",
+            "peer.login",
+            "peer.tell",
+            "peer.status",
+        ],
         "frontier" => &["mind.enhance"],
         _ => &[],
     }
@@ -256,6 +278,8 @@ mod tests {
         assert!(capacity.notice.contains("limiting"));
         assert!(allows(&home, "script.run").is_err());
         assert!(allows(&home, "speech.listen").is_err());
+        assert!(allows(&home, "auth.enable").is_ok());
+        assert!(allows(&home, "caller.add").is_ok());
         assert!(allows(&home, "file.read").is_ok());
         let _ = fs::remove_dir_all(&root);
     }

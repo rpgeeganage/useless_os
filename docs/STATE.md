@@ -19,9 +19,17 @@ All mutable device state lives under `--home`, default `var/` on the host and `/
 | `workspace/agents/<name>/` | `guest.build` | Guest workspace |
 | `agents/<name>/` | `guest.build` | Guest prompt, policy, cwd, and history |
 | `mind/history.jsonl` | owner turn | Owning-agent history, one `user:` or `agent:` line per record |
+| `mind/a2a/` | A2A send, get, list, cancel | One JSON task file per A2A task id |
+| `mind/acp/` | ACP `session/new` | One JSON file per ACP session id |
 | `mind/busy` | owner turn | Present while the owner is answering |
 | `mind/llama.url` | owner | Resident llama-server URL |
 | `mind/llama.pid` | owner | Resident llama-server pid |
+| `mind/model.ready` | owner | Present when the owner finished model load |
+| `secrets/smtp.json` | `mail.setup` | SMTP host, user, and from address |
+| `secrets/smtp.pass` | `secret.ask smtp` | SMTP password |
+| `secrets/peer.tokens` | `peer.login` | Peer web tokens |
+| `mail.stub` | test or host check | Keeps internet mail on the device and writes `mind/mail.outbox` |
+| `mind/mail.outbox` | internet `mail.send` with `mail.stub` | Last stub internet letter |
 | `mind/flipper-console.json` | `flipper.console` | Last Flipper remote prompt and reply |
 | `mind/events.jsonl` | owner watch and patrol | Device attach, detach, network, and patrol notices |
 | `mind/world.json` | `world.write` | Durable owner world facts, mirrored from SQLite |
@@ -33,6 +41,8 @@ All mutable device state lives under `--home`, default `var/` on the host and `/
 | `speech.stub` | test or host check | Stub speech text |
 | `peer.stub` | test or host check | Makes peer ping succeed without a live device |
 | `crypt.on` | `crypt.enable` | Present when vault encryption is on |
+| `secrets/crypt.salt` | `crypt.enable` | Vault encryption salt |
+| `secrets/crypt.check` | `crypt.enable` | Sealed check bytes used by `crypt.unlock` |
 | `mind/reminders.json` | `remind.set` | Owner reminders |
 | `mind/gaps.json` | `gap.record` | Jobs the catalog could not do |
 | `mind/patrol.json` | owner patrol | Last sentinel snapshot |
@@ -63,9 +73,12 @@ All mutable device state lives under `--home`, default `var/` on the host and `/
 | `secrets/frontier.key` | `secret.ask` | Frontier API key, mode `0600` |
 | `secrets/wifi.key` | `secret.ask` wifi | Wi-Fi passphrase, mode `0600` |
 | `secrets/vault.key` | `secret.ask` vault | Vault passphrase, mode `0600` |
-| `secrets/auth.pass` | `secret.ask` auth | Caller passphrase, mode `0600` |
-| `secrets/auth.hash` | `auth.enable` | Caller passphrase hash |
-| `secrets/web.token` | web login | Web caller token |
+| `secrets/auth.pass` | `secret.ask` auth | Caller passphrase, mode `0600`. Absent on first boot |
+| `secrets/auth.hash` | `auth.enable` | Caller passphrase hash. Absent until authentication is turned on |
+| `secrets/web.token` | web login | Operator web token |
+| `secrets/callers.json` | `caller.add` or login with `caller` | Per-caller tokens |
+| `mind/callers/<name>/history.jsonl` | A2A or ACP turn with a caller token | That caller's transcript |
+| `discover.stub` | test or host check | Stub LAN discovery lines |
 | `model.lock` | driver call | Present while one mind turn is running |
 | `guests.json` | guest actions | Guest name, pid, alive flag, and job |
 | `self.json` | `self.read` | Last self-model |

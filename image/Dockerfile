@@ -19,6 +19,7 @@ RUN cmake -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DLLAMA_CU
 FROM debian:trixie
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates curl ffmpeg libgomp1 chromium xdg-utils alsa-utils espeak-ng \
+    python3 nodejs network-manager \
     && rm -rf /var/lib/apt/lists/* \
     && mkdir -p /usr/lib/useless/bin /usr/lib/useless/trusted/models /usr/lib/useless/trusted/skills /var/lib/useless
 

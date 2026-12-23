@@ -2,7 +2,7 @@
 
 This document describes the current Useless OS cut in full. If a behavior is not listed here, this cut does not implement it.
 
-Operator steps are in [How to use Useless OS](GUIDE.md). Parts and boot order are in [Architecture](architecture.md).
+A cold-start map is in [Learn Useless OS](LEARN.md). Operator steps are in [How to use Useless OS](GUIDE.md). Parts and boot order are in [Architecture](architecture.md).
 
 ## 1. What Useless OS is
 
@@ -37,14 +37,16 @@ Guest agents are natural-language programs owned by the body. Each guest has a n
 15. Linux facts such as time, memory, disk, network state, processes, services, connections, users, and logs enter through typed body actions. The mind does not run host tools for those jobs.
 15a. An attached Flipper Zero is a companion device. The body finds it over USB or Bluetooth and runs typed Flipper actions. The mind does not receive the Flipper CLI. The Flipper does not boot Debian or the local 4B mind.
 16. Package requests use the normal OS package manager. The body shows the trusted Debian source before install. Unknown download sites are refused.
-17. One owner process holds conversation history and runs one turn at a time.
+17. One owner process holds conversation history and runs one turn at a time. A caller waits up to 15 minutes for that turn, including the first local-model start.
 18. After boot, a previous vault is copied to `vault.prev`.
 19. The owner patrols disk, memory, the local model, guests, and due reminders, and writes notices into the same event stream as device attach.
 20. World facts, reminders, gaps, backups, removable-disk copies, clipboard, and sound play stay typed body actions. There is still no interactive shell.
 21. Boot ranks features as essential, good to have, and nice to have. If RAM, CPU, or disk is short, later ranks stay off and the console says which features are limited.
 22. Agent memory lives in SQLite. Owner and each guest have a database. JSON world files remain a readable mirror.
 23. `script.run` runs an unconfined user-land script. The console still does not become a shell.
-24. Later world jobs are typed actions: local mail, calendar, speech, Wi-Fi join, vault encryption, caller authentication, and peer devices.
+24. Later world jobs are typed actions: local and internet mail, calendar, speech, Wi-Fi join, vault encryption, caller authentication, and peer devices.
+25. If no skill covers a job, the mind can write and run Python 3 or JavaScript in the workspace. That jail blocks system writes.
+26. External agents can call the owning mind over A2A and ACP, and can call typed body actions over A2C. Those doors do not give a shell, `script.run`, or owner rights.
 
 ## 3. Repository layout
 
@@ -194,7 +196,7 @@ Allowed default actions:
 | `dir.copy` | folder path | destination folder | Copies a workspace folder and its contents |
 | `skill.list` | unused | unused | Returns the skill catalog of `name` and `description` |
 | `skill.read` | skill name | unused | Returns one vault `SKILL.md` |
-| `secret.ask` | `frontier`, `wifi`, `vault`, or `auth` | unused | Captures a secret without returning it. Default target is `frontier` |
+| `secret.ask` | `frontier`, `wifi`, `vault`, `auth`, or `smtp` | unused | Captures a secret without returning it. Default target is `frontier`. First boot stores none of these secrets |
 | `secret.status` | unused | unused | Says whether a frontier key is stored |
 | `net.fetch` | http or https URL | unused | Fetches the URL with `curl` if the host is allowed. Browse and download also keep cookies in `mind/cookies.txt` |
 | `net.status` | unused | unused | Returns hostname, default-route flag, and interface states |
@@ -256,10 +258,13 @@ Allowed default actions:
 | `memory.find` | search text | unused | Finds memories by name or text |
 | `memory.forget` | memory name | unused | Deletes one memory |
 | `script.run` | workspace script or `inline` | command or args | Runs an unconfined user-land script. The console is still not a shell |
+| `code.write` | `.py` or `.js` file | program text | Writes a user-land program in the workspace |
+| `code.run` | `.py` or `.js` file | optional args | Runs that program in the user-land jail |
 | `calendar.add` | event name | time then title | Adds a calendar event |
 | `calendar.list` | unused | unused | Lists calendar events |
 | `calendar.cancel` | event name | unused | Cancels a calendar event |
-| `mail.send` | recipient | subject and body | Sends local device mail |
+| `mail.setup` | SMTP host | user and from address | Stores internet mail settings. Guests are denied |
+| `mail.send` | recipient | subject and body | Sends local device mail, or internet mail when the recipient contains `@` |
 | `mail.list` | unused | unused | Lists local mail |
 | `mail.read` | mail id | unused | Reads one local message |
 | `mail.delete` | mail id | unused | Deletes one local message |
@@ -272,19 +277,28 @@ Allowed default actions:
 | `crypt.unlock` | unused | unused | Unlocks the vault. Guests are denied |
 | `auth.enable` | unused | unused | Turns caller authentication on. Guests are denied |
 | `auth.status` | unused | unused | Reports caller authentication. Guests are denied |
+| `caller.add` | caller name | unused | Issues a caller token. Guests are denied |
+| `caller.list` | unused | unused | Lists caller names. Guests are denied |
+| `caller.revoke` | caller name | unused | Revokes a caller token. Guests are denied |
 | `peer.add` | peer name | http or https address | Adds a peer device. Guests are denied |
 | `peer.list` | unused | unused | Lists peer devices. Guests are denied |
+| `peer.scan` | unused | unused | Lists Useless OS devices advertised on the local network. Guests are denied |
 | `peer.ping` | peer name | unused | Checks a peer device. Guests are denied |
+| `peer.login` | peer name | peer passphrase | Logs into a peer and stores the token. Guests are denied |
+| `peer.tell` | peer name | prompt | Sends a prompt to a peer owning mind over A2A, with `/api/turn` as the older fallback. Guests are denied |
+| `peer.status` | peer name | unused | Reads a peer hello. Guests are denied |
 
 Any other action name is denied, including `network.connect`. If the denied name is a skill in the vault, the body says it is a skill and asks for `skill.read`.
 
-Boot measures RAM, CPU count, and free disk. Essential features always stay on. Good-to-have features need at least 2 GiB RAM. Nice-to-have features need at least 6 GiB RAM and 2 CPUs. If free disk is under 256 MiB, backup, download, and speech stay off. The console and web page tell the user which features are limited.
+Boot measures RAM, CPU count, and free disk. Essential features always stay on, including caller authentication. Good-to-have features need at least 2 GiB RAM. Nice-to-have features need at least 6 GiB RAM and 2 CPUs. If free disk is under 256 MiB, backup, download, and speech stay off. The console and web page tell the user which features are limited.
+
+A public web listener advertises itself on UDP port 8789. `peer.scan` lists those beacons. `peer.tell` sends the prompt as an A2A `SendMessage` and falls back to `/api/turn` for an older peer.
 
 ### Resident owner
 
-`useless owner` is the resident owning agent. It requires boot. It starts a localhost listener, writes `owner.pid` and `owner.port`, restores guest processes that were not stopped, starts the device watch and patrol, and writes the self-model. If the signed driver is `llama.cpp` and `llama-server` is installed, the owner starts that server against the vault model and keeps it loaded. Patrol never takes the model lock.
+`useless owner` is the resident owning agent. It requires boot. It starts a localhost listener, writes `owner.pid` and `owner.port`, then loads the local model. Console, web, and `intend` can ping the owner while that load is still running. A turn waits until the owner writes `mind/model.ready`. After the model is ready, the owner restores guest processes that were not stopped, starts the device watch and patrol, and writes the self-model. If the signed driver is `llama.cpp` and `llama-server` is installed, the owner starts that server against the vault model and keeps it loaded. Patrol never takes the model lock.
 
-Console, web, and `intend` attach to the owner. If the owner is not running, those commands start it. One turn runs at a time. History is stored in `mind/history.jsonl`. The model sees a trimmed working set: a short summary of older lines plus the last 12 history lines. Each body result is capped at 2000 characters. A turn times out after 300 seconds.
+Console, web, `intend`, A2A send, and ACP prompt attach to the owner. If the owner is not running, those commands start it. One turn runs at a time. History is stored in `mind/history.jsonl`. The model sees a trimmed working set: a short summary of older lines plus the last 12 history lines. Each body result is capped at 2000 characters. An owner turn and the wait for `mind/model.ready` time out after 900 seconds. The stub JSON loop still stops after 300 seconds.
 
 ### Agent console
 
@@ -305,9 +319,25 @@ Home is the workspace root. File and directory targets are resolved from the ses
 
 The console is not a shell. The mind may still ask the body for `script.run`. That action starts `/bin/sh` in user land. A named script must stay inside the workspace. An inline command is unconfined after it starts.
 
+`code.write` and `code.run` are the missing-job path. They accept only Python 3 and JavaScript. The program runs in user land. On macOS the body uses `sandbox-exec`. On Linux it uses Landlock writes confined to the workspace. If Landlock is missing, as in some Docker kernels, the body uses a user namespace and remounts the root read-only except for the workspace. The program cannot write outside the workspace or change the system.
+
 `useless web` serves the same agent loop in a browser. The page is a Codex-style terminal: a left sidebar of device, guest, session, and file threads, the same ASCII banner as the CLI, a monospace transcript, a status line, and a bottom `>` prompt. The page shows the bigger-LLM notice, the capacity notice when features are limited, and connected-device notices. User lines appear as `> text`. Agent replies appear as plain terminal text. Device events are polled and drawn in the transcript while the user keeps chatting. The page sends each line to the owning agent. The body still does not parse that language and does not start a shell. `quit` and `exit` do not close the web console.
 
-If caller authentication is on, the web page asks for the passphrase before the console opens. The page posts that passphrase to `/api/login`. A correct passphrase sets a session cookie and returns a token. Later API calls send the cookie. A caller can also send `Authorization: Bearer <token>`. `/api/hello` stays public so the page can learn that a passphrase is required. A wrong passphrase stays on the login form.
+This cut has no factory caller passphrase. On localhost, first boot leaves authentication off. A web listener that is not localhost requires authentication immediately, even before `auth.enable`. Protected paths then return 401 until a passphrase is stored and authentication is on. To set the first passphrase, capture it with `secret.ask auth` or `USELESS_AUTH_PASSPHRASE`, then run `auth.enable`. Those actions stay available on a smaller machine, because a public web listener requires them. ISO and Pi operators set that passphrase on the tty1 console. A Docker web container can unlock with `docker exec` after start.
+
+If caller authentication is required, the web page asks for the passphrase before the console opens. The page posts that passphrase to `/api/login`. A correct passphrase sets a `useless_web` HttpOnly cookie and returns an operator token. Later API calls send the cookie. A caller can also send `Authorization: Bearer <token>`. `POST /api/login` with a `caller` name issues a separate caller token after the passphrase checks out. `caller.add` does the same from the body. Caller tokens live in `secrets/callers.json`. A2A and ACP turns from a caller token are also written to `mind/callers/<name>/history.jsonl`. These paths stay public so discovery and login still work: `/`, the static page assets, `/api/hello`, `/api/login`, and `/.well-known/agent-card.json`. `/api/hello` and the A2A card report `auth_required`. The card also names the model, driver, and capacity notice. A wrong passphrase stays on the login form. Local `do`, `intend`, and stdio `acp` do not ask for that passphrase.
+
+External agents use three doors on the same web listener, plus `useless acp` on stdio:
+
+| Door | Path | Caller gets |
+|---|---|---|
+| A2A | `GET /.well-known/agent-card.json` and `POST /a2a` | A task for the owning mind. The signed skill catalog is on the card |
+| ACP | `useless acp` or `POST /acp` | One editor session with the owning mind. No terminal capability |
+| A2C | `POST /a2c` and `GET /a2c/tools` | Typed body actions from a reduced list |
+
+The A2A card stays public so discovery works. `/api/agent` serves the same card and follows the current web auth rule. The other protocol paths also follow that rule. A2A is version `1.0`. `POST /a2a` accepts `SendMessage`, `GetTask`, `ListTasks`, and `CancelTask`, plus `message/send`, `tasks/get`, `tasks/list`, and `tasks/cancel`. A JSON body with `message` and no `method` is treated as send. This cut finishes the owner turn before it replies, then stores the task under `mind/a2a/`. `CancelTask` refuses a finished task. ACP is version `1`. Methods are `initialize`, `authenticate`, `session/new`, `session/prompt`, and `session/cancel`. ACP advertises no terminal and no MCP. Session ids are stored under `mind/acp/`. A2A `SendMessage` and ACP `session/prompt` share the same one-turn owner lock as `/api/turn`. `GetTask`, `ListTasks`, `CancelTask`, and non-prompt ACP methods skip that lock.
+
+A2C is the body door, version `0.2.0`. A remote brain sends `HANDSHAKE` and receives `HANDSHAKE_ACK` with typed tools. `GET /a2c/tools` returns the same list. `ACTION` runs `args.target` and `args.text` through the same gate, capacity rank, and audit log as `do`, after a reduced-list check. The reduced list starts from the guest action list and drops `script.run`. Jailed `code.write` and `code.run` stay on that list. `shell`, `script.run`, and any undeclared tool return `TOOL_NOT_FOUND`. The signed policy is consent for this cut. There is no interactive approval UI. Remote callers cannot change policy, read secrets, install packages, join Wi-Fi, or kill the owner.
 
 The web console also has a desktop viewer. Browse opens a policy-checked page through `/api/browse` and keeps that page in `mind/view.json`. Camera shows live frames from `workspace/camera/live.jpg`. Files lists the workspace. Pictures and screenshots appear in the viewer. The CLI reports the same jobs as text and saved paths.
 
@@ -340,7 +370,44 @@ The host default driver is `stub`. The Docker image driver is `llama.cpp`. When 
 
 A guest name is required. The name cannot be empty and cannot contain `/` or `..`.
 
-`guest.build` writes the guest prompt and reduced policy, creates `workspace/agents/<name>/`, and starts `useless guest-serve <name>`. `guest.tell` runs one guest turn in that guest's folder and appends the guest history. A guest may use files, world facts, SQLite memory, reminders, calendar, local mail, capacity notice, and `script.run`. A guest cannot build agents, tell agents, store secrets, search or install packages, read the device log, read the machine log, list users, control a Flipper, use Wi-Fi, speech, vault encryption, caller authentication, peers, or kill guests. One model runs at a time. After an owner start, guests that were not stopped are revived.
+`guest.build` writes the guest prompt and reduced policy, creates `workspace/agents/<name>/`, and starts `useless guest-serve <name>`. `guest.tell` runs one guest turn in that guest's folder and appends the guest history. A guest may use files, world facts, SQLite memory, reminders, calendar, mail send and read, capacity notice, `script.run`, and jailed Python 3 or JavaScript. A guest `mail.send` can send internet mail only when the owner already stored SMTP settings and the SMTP password. A guest cannot run `mail.setup`, build agents, tell agents, store secrets, search or install packages, read the device log, read the machine log, list users, control a Flipper, use Wi-Fi, speech, vault encryption, caller authentication, peers, or kill guests. One model runs at a time. After an owner start, guests that were not stopped are revived.
+
+### Secrets and caller authentication
+
+`secret.ask` stores one of `frontier`, `wifi`, `vault`, `auth`, or `smtp`. It never prints the value. On a terminal the body hides the typed line. On a pipe, if `USELESS_FRONTIER_KEY` is set, that environment value is used for every target. Otherwise the body reads one stdin line.
+
+| Secret file | Written by | Used by |
+|---|---|---|
+| `secrets/frontier.key` | `secret.ask frontier` | `mind.enhance` and frontier readiness |
+| `secrets/wifi.key` | `secret.ask wifi` | `wifi.join` |
+| `secrets/vault.key` | `secret.ask vault` | `crypt.enable` and `crypt.unlock`, unless `USELESS_VAULT_PASSPHRASE` is set |
+| `secrets/auth.pass` | `secret.ask auth` | `auth.enable`, unless `USELESS_AUTH_PASSPHRASE` is set |
+| `secrets/auth.hash` | `auth.enable` | Caller check. Presence means authentication is on |
+| `secrets/smtp.pass` | `secret.ask smtp` | Internet `mail.send` |
+| `secrets/smtp.json` | `mail.setup` | SMTP host, user, and from address |
+
+First boot creates none of these files. `auth.status` is `caller authentication is off`. `crypt.status` is `vault encryption is off`. `secret.status` reports only whether a frontier key is stored.
+
+### Environment variables
+
+| Variable | Role |
+|---|---|
+| `USELESS_HOME` | Image and service state directory. The CLI still defaults to `--home var` |
+| `USELESS_TRUSTED` | Image trusted directory used by the entrypoint at first `init` |
+| `USELESS_WEB_LISTEN` | Web bind address when `--listen` is omitted. Host default is `127.0.0.1:8787`. ISO and Pi set `0.0.0.0:8787` |
+| `USELESS_AUTH_PASSPHRASE` | Caller passphrase for `auth.enable` when `secrets/auth.pass` is absent |
+| `USELESS_VAULT_PASSPHRASE` | Vault passphrase for encryption enable, unlock, and boot unlock |
+| `USELESS_FRONTIER_KEY` | Frontier key. Also used by non-terminal `secret.ask` for every target when set |
+| `USELESS_FRONTIER_URL` | Frontier base URL. Default `https://api.openai.com/v1` |
+| `USELESS_FRONTIER_MODEL` | Frontier model name. Default `gpt-4.1-mini` |
+| `USELESS_LLAMA_BIN` | `llama-cli` path |
+| `USELESS_LLAMA_SERVER` | `llama-server` path |
+| `USELESS_LLAMA_URL` | Existing llama-server URL |
+| `USELESS_WHISPER_MODEL` | Speech recognition model path |
+| `USELESS_FLIPPER_STUB` | Force the Flipper stub when set to `1` |
+| `USELESS_FLIPPER_PORT` | Flipper serial port |
+| `USELESS_BROWSE_LAUNCH` | Set to `0` to keep browse from opening a real browser |
+| `USELESS_BIN` | `useless` binary path used by guests and tests |
 
 ## 7. Drivers
 
@@ -410,7 +477,11 @@ A successful command exits `0`. A runtime error exits `1`. A CLI parse error exi
 | `src/gate.rs` | action dispatch, guests, audit, vault install |
 | `src/paths.rs` | workspace and model path confinement |
 | `src/console.rs` | Agent console client of the owner |
-| `src/web.rs` | Web console HTTP server and owner turn API |
+| `src/web.rs` | Web console HTTP server, owner turn API, and A2A, ACP, and A2C doors |
+| `src/caller.rs` | Reduced remote-caller action list, task files, and JSON-RPC helpers |
+| `src/a2a.rs` | A2A agent card and task methods |
+| `src/acp.rs` | ACP stdio loop and HTTP session methods |
+| `src/a2c.rs` | A2C handshake and typed body actions |
 | `src/owner.rs` | Resident owner process and localhost queue |
 | `src/mind.rs` | Durable history, working-set trim, and observation cap |
 | `src/agent.rs` | Agent turn. Stub keeps the JSON loop. Other drivers go through Rig |
@@ -424,13 +495,16 @@ A successful command exits `0`. A runtime error exits `1`. A CLI parse error exi
 | `src/store.rs` | SQLite agent memory, and the calendar, mail, and peer tables |
 | `src/capacity.rs` | Boot capacity rank, feature limits, and the user notice |
 | `src/script.rs` | Unconfined user-land `script.run` |
+| `src/code.rs` | User-land Python 3 and JavaScript write and run |
+| `src/jail.rs` | User-land code jail |
 | `src/calendar.rs` | Calendar events |
-| `src/mail.rs` | Local device mail |
+| `src/mail.rs` | Local device mail and internet SMTP mail |
 | `src/wifi.rs` | Wi-Fi list and join |
 | `src/speech.rs` | Speech speak and listen |
 | `src/crypt.rs` | Vault encryption, lock, and unlock |
-| `src/auth.rs` | Caller authentication |
-| `src/peer.rs` | Peer device list and ping |
+| `src/auth.rs` | Caller authentication and per-caller tokens |
+| `src/discover.rs` | LAN advertisement and `peer.scan` |
+| `src/peer.rs` | Peer list, login, status, ping, and A2A tell |
 | `src/remind.rs` | Reminders |
 | `src/patrol.rs` | Sentinel patrol of disk, memory, model, guests, due reminders, and due calendar events |
 | `src/media.rs` | Removable-disk list and confined copy |
@@ -444,8 +518,8 @@ A successful command exits `0`. A runtime error exits `1`. A CLI parse error exi
 
 ## 12. Tests
 
-`cargo test` runs unit tests in `src/llm.rs`, `src/mind.rs`, `src/observe.rs`, `src/pkg.rs`, `src/events.rs`, `src/desktop.rs`, `src/flipper.rs`, `src/harness.rs`, `src/world.rs`, `src/remind.rs`, `src/patrol.rs`, `src/media.rs`, `src/capacity.rs`, `src/store.rs`, and `src/script.rs`, plus `tests/runtime.rs` and `tests/web.rs` with the stub driver. The last host run was 19 unit tests, 50 runtime tests, and 2 web tests. The tests cover llama reply extraction, history trim, observation cap, UTC formatting, package-name rejection, signature failure, workspace confinement, symlink and hard-link escape, network deny, guest build/tell/kill, guest history, guest package denial, Agent Skills load and read, missing frontmatter, skill name mismatch, a skill name used as a body action, tampered skill signature, everyday file actions, folder copy, download deny, Linux health jobs, the Linux capability slice, Flipper stub actions, guest Flipper denial, Flipper path and pin rejection, stub USB attach notices, guest device-list denial, stub camera snap, browse deny without an allowed host, guest camera denial, archive escape rejection, package search on the host or Debian, secret status, bad model hash, model symlink escape, `mind.ask`, signed LLM update, update refusal after a prompt change, policy denial of a driver, gated home and list actions, agent turns that do not parse the user prompt, owner history across turns, fetch deny, frontier deny without a key, non-http fetch rejection, world memory, reminders, patrol notices, stub removable-disk copy, clipboard, sound stub, workspace backup, guest world memory, guest patrol and disk denial, SQLite memory, `script.run`, calendar, local mail, stub Wi-Fi, stub speech, stub peers, vault lock and unlock, survival capacity limits, a web console stub turn, and web caller login.
+`cargo test` runs unit tests in `src/llm.rs`, `src/mind.rs`, `src/observe.rs`, `src/pkg.rs`, `src/events.rs`, `src/desktop.rs`, `src/flipper.rs`, `src/harness.rs`, `src/world.rs`, `src/remind.rs`, `src/patrol.rs`, `src/media.rs`, `src/capacity.rs`, `src/store.rs`, `src/script.rs`, `src/code.rs`, and `src/caller.rs`, plus `tests/runtime.rs` and `tests/web.rs` with the stub driver. The last host run was 21 unit tests, 50 runtime tests, and 4 web tests. The tests cover llama reply extraction, history trim, observation cap, UTC formatting, package-name rejection, signature failure, workspace confinement, symlink and hard-link escape, network deny, guest build/tell/kill, guest history, guest package denial, Agent Skills load and read, missing frontmatter, skill name mismatch, a skill name used as a body action, tampered skill signature, everyday file actions, folder copy, download deny, Linux health jobs, the Linux capability slice, Flipper stub actions, guest Flipper denial, Flipper path and pin rejection, stub USB attach notices, guest device-list denial, stub camera snap, browse deny without an allowed host, guest camera denial, archive escape rejection, package search on the host or Debian, secret status, bad model hash, model symlink escape, `mind.ask`, signed LLM update, update refusal after a prompt change, policy denial of a driver, gated home and list actions, agent turns that do not parse the user prompt, owner history across turns, fetch deny, frontier deny without a key, non-http fetch rejection, world memory, reminders, patrol notices, stub removable-disk copy, clipboard, sound stub, workspace backup, guest world memory, guest patrol and disk denial, SQLite memory, `script.run`, jailed Python and JavaScript, calendar, local and stub internet mail, stub Wi-Fi, stub speech, stub peers, vault lock and unlock, survival capacity limits, a web console stub turn, web caller login, a per-caller token, public-listen authentication, and A2A, ACP, and A2C without a shell.
 
 ## 13. Docker appliance
 
-See [Docker](DOCKER.md), [Test](TEST.md), and [Image](IMAGE.md). The image ships Debian, `useless`, `llama-cli`, `llama-server`, the signed-at-first-boot trusted files, and the Qwen GGUF.
+See [Docker](DOCKER.md), [Test](TEST.md), and [Image](IMAGE.md). The image ships Debian, `useless`, `llama-cli`, `llama-server`, the signed-at-first-boot trusted files, and the Qwen GGUF. Live SMTP, a real Wi-Fi join, and ISO and Pi boot are documented live checks in [Test](TEST.md#4-live-smtp-real-wi-fi-join-and-iso-and-pi-boot). Host stubs do not prove those checks.

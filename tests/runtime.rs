@@ -54,7 +54,7 @@ fn temp_root() -> PathBuf {
           "network": { "default": "deny", "allow": [] },
           "guests": { "max": 1 },
           "llm": { "drivers": ["stub", "openai"] },
-          "actions": ["self.read", "prompt.read", "llm.read", "mind.ask", "mind.enhance", "skill.list", "skill.read", "file.read", "file.write", "file.append", "file.delete", "file.copy", "file.move", "file.find", "file.download", "file.stat", "file.pack", "file.unpack", "pkg.search", "pkg.install", "dir.pwd", "dir.list", "dir.chdir", "dir.make", "dir.delete", "dir.copy", "net.fetch", "browse.open", "cam.list", "cam.snap", "media.show", "screen.snap", "audio.list", "audio.play", "clip.read", "clip.write", "world.read", "world.write", "world.find", "world.forget", "world.backup", "gap.record", "remind.set", "remind.list", "remind.cancel", "patrol.read", "media.list", "media.copy_in", "media.copy_out", "watch.set", "watch.read", "capacity.read", "memory.read", "memory.write", "memory.find", "memory.forget", "script.run", "calendar.add", "calendar.list", "calendar.cancel", "mail.send", "mail.list", "mail.read", "mail.delete", "wifi.list", "wifi.join", "speech.speak", "speech.listen", "crypt.enable", "crypt.status", "crypt.unlock", "auth.enable", "auth.status", "peer.add", "peer.list", "peer.ping", "net.status", "net.conn", "svc.list", "svc.status", "user.list", "sys.log", "time.read", "health.read", "disk.read", "proc.list", "log.read", "secret.ask", "secret.status", "guest.spawn", "guest.build", "guest.tell", "guest.list", "guest.kill", "flipper.list", "flipper.status", "flipper.storage", "flipper.gpio", "flipper.nfc.read", "flipper.nfc.write", "flipper.ir", "flipper.subghz", "flipper.hid", "flipper.console", "usb.list", "event.list"]
+          "actions": ["self.read", "prompt.read", "llm.read", "mind.ask", "mind.enhance", "skill.list", "skill.read", "file.read", "file.write", "file.append", "file.delete", "file.copy", "file.move", "file.find", "file.download", "file.stat", "file.pack", "file.unpack", "pkg.search", "pkg.install", "dir.pwd", "dir.list", "dir.chdir", "dir.make", "dir.delete", "dir.copy", "net.fetch", "browse.open", "cam.list", "cam.snap", "media.show", "screen.snap", "audio.list", "audio.play", "clip.read", "clip.write", "world.read", "world.write", "world.find", "world.forget", "world.backup", "gap.record", "remind.set", "remind.list", "remind.cancel", "patrol.read", "media.list", "media.copy_in", "media.copy_out", "watch.set", "watch.read", "capacity.read", "memory.read", "memory.write", "memory.find", "memory.forget", "script.run", "code.write", "code.run", "calendar.add", "calendar.list", "calendar.cancel", "mail.setup", "mail.send", "mail.list", "mail.read", "mail.delete", "wifi.list", "wifi.join", "speech.speak", "speech.listen", "crypt.enable", "crypt.status", "crypt.unlock", "auth.enable", "auth.status", "caller.add", "caller.list", "caller.revoke", "peer.add", "peer.list", "peer.scan", "peer.ping", "peer.login", "peer.tell", "peer.status", "net.status", "net.conn", "svc.list", "svc.status", "user.list", "sys.log", "time.read", "health.read", "disk.read", "proc.list", "log.read", "secret.ask", "secret.status", "guest.spawn", "guest.build", "guest.tell", "guest.list", "guest.kill", "flipper.list", "flipper.status", "flipper.storage", "flipper.gpio", "flipper.nfc.read", "flipper.nfc.write", "flipper.ir", "flipper.subghz", "flipper.hid", "flipper.console", "usb.list", "event.list"]
         }"#,
     )
     .unwrap();
@@ -1071,6 +1071,36 @@ fn sqlite_memory_scripts_and_later_world_jobs_work_on_stubs() {
     assert!(script.contains("hello-script"), "{script}");
 
     runtime
+        .execute(
+            "code.write",
+            Some("hello.py"),
+            Some("print('hello-code')\n"),
+        )
+        .unwrap();
+    let code = runtime.execute("code.run", Some("hello.py"), None).unwrap();
+    assert!(code.contains("hello-code"), "{code}");
+    runtime
+        .execute(
+            "code.write",
+            Some("hello.js"),
+            Some("console.log('hello-js')\n"),
+        )
+        .unwrap();
+    let js = runtime.execute("code.run", Some("hello.js"), None).unwrap();
+    assert!(js.contains("hello-js"), "{js}");
+    let blocked = runtime
+        .execute(
+            "code.write",
+            Some("bad.py"),
+            Some("open('/tmp/useless-code-escape','w').write('x')\n"),
+        )
+        .unwrap();
+    assert!(blocked.contains("wrote"), "{blocked}");
+    let escaped = runtime.execute("code.run", Some("bad.py"), None);
+    assert!(escaped.is_err(), "{escaped:?}");
+    assert!(!std::path::Path::new("/tmp/useless-code-escape").exists());
+
+    runtime
         .execute("calendar.add", Some("meet"), Some("1h talk to ada"))
         .unwrap();
     let calendar = runtime.execute("calendar.list", None, None).unwrap();
@@ -1081,6 +1111,15 @@ fn sqlite_memory_scripts_and_later_world_jobs_work_on_stubs() {
         .unwrap();
     let mail = runtime.execute("mail.list", None, None).unwrap();
     assert!(mail.contains("keep the list"), "{mail}");
+    fs::write(root.join("var/mail.stub"), "1\n").unwrap();
+    let internet = runtime
+        .execute(
+            "mail.send",
+            Some("ada@example.com"),
+            Some("hello\ninternet letter"),
+        )
+        .unwrap();
+    assert!(internet.contains("ada@example.com"), "{internet}");
 
     fs::write(root.join("var/wifi.stub"), "home-net\n").unwrap();
     let wifi = runtime.execute("wifi.list", None, None).unwrap();
@@ -1098,6 +1137,13 @@ fn sqlite_memory_scripts_and_later_world_jobs_work_on_stubs() {
     assert!(heard.contains("heard tea"), "{heard}");
 
     fs::write(root.join("var/peer.stub"), "1\n").unwrap();
+    fs::write(
+        root.join("var/discover.stub"),
+        "desk http://127.0.0.1:8787\n",
+    )
+    .unwrap();
+    let scanned = runtime.execute("peer.scan", None, None).unwrap();
+    assert!(scanned.contains("desk"), "{scanned}");
     runtime
         .execute("peer.add", Some("desk"), Some("http://127.0.0.1:8787"))
         .unwrap();
@@ -1105,6 +1151,10 @@ fn sqlite_memory_scripts_and_later_world_jobs_work_on_stubs() {
     assert!(peers.contains("desk"), "{peers}");
     let ping = runtime.execute("peer.ping", Some("desk"), None).unwrap();
     assert!(ping.contains("reachable"), "{ping}");
+    let told = runtime
+        .execute("peer.tell", Some("desk"), Some("what can you do"))
+        .unwrap();
+    assert!(told.contains("what can you do"), "{told}");
 
     std::env::set_var("USELESS_VAULT_PASSPHRASE", "vault-pass");
     let crypt = runtime.execute("crypt.enable", None, None).unwrap();
@@ -1123,6 +1173,12 @@ fn sqlite_memory_scripts_and_later_world_jobs_work_on_stubs() {
     std::env::set_var("USELESS_AUTH_PASSPHRASE", "caller-pass");
     let auth = runtime.execute("auth.enable", None, None).unwrap();
     assert!(auth.contains("on"), "{auth}");
+    let issued = runtime
+        .execute("caller.add", Some("desk-agent"), None)
+        .unwrap();
+    assert!(issued.contains("caller desk-agent token"), "{issued}");
+    let callers = runtime.execute("caller.list", None, None).unwrap();
+    assert!(callers.contains("desk-agent"), "{callers}");
 
     let capacity = runtime.execute("capacity.read", None, None).unwrap();
     assert!(capacity.contains("tier"), "{capacity}");

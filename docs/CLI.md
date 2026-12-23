@@ -92,6 +92,14 @@ Requires boot. Opens the agent terminal. The console prints the Useless OS ASCII
 
 Requires boot. Starts the resident owning agent on localhost. Writes `owner.pid` and `owner.port`. Console, web, and `intend` start this process if it is not already running.
 
+### `acp`
+
+```sh
+useless acp
+```
+
+Requires boot. Speaks the Agent Client Protocol as newline-delimited JSON-RPC on stdio. An editor or client can initialize a session and send prompts to the owning mind. The command does not advertise a terminal. Prompts go to the owner. The mind may still ask the body for typed actions.
+
 ### `web`
 
 ```sh
@@ -100,7 +108,7 @@ useless web [--listen 127.0.0.1:8787]
 
 Requires boot. Serves the owning-agent web console. The default listen address is `127.0.0.1:8787`, or `USELESS_WEB_LISTEN` when that variable is set. The page is a Codex-style terminal: sidebar threads, files, the ASCII banner, a desktop viewer, a monospace transcript, and a bottom `>` prompt. It shows the bigger-LLM notice, the capacity notice when features are limited, and live device events. Browse, Camera, and Screen open pages, the webcam, and screenshots in the viewer. Each submitted line is a user prompt sent to the resident owner. The page is not a shell.
 
-If caller authentication is on, the page asks for the passphrase, posts it to `/api/login`, and then keeps a session cookie. Later API calls also accept a `Bearer` token. See [How Useless OS works](HOW_IT_WORKS.md).
+If caller authentication is required, the page asks for the passphrase, posts it to `/api/login`, and then keeps a `useless_web` session cookie. Later API calls also accept a `Bearer` token. A login body may include `caller` to receive a separate caller token. The same listener serves the A2A card at `/.well-known/agent-card.json`, JSON-RPC at `/a2a` and `/acp`, and A2C at `/a2c`. First boot has no factory passphrase. Localhost stays open until authentication is enabled. A listen address that is not localhost requires authentication immediately. The card, `/api/hello`, and `/api/login` stay public. See [Learn Useless OS](LEARN.md) and [How Useless OS works](HOW_IT_WORKS.md).
 
 ### `guest-serve`
 
@@ -164,7 +172,7 @@ useless do <ACTION> [TARGET] [--text TEXT]
 | `log.read` | optional count | no |
 | `pkg.search` | package name | no |
 | `pkg.install` | package name | no |
-| `secret.ask` | `frontier`, `wifi`, `vault`, or `auth` | no |
+| `secret.ask` | `frontier`, `wifi`, `vault`, `auth`, or `smtp` | no |
 | `secret.status` | no | no |
 | `guest.spawn` / `guest.build` | guest name | job text |
 | `guest.tell` | guest name | message |
@@ -212,9 +220,12 @@ useless do <ACTION> [TARGET] [--text TEXT]
 | `memory.find` | search text | no |
 | `memory.forget` | memory name | no |
 | `script.run` | workspace script or `inline` | command or script args |
+| `code.write` | `.py` or `.js` file | program text |
+| `code.run` | `.py` or `.js` file | optional args |
 | `calendar.add` | event name | time then title |
 | `calendar.list` | no | no |
 | `calendar.cancel` | event name | no |
+| `mail.setup` | SMTP host | user and from address |
 | `mail.send` | recipient | subject and body |
 | `mail.list` | no | no |
 | `mail.read` | mail id | no |
@@ -228,11 +239,18 @@ useless do <ACTION> [TARGET] [--text TEXT]
 | `crypt.unlock` | no | no |
 | `auth.enable` | no | no |
 | `auth.status` | no | no |
+| `caller.add` | caller name | no |
+| `caller.list` | no | no |
+| `caller.revoke` | caller name | no |
 | `peer.add` | peer name | http or https address |
 | `peer.list` | no | no |
+| `peer.scan` | no | no |
 | `peer.ping` | peer name | no |
+| `peer.login` | peer name | peer passphrase |
+| `peer.tell` | peer name | prompt |
+| `peer.status` | peer name | no |
 
-Guests are denied every `flipper.*` action, `usb.list`, `event.list`, `cam.list`, `cam.snap`, `screen.snap`, `audio.list`, `audio.play`, `clip.read`, `clip.write`, `world.backup`, `gap.record`, `patrol.read`, `media.list`, `media.copy_in`, `media.copy_out`, `watch.set`, `watch.read`, Wi-Fi, speech, vault encryption, caller authentication, and peer devices.
+Guests keep a reduced allow list. They may use files, world facts, SQLite memory, reminders, calendar, mail send and read, `script.run`, and jailed `code.write` and `code.run`. They are denied every `flipper.*` action, `usb.list`, `event.list`, `cam.list`, `cam.snap`, `screen.snap`, `audio.list`, `audio.play`, `clip.read`, `clip.write`, `world.backup`, `gap.record`, `patrol.read`, `media.list`, `media.copy_in`, `media.copy_out`, `watch.set`, `watch.read`, `mail.setup`, packages, secrets, Wi-Fi, speech, vault encryption, caller authentication, peer devices, and guest management.
 
 ## Action output
 
@@ -264,7 +282,8 @@ Guests are denied every `flipper.*` action, `usb.list`, `event.list`, `cam.list`
 | `file.unpack` | `unpacked <archive> to <folder>` |
 | `pkg.search` | Pretty-printed package preview JSON |
 | `pkg.install` | Pretty-printed package preview JSON after install |
-| `secret.ask` | `frontier key stored`, `wifi passphrase stored`, `vault passphrase stored`, or `caller passphrase stored` |
+| `secret.ask` | `frontier key stored`, `wifi passphrase stored`, `vault passphrase stored`, `caller passphrase stored`, or `smtp password stored` |
+| `auth.status` | `caller authentication is on` or `caller authentication is off`. First boot is off. There is no factory passphrase |
 | `secret.status` | Whether a frontier key is stored. It does not report wifi, vault, or caller secrets |
 | `guest.spawn` / `guest.build` | `built <name> pid <pid>` |
 | `guest.tell` | Guest reply text |
@@ -296,13 +315,20 @@ Guests are denied every `flipper.*` action, `usb.list`, `event.list`, `cam.list`
 | `memory.write` | `remembered <name>` |
 | `script.run` | Script stdout and stderr, or `script finished` |
 | `calendar.add` | `calendar <name> due at <unix>` |
-| `mail.send` | `sent <id> to <recipient>` |
+| `code.write` | `wrote <file>` |
+| `code.run` | Program stdout and stderr, or `code finished` |
+| `mail.setup` | `internet mail is ready for <from>` |
+| `mail.send` | `sent <id> to <recipient>`, or `sent internet mail to <recipient>` |
 | `wifi.join` | `joined <name>` |
 | `speech.speak` | `spoke <text>` |
 | `crypt.enable` | `vault encryption is on` |
 | `crypt.unlock` | `vault unlocked` |
 | `auth.enable` | `caller authentication is on` |
+| `caller.add` | `caller <name> token <token>` |
+| `caller.revoke` | `revoked caller <name>` |
+| `caller.list` | Pretty-printed caller name list |
 | `peer.add` | `added peer <name>` |
+| `peer.scan` | Pretty-printed LAN beacon list |
 | `peer.ping` | `peer <name> is reachable` |
 
 ## Help

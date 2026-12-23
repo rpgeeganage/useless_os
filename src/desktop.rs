@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const STUB_JPEG: &[u8] = &[
     0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 0x4A, 0x46, 0x49, 0x46, 0x00, 0x01, 0x01, 0x00, 0x00, 0x01,
@@ -420,10 +420,13 @@ fn list_cameras(home: &Home) -> Vec<Camera> {
         }
     }
     if cameras.is_empty() && cfg!(target_os = "macos") {
-        cameras.push(Camera {
-            name: "default camera".into(),
-            path: "0".into(),
-        });
+        cameras.extend(macos_cameras());
+        if cameras.is_empty() {
+            cameras.push(Camera {
+                name: "default camera".into(),
+                path: "0".into(),
+            });
+        }
     }
     cameras.sort_by(|a, b| a.name.cmp(&b.name));
     cameras
@@ -453,32 +456,48 @@ fn capture_into(home: &Home, target: Option<&str>, relative: &str) -> Result<(),
     if cameras.is_empty() {
         return Err("no camera is attached".into());
     }
-    let chosen = target
-        .and_then(|name| {
-            cameras
-                .iter()
-                .find(|camera| camera.name == name || camera.path == name)
-        })
-        .unwrap_or(&cameras[0]);
+    let chosen: Vec<&Camera> = if let Some(name) = target {
+        cameras
+            .iter()
+            .filter(|camera| camera.name == name || camera.path == name)
+            .collect()
+    } else {
+        cameras.iter().collect()
+    };
+    if chosen.is_empty() {
+        return Err("no camera is attached".into());
+    }
     if which("ffmpeg") {
         if cfg!(target_os = "macos") {
-            run_ok(Command::new("ffmpeg").args([
-                "-y",
-                "-f",
-                "avfoundation",
-                "-i",
-                &chosen.path,
-                "-frames:v",
-                "1",
-                dest.to_str().unwrap_or(""),
-            ]))?;
+            let mut last = "camera capture failed".to_string();
+            for camera in chosen {
+                match run_ok(Command::new("ffmpeg").args([
+                    "-y",
+                    "-f",
+                    "avfoundation",
+                    "-framerate",
+                    "30",
+                    "-pixel_format",
+                    "uyvy422",
+                    "-i",
+                    &camera.path,
+                    "-frames:v",
+                    "1",
+                    dest.to_str().unwrap_or(""),
+                ])) {
+                    Ok(()) if dest.exists() => return Ok(()),
+                    Ok(()) => last = "camera capture failed".into(),
+                    Err(err) => last = err,
+                }
+            }
+            return Err(last);
         } else {
             run_ok(Command::new("ffmpeg").args([
                 "-y",
                 "-f",
                 "v4l2",
                 "-i",
-                &chosen.path,
+                &chosen[0].path,
                 "-frames:v",
                 "1",
                 dest.to_str().unwrap_or(""),
@@ -487,7 +506,7 @@ fn capture_into(home: &Home, target: Option<&str>, relative: &str) -> Result<(),
     } else if which("fswebcam") && !cfg!(target_os = "macos") {
         run_ok(Command::new("fswebcam").args([
             "-d",
-            &chosen.path,
+            &chosen[0].path,
             "--no-banner",
             dest.to_str().unwrap_or(""),
         ]))?;
@@ -835,6 +854,48 @@ fn stamp() -> u64 {
         .unwrap_or(0)
 }
 
+fn macos_cameras() -> Vec<Camera> {
+    let output = Command::new("ffmpeg")
+        .args(["-f", "avfoundation", "-list_devices", "true", "-i", ""])
+        .stdin(Stdio::null())
+        .output();
+    let Ok(output) = output else {
+        return Vec::new();
+    };
+    let text = String::from_utf8_lossy(&output.stderr);
+    let mut cameras = Vec::new();
+    let mut video = false;
+    for line in text.lines() {
+        if line.contains("AVFoundation video devices") {
+            video = true;
+            continue;
+        }
+        if line.contains("AVFoundation audio devices") {
+            break;
+        }
+        if !video {
+            continue;
+        }
+        if let Some(start) = line.rfind('[') {
+            let rest = &line[start + 1..];
+            if let Some(end) = rest.find(']') {
+                let index = rest[..end].trim();
+                let name = rest[end + 1..].trim();
+                if index.chars().all(|ch| ch.is_ascii_digit())
+                    && !name.is_empty()
+                    && !name.to_ascii_lowercase().contains("capture screen")
+                {
+                    cameras.push(Camera {
+                        name: name.to_string(),
+                        path: index.to_string(),
+                    });
+                }
+            }
+        }
+    }
+    cameras
+}
+
 fn which(name: &str) -> bool {
     Command::new("sh")
         .args(["-c", &format!("command -v {name} >/dev/null 2>&1")])
@@ -844,17 +905,37 @@ fn which(name: &str) -> bool {
 }
 
 fn run_ok(command: &mut Command) -> Result<(), String> {
-    let output = command
+    run_ok_for(command, Duration::from_secs(12))
+}
+
+fn run_ok_for(command: &mut Command, limit: Duration) -> Result<(), String> {
+    command
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .output()
-        .map_err(|err| err.to_string())?;
-    if output.status.success() {
-        Ok(())
-    } else {
-        let err = String::from_utf8_lossy(&output.stderr);
-        Err(err.trim().chars().take(200).collect())
+        .stderr(Stdio::piped());
+    let mut child = command.spawn().map_err(|err| err.to_string())?;
+    let started = Instant::now();
+    loop {
+        if started.elapsed() > limit {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err("camera capture timed out".into());
+        }
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                let mut err = String::new();
+                if let Some(mut stderr) = child.stderr.take() {
+                    use std::io::Read;
+                    let _ = stderr.read_to_string(&mut err);
+                }
+                if status.success() {
+                    return Ok(());
+                }
+                return Err(err.trim().chars().take(200).collect());
+            }
+            Ok(None) => std::thread::sleep(Duration::from_millis(40)),
+            Err(err) => return Err(err.to_string()),
+        }
     }
 }
 

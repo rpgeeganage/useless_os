@@ -11,3 +11,5 @@ CHANGELOG.release.md
 /dist/
 bundle.sig
 .DS_Store
+/tmp/
+*.sha256

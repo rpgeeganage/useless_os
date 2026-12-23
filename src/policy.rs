@@ -147,6 +147,8 @@ impl Policy {
             "memory.find".into(),
             "memory.forget".into(),
             "script.run".into(),
+            "code.write".into(),
+            "code.run".into(),
             "calendar.add".into(),
             "calendar.list".into(),
             "calendar.cancel".into(),

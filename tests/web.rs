@@ -285,3 +285,250 @@ fn web_console_asks_for_the_caller_passphrase() {
     assert!(turn.contains("stub heard: what can you do"), "{turn}");
     useless_os::owner::stop(&useless_os::state::Home::new(root.join("var")));
 }
+
+#[test]
+fn web_serves_a2a_acp_and_a2c_without_a_shell() {
+    let root = temp_root();
+    std::env::set_var("USELESS_BIN", env!("CARGO_BIN_EXE_useless"));
+    std::env::set_var("USELESS_BROWSE_LAUNCH", "0");
+    let runtime = Runtime::new(root.join("var"), root.join("trusted"));
+    runtime.init().unwrap();
+    runtime.boot().unwrap();
+    write_caller_hash(&root.join("var"), "caller-pass");
+    let port = free_port();
+    let addr = format!("127.0.0.1:{port}");
+    let listen = addr.clone();
+    thread::spawn(move || {
+        let _ = web::run(runtime, &listen);
+    });
+
+    for _ in 0..50 {
+        if TcpStream::connect(&addr).is_ok() {
+            break;
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+
+    let card = http(
+        &addr,
+        "GET /.well-known/agent-card.json HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
+    );
+    assert!(card.contains("Useless OS"), "{card}");
+    assert!(card.contains("/a2a"), "{card}");
+    assert!(card.contains("help"), "{card}");
+
+    let denied = http(
+        &addr,
+        "POST /a2a HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}",
+    );
+    assert!(denied.contains("401"), "{denied}");
+
+    let payload = r#"{"passphrase":"caller-pass"}"#;
+    let login = http(
+        &addr,
+        &format!(
+            "POST /api/login HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{payload}",
+            payload.len()
+        ),
+    );
+    let token = login
+        .split("\"token\":\"")
+        .nth(1)
+        .and_then(|value| value.split('"').next())
+        .unwrap_or("")
+        .to_string();
+    assert!(!token.is_empty(), "{login}");
+
+    let send = r#"{"jsonrpc":"2.0","id":1,"method":"SendMessage","params":{"message":{"role":"ROLE_USER","parts":[{"text":"what can you do"}]}}}"#;
+    let a2a = http(
+        &addr,
+        &format!(
+            "POST /a2a HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{send}",
+            send.len()
+        ),
+    );
+    assert!(a2a.contains("TASK_STATE_COMPLETED"), "{a2a}");
+    assert!(a2a.contains("stub heard: what can you do"), "{a2a}");
+    let task_id = a2a
+        .split("\"id\":\"")
+        .nth(1)
+        .and_then(|value| value.split('"').next())
+        .unwrap_or("")
+        .to_string();
+    assert!(task_id.starts_with("task-"), "{a2a}");
+
+    let get = format!(
+        r#"{{"jsonrpc":"2.0","id":2,"method":"GetTask","params":{{"id":"{task_id}"}}}}"#
+    );
+    let got = http(
+        &addr,
+        &format!(
+            "POST /a2a HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{get}",
+            get.len()
+        ),
+    );
+    assert!(got.contains(&task_id), "{got}");
+    assert!(got.contains("TASK_STATE_COMPLETED"), "{got}");
+
+    let handshake = r#"{"type":"HANDSHAKE","seq":1,"session_id":"s1"}"#;
+    let hello = http(
+        &addr,
+        &format!(
+            "POST /a2c HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{handshake}",
+            handshake.len()
+        ),
+    );
+    assert!(hello.contains("HANDSHAKE_ACK"), "{hello}");
+    assert!(hello.contains("time.read"), "{hello}");
+    assert!(!hello.contains("\"shell\""), "{hello}");
+    assert!(!hello.contains("script.run"), "{hello}");
+
+    let action = r#"{"type":"ACTION","seq":2,"session_id":"s1","tool":"time.read","tool_call_id":"c1","args":{}}"#;
+    let timed = http(
+        &addr,
+        &format!(
+            "POST /a2c HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{action}",
+            action.len()
+        ),
+    );
+    assert!(timed.contains("TOOL_RESULT"), "{timed}");
+    assert!(timed.contains("success"), "{timed}");
+
+    let shell = r#"{"type":"ACTION","seq":3,"session_id":"s1","tool":"shell","tool_call_id":"c2","args":{"command":"id"}}"#;
+    let refused = http(
+        &addr,
+        &format!(
+            "POST /a2c HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{shell}",
+            shell.len()
+        ),
+    );
+    assert!(refused.contains("TOOL_NOT_FOUND"), "{refused}");
+
+    let script = r#"{"type":"ACTION","seq":4,"session_id":"s1","tool":"script.run","tool_call_id":"c3","args":{"text":"echo hi"}}"#;
+    let no_script = http(
+        &addr,
+        &format!(
+            "POST /a2c HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{script}",
+            script.len()
+        ),
+    );
+    assert!(no_script.contains("TOOL_NOT_FOUND"), "{no_script}");
+
+    let init = r#"{"jsonrpc":"2.0","id":3,"method":"initialize","params":{"protocolVersion":1}}"#;
+    let acp_init = http(
+        &addr,
+        &format!(
+            "POST /acp HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{init}",
+            init.len()
+        ),
+    );
+    assert!(acp_init.contains("\"protocolVersion\":1"), "{acp_init}");
+    assert!(!acp_init.contains("terminal"), "{acp_init}");
+
+    let new_sess = r#"{"jsonrpc":"2.0","id":4,"method":"session/new","params":{}}"#;
+    let acp_new = http(
+        &addr,
+        &format!(
+            "POST /acp HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{new_sess}",
+            new_sess.len()
+        ),
+    );
+    let session_id = acp_new
+        .split("\"sessionId\":\"")
+        .nth(1)
+        .and_then(|value| value.split('"').next())
+        .unwrap_or("")
+        .to_string();
+    assert!(session_id.starts_with("sess-"), "{acp_new}");
+
+    let prompt = format!(
+        r#"{{"jsonrpc":"2.0","id":5,"method":"session/prompt","params":{{"sessionId":"{session_id}","prompt":[{{"type":"text","text":"what can you do"}}]}}}}"#
+    );
+    let acp_prompt = http(
+        &addr,
+        &format!(
+            "POST /acp HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{prompt}",
+            prompt.len()
+        ),
+    );
+    assert!(acp_prompt.contains("end_turn"), "{acp_prompt}");
+    assert!(
+        acp_prompt.contains("stub heard: what can you do"),
+        "{acp_prompt}"
+    );
+
+    let issued_payload = r#"{"passphrase":"caller-pass","caller":"desk-agent"}"#;
+    let issued = http(
+        &addr,
+        &format!(
+            "POST /api/login HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{issued_payload}",
+            issued_payload.len()
+        ),
+    );
+    let caller_token = issued
+        .split("\"token\":\"")
+        .nth(1)
+        .and_then(|value| value.split('"').next())
+        .unwrap_or("")
+        .to_string();
+    assert!(!caller_token.is_empty(), "{issued}");
+    assert_ne!(caller_token, token, "{issued}");
+
+    let caller_send = r#"{"jsonrpc":"2.0","id":9,"method":"SendMessage","params":{"message":{"role":"ROLE_USER","parts":[{"text":"caller turn"}]}}}"#;
+    let caller_a2a = http(
+        &addr,
+        &format!(
+            "POST /a2a HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {caller_token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{caller_send}",
+            caller_send.len()
+        ),
+    );
+    assert!(caller_a2a.contains("stub heard: caller turn"), "{caller_a2a}");
+    let history = fs::read_to_string(root.join("var/mind/callers/desk-agent/history.jsonl")).unwrap();
+    assert!(history.contains("caller turn"), "{history}");
+
+    useless_os::owner::stop(&useless_os::state::Home::new(root.join("var")));
+}
+
+#[test]
+fn public_web_listen_requires_caller_authentication() {
+    let root = temp_root();
+    std::env::set_var("USELESS_BIN", env!("CARGO_BIN_EXE_useless"));
+    std::env::set_var("USELESS_BROWSE_LAUNCH", "0");
+    let runtime = Runtime::new(root.join("var"), root.join("trusted"));
+    runtime.init().unwrap();
+    runtime.boot().unwrap();
+    let port = free_port();
+    let addr = format!("127.0.0.1:{port}");
+    let listen = format!("0.0.0.0:{port}");
+    thread::spawn(move || {
+        let _ = web::run(runtime, &listen);
+    });
+
+    for _ in 0..50 {
+        if TcpStream::connect(&addr).is_ok() {
+            break;
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+
+    let card = http(
+        &addr,
+        "GET /.well-known/agent-card.json HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
+    );
+    assert!(card.contains("Useless OS"), "{card}");
+    assert!(card.contains("\"auth_required\":true"), "{card}");
+
+    let hello = http(
+        &addr,
+        "GET /api/hello HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
+    );
+    assert!(hello.contains("\"auth_required\":true"), "{hello}");
+
+    let denied = http(
+        &addr,
+        "GET /api/status HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
+    );
+    assert!(denied.contains("401"), "{denied}");
+
+    useless_os::owner::stop(&useless_os::state::Home::new(root.join("var")));
+}

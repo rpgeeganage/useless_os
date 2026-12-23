@@ -1,5 +1,6 @@
 use clap::{Parser, Subcommand};
 use std::path::PathBuf;
+use useless_os::acp;
 use useless_os::console;
 use useless_os::owner;
 use useless_os::web;
@@ -31,6 +32,7 @@ enum Command {
         #[arg(long)]
         listen: Option<String>,
     },
+    Acp,
     Intend {
         text: String,
     },
@@ -64,6 +66,7 @@ fn main() {
             let addr = web::listen_addr(listen.as_deref());
             web::run(runtime.clone(), &addr)
         }
+        Command::Acp => acp::run_stdio(runtime.clone()),
         Command::Intend { text } => runtime.intend(&text),
         Command::Do {
             action,

@@ -109,9 +109,12 @@ The policy is `policy.json` in the trusted directory. Boot copies the verified b
     "memory.find",
     "memory.forget",
     "script.run",
+    "code.write",
+    "code.run",
     "calendar.add",
     "calendar.list",
     "calendar.cancel",
+    "mail.setup",
     "mail.send",
     "mail.list",
     "mail.read",
@@ -125,9 +128,16 @@ The policy is `policy.json` in the trusted directory. Boot copies the verified b
     "crypt.unlock",
     "auth.enable",
     "auth.status",
+    "caller.add",
+    "caller.list",
+    "caller.revoke",
     "peer.add",
     "peer.list",
-    "peer.ping"
+    "peer.scan",
+    "peer.ping",
+    "peer.login",
+    "peer.tell",
+    "peer.status"
   ]
 }
 ```
@@ -163,12 +173,14 @@ Even if an action is listed, the handler still applies its own checks:
 - `skill.list` and `skill.read` also require `filesystem.read` to contain `skills`
 - `guest.spawn` and `guest.build` also enforce `guests.max`
 - `mind.ask` also requires the vault driver to be in `llm.drivers`
-- After the allow list, boot capacity can still deny a good-to-have or nice-to-have action
+- After the allow list, boot capacity can still deny a good-to-have or nice-to-have action. Caller authentication stays available on every rank
 - Wi-Fi, speech, vault encryption, caller authentication, and peer actions are denied for guests
 
 The signed `llm.json` driver must also be in `llm.drivers` at `init`, `sign`, `boot`, and `llm-update`.
 
-A guest does not keep the owner allow list. `guest.build` writes a reduced policy with `guests.max` `0` and these actions only: `self.read`, `prompt.read`, `skill.list`, `skill.read`, workspace file and directory actions, `file.stat`, `file.pack`, `file.unpack`, `file.download`, `dir.copy`, `net.fetch`, `browse.open`, `media.show`, `net.status`, `net.conn`, `time.read`, `health.read`, `disk.read`, `proc.list`, `svc.list`, `svc.status`, `world.read`, `world.write`, `world.find`, `world.forget`, `remind.set`, `remind.list`, `remind.cancel`, `capacity.read`, memory actions, `script.run`, calendar actions, and local mail. Guests cannot call `pkg.search`, `pkg.install`, `log.read`, `sys.log`, `user.list`, camera, screenshot, sound, clipboard, removable-disk copy, patrol, watch, backup, Flipper actions, secrets, frontier enhancement, Wi-Fi, speech, vault encryption, caller authentication, peer devices, or guest management.
+A guest does not keep the owner allow list. `guest.build` writes a reduced policy with `guests.max` `0` and these actions only: `self.read`, `prompt.read`, `skill.list`, `skill.read`, workspace file and directory actions, `file.stat`, `file.pack`, `file.unpack`, `file.download`, `dir.copy`, `net.fetch`, `browse.open`, `media.show`, `net.status`, `net.conn`, `time.read`, `health.read`, `disk.read`, `proc.list`, `svc.list`, `svc.status`, `world.read`, `world.write`, `world.find`, `world.forget`, `remind.set`, `remind.list`, `remind.cancel`, `capacity.read`, memory actions, `script.run`, `code.write`, `code.run`, calendar actions, and mail send, list, read, and delete. Guests cannot call `pkg.search`, `pkg.install`, `mail.setup`, `log.read`, `sys.log`, `user.list`, camera, screenshot, sound, clipboard, removable-disk copy, patrol, watch, backup, Flipper actions, secrets, frontier enhancement, Wi-Fi, speech, vault encryption, caller authentication, peer devices, or guest management.
+
+A remote A2C caller uses that guest list with `script.run` removed.
 
 ## Filesystem roots
 

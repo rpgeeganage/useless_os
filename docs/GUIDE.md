@@ -2,7 +2,7 @@
 
 This is the operator guide for the current cut. The body does not parse your language. You talk to the owning mind. The mind asks the body for typed actions.
 
-If a behavior is not in [How Useless OS works](HOW_IT_WORKS.md), this cut does not implement it.
+A cold-start map, including the first passphrase, is in [Learn Useless OS](LEARN.md). If a behavior is not in [How Useless OS works](HOW_IT_WORKS.md), this cut does not implement it.
 
 ## 1. Choose a machine
 
@@ -22,7 +22,7 @@ flowchart TD
 |---|---|---|
 | Host `cargo run` | `stub` | Body, policy, skills, typed actions |
 | Docker image | `llama.cpp` + Qwen3 4B | Ordinary-language jobs |
-| ISO or Pi image | Same as Docker | Booted appliance. Live boot is a separate check |
+| ISO or Pi image | Same as Docker | Booted appliance. The ARM64 ISO booted in QEMU on this Mac. Pi boot is still a separate check |
 
 Give Docker at least 8 GiB of memory for the full rank. See [capacity](#7-read-the-capacity-notice).
 
@@ -62,7 +62,7 @@ Web console:
 cargo run -- web
 ```
 
-Open `http://127.0.0.1:8787`. If caller authentication is on, the page asks for the passphrase first.
+Open `http://127.0.0.1:8787`. First boot has no factory passphrase. Localhost stays open until you turn caller authentication on. A public listen address asks for the passphrase immediately.
 
 ## 3. Start the Docker appliance
 
@@ -80,7 +80,7 @@ Web console:
 docker run --rm --platform linux/arm64 --memory 8g -p 8787:8787 useless-os:cli web
 ```
 
-Then open `http://127.0.0.1:8787`.
+Then open `http://127.0.0.1:8787`. The image listens on `0.0.0.0:8787`, so the page requires the first caller passphrase. Unlock a running web container with `docker exec`, `secret.ask auth`, and `auth.enable`. See [Docker](DOCKER.md) and [Initial passphrases](LEARN.md#2-initial-passphrases).
 
 ## 4. Talk to the mind
 
@@ -129,7 +129,7 @@ cargo run -- do calendar.add meet --text "1h talk to ada"
 cargo run -- do mail.send owner --text "hello"
 ```
 
-Local mail stays on this device. It is not internet email.
+Local mail stays on this device. A recipient with `@` is internet mail. Set the SMTP host with `mail.setup`, then store the password with `secret.ask smtp`.
 
 Run a user-land script:
 
@@ -138,6 +138,15 @@ cargo run -- do script.run inline --text "echo hello-script"
 ```
 
 A named script must live in the workspace. The console still does not become a shell.
+
+If no skill covers a job, write Python 3 or JavaScript in the workspace:
+
+```sh
+cargo run -- do code.write hello.py --text "print('hello-code')"
+cargo run -- do code.run hello.py
+```
+
+That path accepts only `.py` and `.js`. The program cannot change the system.
 
 ## 7. Read the capacity notice
 
@@ -156,8 +165,10 @@ flowchart TD
 | Rank | Stays on when | Features |
 |---|---|---|
 | Essential | Always | Files, skills, health, disk, network facts, world memory, SQLite memory, reminders, patrol, packages, capacity notice |
-| Good to have | At least 2 GiB RAM | Browse, download, camera, screenshot, sound, clipboard, removable disks, backup, guests, calendar, local mail, Wi-Fi, scripts |
-| Nice to have | At least 6 GiB RAM and 2 CPUs | Speech, vault encryption, caller authentication, peer devices, frontier enhancement |
+| Good to have | At least 2 GiB RAM | Browse, download, camera, screenshot, sound, clipboard, removable disks, backup, guests, calendar, mail, Wi-Fi, scripts, Python 3 and JavaScript |
+| Nice to have | At least 6 GiB RAM and 2 CPUs | Speech, vault encryption, peer devices, frontier enhancement |
+
+Caller authentication stays available on every rank.
 
 If a rank is off, the console says:
 
@@ -179,14 +190,28 @@ These need the nice-to-have or good-to-have rank, and the matching host tool.
 
 | Job | Needs | Host stub |
 |---|---|---|
-| Wi-Fi list and join | `nmcli`, or `wifi.stub` | Write network names into `wifi.stub` |
+| Wi-Fi list and join | `nmcli`, macOS `networksetup`, or `wifi.stub` | Write network names into `wifi.stub` |
 | Speak | `say`, `espeak-ng`, or `espeak`, or `speech.stub` | Write heard text into `speech.stub` |
-| Listen | `ffmpeg`, optional `whisper`, or `speech.stub` | Same stub file |
+| Listen | `ffmpeg`, optional `whisper-cli`, or `speech.stub` | Same stub file |
+| Internet mail | `mail.setup`, then `secret.ask smtp` | Write `mail.stub` to keep the letter on the device |
 | Vault encryption | Passphrase in `USELESS_VAULT_PASSPHRASE` or `secret.ask` vault | Host check can enable, lock, and unlock |
-| Caller authentication | Passphrase, then `auth.enable` | CLI console and web page ask for the passphrase |
-| Peer devices | Another Useless OS web address, or `peer.stub` | `peer.stub` makes ping succeed |
+| Caller authentication | First store a passphrase with `secret.ask auth` or `USELESS_AUTH_PASSPHRASE`, then `auth.enable` | CLI console and web page ask for the passphrase. There is no factory default. A public listen requires this immediately |
+| Caller token | `caller.add NAME` after authentication is on | One external agent gets its own token |
+| Peer devices | Another Useless OS web address, `peer.scan`, or `peer.stub` | `peer.login`, `peer.status`, and `peer.tell` talk to that device. `peer.tell` uses A2A |
 
-When authentication is on, the CLI console and the web page both ask for the caller passphrase before the mind answers.
+On localhost this cut ships with caller authentication off. `auth.status` prints `caller authentication is off` until you enable it. A public listen asks for the passphrase immediately, even before `auth.enable`. When authentication is on, the CLI console and the web page both ask for the caller passphrase before the mind answers. Do not paste that passphrase into the chat.
+
+Store the first caller passphrase:
+
+```sh
+printf 'choose-a-passphrase\n' | cargo run -- do secret.ask auth
+cargo run -- do auth.enable
+cargo run -- do auth.status
+```
+
+The complete first-boot secret path is in [Learn Useless OS](LEARN.md#2-initial-passphrases).
+
+A live SMTP send, a real Wi-Fi join, and ISO and Pi boot are separate checks. Host stubs do not prove them. Follow [Test](TEST.md#4-live-smtp-real-wi-fi-join-and-iso-and-pi-boot).
 
 ## 9. Build a guest agent
 
@@ -198,7 +223,7 @@ cargo run -- do guest.tell helper --text "write the shopping list"
 cargo run -- do guest.kill helper
 ```
 
-A guest has a name, a job, a folder, reduced policy, SQLite memory, and history. A guest cannot build other agents, store secrets, install packages, or control Wi-Fi, speech, the vault, caller authentication, or peers.
+A guest has a name, a job, a folder, reduced policy, SQLite memory, and history. A guest can use jailed Python 3 or JavaScript and can send mail. A guest cannot build other agents, store secrets, set SMTP, install packages, or control Wi-Fi, speech, the vault, caller authentication, or peers.
 
 ## 10. Frontier enhancement
 
@@ -218,7 +243,9 @@ On the host, stop a leftover owner with the pid in `var/owner.pid` if a throwawa
 
 ## Next
 
+- Cold start and first passphrase: [Learn Useless OS](LEARN.md)
 - Command list: [CLI](CLI.md)
+- Skill catalog: [Skills](SKILLS.md)
 - Exact behavior: [How Useless OS works](HOW_IT_WORKS.md)
 - Local checks: [Test](TEST.md)
 - Images: [Image](IMAGE.md)

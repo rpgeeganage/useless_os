@@ -78,8 +78,8 @@ pub fn load_unsigned(dir: &Path) -> Result<Bundle, BundleError> {
     let model_hash = if llm::remote_driver(&llm.driver) {
         "remote".into()
     } else {
-        let model_path = llm::verify_model(dir, &llm)?;
-        llm::hash_file(&model_path)?
+        llm::verify_model(dir, &llm)?;
+        llm.model.sha256.to_lowercase()
     };
     let skills = skills::load_pack(dir)?;
     Ok(finish(
