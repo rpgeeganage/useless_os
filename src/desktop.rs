@@ -55,8 +55,11 @@ pub fn load_view(home: &Home) -> View {
 
 pub fn save_view(home: &Home, view: &View) -> Result<(), String> {
     home.ensure_layout().map_err(|err| err.to_string())?;
-    fs::write(view_path(home), serde_json::to_vec_pretty(view).map_err(|err| err.to_string())?)
-        .map_err(|err| err.to_string())
+    fs::write(
+        view_path(home),
+        serde_json::to_vec_pretty(view).map_err(|err| err.to_string())?,
+    )
+    .map_err(|err| err.to_string())
 }
 
 pub fn cookie_jar(home: &Home) -> PathBuf {
@@ -87,7 +90,11 @@ pub fn open_in_browser(policy: &Policy, target: Option<&str>) -> Result<String, 
     Ok(url.href)
 }
 
-pub fn browse_html(home: &Home, policy: &Policy, target: Option<&str>) -> Result<(String, String), String> {
+pub fn browse_html(
+    home: &Home,
+    policy: &Policy,
+    target: Option<&str>,
+) -> Result<(String, String), String> {
     let url = parse_url(target.unwrap_or(""))?;
     if !policy.allows_host(&url.host) {
         return Err(format!("host {} is not allowed", url.host));
@@ -246,6 +253,132 @@ pub fn audio_list() -> Result<String, String> {
     Ok(serde_json::to_string_pretty(&devices).map_err(|err| err.to_string())?)
 }
 
+pub fn audio_play(home: &Home, target: Option<&str>) -> Result<String, String> {
+    let relative = target
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| "sound file is required".to_string())?;
+    let path = workspace_file(home, relative)?;
+    if !path.is_file() {
+        return Err("path is not a file".into());
+    }
+    if home.root.join("audio.stub").exists() {
+        fs::write(home.mind_dir().join("played.txt"), relative).map_err(|err| err.to_string())?;
+        return Ok(format!("played {relative}"));
+    }
+    if cfg!(target_os = "macos") && which("afplay") {
+        run_ok(Command::new("afplay").arg(&path))?;
+        return Ok(format!("played {relative}"));
+    }
+    if which("aplay") {
+        run_ok(Command::new("aplay").arg(&path))?;
+        return Ok(format!("played {relative}"));
+    }
+    if which("paplay") {
+        run_ok(Command::new("paplay").arg(&path))?;
+        return Ok(format!("played {relative}"));
+    }
+    if which("ffplay") {
+        run_ok(
+            Command::new("ffplay")
+                .args(["-nodisp", "-autoexit"])
+                .arg(&path),
+        )?;
+        return Ok(format!("played {relative}"));
+    }
+    Err("no sound player is available".into())
+}
+
+pub fn clip_read(home: &Home) -> Result<String, String> {
+    let stub = home.root.join("clip.stub");
+    if stub.exists() {
+        return fs::read_to_string(stub).map_err(|err| err.to_string());
+    }
+    if cfg!(target_os = "macos") && which("pbpaste") {
+        return command_text(Command::new("pbpaste"));
+    }
+    if which("wl-paste") {
+        return command_text(Command::new("wl-paste"));
+    }
+    if which("xclip") {
+        let mut command = Command::new("xclip");
+        command.args(["-selection", "clipboard", "-o"]);
+        return command_text(command);
+    }
+    if which("xsel") {
+        let mut command = Command::new("xsel");
+        command.args(["--clipboard", "--output"]);
+        return command_text(command);
+    }
+    Err("no clipboard is available".into())
+}
+
+pub fn clip_write(home: &Home, text: Option<&str>) -> Result<String, String> {
+    let value = text.unwrap_or("");
+    if value.len() > 32_000 {
+        return Err("clipboard text is too long".into());
+    }
+    let stub = home.root.join("clip.stub");
+    if stub.exists() || home.root.join("audio.stub").exists() {
+        fs::write(&stub, value).map_err(|err| err.to_string())?;
+        return Ok("wrote the clipboard".into());
+    }
+    if cfg!(target_os = "macos") && which("pbcopy") {
+        pipe_text(Command::new("pbcopy"), value)?;
+        return Ok("wrote the clipboard".into());
+    }
+    if which("wl-copy") {
+        pipe_text(Command::new("wl-copy"), value)?;
+        return Ok("wrote the clipboard".into());
+    }
+    if which("xclip") {
+        let mut command = Command::new("xclip");
+        command.args(["-selection", "clipboard"]);
+        pipe_text(command, value)?;
+        return Ok("wrote the clipboard".into());
+    }
+    if which("xsel") {
+        let mut command = Command::new("xsel");
+        command.args(["--clipboard", "--input"]);
+        pipe_text(command, value)?;
+        return Ok("wrote the clipboard".into());
+    }
+    Err("no clipboard is available".into())
+}
+
+fn command_text(mut command: Command) -> Result<String, String> {
+    let output = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output()
+        .map_err(|err| err.to_string())?;
+    if !output.status.success() {
+        return Err(String::from_utf8_lossy(&output.stderr).trim().to_string());
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).to_string())
+}
+
+fn pipe_text(mut command: Command, text: &str) -> Result<(), String> {
+    let mut child = command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|err| err.to_string())?;
+    if let Some(mut stdin) = child.stdin.take() {
+        use std::io::Write;
+        stdin
+            .write_all(text.as_bytes())
+            .map_err(|err| err.to_string())?;
+    }
+    let output = child.wait_with_output().map_err(|err| err.to_string())?;
+    if !output.status.success() {
+        return Err(String::from_utf8_lossy(&output.stderr).trim().to_string());
+    }
+    Ok(())
+}
+
 pub fn list_files(home: &Home, target: Option<&str>) -> Result<String, String> {
     let relative = target.unwrap_or(".");
     let dir = if relative.is_empty() || relative == "." || relative == "/" || relative == "home" {
@@ -321,7 +454,11 @@ fn capture_into(home: &Home, target: Option<&str>, relative: &str) -> Result<(),
         return Err("no camera is attached".into());
     }
     let chosen = target
-        .and_then(|name| cameras.iter().find(|camera| camera.name == name || camera.path == name))
+        .and_then(|name| {
+            cameras
+                .iter()
+                .find(|camera| camera.name == name || camera.path == name)
+        })
         .unwrap_or(&cameras[0]);
     if which("ffmpeg") {
         if cfg!(target_os = "macos") {
@@ -478,7 +615,13 @@ fn launch_browser(url: &str) {
             .status();
         return;
     }
-    for binary in ["xdg-open", "chromium", "chromium-browser", "google-chrome", "firefox"] {
+    for binary in [
+        "xdg-open",
+        "chromium",
+        "chromium-browser",
+        "google-chrome",
+        "firefox",
+    ] {
         if which(binary) {
             let _ = Command::new(binary)
                 .arg(url)
@@ -724,7 +867,9 @@ mod tests {
         let html = r#"<html><title>Hello</title><a href="/next">n</a><p>Body text</p></html>"#;
         assert_eq!(extract_title(html).as_deref(), Some("Hello"));
         assert!(extract_text(html).contains("Body text"));
-        assert!(!extract_text("<style>body{color:red}</style><p>Visible</p>").contains("color:red"));
+        assert!(
+            !extract_text("<style>body{color:red}</style><p>Visible</p>").contains("color:red")
+        );
         let links = extract_links(html, "https://example.com/docs");
         assert_eq!(links, vec!["https://example.com/next".to_string()]);
         let rewritten = rewrite_html(
@@ -739,9 +884,6 @@ mod tests {
         assert_eq!(normalize_target("google"), "https://www.google.com");
         assert_eq!(normalize_target("amazon"), "https://www.amazon.com");
         assert_eq!(normalize_target("example.com"), "https://example.com");
-        assert_eq!(
-            parse_url("google").unwrap().href,
-            "https://www.google.com"
-        );
+        assert_eq!(parse_url("google").unwrap().href, "https://www.google.com");
     }
 }

@@ -35,8 +35,11 @@ Expected host results:
 
 | Check | Result |
 |---|---|
-| `cargo test` | 12 unit tests, 44 runtime integration tests, and 1 web console test pass |
-| `skill.list` | 64 catalog lines |
+| `cargo test` | 16 unit tests, 48 runtime integration tests, and 1 web console test pass |
+| `skill.list` | 79 catalog lines |
+| `do world.write place:desk --text "the small lamp"` | `remembered place:desk` |
+| `do remind.list` | JSON reminder list |
+| `do patrol.read` | JSON patrol snapshot |
 | Linux typed actions | JSON for time, health, disk, network, processes, users, connections, and services |
 | `flipper.list` with no Flipper attached | `[]` or Bluetooth names only |
 | `flipper.list` after `touch "$SMOKE/flipper.stub"` | USB and Bluetooth stub devices |
@@ -102,7 +105,7 @@ Expected Docker results:
 
 | Check | Result |
 |---|---|
-| `skill.list` | 64 catalog lines |
+| `skill.list` | 79 catalog lines |
 | `health.read` | Debian 13 facts |
 | `proc.list` | Owner role, guests, and Debian processes |
 | `user.list` | Debian user names |

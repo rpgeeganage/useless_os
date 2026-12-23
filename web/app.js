@@ -12,6 +12,8 @@ const sessionCount = document.getElementById("session-count");
 const showMore = document.getElementById("show-more");
 const fileList = document.getElementById("file-list");
 const fileCount = document.getElementById("file-count");
+const worldList = document.getElementById("world-list");
+const worldMeta = document.getElementById("world-meta");
 const viewer = document.getElementById("viewer");
 const viewerTitle = document.getElementById("viewer-title");
 const browseForm = document.getElementById("browse-form");
@@ -387,11 +389,38 @@ async function startConsole() {
   refreshStatus();
   refreshView();
   refreshFiles();
+  refreshWorld();
   setInterval(refreshStatus, 5000);
   setInterval(() => pollEvents(true), 1500);
   setInterval(refreshView, 1500);
   setInterval(refreshFiles, 4000);
+  setInterval(refreshWorld, 4000);
   promptBox.focus();
+}
+
+async function refreshWorld() {
+  if (!worldList || !worldMeta) return;
+  try {
+    const data = await fetch("/api/world").then((res) => res.json());
+    const facts = Array.isArray(data.world) ? data.world : [];
+    const reminders = Array.isArray(data.reminders) ? data.reminders : [];
+    const patrol = data.patrol || {};
+    worldMeta.textContent = patrol.health || "watch";
+    const rows = [];
+    rows.push(`<li><button type="button" class="child"><span class="child-name">patrol</span><span class="child-meta">${escapeHtml(patrol.health || "ok")}</span></button></li>`);
+    facts.slice(0, 8).forEach((fact) => {
+      rows.push(`<li><button type="button" class="child"><span class="child-name">${escapeHtml(fact.key || "")}</span><span class="child-meta">fact</span></button></li>`);
+    });
+    reminders.filter((item) => !item.fired).slice(0, 6).forEach((item) => {
+      rows.push(`<li><button type="button" class="child"><span class="child-name">${escapeHtml(item.id || "")}</span><span class="child-meta">remind</span></button></li>`);
+    });
+    if (data.watch && data.watch.guest) {
+      rows.push(`<li><button type="button" class="child"><span class="child-name">${escapeHtml(data.watch.guest)}</span><span class="child-meta">watcher</span></button></li>`);
+    }
+    worldList.innerHTML = rows.join("");
+  } catch (err) {
+    worldMeta.textContent = "watch";
+  }
 }
 
 startConsole();

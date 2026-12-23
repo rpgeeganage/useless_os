@@ -96,25 +96,29 @@ pub fn execute(home: &Home, bundle: &Bundle, request: Request<'_>) -> Result<Str
         "flipper.list" => flipper_call(home, || crate::flipper::list(home)),
         "flipper.status" => flipper_call(home, || crate::flipper::status(home)),
         "flipper.storage" => flipper_call(home, || crate::flipper::storage(home, request.target)),
-        "flipper.gpio" => {
-            flipper_call(home, || crate::flipper::gpio(home, request.target, request.text))
-        }
+        "flipper.gpio" => flipper_call(home, || {
+            crate::flipper::gpio(home, request.target, request.text)
+        }),
         "flipper.nfc.read" => flipper_call(home, || crate::flipper::nfc_read(home)),
         "flipper.nfc.write" => flipper_call(home, || {
             crate::flipper::nfc_write(home, request.target, request.text)
         }),
-        "flipper.ir" => flipper_call(home, || crate::flipper::ir(home, request.target, request.text)),
-        "flipper.subghz" => {
-            flipper_call(home, || crate::flipper::subghz(home, request.target, request.text))
-        }
+        "flipper.ir" => flipper_call(home, || {
+            crate::flipper::ir(home, request.target, request.text)
+        }),
+        "flipper.subghz" => flipper_call(home, || {
+            crate::flipper::subghz(home, request.target, request.text)
+        }),
         "flipper.hid" => flipper_call(home, || crate::flipper::hid(home, request.text)),
         "flipper.console" => flipper_call(home, || {
             crate::flipper::console(home, request.target, request.text)
         }),
-        "usb.list" => device_call(home, || crate::events::list_usb(home).map_err(|err| err.to_string())),
-        "event.list" => {
-            device_call(home, || crate::events::list_events(home).map_err(|err| err.to_string()))
-        }
+        "usb.list" => device_call(home, || {
+            crate::events::list_usb(home).map_err(|err| err.to_string())
+        }),
+        "event.list" => device_call(home, || {
+            crate::events::list_events(home).map_err(|err| err.to_string())
+        }),
         "browse.open" => crate::desktop::browse_open(home, &bundle.policy, request.target)
             .map_err(GateError::Denied),
         "cam.list" => device_call(home, || crate::desktop::cam_list(home)),
@@ -122,6 +126,34 @@ pub fn execute(home: &Home, bundle: &Bundle, request: Request<'_>) -> Result<Str
         "media.show" => crate::desktop::media_show(home, request.target).map_err(GateError::Denied),
         "screen.snap" => device_call(home, || crate::desktop::screen_snap(home)),
         "audio.list" => device_call(home, crate::desktop::audio_list),
+        "audio.play" => device_call(home, || crate::desktop::audio_play(home, request.target)),
+        "clip.read" => device_call(home, || crate::desktop::clip_read(home)),
+        "clip.write" => device_call(home, || crate::desktop::clip_write(home, request.text)),
+        "world.read" => crate::world::read(home, request.target).map_err(GateError::Denied),
+        "world.write" => {
+            crate::world::write(home, request.target, request.text).map_err(GateError::Denied)
+        }
+        "world.find" => crate::world::find(home, request.target).map_err(GateError::Denied),
+        "world.forget" => crate::world::forget(home, request.target).map_err(GateError::Denied),
+        "world.backup" => owner_world(home, || crate::world::backup(home)),
+        "gap.record" => owner_world(home, || {
+            crate::world::record_gap(home, request.target, request.text)
+        }),
+        "remind.set" => {
+            crate::remind::set(home, request.target, request.text).map_err(GateError::Denied)
+        }
+        "remind.list" => crate::remind::list(home).map_err(GateError::Denied),
+        "remind.cancel" => crate::remind::cancel(home, request.target).map_err(GateError::Denied),
+        "patrol.read" => owner_world(home, || crate::patrol::read(home)),
+        "media.list" => owner_world(home, || crate::media::list(home)),
+        "media.copy_in" => owner_world(home, || {
+            crate::media::copy_in(home, request.target, request.text)
+        }),
+        "media.copy_out" => owner_world(home, || {
+            crate::media::copy_out(home, request.target, request.text)
+        }),
+        "watch.set" => owner_world(home, || crate::world::set_watch(home, request.target)),
+        "watch.read" => owner_world(home, || crate::world::read_watch(home)),
         other => Err(GateError::Denied(format!("unknown action {other}"))),
     };
 
@@ -148,12 +180,41 @@ fn read_self(home: &Home, bundle: &Bundle) -> Result<String, GateError> {
         frontier_ready: llm::frontier_ready(home),
         rights: bundle.policy.actions.clone(),
         guests,
-        health: "ok".into(),
+        health: if home.guest.is_some() {
+            "ok".into()
+        } else {
+            crate::patrol::snapshot(home)
+                .map(|patrol| patrol.health)
+                .unwrap_or_else(|_| "ok".into())
+        },
         owner_alive: home.owner_pid_path().exists(),
         model_resident: home.llama_url_path().exists(),
         history_turns: crate::mind::load_history(home)
             .map(|lines| lines.len() / 2)
             .unwrap_or(0),
+        disk_free_bytes: crate::observe::disk_status(
+            &home.workspace_dir(),
+            &home.workspace_dir(),
+            ".",
+        )
+        .map(|disk| disk.filesystem_free_bytes)
+        .unwrap_or(0),
+        devices: if home.guest.is_some() {
+            Vec::new()
+        } else {
+            crate::events::attached_names(home)
+        },
+        world_facts: crate::world::load_facts(home)
+            .map(|facts| facts.len())
+            .unwrap_or(0),
+        reminders_open: crate::remind::open_count(home),
+        watch_guest: if home.guest.is_some() {
+            String::new()
+        } else {
+            crate::world::load_watch(home)
+                .map(|watch| watch.guest)
+                .unwrap_or_default()
+        },
     };
     fs::write(home.self_path(), serde_json::to_vec_pretty(&model)?)?;
     Ok(serde_json::to_string_pretty(&model)?)
@@ -450,10 +511,7 @@ fn download_file(
         )));
     }
     if jar.exists() {
-        let _ = crate::state::write_private(
-            &jar,
-            &fs::read_to_string(&jar).unwrap_or_default(),
-        );
+        let _ = crate::state::write_private(&jar, &fs::read_to_string(&jar).unwrap_or_default());
     }
     Ok(format!("saved {dest_name}"))
 }
@@ -762,7 +820,8 @@ fn tell_guest(home: &Home, target: Option<&str>, text: Option<&str>) -> Result<S
         trusted_dir: home.root.clone(),
     };
     let history = crate::mind::working_set(
-        &crate::mind::load_history(&guest_home).map_err(|err| GateError::Denied(err.to_string()))?,
+        &crate::mind::load_history(&guest_home)
+            .map_err(|err| GateError::Denied(err.to_string()))?,
     );
     let reply = crate::agent::turn(&guest_runtime, message, &history)
         .map_err(|err| GateError::Denied(err.to_string()))?;
@@ -1003,7 +1062,9 @@ fn read_connections() -> Result<String, GateError> {
 }
 
 fn list_services() -> Result<String, GateError> {
-    Ok(serde_json::to_string_pretty(&crate::observe::service_list())?)
+    Ok(serde_json::to_string_pretty(
+        &crate::observe::service_list(),
+    )?)
 }
 
 fn service_status(target: Option<&str>) -> Result<String, GateError> {
@@ -1012,17 +1073,35 @@ fn service_status(target: Option<&str>) -> Result<String, GateError> {
     Ok(serde_json::to_string_pretty(&status)?)
 }
 
-fn flipper_call(home: &Home, run: impl FnOnce() -> Result<String, String>) -> Result<String, GateError> {
+fn flipper_call(
+    home: &Home,
+    run: impl FnOnce() -> Result<String, String>,
+) -> Result<String, GateError> {
     if home.guest.is_some() {
         return Err(GateError::Denied("a guest cannot control a Flipper".into()));
     }
     run().map_err(GateError::Denied)
 }
 
-fn device_call(home: &Home, run: impl FnOnce() -> Result<String, String>) -> Result<String, GateError> {
+fn device_call(
+    home: &Home,
+    run: impl FnOnce() -> Result<String, String>,
+) -> Result<String, GateError> {
     if home.guest.is_some() {
         return Err(GateError::Denied(
             "a guest cannot list host devices or events".into(),
+        ));
+    }
+    run().map_err(GateError::Denied)
+}
+
+fn owner_world(
+    home: &Home,
+    run: impl FnOnce() -> Result<String, String>,
+) -> Result<String, GateError> {
+    if home.guest.is_some() {
+        return Err(GateError::Denied(
+            "a guest cannot run that device world action".into(),
         ));
     }
     run().map_err(GateError::Denied)

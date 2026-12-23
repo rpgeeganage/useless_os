@@ -134,6 +134,13 @@ impl Policy {
             "file.stat".into(),
             "file.pack".into(),
             "file.unpack".into(),
+            "world.read".into(),
+            "world.write".into(),
+            "world.find".into(),
+            "world.forget".into(),
+            "remind.set".into(),
+            "remind.list".into(),
+            "remind.cancel".into(),
         ];
         subset
     }

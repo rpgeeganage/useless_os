@@ -32,7 +32,7 @@ EOF
 
 chroot "$ROOTFS" apt-get update
 chroot "$ROOTFS" apt-get install -y --no-install-recommends \
-  linux-image-arm64 systemd-sysv dbus ca-certificates curl ffmpeg libgomp1 chromium xdg-utils apt kmod \
+  linux-image-arm64 systemd-sysv dbus ca-certificates curl ffmpeg libgomp1 chromium xdg-utils alsa-utils apt kmod \
   initramfs-tools dosfstools raspi-firmware
 
 install -d "$ROOTFS/usr/lib/useless/bin" \

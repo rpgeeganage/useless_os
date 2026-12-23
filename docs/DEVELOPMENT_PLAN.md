@@ -41,6 +41,8 @@ The owning agent is a resident process. Console, web, and `intend` are surfaces 
 21. Full conversation history lives on disk. The model sees a trimmed working set.
 22. Outer rails wrap the owner: one turn at a time, turn timeout, observation cap, stale lock recovery, and guest pid identity.
 23. After start, the owner writes the self-model and revives guests that were alive before a restart.
+24. The owner is a sentinel. It patrols disk, memory, the local model, guests, and due reminders, and writes notices into the device event stream. Patrol does not take the model lock.
+25. The device keeps a small world: durable facts, reminders, missing-job gaps, a workspace backup, removable-disk copy, clipboard, sound play, and a named watch guest. There is still no shell.
 
 ## Build order
 
@@ -56,13 +58,14 @@ The owning agent is a resident process. Console, web, and `intend` are surfaces 
 10. Rig mind loop, native llama-server tools, folder copy, file download, and real-browser browse.
 11. Non-commercial license. Owner keeps all rights.
 12. Docs, host tests, secondary verification, commit, push, and `v0.0.2`.
+13. Sentinel world: patrol, world memory, reminders, gaps, removable disks, clipboard, sound play, backup, watch guest, and the web world map.
 
 ## Status
 
 | Item | State |
 |---|---|
 | Agent console as user prompt | Done |
-| Signed skills and catalog | Done. 64 Agent Skills folders |
+| Signed skills and catalog | Done. 79 Agent Skills folders |
 | Desktop jobs | Done for typed actions and the web viewer. Host stub camera, `browse.open` of `https://example.com` and `google`, `audio.list`, and CLI text output passed. Live webcam without `camera.stub`, a real screenshot, and Qwen ordinary-language desktop turns were not run |
 | Device events and console banner | Done. CLI and web print the ASCII banner, the bigger-LLM notice, and the connected-device notice |
 | Flipper companion | Done for stub and host path. This cut found no extra uncommitted Flipper patch beyond the companion already on `main`. No Flipper was attached, so live USB/HID hardware is unverified |
@@ -77,15 +80,16 @@ The owning agent is a resident process. Console, web, and `intend` are surfaces 
 | Guest memory and revive | Done |
 | Living self-model | Done. Boot and owner turns write self.json |
 | Web console | Codex-style terminal with banner, bigger-LLM notice, live device events, script-capable viewer, stub camera, and chat. Host smoke opened Example Domain and Google in the viewer |
-| Tests | `cargo test`: 12 unit tests, 44 runtime integration tests, and 1 web console test passed |
-| Host smoke | Passed. 64 skills. `dir.copy`, `file.download` of `https://example.com/`, `browse.open google` returning `https://www.google.com`, stub `intend`, Flipper list `[]`, and the web viewer |
+| Sentinel world | Done for typed actions, 15 new skills, owner patrol, guest world memory, and the web world map. Host stub smoke passed for world facts, reminders, patrol, removable-disk copy, clipboard, sound play, backup, and gaps. Live Qwen ordinary-language sentinel turns were not run |
+| Tests | `cargo test`: 16 unit tests, 48 runtime integration tests, and 1 web console test passed |
+| Host smoke | Passed. 79 skills. World write/find, reminder set/list, patrol, stub disk copy, clipboard, sound stub, workspace backup, and gap record |
 | Docker image | Not rebuilt on this Mac in this cut. The release workflow rebuilds ARM64, x86_64, and Pi images |
 | Docker local-model smoke | Not rerun in this cut |
 | License | Non-commercial. Ruwan Geeganage keeps all rights |
-| Secondary verification | Passed. Independent check reran `cargo test`, CLI smoke for 64 skills, folder copy, download, Google browse, Flipper list, and the web viewer. Docker, live Qwen tools, and hardware were not run |
+| Secondary verification | Passed. Independent check reran `cargo test`, 79-skill smoke, world memory, reminders, patrol, stub disk copy, clipboard, sound stub, backup, gaps, guest world memory, and guest patrol/disk denial. Docker, live Qwen tools, ISO boot, real clipboard hardware, and real USB disks were not run |
 | Release workflow | Run `51311561592` failed the x86_64 ISO with about 2.1 GiB free. Rebuild `51321235071` built ARM64, x86_64, and Pi images. Publish then failed while downloading the Pi artifact after the ARM64 and x86_64 artifacts were already on the runner. The publish job now uploads one image family at a time |
 | ISO, VM disk, and Pi image | Rebuild `51321235071` produced x86_64 ISO `2.9G`, x86_64 VM disk `4.7G`, ARM64 ISO `3.3G`, ARM64 VM disk `5.3G`, and Pi image `5.7G`. The GitHub release was not created on that run |
 
 ## Next concrete step
 
-Publish `v0.0.2` from the successful rebuild artifacts, then boot the x86_64 ISO in a VM and the Pi image on a Pi. Connect a real camera and a real Flipper. Run a Qwen ordinary-language turn that uses native tools. Live `mind.enhance` still needs a frontier key.
+Publish `v0.0.2` from the successful rebuild artifacts, then boot the x86_64 ISO in a VM and the Pi image on a Pi. Connect a real camera and a real Flipper. Run a Qwen ordinary-language turn that uses native tools, including a reminder or world-memory job. Live `mind.enhance` still needs a frontier key. Commit and push this sentinel cut when asked.

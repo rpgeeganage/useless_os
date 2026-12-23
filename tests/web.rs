@@ -123,6 +123,16 @@ fn web_console_serves_the_ui_and_runs_a_stub_turn() {
     assert!(page.contains("Camera"), "{page}");
     assert!(page.contains("browse-open"), "{page}");
     assert!(page.contains("allow-scripts"), "{page}");
+    assert!(page.contains("/device/world"), "{page}");
+
+    let world = http(
+        &addr,
+        "GET /api/world HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
+    );
+    assert!(
+        world.contains("patrol") || world.contains("world"),
+        "{world}"
+    );
 
     let view = http(
         &addr,
@@ -141,10 +151,7 @@ fn web_console_serves_the_ui_and_runs_a_stub_turn() {
         "GET /api/hello HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
     );
     assert!(hello.contains("owning mind"), "{hello}");
-    assert!(
-        hello.contains("not connected to a bigger LLM"),
-        "{hello}"
-    );
+    assert!(hello.contains("not connected to a bigger LLM"), "{hello}");
 
     let status = http(
         &addr,

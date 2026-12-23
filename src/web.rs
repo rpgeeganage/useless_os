@@ -58,6 +58,7 @@ fn handle(session: Arc<Session>, mut request: Request) {
         (Method::Get, "/api/history") => json_ok(history(&session)),
         (Method::Get, "/api/events") => json_ok(events(&session, request.url())),
         (Method::Get, "/api/hello") => json_ok(hello(&session)),
+        (Method::Get, "/api/world") => json_ok(world_map(&session)),
         (Method::Get, "/api/view") => json_ok(view(&session)),
         (Method::Get, "/api/files") => files(&session, request.url()),
         (Method::Get, "/api/media") => media(&session, request.url()),
@@ -123,6 +124,19 @@ fn status(session: &Session) -> Value {
     })
 }
 
+fn world_map(session: &Session) -> Value {
+    let home = &session.runtime.home;
+    json!({
+        "self": fact(session, "self.read"),
+        "patrol": crate::patrol::snapshot(home).ok(),
+        "world": crate::world::load_facts(home).unwrap_or_default(),
+        "reminders": crate::remind::load(home).unwrap_or_default(),
+        "gaps": crate::world::load_gaps(home).unwrap_or_default(),
+        "watch": crate::world::load_watch(home).unwrap_or_default(),
+        "devices": crate::events::attached_names(home),
+    })
+}
+
 fn hello(session: &Session) -> Value {
     let attached = crate::events::attached_names(&session.runtime.home);
     json!({
@@ -156,7 +170,11 @@ fn view(session: &Session) -> Value {
 
 fn files(session: &Session, url: &str) -> Response<std::io::Cursor<Vec<u8>>> {
     let path = query_value(url, "path");
-    let target = if path.is_empty() { None } else { Some(path.as_str()) };
+    let target = if path.is_empty() {
+        None
+    } else {
+        Some(path.as_str())
+    };
     match crate::desktop::list_files(&session.runtime.home, target) {
         Ok(text) => asset("application/json; charset=utf-8", &text),
         Err(err) => json_err(400, &err),

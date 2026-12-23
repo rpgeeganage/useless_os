@@ -22,4 +22,14 @@ pub struct SelfModel {
     pub model_resident: bool,
     #[serde(default)]
     pub history_turns: usize,
+    #[serde(default)]
+    pub disk_free_bytes: u64,
+    #[serde(default)]
+    pub devices: Vec<String>,
+    #[serde(default)]
+    pub world_facts: usize,
+    #[serde(default)]
+    pub reminders_open: usize,
+    #[serde(default)]
+    pub watch_guest: String,
 }

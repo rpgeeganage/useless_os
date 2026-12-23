@@ -14,7 +14,9 @@ The device exists to run one owning agent. The body is the runtime. The mind is 
 | Driver | Compiled adapter. `stub` for host tests. `llama.cpp` for the Docker image. |
 | Mind | The resident owning agent. Console, web, and `intend` attach to that owner. |
 | Vault | Byte-for-byte copy of the last verified prompt, policy, skills, manifest, and model. |
-| Self-model | JSON record of identity, hashes, driver, rights, guests, and health. |
+| Self-model | JSON record of identity, hashes, driver, rights, guests, health, disk, devices, world facts, and reminders. |
+| World | Durable facts, reminders, gaps, backup, and a named watch guest. |
+| Patrol | Owner watch of disk, memory, model, guests, and due reminders. |
 | Guests | Named natural-language agents owned by the body. |
 | Flipper | Companion device. The body talks to it. It does not run the owning mind. |
 | Events | USB, disk, network, and Flipper changes. The owner pushes a notice to the open console. |

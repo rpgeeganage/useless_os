@@ -37,6 +37,8 @@ Guest agents are natural-language programs owned by the body. Each guest has a n
 16. Package requests use the normal OS package manager. The body shows the trusted Debian source before install. Unknown download sites are refused.
 17. One owner process holds conversation history and runs one turn at a time.
 18. After boot, a previous vault is copied to `vault.prev`.
+19. The owner patrols disk, memory, the local model, guests, and due reminders, and writes notices into the same event stream as device attach.
+20. World facts, reminders, gaps, backups, removable-disk copies, clipboard, and sound play stay typed body actions. There is still no shell.
 
 ## 3. Repository layout
 
@@ -220,12 +222,30 @@ Allowed default actions:
 | `media.show` | workspace image path | unused | Shows a workspace image in the viewer |
 | `screen.snap` | unused | unused | Saves a screenshot under `workspace/screen/`. Guests are denied |
 | `audio.list` | unused | unused | Lists sound devices. Guests are denied |
+| `audio.play` | workspace sound path | unused | Plays a workspace sound. Guests are denied |
+| `clip.read` | unused | unused | Reads the clipboard. Guests are denied |
+| `clip.write` | unused | clipboard text | Writes the clipboard. Guests are denied |
+| `world.read` | optional fact name | unused | Reads one world fact or the whole world |
+| `world.write` | fact name | fact text | Stores a durable world fact |
+| `world.find` | search text | unused | Finds world facts by name or text |
+| `world.forget` | fact name | unused | Deletes one world fact |
+| `world.backup` | unused | unused | Packs the workspace into `backups/backup-<unix>.tar.gz`. Guests are denied |
+| `gap.record` | missing job | what was tried | Records a job the catalog cannot do. Guests are denied |
+| `remind.set` | reminder name | time then message | Sets a reminder. Time is Unix, minutes, or `10s`, `5m`, `1h` |
+| `remind.list` | unused | unused | Lists reminders |
+| `remind.cancel` | reminder name | unused | Cancels a reminder |
+| `patrol.read` | unused | unused | Returns the latest sentinel patrol. Guests are denied |
+| `media.list` | unused | unused | Lists removable disks the body can see. Guests are denied |
+| `media.copy_in` | `disk/path` | workspace destination | Copies from a removable disk into the workspace. Guests are denied |
+| `media.copy_out` | workspace path | `disk/path` | Copies from the workspace onto a removable disk. Guests are denied |
+| `watch.set` | guest name, or empty to clear | unused | Names a guest as the watcher. Notices are logged. The body does not start a guest turn. Guests are denied |
+| `watch.read` | unused | unused | Returns the watch guest and recent watch notices. Guests are denied |
 
 Any other action name is denied, including `network.connect`. If the denied name is a skill in the vault, the body says it is a skill and asks for `skill.read`.
 
 ### Resident owner
 
-`useless owner` is the resident owning agent. It requires boot. It starts a localhost listener, writes `owner.pid` and `owner.port`, restores guest processes that were not stopped, and writes the self-model. If the signed driver is `llama.cpp` and `llama-server` is installed, the owner starts that server against the vault model and keeps it loaded.
+`useless owner` is the resident owning agent. It requires boot. It starts a localhost listener, writes `owner.pid` and `owner.port`, restores guest processes that were not stopped, starts the device watch and patrol, and writes the self-model. If the signed driver is `llama.cpp` and `llama-server` is installed, the owner starts that server against the vault model and keeps it loaded. Patrol never takes the model lock.
 
 Console, web, and `intend` attach to the owner. If the owner is not running, those commands start it. One turn runs at a time. History is stored in `mind/history.jsonl`. The model sees a trimmed working set: a short summary of older lines plus the last 12 history lines. Each body result is capped at 2000 characters. A turn times out after 300 seconds.
 
@@ -358,7 +378,11 @@ A successful command exits `0`. A runtime error exits `1`. A CLI parse error exi
 | `src/observe.rs` | time, health, disk, network, process, service, user, log, and file facts |
 | `src/flipper.rs` | Flipper USB/Bluetooth discovery and typed companion actions |
 | `src/events.rs` | USB, disk, network, and Flipper watch, plus event notices |
-| `src/desktop.rs` | Browse, camera, pictures, screenshots, and sound devices |
+| `src/desktop.rs` | Browse, camera, pictures, screenshots, sound, and clipboard |
+| `src/world.rs` | Durable world facts, gaps, backup, and the watch guest |
+| `src/remind.rs` | Reminders |
+| `src/patrol.rs` | Sentinel patrol of disk, memory, model, guests, and due reminders |
+| `src/media.rs` | Removable-disk list and confined copy |
 | `src/banner.rs` | Console ASCII art and the bigger-LLM notice |
 | `src/archive.rs` | workspace pack and unpack |
 | `src/pkg.rs` | Debian package search, source preview, and install |
@@ -369,7 +393,7 @@ A successful command exits `0`. A runtime error exits `1`. A CLI parse error exi
 
 ## 12. Tests
 
-`cargo test` runs unit tests in `src/llm.rs`, `src/mind.rs`, `src/observe.rs`, `src/pkg.rs`, `src/events.rs`, `src/desktop.rs`, `src/flipper.rs`, and `src/harness.rs`, plus `tests/runtime.rs` and `tests/web.rs` with the stub driver. The tests cover llama reply extraction, history trim, observation cap, UTC formatting, package-name rejection, signature failure, workspace confinement, symlink and hard-link escape, network deny, guest build/tell/kill, guest history, guest package denial, Agent Skills load and read, missing frontmatter, skill name mismatch, a skill name used as a body action, tampered skill signature, everyday file actions, folder copy, download deny, Linux health jobs, the Linux capability slice, Flipper stub actions, guest Flipper denial, Flipper path and pin rejection, stub USB attach notices, guest device-list denial, stub camera snap, browse deny without an allowed host, guest camera denial, archive escape rejection, package search on the host or Debian, secret status, bad model hash, model symlink escape, `mind.ask`, signed LLM update, update refusal after a prompt change, policy denial of a driver, gated home and list actions, agent turns that do not parse the user prompt, owner history across turns, fetch deny, frontier deny without a key, non-http fetch rejection, and a web console stub turn.
+`cargo test` runs unit tests in `src/llm.rs`, `src/mind.rs`, `src/observe.rs`, `src/pkg.rs`, `src/events.rs`, `src/desktop.rs`, `src/flipper.rs`, `src/harness.rs`, `src/world.rs`, `src/remind.rs`, `src/patrol.rs`, and `src/media.rs`, plus `tests/runtime.rs` and `tests/web.rs` with the stub driver. The tests cover llama reply extraction, history trim, observation cap, UTC formatting, package-name rejection, signature failure, workspace confinement, symlink and hard-link escape, network deny, guest build/tell/kill, guest history, guest package denial, Agent Skills load and read, missing frontmatter, skill name mismatch, a skill name used as a body action, tampered skill signature, everyday file actions, folder copy, download deny, Linux health jobs, the Linux capability slice, Flipper stub actions, guest Flipper denial, Flipper path and pin rejection, stub USB attach notices, guest device-list denial, stub camera snap, browse deny without an allowed host, guest camera denial, archive escape rejection, package search on the host or Debian, secret status, bad model hash, model symlink escape, `mind.ask`, signed LLM update, update refusal after a prompt change, policy denial of a driver, gated home and list actions, agent turns that do not parse the user prompt, owner history across turns, fetch deny, frontier deny without a key, non-http fetch rejection, world memory, reminders, patrol notices, stub removable-disk copy, clipboard, sound stub, workspace backup, guest world memory, guest patrol and disk denial, and a web console stub turn.
 
 ## 13. Docker appliance
 

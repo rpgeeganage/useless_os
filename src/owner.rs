@@ -47,13 +47,16 @@ pub fn run(runtime: Runtime) -> Result<String, RuntimeError> {
     }
     clear_stale(&runtime.home);
 
-    let listener = TcpListener::bind("127.0.0.1:0")
-        .map_err(|err| RuntimeError::Message(err.to_string()))?;
+    let listener =
+        TcpListener::bind("127.0.0.1:0").map_err(|err| RuntimeError::Message(err.to_string()))?;
     let port = listener
         .local_addr()
         .map_err(|err| RuntimeError::Message(err.to_string()))?
         .port();
-    fs::write(runtime.home.owner_pid_path(), format!("{}\n", std::process::id()))?;
+    fs::write(
+        runtime.home.owner_pid_path(),
+        format!("{}\n", std::process::id()),
+    )?;
     fs::write(runtime.home.owner_port_path(), format!("{port}\n"))?;
     println!("owner 127.0.0.1:{port}");
 
@@ -65,6 +68,7 @@ pub fn run(runtime: Runtime) -> Result<String, RuntimeError> {
     }
     crate::gate::revive_guests(&runtime.home).map_err(RuntimeError::from)?;
     crate::events::watch(runtime.home.clone());
+    let _ = crate::patrol::tick(&runtime.home);
     let _ = runtime.execute("self.read", None, None);
 
     let state = Arc::new(Mutex::new(OwnerState {
@@ -148,7 +152,10 @@ pub fn busy(runtime: &Runtime) -> bool {
     runtime.home.owner_busy_path().exists()
 }
 
-pub fn events(runtime: &Runtime, after: u64) -> Result<Vec<crate::events::DeviceEvent>, RuntimeError> {
+pub fn events(
+    runtime: &Runtime,
+    after: u64,
+) -> Result<Vec<crate::events::DeviceEvent>, RuntimeError> {
     ensure(runtime)?;
     let reply = call(
         &runtime.home,
@@ -182,8 +189,8 @@ fn handle(state: Arc<Mutex<OwnerState>>, mut stream: TcpStream) -> Result<(), Ru
     let mut reader = BufReader::new(stream.try_clone()?);
     let mut line = String::new();
     reader.read_line(&mut line)?;
-    let request: Request = serde_json::from_str(line.trim())
-        .map_err(|err| RuntimeError::Message(err.to_string()))?;
+    let request: Request =
+        serde_json::from_str(line.trim()).map_err(|err| RuntimeError::Message(err.to_string()))?;
     let reply = match request.op.as_str() {
         "ping" => Reply {
             ok: true,

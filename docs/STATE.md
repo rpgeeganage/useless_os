@@ -23,7 +23,21 @@ All mutable device state lives under `--home`, default `var/` on the host and `/
 | `mind/llama.url` | owner | Resident llama-server URL |
 | `mind/llama.pid` | owner | Resident llama-server pid |
 | `mind/flipper-console.json` | `flipper.console` | Last Flipper remote prompt and reply |
-| `mind/events.jsonl` | owner watch | Device attach, detach, and network notices |
+| `mind/events.jsonl` | owner watch and patrol | Device attach, detach, network, and patrol notices |
+| `mind/world.json` | `world.write` | Durable owner world facts |
+| `mind/reminders.json` | `remind.set` | Owner reminders |
+| `mind/gaps.json` | `gap.record` | Jobs the catalog could not do |
+| `mind/patrol.json` | owner patrol | Last sentinel snapshot |
+| `mind/patrol.keys` | owner patrol | Active patrol notice keys |
+| `mind/watch.json` | `watch.set` | Named watch guest |
+| `mind/watch.jsonl` | owner watch | Notices logged for the watch guest |
+| `mind/played.txt` | `audio.play` stub | Last stub-played sound path |
+| `agents/<name>/world.json` | guest `world.write` | Guest world facts |
+| `agents/<name>/reminders.json` | guest `remind.set` | Guest reminders |
+| `workspace/backups/` | `world.backup` | Workspace backup archives |
+| `media.stub` | test or host check | Stub removable disk directory |
+| `clip.stub` | test or host check | Stub clipboard file |
+| `audio.stub` | test or host check | Present when sound play should stay on the stub |
 | `mind/devices.json` | owner watch | Last scanned device snapshot |
 | `mind/view.json` | browse, camera, media, screen | Current desktop viewer state |
 | `mind/cookies.txt` | browse and download | Cookie jar for page fetches and file downloads |

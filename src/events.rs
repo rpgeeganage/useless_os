@@ -100,11 +100,26 @@ pub fn events_after(home: &Home, after: u64) -> Result<Vec<DeviceEvent>, StateEr
         .collect())
 }
 
+pub fn notice(
+    home: &Home,
+    kind: &str,
+    name: &str,
+    notice: &str,
+) -> Result<DeviceEvent, StateError> {
+    home.ensure_layout()?;
+    append_event(home, kind, name, notice)
+}
+
 pub fn watch(home: Home) {
     thread::spawn(move || {
         let _ = record_baseline(&home);
         loop {
-            let _ = scan_and_record(&home);
+            if let Ok(fresh) = scan_and_record(&home) {
+                for event in fresh {
+                    let _ = crate::world::note_watch(&home, &event.notice);
+                }
+            }
+            let _ = crate::patrol::tick(&home);
             thread::sleep(Duration::from_secs(2));
         }
     });
@@ -129,7 +144,10 @@ pub fn scan_and_record(home: &Home) -> Result<Vec<DeviceEvent>, StateError> {
             fresh.push(append_event(home, &device.kind, &device.name, &notice)?);
         }
     }
-    for device in previous.iter().filter(|device| !curr_keys.contains(*device)) {
+    for device in previous
+        .iter()
+        .filter(|device| !curr_keys.contains(*device))
+    {
         if let Some(notice) = detach_notice(device) {
             fresh.push(append_event(
                 home,
@@ -157,7 +175,10 @@ fn append_event(
     name: &str,
     notice: &str,
 ) -> Result<DeviceEvent, StateError> {
-    let seq = load_events(home)?.last().map(|event| event.seq + 1).unwrap_or(1);
+    let seq = load_events(home)?
+        .last()
+        .map(|event| event.seq + 1)
+        .unwrap_or(1);
     let event = DeviceEvent {
         seq,
         kind: kind.into(),
@@ -236,11 +257,7 @@ fn usb_devices() -> Vec<Device> {
                     continue;
                 }
                 let name = if product.is_empty() {
-                    format!(
-                        "USB {}:{}",
-                        vendor,
-                        read_trim(path.join("idProduct"))
-                    )
+                    format!("USB {}:{}", vendor, read_trim(path.join("idProduct")))
                 } else {
                     product
                 };
@@ -257,7 +274,10 @@ fn usb_devices() -> Vec<Device> {
         return devices;
     }
     if cfg!(target_os = "macos") {
-        if let Ok(output) = Command::new("ioreg").args(["-p", "IOUSB", "-l", "-w0"]).output() {
+        if let Ok(output) = Command::new("ioreg")
+            .args(["-p", "IOUSB", "-l", "-w0"])
+            .output()
+        {
             let text = String::from_utf8_lossy(&output.stdout);
             for line in text.lines() {
                 if let Some(name) = ioreg_name(line) {

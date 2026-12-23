@@ -13,7 +13,9 @@ This cut is an experiment. These statements are true of the current code.
 - Agent console where the terminal line is the user prompt
 - Signed Agent Skills pack for every user-facing job
 - Console and web ASCII banner, bigger-LLM notice, and live USB or device-connect notices
-- Desktop jobs through the console and web viewer: browse a page, use the camera, show pictures, take a screenshot, list sound devices, and browse workspace files. `browse.open` also opens a real browser when the machine can show one
+- Desktop jobs through the console and web viewer: browse a page, use the camera, show pictures, take a screenshot, list sound devices, play a workspace sound, use the clipboard, copy files to and from a removable disk the body lists, and browse workspace files. `browse.open` also opens a real browser when the machine can show one
+- World facts, reminders, missing-job gaps, workspace backup, a named watch guest, and a sentinel patrol of disk, memory, model, guests, and due reminders
+- Web console world map of patrol, facts, reminders, and the watch guest
 - Directory navigation, everyday file actions, folder copy, file download, pack and unpack, and policy-gated URL fetch
 - Rig mind loop for `llama.cpp` and `openai`, with body actions as native tools. Host tests still use the stub JSON loop
 - Read-only time, health, disk, network, process, and audit-log actions
@@ -51,6 +53,8 @@ This cut is an experiment. These statements are true of the current code.
 - Booting Debian or the 4B mind on a Flipper Zero
 - A live Flipper hardware check when no Flipper is attached
 - A live Raspberry Pi, ARM64 ISO, or x86_64 ISO boot check
+- Mail, a full calendar, speech recognition, and Wi-Fi join
+- A user shell or unconfined script run
 - Booting Useless OS on a Flipper Zero
 - Live Flipper USB HID typing while the Flipper USB CLI is open
 - A distinct live NFC card-write command beyond presenting a `.nfc` file

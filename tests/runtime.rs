@@ -54,7 +54,7 @@ fn temp_root() -> PathBuf {
           "network": { "default": "deny", "allow": [] },
           "guests": { "max": 1 },
           "llm": { "drivers": ["stub", "openai"] },
-          "actions": ["self.read", "prompt.read", "llm.read", "mind.ask", "mind.enhance", "skill.list", "skill.read", "file.read", "file.write", "file.append", "file.delete", "file.copy", "file.move", "file.find", "file.download", "file.stat", "file.pack", "file.unpack", "pkg.search", "pkg.install", "dir.pwd", "dir.list", "dir.chdir", "dir.make", "dir.delete", "dir.copy", "net.fetch", "browse.open", "cam.list", "cam.snap", "media.show", "screen.snap", "audio.list", "net.status", "net.conn", "svc.list", "svc.status", "user.list", "sys.log", "time.read", "health.read", "disk.read", "proc.list", "log.read", "secret.ask", "secret.status", "guest.spawn", "guest.build", "guest.tell", "guest.list", "guest.kill", "flipper.list", "flipper.status", "flipper.storage", "flipper.gpio", "flipper.nfc.read", "flipper.nfc.write", "flipper.ir", "flipper.subghz", "flipper.hid", "flipper.console", "usb.list", "event.list"]
+          "actions": ["self.read", "prompt.read", "llm.read", "mind.ask", "mind.enhance", "skill.list", "skill.read", "file.read", "file.write", "file.append", "file.delete", "file.copy", "file.move", "file.find", "file.download", "file.stat", "file.pack", "file.unpack", "pkg.search", "pkg.install", "dir.pwd", "dir.list", "dir.chdir", "dir.make", "dir.delete", "dir.copy", "net.fetch", "browse.open", "cam.list", "cam.snap", "media.show", "screen.snap", "audio.list", "audio.play", "clip.read", "clip.write", "world.read", "world.write", "world.find", "world.forget", "world.backup", "gap.record", "remind.set", "remind.list", "remind.cancel", "patrol.read", "media.list", "media.copy_in", "media.copy_out", "watch.set", "watch.read", "net.status", "net.conn", "svc.list", "svc.status", "user.list", "sys.log", "time.read", "health.read", "disk.read", "proc.list", "log.read", "secret.ask", "secret.status", "guest.spawn", "guest.build", "guest.tell", "guest.list", "guest.kill", "flipper.list", "flipper.status", "flipper.storage", "flipper.gpio", "flipper.nfc.read", "flipper.nfc.write", "flipper.ir", "flipper.subghz", "flipper.hid", "flipper.console", "usb.list", "event.list"]
         }"#,
     )
     .unwrap();
@@ -402,7 +402,9 @@ fn everyday_file_actions_stay_in_the_workspace() {
     runtime
         .execute("dir.copy", Some("notes"), Some("notes-copy"))
         .unwrap();
-    let copied = runtime.execute("file.read", Some("notes-copy/a.txt"), None).unwrap();
+    let copied = runtime
+        .execute("file.read", Some("notes-copy/a.txt"), None)
+        .unwrap();
     assert_eq!(copied, "one two");
     runtime
         .execute("file.move", Some("notes/b.txt"), Some("notes/c.txt"))
@@ -629,7 +631,11 @@ fn download_is_denied_without_an_allowed_host() {
     let root = temp_root();
     let runtime = boot(&root);
     let err = runtime
-        .execute("file.download", Some("https://example.com/file.bin"), Some("file.bin"))
+        .execute(
+            "file.download",
+            Some("https://example.com/file.bin"),
+            Some("file.bin"),
+        )
         .unwrap_err()
         .to_string();
     assert!(err.contains("not allowed"), "{err}");
@@ -655,8 +661,14 @@ fn owner_keeps_history_across_turns() {
     assert!(first.contains("stub heard: first prompt"), "{first}");
     assert!(second.contains("stub heard: second prompt"), "{second}");
     let history = useless_os::owner::history(&runtime).unwrap();
-    assert!(history.iter().any(|line| line.contains("first prompt")), "{history:?}");
-    assert!(history.iter().any(|line| line.contains("second prompt")), "{history:?}");
+    assert!(
+        history.iter().any(|line| line.contains("first prompt")),
+        "{history:?}"
+    );
+    assert!(
+        history.iter().any(|line| line.contains("second prompt")),
+        "{history:?}"
+    );
     let self_model = runtime.execute("self.read", None, None).unwrap();
     assert!(self_model.contains("owner_alive"), "{self_model}");
     stop_owner(&root);
@@ -735,7 +747,9 @@ fn body_talks_to_a_stub_flipper() {
     assert!(listed.contains("bluetooth"), "{listed}");
     let status = runtime.execute("flipper.status", None, None).unwrap();
     assert!(status.contains("Flipper Zero stub"), "{status}");
-    let storage = runtime.execute("flipper.storage", Some("/ext"), None).unwrap();
+    let storage = runtime
+        .execute("flipper.storage", Some("/ext"), None)
+        .unwrap();
     assert!(storage.contains("/ext"), "{storage}");
     let gpio = runtime
         .execute("flipper.gpio", Some("PA7"), Some("read"))
@@ -744,7 +758,11 @@ fn body_talks_to_a_stub_flipper() {
     let nfc = runtime.execute("flipper.nfc.read", None, None).unwrap();
     assert!(nfc.contains("ISO14443"), "{nfc}");
     let written = runtime
-        .execute("flipper.nfc.write", Some("/ext/nfc/card.nfc"), Some("emulate"))
+        .execute(
+            "flipper.nfc.write",
+            Some("/ext/nfc/card.nfc"),
+            Some("emulate"),
+        )
         .unwrap();
     assert!(written.contains("card.nfc"), "{written}");
     let ir = runtime.execute("flipper.ir", Some("rx"), None).unwrap();
@@ -795,11 +813,13 @@ fn body_notices_a_stub_usb_device() {
     fs::write(root.join("var/devices.stub"), "usb Flipper Zero\n").unwrap();
     let events = useless_os::events::scan_and_record(&runtime.home).unwrap();
     assert_eq!(events.len(), 1);
-    assert!(events[0].notice.contains("Flipper Zero"), "{}", events[0].notice);
     assert!(
-        events[0]
-            .notice
-            .contains("Do you want me to show them?"),
+        events[0].notice.contains("Flipper Zero"),
+        "{}",
+        events[0].notice
+    );
+    assert!(
+        events[0].notice.contains("Do you want me to show them?"),
         "{}",
         events[0].notice
     );
@@ -819,7 +839,11 @@ fn stub_camera_saves_a_picture() {
     let saved = runtime.execute("cam.snap", None, None).unwrap();
     assert!(saved.contains("camera/snap-"), "{saved}");
     let shown = runtime
-        .execute("media.show", Some(saved.trim_start_matches("saved ").trim()), None)
+        .execute(
+            "media.show",
+            Some(saved.trim_start_matches("saved ").trim()),
+            None,
+        )
         .unwrap();
     assert!(shown.contains("showing camera/snap-"), "{shown}");
 }
@@ -832,7 +856,10 @@ fn browse_open_is_denied_without_an_allowed_host() {
         .execute("browse.open", Some("https://example.com"), None)
         .unwrap_err()
         .to_string();
-    assert!(err.contains("not allowed") || err.contains("denied"), "{err}");
+    assert!(
+        err.contains("not allowed") || err.contains("denied"),
+        "{err}"
+    );
 }
 
 #[test]
@@ -846,7 +873,10 @@ fn guest_cannot_use_the_camera() {
         home: useless_os::state::Home::for_guest(root.join("var"), "helper"),
         trusted_dir: root.join("trusted"),
     };
-    let err = guest.execute("cam.list", None, None).unwrap_err().to_string();
+    let err = guest
+        .execute("cam.list", None, None)
+        .unwrap_err()
+        .to_string();
     runtime.execute("guest.kill", Some("helper"), None).unwrap();
     assert!(
         err.contains("not allowed") || err.contains("guest"),
@@ -865,7 +895,10 @@ fn guest_cannot_list_host_devices() {
         home: useless_os::state::Home::for_guest(root.join("var"), "helper"),
         trusted_dir: root.join("trusted"),
     };
-    let err = guest.execute("usb.list", None, None).unwrap_err().to_string();
+    let err = guest
+        .execute("usb.list", None, None)
+        .unwrap_err()
+        .to_string();
     runtime.execute("guest.kill", Some("helper"), None).unwrap();
     assert!(
         err.contains("not allowed") || err.contains("guest"),
@@ -893,5 +926,130 @@ fn guest_cannot_control_a_flipper() {
     assert!(
         err.contains("not allowed") || err.contains("guest"),
         "{err}"
+    );
+}
+
+#[test]
+fn world_memory_reminders_and_gaps_stay_on_the_device() {
+    let root = temp_root();
+    let runtime = boot(&root);
+    runtime
+        .execute("world.write", Some("place:desk"), Some("the small lamp"))
+        .unwrap();
+    let found = runtime.execute("world.find", Some("lamp"), None).unwrap();
+    assert!(found.contains("place:desk"), "{found}");
+    let model = runtime.execute("self.read", None, None).unwrap();
+    assert!(model.contains("world_facts"), "{model}");
+    runtime
+        .execute("remind.set", Some("tea"), Some("5m boil the kettle"))
+        .unwrap();
+    let reminders = runtime.execute("remind.list", None, None).unwrap();
+    assert!(reminders.contains("boil the kettle"), "{reminders}");
+    runtime
+        .execute("gap.record", Some("send a postcard"), Some("no mail skill"))
+        .unwrap();
+    runtime
+        .execute("world.forget", Some("place:desk"), None)
+        .unwrap();
+    let missing = runtime
+        .execute("world.read", Some("place:desk"), None)
+        .unwrap_err()
+        .to_string();
+    assert!(missing.contains("no world fact"), "{missing}");
+    runtime.execute("remind.cancel", Some("tea"), None).unwrap();
+}
+
+#[test]
+fn patrol_notices_a_due_reminder() {
+    let root = temp_root();
+    let runtime = boot(&root);
+    runtime
+        .execute("remind.set", Some("now"), Some("1000000000 past job"))
+        .unwrap();
+    useless_os::patrol::tick(&runtime.home).unwrap();
+    let events = runtime.execute("event.list", None, None).unwrap();
+    assert!(events.contains("past job"), "{events}");
+    let patrol = runtime.execute("patrol.read", None, None).unwrap();
+    assert!(patrol.contains("health"), "{patrol}");
+}
+
+#[test]
+fn removable_disk_clipboard_sound_and_backup_work_on_stubs() {
+    let root = temp_root();
+    let runtime = boot(&root);
+    fs::create_dir_all(root.join("var/media.stub")).unwrap();
+    fs::write(root.join("var/media.stub/note.txt"), "from disk\n").unwrap();
+    fs::write(root.join("var/clip.stub"), "").unwrap();
+    fs::write(root.join("var/audio.stub"), "1\n").unwrap();
+    fs::write(root.join("var/workspace/tone.wav"), "RIFF").unwrap();
+
+    let disks = runtime.execute("media.list", None, None).unwrap();
+    assert!(disks.contains("stub"), "{disks}");
+    runtime
+        .execute("media.copy_in", Some("stub/note.txt"), Some("note.txt"))
+        .unwrap();
+    let copied = runtime
+        .execute("file.read", Some("note.txt"), None)
+        .unwrap();
+    assert_eq!(copied, "from disk\n");
+    runtime
+        .execute("media.copy_out", Some("note.txt"), Some("stub/copied.txt"))
+        .unwrap();
+    let escaped = runtime
+        .execute("media.copy_in", Some("stub/../note.txt"), Some("bad.txt"))
+        .unwrap_err()
+        .to_string();
+    assert!(escaped.contains("escapes"), "{escaped}");
+
+    runtime
+        .execute("clip.write", None, Some("hello clip"))
+        .unwrap();
+    let clip = runtime.execute("clip.read", None, None).unwrap();
+    assert!(clip.contains("hello clip"), "{clip}");
+    let played = runtime
+        .execute("audio.play", Some("tone.wav"), None)
+        .unwrap();
+    assert!(played.contains("played"), "{played}");
+    let backup = runtime.execute("world.backup", None, None).unwrap();
+    assert!(backup.contains("backups/backup-"), "{backup}");
+}
+
+#[test]
+fn guest_can_remember_but_cannot_patrol_or_copy_a_disk() {
+    let root = temp_root();
+    let runtime = boot(&root);
+    runtime
+        .execute("guest.build", Some("helper"), Some("keep notes"))
+        .unwrap();
+    runtime.execute("watch.set", Some("helper"), None).unwrap();
+    let watch = runtime.execute("watch.read", None, None).unwrap();
+    assert!(watch.contains("helper"), "{watch}");
+    let guest = Runtime {
+        home: useless_os::state::Home::for_guest(root.join("var"), "helper"),
+        trusted_dir: root.join("trusted"),
+    };
+    guest
+        .execute("world.write", Some("job:notes"), Some("keep the list"))
+        .unwrap();
+    let remembered = guest
+        .execute("world.read", Some("job:notes"), None)
+        .unwrap();
+    assert!(remembered.contains("keep the list"), "{remembered}");
+    let patrol_err = guest
+        .execute("patrol.read", None, None)
+        .unwrap_err()
+        .to_string();
+    let disk_err = guest
+        .execute("media.list", None, None)
+        .unwrap_err()
+        .to_string();
+    runtime.execute("guest.kill", Some("helper"), None).unwrap();
+    assert!(
+        patrol_err.contains("not allowed") || patrol_err.contains("guest"),
+        "{patrol_err}"
+    );
+    assert!(
+        disk_err.contains("not allowed") || disk_err.contains("guest"),
+        "{disk_err}"
     );
 }

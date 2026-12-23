@@ -179,8 +179,26 @@ useless do <ACTION> [TARGET] [--text TEXT]
 | `media.show` | workspace image path | no |
 | `screen.snap` | no | no |
 | `audio.list` | no | no |
+| `audio.play` | workspace sound path | no |
+| `clip.read` | no | no |
+| `clip.write` | no | clipboard text |
+| `world.read` | optional fact name | no |
+| `world.write` | fact name | fact text |
+| `world.find` | search text | no |
+| `world.forget` | fact name | no |
+| `world.backup` | no | no |
+| `gap.record` | missing job | what was tried |
+| `remind.set` | reminder name | time then message |
+| `remind.list` | no | no |
+| `remind.cancel` | reminder name | no |
+| `patrol.read` | no | no |
+| `media.list` | no | no |
+| `media.copy_in` | `disk/path` | workspace destination |
+| `media.copy_out` | workspace path | `disk/path` |
+| `watch.set` | guest name, or empty to clear | no |
+| `watch.read` | no | no |
 
-Guests are denied every `flipper.*` action, `usb.list`, `event.list`, `cam.list`, `cam.snap`, `screen.snap`, and `audio.list`.
+Guests are denied every `flipper.*` action, `usb.list`, `event.list`, `cam.list`, `cam.snap`, `screen.snap`, `audio.list`, `audio.play`, `clip.read`, `clip.write`, `world.backup`, `gap.record`, `patrol.read`, `media.list`, `media.copy_in`, `media.copy_out`, `watch.set`, and `watch.read`.
 
 ## Action output
 
