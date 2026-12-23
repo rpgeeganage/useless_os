@@ -460,7 +460,8 @@ pub fn list_files(home: &Home, target: Option<&str>) -> Result<String, String> {
         let entry = entry.map_err(|err| err.to_string())?;
         let name = entry.file_name().to_string_lossy().into_owned();
         let kind = if entry.path().is_dir() { "dir" } else { "file" };
-        items.push(serde_json::json!({"name": name, "kind": kind}));
+        let size = entry.metadata().ok().map(|meta| meta.len()).unwrap_or(0);
+        items.push(serde_json::json!({"name": name, "kind": kind, "size": size}));
     }
     items.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
     serde_json::to_string(&items).map_err(|err| err.to_string())

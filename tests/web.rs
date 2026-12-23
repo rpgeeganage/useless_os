@@ -230,6 +230,9 @@ fn web_console_serves_the_ui_and_runs_a_stub_turn() {
         "GET /api/files HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
     );
     assert!(files.contains("[") || files.contains("[]"), "{files}");
+    if files.contains("\"kind\"") {
+        assert!(files.contains("\"size\""), "{files}");
+    }
 
     let hello = http(
         &addr,

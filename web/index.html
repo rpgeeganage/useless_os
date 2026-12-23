@@ -9,6 +9,7 @@
 </head>
 <body data-tab="talk">
   <form id="login" class="login" hidden>
+    <img class="brand-logo" src="/logo.svg" alt="">
     <p class="login-title">Caller passphrase</p>
     <p class="login-note">This device asks who is talking. A public listener needs the first passphrase set on the console first.</p>
     <label class="sr" for="passphrase">Caller passphrase</label>
@@ -22,7 +23,7 @@
         <img class="brand-logo" src="/logo.svg" alt="">
         <div>
           <p class="brand-title">Useless OS</p>
-          <p class="brand-sub">this device <span id="device-state">ready</span><span id="owner-meta" hidden>ready</span></p>
+          <p class="brand-sub" id="device-name">this device</p>
         </div>
       </div>
       <nav class="tabs" aria-label="Console jobs">
@@ -32,12 +33,33 @@
         <button type="button" class="tab" data-tab="features" id="tab-features">Features</button>
         <button type="button" class="tab" data-tab="agents" id="tab-agents">Agents</button>
         <button type="button" class="tab" data-tab="device" id="tab-device">Device</button>
+        <button type="button" class="tabs-more" id="tabs-more" aria-label="More console jobs">›</button>
       </nav>
-      <button type="button" class="nav-item" id="new-thread">&gt; Focus Talk</button>
+      <div class="online" id="online-state">
+        <svg class="online-bars" viewBox="0 0 21 18" aria-hidden="true">
+          <path d="M3 15v-2 M8 15V9 M13 15V6 M18 15V3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+        </svg>
+        <span id="device-state">Device online</span>
+        <span id="owner-meta" hidden>ready</span>
+      </div>
+      <button type="button" class="nav-item sr" id="new-thread">Focus Talk</button>
     </header>
+
+    <div class="meta-strip" id="meta-strip">
+      <span class="meta-flag" id="profile-flag">LIVE</span>
+      <span class="meta-pair"><span>Profile</span> <strong id="profile-name">Development</strong></span>
+      <span class="meta-pair"><span>Inference</span> <strong id="inference-state">Local / Starting</strong></span>
+      <span class="meta-pair desktop-only"><span>Model</span> <strong id="model-name">mind</strong></span>
+      <span class="meta-clock desktop-only"><svg class="clock-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M18 10a8 8 0 1 1-16 0a8 8 0 1 1 16 0M10 5v5l3 2" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"/></svg><span id="utc-clock">--:-- UTC</span></span>
+      <span class="meta-phone phone-only" id="phone-meta">Development · Local / Starting</span>
+    </div>
 
     <div class="workspace">
       <section class="talk-pane" id="talk-pane" aria-label="Talk">
+        <header class="talk-head">
+          <h1 id="talk-title">Talk</h1>
+          <span id="talk-task" class="talk-task"></span>
+        </header>
         <pre id="banner" class="banner" hidden></pre>
         <p id="bench-hint" class="bench-hint" hidden>Stage run-27.log in this workspace, then ask why the bench test failed. The report appears only after the file exists.</p>
         <p id="report-link" hidden></p>
@@ -50,6 +72,13 @@
           <p id="pending-commands"></p>
         </div>
         <div id="transcript" class="transcript" aria-live="polite"></div>
+        <div id="check-card" class="check-card" hidden>
+          <svg class="check-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2L19 18H1z M10 8v4 M10 15v.2" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          <p class="check-title" id="check-title">Report missing</p>
+          <p class="check-time" id="check-time"></p>
+          <p class="check-body" id="check-body">The turn finished. The workspace check found no report.</p>
+          <button type="button" class="check-action" id="check-inspect">Inspect task <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7 4l6 6-6 6" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+        </div>
         <p class="status-line" id="status-line">
           <span class="star">*</span>
           <span id="status-text">ready</span>
@@ -62,13 +91,17 @@
         <form id="composer" class="composer">
           <label class="sr" for="prompt">Tell me what you want</label>
           <span class="prompt-mark" aria-hidden="true">&gt;</span>
-          <textarea id="prompt" rows="1" placeholder="Tell me what you want." autocomplete="off"></textarea>
-          <button type="submit" id="send" class="sr">Send</button>
+          <textarea id="prompt" rows="1" placeholder="Ask the resident agent…" autocomplete="off"></textarea>
+          <button type="submit" id="send" aria-label="Send">
+            <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 17V3M3 10l7-7 7 7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </button>
         </form>
+        <p class="composer-hint desktop-only">Enter sends · Shift + Enter adds a line</p>
+        <p class="composer-hint phone-only" id="phone-foot">--:-- UTC · mind</p>
       </section>
 
       <section class="tool-pane" id="tool-pane" aria-label="Device tools">
-        <div class="panel is-on" data-panel="desktop" id="panel-desktop">
+        <div class="panel" data-panel="desktop" id="panel-desktop">
           <section class="viewer" id="viewer">
             <header class="viewer-bar">
               <span id="viewer-title">Desktop</span>
@@ -89,12 +122,21 @@
           </section>
         </div>
 
-        <div class="panel" data-panel="files" id="panel-files">
-          <header class="panel-bar">
+        <div class="panel is-on" data-panel="files" id="panel-files">
+          <header class="panel-bar files-head">
             <span>Files</span>
-            <span id="file-count">0</span>
+            <span id="file-count">0 files</span>
           </header>
+          <p class="files-path"><svg class="folder-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M1 5l1-1h6l2 2h8l1 1v9l-1 1H2l-1-1z M2 8h16" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"/></svg><span id="files-path">Workspace</span></p>
           <ul id="file-list" class="children panel-list"></ul>
+          <div class="source-log" id="source-log" hidden>
+            <header class="source-head">
+              <span>SOURCE LOG</span>
+              <span>Read only</span>
+            </header>
+            <ol id="source-lines" class="source-lines"></ol>
+            <p class="source-checked"><span>Last checked</span> <span id="source-checked">—</span></p>
+          </div>
         </div>
 
         <div class="panel" data-panel="features" id="panel-features">
@@ -143,7 +185,7 @@
         </div>
       </section>
     </div>
-    <p class="side-note">Talk in ordinary language. This is not a shell.</p>
+    <p class="side-note sr">Talk in ordinary language. This is not a shell.</p>
   </div>
   <script src="/app.js"></script>
 </body>

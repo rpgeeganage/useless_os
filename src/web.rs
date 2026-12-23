@@ -273,6 +273,7 @@ fn handle(session: Arc<Session>, mut request: Request) {
         (Method::Get, "/api/world") => json_ok(world_map(&session)),
         (Method::Get, "/api/view") => json_ok(view(&session)),
         (Method::Get, "/api/files") => files(&session, request.url()),
+        (Method::Get, "/api/file") => file_read(&session, request.url()),
         (Method::Get, "/api/media") => media(&session, request.url()),
         (Method::Get, "/api/show") => show_media(&session, request.url()),
         (Method::Get, "/api/browse") => browse(&session, request.url()),
@@ -660,6 +661,24 @@ fn files(session: &Session, url: &str) -> Response<std::io::Cursor<Vec<u8>>> {
     match crate::desktop::list_files(&session.runtime.home, target) {
         Ok(text) => asset("application/json; charset=utf-8", &text),
         Err(err) => json_err(400, &err),
+    }
+}
+
+fn file_read(session: &Session, url: &str) -> Response<std::io::Cursor<Vec<u8>>> {
+    let path = query_value(url, "path");
+    if path.is_empty() {
+        return json_err(400, "path is required");
+    }
+    let policy = match session.runtime.current_bundle() {
+        Ok(bundle) => bundle.policy,
+        Err(err) => return json_err(500, &err.to_string()),
+    };
+    if !policy.allows("file.read") || !policy.can_read("workspace") {
+        return json_err(403, "reading workspace files is not allowed");
+    }
+    match session.runtime.execute("file.read", Some(&path), None) {
+        Ok(text) => json_ok(json!({ "path": path, "text": text })),
+        Err(err) => json_err(400, &err.to_string()),
     }
 }
 
