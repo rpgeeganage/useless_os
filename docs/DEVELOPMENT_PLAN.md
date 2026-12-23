@@ -93,8 +93,8 @@ Host tests and this Mac stay on the full rank unless `capacity.stub` forces a sm
 | Capacity ranks | Done. Survival stub limits scripts and prints the capacity notice |
 | SQLite agent memory | Done. Owner `mind/agent.db` and guest `agents/<name>/agent.db` |
 | User-land scripts | Done. `script.run` runs `/bin/sh`. Console stays a prompt |
-| Later world jobs | Done for typed actions and host stubs. Live Wi-Fi, speech hardware, and a second peer were not run |
-| Tests | 19 unit, 50 runtime, 1 web. Host smoke: memory, script, calendar, mail, capacity, vault lock |
+| Later world jobs | Done for typed actions and host stubs. Web caller login is on the page. Live Wi-Fi, speech hardware, and a second peer were not run |
+| Tests | 19 unit, 50 runtime, 2 web. Host smoke: memory, script, calendar, mail, capacity, vault lock, web caller login |
 | Secondary verification | First pass failed on plaintext vault and colliding mail ids. After the fix, independent re-verify passed |
 | Docker image | Not rebuilt on this Mac in this cut |
 | Live Qwen, ISO boot, hardware | Not run |
@@ -103,4 +103,4 @@ Host tests and this Mac stay on the full rank unless `capacity.stub` forces a sm
 
 ## Next concrete step
 
-Commit this cut when asked. Then rebuild the Docker image. ISO and Pi images can follow. Live Wi-Fi join, speech hardware, ISO boot, and Docker rebuild were not run on this Mac. The web page still does not collect a caller passphrase.
+Rebuild the Docker image when asked. ISO and Pi images can follow. Live Wi-Fi join, speech hardware, ISO boot, and Docker rebuild were not run on this Mac. The web page now asks for the caller passphrase. Host web tests cover login, the session cookie, and a stub turn after login. A host browser check asked for the passphrase, rejected a wrong one, opened the console after the right one, and kept the session on reload.

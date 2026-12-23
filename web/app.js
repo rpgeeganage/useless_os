@@ -30,7 +30,12 @@ let sessionTurns = [];
 let showAllTurns = false;
 let modelLabel = "mind";
 let eventSeq = 0;
+let unlocked = false;
+let consoleStarted = false;
 const banner = document.getElementById("banner");
+const loginForm = document.getElementById("login");
+const passphraseBox = document.getElementById("passphrase");
+const loginError = document.getElementById("login-error");
 
 function escapeHtml(value) {
   return String(value)
@@ -101,9 +106,46 @@ function guestRecords(data) {
   return [];
 }
 
-async function refreshStatus() {
+function showLogin(message) {
+  unlocked = false;
+  document.body.classList.add("locked");
+  loginForm.hidden = false;
+  if (message) {
+    loginError.hidden = false;
+    loginError.textContent = message;
+  } else {
+    loginError.hidden = true;
+    loginError.textContent = "";
+  }
+  passphraseBox.focus();
+}
+
+function hideLogin() {
+  document.body.classList.remove("locked");
+  loginForm.hidden = true;
+  loginError.hidden = true;
+  loginError.textContent = "";
+  passphraseBox.value = "";
+}
+
+async function tokenWorks() {
   try {
-    const data = await fetch("/api/status").then((res) => res.json());
+    const res = await fetch("/api/status");
+    return res.ok;
+  } catch (err) {
+    return false;
+  }
+}
+
+async function refreshStatus() {
+  if (!unlocked) return;
+  try {
+    const res = await fetch("/api/status");
+    if (res.status === 401) {
+      showLogin("caller authentication is required");
+      return;
+    }
+    const data = await res.json();
     modelLabel = [data.model, data.driver].filter(Boolean).join(" · ") || "mind";
     if (!busy) setBusy(Boolean(data.busy));
     const list = guestRecords(data.guests);
@@ -124,7 +166,7 @@ async function refreshStatus() {
 
 async function sendTurn(text) {
   const line = text.trim();
-  if (!line || busy) return;
+  if (!line || busy || !unlocked) return;
   addLine("user", line);
   sessionTurns.push(`user: ${line}`);
   renderSession();
@@ -135,6 +177,10 @@ async function sendTurn(text) {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ text: line }),
     });
+    if (res.status === 401) {
+      showLogin("caller authentication is required");
+      return;
+    }
     const data = await res.json();
     if (!res.ok) {
       addLine("agent", data.error || "the mind could not answer", true);
@@ -177,9 +223,9 @@ showMore.addEventListener("click", () => {
   renderSession();
 });
 
-async function loadHello() {
+async function loadHello(ready) {
   try {
-    const data = await fetch("/api/hello").then((res) => res.json());
+    const data = ready && ready.banner ? ready : await fetch("/api/hello").then((res) => res.json());
     banner.textContent = data.banner || "";
     if (data.frontier_notice) addLine("status", data.frontier_notice);
     if (data.capacity_notice && String(data.capacity_notice).includes("limiting")) {
@@ -197,6 +243,7 @@ async function loadHello() {
 }
 
 async function pollEvents(show) {
+  if (!unlocked) return;
   try {
     const data = await fetch(`/api/events?after=${eventSeq}`).then((res) => res.json());
     (data.events || []).forEach((event) => {
@@ -243,6 +290,7 @@ function browseSrc(url) {
 }
 
 async function refreshView() {
+  if (!unlocked) return;
   try {
     const view = await fetch("/api/view").then((res) => res.json());
     const key = JSON.stringify(view);
@@ -291,6 +339,7 @@ function fileButtons(list, prefix) {
 }
 
 async function refreshFiles() {
+  if (!unlocked) return;
   try {
     const query = filesPath ? `?path=${encodeURIComponent(filesPath)}` : "";
     const items = await fetch(`/api/files${query}`).then((res) => res.json());
@@ -386,23 +435,62 @@ fileList.addEventListener("click", (event) => {
 });
 
 async function startConsole() {
-  await loadHello();
-  await loadHistory();
-  await pollEvents(false);
+  unlocked = true;
+  hideLogin();
+  if (!consoleStarted) {
+    await loadHistory();
+    await pollEvents(false);
+    consoleStarted = true;
+    setInterval(refreshStatus, 5000);
+    setInterval(() => pollEvents(true), 1500);
+    setInterval(refreshView, 1500);
+    setInterval(refreshFiles, 4000);
+    setInterval(refreshWorld, 4000);
+  }
   refreshStatus();
   refreshView();
   refreshFiles();
   refreshWorld();
-  setInterval(refreshStatus, 5000);
-  setInterval(() => pollEvents(true), 1500);
-  setInterval(refreshView, 1500);
-  setInterval(refreshFiles, 4000);
-  setInterval(refreshWorld, 4000);
   promptBox.focus();
 }
 
+async function bootPage() {
+  let hello = {};
+  try {
+    hello = await fetch("/api/hello").then((res) => res.json());
+  } catch (err) {
+    hello = {};
+  }
+  await loadHello(hello);
+  if (hello.auth_required && !(await tokenWorks())) {
+    showLogin();
+    return;
+  }
+  await startConsole();
+}
+
+loginForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const passphrase = passphraseBox.value;
+  try {
+    const res = await fetch("/api/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ passphrase }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      showLogin(data.error || "caller authentication failed");
+      return;
+    }
+    await startConsole();
+  } catch (err) {
+    showLogin("the web console lost the device");
+  }
+});
+
 async function refreshWorld() {
-  if (!worldList || !worldMeta) return;
+  if (!unlocked || !worldList || !worldMeta) return;
   try {
     const data = await fetch("/api/world").then((res) => res.json());
     const facts = Array.isArray(data.world) ? data.world : [];
@@ -426,4 +514,4 @@ async function refreshWorld() {
   }
 }
 
-startConsole();
+bootPage();

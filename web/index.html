@@ -7,6 +7,14 @@
   <link rel="stylesheet" href="/app.css">
 </head>
 <body>
+  <form id="login" class="login" hidden>
+    <p class="login-title">Caller passphrase</p>
+    <p class="login-note">This device asks who is talking.</p>
+    <label class="sr" for="passphrase">Caller passphrase</label>
+    <input id="passphrase" type="password" autocomplete="current-password" placeholder="Passphrase">
+    <button type="submit" id="login-go">Open</button>
+    <p id="login-error" class="login-error" hidden></p>
+  </form>
   <div class="shell">
     <aside class="sidebar" aria-label="Device threads">
       <header class="brand">

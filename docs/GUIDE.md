@@ -62,7 +62,7 @@ Web console:
 cargo run -- web
 ```
 
-Open `http://127.0.0.1:8787`.
+Open `http://127.0.0.1:8787`. If caller authentication is on, the page asks for the passphrase first.
 
 ## 3. Start the Docker appliance
 
@@ -183,10 +183,10 @@ These need the nice-to-have or good-to-have rank, and the matching host tool.
 | Speak | `say`, `espeak-ng`, or `espeak`, or `speech.stub` | Write heard text into `speech.stub` |
 | Listen | `ffmpeg`, optional `whisper`, or `speech.stub` | Same stub file |
 | Vault encryption | Passphrase in `USELESS_VAULT_PASSPHRASE` or `secret.ask` vault | Host check can enable, lock, and unlock |
-| Caller authentication | Passphrase, then `auth.enable` | CLI console asks for the passphrase |
+| Caller authentication | Passphrase, then `auth.enable` | CLI console and web page ask for the passphrase |
 | Peer devices | Another Useless OS web address, or `peer.stub` | `peer.stub` makes ping succeed |
 
-The CLI console asks for the caller passphrase when authentication is on. The web backend can require a login token. The current web page does not yet collect that passphrase. See [Limits](LIMITS.md).
+When authentication is on, the CLI console and the web page both ask for the caller passphrase before the mind answers.
 
 ## 9. Build a guest agent
 

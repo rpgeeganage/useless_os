@@ -40,7 +40,7 @@ Expected host results:
 
 | Check | Result |
 |---|---|
-| `cargo test` | 19 unit tests, 50 runtime integration tests, and 1 web console test pass |
+| `cargo test` | 19 unit tests, 50 runtime integration tests, and 2 web console tests pass |
 | `skill.list` | 91 catalog lines |
 | `do world.write place:desk --text "the small lamp"` | `remembered place:desk` |
 | `do remind.list` | JSON reminder list |
@@ -76,6 +76,15 @@ cargo run -- --home "$SMOKE" web
 ```
 
 Then open `http://127.0.0.1:8787`. The page should show the ASCII banner, the bigger-LLM notice, the Codex-style terminal, the desktop viewer, and a `>` prompt. If `capacity.stub` forces a small machine, the page also shows the capacity notice. Send a line and confirm the stub reply. Use Browse to open `https://example.com` after that host is allowed. Use Camera after `touch "$SMOKE/camera.stub"` for a stub frame.
+
+To prove web caller authentication, store a passphrase, turn authentication on, reload the page, and enter that passphrase:
+
+```sh
+printf 'caller-pass\n' | cargo run -- --home "$SMOKE" do secret.ask auth
+cargo run -- --home "$SMOKE" do auth.enable
+```
+
+The page should ask for the passphrase. A wrong passphrase stays on that form. The right passphrase opens the console.
 
 To prove a live device notice, keep that page open and write a stub device:
 

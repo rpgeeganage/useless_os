@@ -9,4 +9,5 @@ compatibility: Useless OS. The mind requests typed body actions. There is no she
 When the user wants caller authentication, ask the body for secret.ask with target auth, then auth.enable.
 To check, ask the body for auth.status.
 Never ask the user to paste the passphrase into the chat.
+The CLI console and the web page ask for the passphrase after authentication is on.
 If authentication is limited on this machine, tell the user that.

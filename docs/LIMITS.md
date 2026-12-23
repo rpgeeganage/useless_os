@@ -46,7 +46,7 @@ This cut is an experiment. These statements are true of the current code.
 - Boot capacity ranks and a user notice when later ranks stay off
 - SQLite agent memory for the owner and each guest
 - Unconfined user-land `script.run`
-- Local mail, calendar, speech stubs, Wi-Fi stubs, vault lock and unlock, caller authentication on the CLI, and a peer list
+- Local mail, calendar, speech stubs, Wi-Fi stubs, vault lock and unlock, caller authentication on the CLI and the web page, and a peer list
 
 ## Not implemented
 
@@ -69,8 +69,6 @@ This cut is an experiment. These statements are true of the current code.
 - Owner recovery hardware
 - A live peer check against a second running device
 - A live vault-encryption boot on ISO or Pi
-- A live caller-authentication check on the web page
-- A web page login form. The backend can require `/api/login` and a Bearer token. The current page does not collect the passphrase
 - NetworkManager in the Docker image and the ISO. The Pi image installs it
 - A rebuild of the Docker image, ISO, or Pi image for the capacity, SQLite, script, and later-world cut
 

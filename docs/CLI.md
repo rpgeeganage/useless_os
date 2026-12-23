@@ -100,7 +100,7 @@ useless web [--listen 127.0.0.1:8787]
 
 Requires boot. Serves the owning-agent web console. The default listen address is `127.0.0.1:8787`, or `USELESS_WEB_LISTEN` when that variable is set. The page is a Codex-style terminal: sidebar threads, files, the ASCII banner, a desktop viewer, a monospace transcript, and a bottom `>` prompt. It shows the bigger-LLM notice, the capacity notice when features are limited, and live device events. Browse, Camera, and Screen open pages, the webcam, and screenshots in the viewer. Each submitted line is a user prompt sent to the resident owner. The page is not a shell.
 
-If caller authentication is on, the backend requires `POST /api/login` and a later `Bearer` token. The current page does not collect the passphrase. See [How Useless OS works](HOW_IT_WORKS.md).
+If caller authentication is on, the page asks for the passphrase, posts it to `/api/login`, and then keeps a session cookie. Later API calls also accept a `Bearer` token. See [How Useless OS works](HOW_IT_WORKS.md).
 
 ### `guest-serve`
 

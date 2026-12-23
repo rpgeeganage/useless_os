@@ -111,7 +111,12 @@ fn login(session: &Session, body: &str) -> Response<std::io::Cursor<Vec<u8>>> {
         return json_err(401, "caller authentication failed");
     }
     match crate::auth::ensure_web_token(&session.runtime.home) {
-        Ok(token) => json_ok(json!({ "ok": true, "auth": true, "token": token })),
+        Ok(token) => {
+            json_ok(json!({ "ok": true, "auth": true, "token": token })).with_header(header(
+                "Set-Cookie",
+                &format!("useless_web={token}; HttpOnly; SameSite=Strict; Path=/"),
+            ))
+        }
         Err(err) => json_err(500, &err),
     }
 }
@@ -120,19 +125,40 @@ fn caller_ok(session: &Session, request: &Request) -> bool {
     if !crate::auth::enabled(&session.runtime.home) {
         return true;
     }
+    let expected = crate::auth::ensure_web_token(&session.runtime.home).unwrap_or_default();
+    if expected.is_empty() {
+        return false;
+    }
+    request_token(request) == expected
+}
+
+fn request_token(request: &Request) -> String {
     let header = request
         .headers()
         .iter()
         .find(|header| header.field.equiv("Authorization"))
         .map(|header| header.value.as_str().to_string())
         .unwrap_or_default();
-    let token = header
+    let bearer = header
         .strip_prefix("Bearer ")
         .or_else(|| header.strip_prefix("bearer "))
         .unwrap_or("")
         .trim();
-    let expected = crate::auth::ensure_web_token(&session.runtime.home).unwrap_or_default();
-    !expected.is_empty() && token == expected
+    if !bearer.is_empty() {
+        return bearer.to_string();
+    }
+    let cookies = request
+        .headers()
+        .iter()
+        .find(|header| header.field.equiv("Cookie"))
+        .map(|header| header.value.as_str().to_string())
+        .unwrap_or_default();
+    for part in cookies.split(';') {
+        if let Some(value) = part.trim().strip_prefix("useless_web=") {
+            return value.trim().to_string();
+        }
+    }
+    String::new()
 }
 
 fn turn(session: &Session, body: &str) -> Response<std::io::Cursor<Vec<u8>>> {
