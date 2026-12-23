@@ -1283,3 +1283,91 @@ fn f26_named_a2c_discovers_and_rehearses() {
     );
     useless_os::owner::stop(&useless_os::state::Home::new(root.join("var")));
 }
+
+#[test]
+fn ten_named_a2c_discovers_granted_observe_and_replays() {
+    let root = temp_root();
+    fs::write(
+        root.join("trusted/policy.json"),
+        r#"{
+          "version": 1,
+          "filesystem": { "read": ["workspace", "prompt", "skills"], "write": ["workspace"] },
+          "network": { "default": "deny", "allow": ["example.com"] },
+          "guests": { "max": 3 },
+          "llm": { "drivers": ["stub", "llama.cpp", "openai"] },
+          "actions": ["self.read", "skill.list", "skill.read", "dir.list", "file.read", "file.write", "time.read", "health.read", "disk.read", "net.status", "guest.list", "observe.read"]
+        }"#,
+    )
+    .unwrap();
+    std::env::set_var("USELESS_BIN", env!("CARGO_BIN_EXE_useless"));
+    std::env::set_var("USELESS_BROWSE_LAUNCH", "0");
+    let runtime = Runtime::new(root.join("var"), root.join("trusted"));
+    runtime.init().unwrap();
+    runtime.boot().unwrap();
+    fs::create_dir_all(root.join("var/media.stub")).unwrap();
+    let _ = useless_os::events::scan_and_record(&runtime.home);
+    let run = useless_os::journal::latest_run(&runtime.home, "disk", "stub")
+        .unwrap()
+        .expect("live stub run");
+    write_caller_hash(&root.join("var"), "caller-pass");
+    let port = free_port();
+    let addr = format!("127.0.0.1:{port}");
+    let listen = addr.clone();
+    thread::spawn(move || {
+        let _ = web::run(runtime, &listen);
+    });
+    wait_http(&addr);
+    let token = json_token(&post_json(
+        &addr,
+        "/api/login",
+        "",
+        r#"{"passphrase":"caller-pass","caller":"bench"}"#,
+    ));
+    let handshake = post_json(
+        &addr,
+        "/a2c",
+        &token,
+        r#"{"type":"HANDSHAKE","seq":1,"session_id":"bench-1"}"#,
+    );
+    assert!(handshake.contains("observe.read"), "{handshake}");
+    let observed = post_json(
+        &addr,
+        "/a2c",
+        &token,
+        &format!(
+            r#"{{"type":"ACTION","seq":2,"session_id":"bench-1","tool_call_id":"obs-live","tool":"observe.read","args":{{"target":"{run}"}}}}"#
+        ),
+    );
+    assert!(observed.contains("\"status\":\"success\""), "{observed}");
+    assert!(observed.contains("Attached") || observed.contains("observations"), "{observed}");
+    let first = post_json(
+        &addr,
+        "/a2c",
+        &token,
+        r#"{"type":"ACTION","seq":2,"session_id":"bench-1","tool_call_id":"obs-1","tool":"time.read","args":{}}"#,
+    );
+    let second = post_json(
+        &addr,
+        "/a2c",
+        &token,
+        r#"{"type":"ACTION","seq":3,"session_id":"bench-1","tool_call_id":"obs-1","tool":"time.read","args":{}}"#,
+    );
+    assert!(first.contains("TOOL_RESULT"), "{first}");
+    assert!(second.contains("TOOL_RESULT"), "{second}");
+    let first_json = first.find('{').expect("json");
+    let second_json = second.find('{').expect("json");
+    let first_out: serde_json::Value = serde_json::from_str(first[first_json..].trim()).unwrap();
+    let second_out: serde_json::Value = serde_json::from_str(second[second_json..].trim()).unwrap();
+    assert_eq!(first_out["output"], second_out["output"]);
+    let conflict = post_json(
+        &addr,
+        "/a2c",
+        &token,
+        r#"{"type":"ACTION","seq":4,"session_id":"bench-1","tool_call_id":"obs-1","tool":"time.read","args":{"target":"changed"}}"#,
+    );
+    assert!(
+        conflict.contains("PERMISSION_DENIED") || conflict.contains("conflict") || conflict.contains("changed payload"),
+        "{conflict}"
+    );
+    useless_os::owner::stop(&useless_os::state::Home::new(root.join("var")));
+}

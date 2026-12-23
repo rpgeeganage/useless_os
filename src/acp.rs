@@ -134,9 +134,20 @@ fn prompt(runtime: &Runtime, id: Value, params: &Value) -> Vec<Value> {
     let worker = runtime.clone();
     let prompt = text.trim().to_string();
     let caller = crate::caller::current_caller();
+    let caller_id = caller.clone().unwrap_or_else(|| "owner".into());
+    let op_id = format!("{session_id}:{}", id);
+    if let Some(stored) = crate::agentjob::recall_op(&runtime.home, &caller_id, "acp", &op_id, &prompt) {
+        if stored.contains("\"state\":\"conflict\"") {
+            return vec![caller::jsonrpc_err(id, -32009, "operation id reused with a changed payload")];
+        }
+        if let Ok(value) = serde_json::from_str::<Vec<Value>>(&stored) {
+            return value;
+        }
+    }
+    let prompt_for_turn = prompt.clone();
     match crate::secret::run_turn(
         &runtime.home,
-        move || crate::owner::turn_remote(&worker, &prompt, caller),
+        move || crate::owner::turn_remote(&worker, &prompt_for_turn, caller),
         crate::runtime::RuntimeError::Message,
     ) {
         Ok(reply) => {
@@ -154,7 +165,16 @@ fn prompt(runtime: &Runtime, id: Value, params: &Value) -> Vec<Value> {
             });
             let mut result = caller::jsonrpc_ok(id, json!({ "stopReason": "end_turn" }));
             result["_meta"] = json!({ "reply": reply, "updates": [update.clone()] });
-            vec![update, result]
+            let replies = vec![update, result];
+            crate::agentjob::store_op(
+                &runtime.home,
+                &caller_id,
+                "acp",
+                &op_id,
+                &prompt,
+                &serde_json::to_string(&replies).unwrap_or_default(),
+            );
+            replies
         }
         Err(err) => vec![caller::jsonrpc_err(id, -32000, &err.to_string())],
     }

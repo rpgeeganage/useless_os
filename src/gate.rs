@@ -288,6 +288,13 @@ pub fn execute(
             crate::peer::tell(home, request.target, request.text)
         }),
         "peer.status" => owner_world(home, || crate::peer::status(home, request.target)),
+        action if crate::agentjob::handles(action) => crate::agentjob::dispatch(
+            home,
+            action,
+            request.target,
+            request.text,
+        )
+        .map_err(GateError::Denied),
         other => Err(GateError::Denied(format!("unknown action {other}"))),
     };
 

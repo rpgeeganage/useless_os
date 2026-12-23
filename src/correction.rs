@@ -31,7 +31,7 @@ pub fn save_fixture(
         forbidden: vec!["camera.cause".into()],
     };
     let blob = serde_json::to_string(&fixture).unwrap();
-    if blob.contains(secret) || blob.contains("/Users/") {
+    if (!secret.is_empty() && blob.contains(secret)) || blob.contains("/Users/") {
         return Err("export leaked private data".into());
     }
     Ok(fixture)

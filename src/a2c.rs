@@ -117,15 +117,51 @@ fn action(runtime: &Runtime, parsed: &Value, seq: u64) -> Value {
         .get("text")
         .and_then(|value| value.as_str())
         .or_else(|| args.get("command").and_then(|value| value.as_str()));
+    let caller_id = caller::current_caller().unwrap_or_else(|| "owner".into());
+    let payload = format!("{tool}|{}|{}", target.unwrap_or(""), text.unwrap_or(""));
+    match runtime.current_bundle() {
+        Ok(bundle) if caller::allows(&bundle.policy, tool) => {}
+        _ => {
+            return tool_error(
+                seq + 1,
+                session_id,
+                tool_call_id,
+                "TOOL_NOT_FOUND",
+                &format!("{tool} is not available to a remote caller"),
+            );
+        }
+    }
+    if let Some(stored) = crate::agentjob::recall_a2c(&runtime.home, &caller_id, tool_call_id, &payload) {
+        if stored.contains("\"state\":\"conflict\"") {
+            return tool_error(
+                seq + 1,
+                session_id,
+                tool_call_id,
+                "PERMISSION_DENIED",
+                "operation id reused with a changed payload",
+            );
+        }
+        return json!({
+            "type": "TOOL_RESULT",
+            "seq": seq + 1,
+            "session_id": session_id,
+            "tool_call_id": tool_call_id,
+            "status": "success",
+            "output": stored
+        });
+    }
     match caller::execute(runtime, tool, target, text) {
-        Ok(output) => json!({
+        Ok(output) => {
+            crate::agentjob::store_a2c(&runtime.home, &caller_id, tool_call_id, &payload, &output);
+            json!({
             "type": "TOOL_RESULT",
             "seq": seq + 1,
             "session_id": session_id,
             "tool_call_id": tool_call_id,
             "status": "success",
             "output": output
-        }),
+        })
+        },
         Err(err) => {
             let code = if err.contains("not available") {
                 "TOOL_NOT_FOUND"

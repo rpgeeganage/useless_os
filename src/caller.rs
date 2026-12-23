@@ -90,6 +90,11 @@ pub fn reduced_actions(policy: &Policy) -> Vec<String> {
             actions.push((*extra).into());
         }
     }
+    for extra in crate::agentjob::ACTIONS {
+        if policy.allows(extra) && !actions.iter().any(|item| item == extra) {
+            actions.push((*extra).into());
+        }
+    }
     actions
 }
 

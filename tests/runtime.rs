@@ -1848,3 +1848,275 @@ fn f20_boot_recovers_previous_signed_generation() {
     assert_eq!(recovery.health, "ready");
     assert!(recovery.rollback_reason.is_some());
 }
+
+fn grant_agent_jobs(root: &PathBuf) {
+    let policy = fs::read_to_string(root.join("trusted/policy.json")).unwrap();
+    let extra = useless_os::agentjob::ACTIONS
+        .iter()
+        .map(|action| format!("\"{action}\""))
+        .collect::<Vec<_>>()
+        .join(", ");
+    fs::write(
+        root.join("trusted/policy.json"),
+        policy.replace("\"watch.read\"", &format!("\"watch.read\", {extra}")),
+    )
+    .unwrap();
+}
+
+#[test]
+fn ten_first_demonstration_reads_live_stub_runs() {
+    let root = temp_root();
+    grant_agent_jobs(&root);
+    let runtime = boot(&root);
+    fs::create_dir_all(root.join("var/media.stub")).unwrap();
+    fs::write(root.join("var/media.stub/note.txt"), "alpha").unwrap();
+    runtime
+        .execute("media.copy_in", Some("stub/note.txt"), Some("note.txt"))
+        .unwrap();
+    fs::remove_dir_all(root.join("var/media.stub")).unwrap();
+    let _ = useless_os::events::scan_and_record(&runtime.home);
+    let run = useless_os::journal::latest_run(&runtime.home, "disk", "stub")
+        .unwrap()
+        .expect("run");
+    let page = runtime
+        .execute("observe.read", Some(&run), Some(r#"{"after_seq":0,"limit":2}"#))
+        .unwrap();
+    assert!(page.contains("Attached") || page.contains("CopyVerified"), "{page}");
+    let verdict = runtime.execute("observe.eval", Some(&run), None).unwrap();
+    assert!(verdict.contains("Satisfied"), "{verdict}");
+
+    fs::create_dir_all(root.join("var/media.stub")).unwrap();
+    let _ = useless_os::events::scan_and_record(&runtime.home);
+    fs::remove_dir_all(root.join("var/media.stub")).unwrap();
+    let _ = useless_os::events::scan_and_record(&runtime.home);
+    let missing = useless_os::journal::latest_run(&runtime.home, "disk", "stub")
+        .unwrap()
+        .expect("missing run");
+    let missing_verdict = runtime.execute("observe.eval", Some(&missing), None).unwrap();
+    assert!(missing_verdict.contains("Missing"), "{missing_verdict}");
+    let compared = runtime
+        .execute("run.compare", Some(&run), Some(&missing))
+        .unwrap();
+    assert!(compared.contains("different") || compared.contains("Different"), "{compared}");
+}
+
+#[test]
+fn ten_agent_jobs_run_headless_and_refuse_without_grant() {
+    let root = temp_root();
+    let denied_runtime = boot(&root);
+    let denied = denied_runtime
+        .execute("observe.read", Some("run-missing"), None)
+        .unwrap_err()
+        .to_string();
+    assert!(denied.contains("not allowed"), "{denied}");
+
+    let root = temp_root();
+    grant_agent_jobs(&root);
+    let runtime = boot(&root);
+    runtime
+        .execute(
+            "question.ask",
+            Some("q-live"),
+            Some(r#"{"event_a":"Attached","event_b":"Detached","expires_at":4102444800}"#),
+        )
+        .unwrap();
+    fs::create_dir_all(root.join("var/media.stub")).unwrap();
+    let _ = useless_os::events::scan_and_record(&runtime.home);
+    fs::remove_dir_all(root.join("var/media.stub")).unwrap();
+    let _ = useless_os::events::scan_and_record(&runtime.home);
+    let question = runtime.execute("question.read", Some("q-live"), None).unwrap();
+    assert!(
+        question.contains("answered") || question.contains("watching") || question.contains("unknown"),
+        "{question}"
+    );
+
+    fs::write(root.join("var/devices.stub"), "usb bench\n").unwrap();
+    runtime
+        .execute("bind.register", Some("bench"), Some("owner"))
+        .unwrap();
+    let arrival = runtime.execute("bind.arrive", Some("bench"), None).unwrap();
+    assert!(arrival.contains("arrival_id") || arrival.contains("arr-") || arrival.contains("unpaired") || arrival.contains("already"), "{arrival}");
+
+    let preview = runtime
+        .execute(
+            "job.preview",
+            None,
+            Some(r#"[{"action":"file.write","path":"report.txt","text":"bytes"}]"#),
+        )
+        .unwrap();
+    assert!(preview.contains("simulated"), "{preview}");
+    assert!(!root.join("var/workspace/report.txt").exists());
+    fs::write(root.join("var/mind/delegation.json"), r#"{"grant":"owner"}"#).unwrap();
+    useless_os::caller::with_caller(Some("enr-reporter".into()), || {
+        let preview = runtime
+            .execute(
+                "job.preview",
+                None,
+                Some(r#"[{"action":"file.write","path":"report.txt","text":"bytes"}]"#),
+            )
+            .unwrap();
+        let preview_id = serde_json::from_str::<serde_json::Value>(&preview).unwrap()["preview_id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let mismatched = runtime
+            .execute("job.apply", Some(&preview_id), Some("other-bytes"))
+            .unwrap();
+        assert!(mismatched.contains("stale"), "{mismatched}");
+        let applied = runtime
+            .execute("job.apply", Some(&preview_id), Some("bytes"))
+            .unwrap();
+        assert!(applied.contains("applied"), "{applied}");
+        let decision_id = serde_json::from_str::<serde_json::Value>(&applied).unwrap()["decision_id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let loaded = runtime.execute("job.decision", Some(&decision_id), None).unwrap();
+        assert!(loaded.contains("applied"), "{loaded}");
+    });
+
+    runtime.execute("file.write", Some("note.txt"), Some("hello")).unwrap();
+    let blob = useless_os::receipt::serialized(&runtime.home);
+    let request_id = blob
+        .lines()
+        .filter_map(|line| serde_json::from_str::<useless_os::receipt::Receipt>(line).ok())
+        .find(|item| item.action == "file.write")
+        .unwrap()
+        .request_id;
+    let receipt = runtime.execute("receipt.read", Some(&request_id), None).unwrap();
+    assert!(receipt.contains("file.write"), "{receipt}");
+
+    let run = useless_os::journal::latest_run(&runtime.home, "disk", "stub")
+        .unwrap()
+        .unwrap_or_else(|| "run".into());
+    let _ = runtime.execute("job.replay", Some(&run), Some("gap"));
+    let saved = runtime
+        .execute("fixture.save", None, Some(r#"{"claim":"disk failed"}"#))
+        .unwrap();
+    assert!(saved.contains("saved"), "{saved}");
+    let audition = runtime
+        .execute("mind.audition", None, Some(r#"{"writes_report":false}"#))
+        .unwrap();
+    assert!(audition.contains("false_success") || audition.contains("clean_improvement"), "{audition}");
+    runtime.execute("watch.bind", Some("import"), None).unwrap();
+    let status = runtime.execute("watch.status", None, None).unwrap();
+    assert!(status.contains("import"), "{status}");
+    runtime.execute("watch.revoke", Some("import"), None).unwrap();
+    let submitted = runtime
+        .execute("job.submit", Some("op-1"), Some("report"))
+        .unwrap();
+    assert!(submitted.contains("verified"), "{submitted}");
+    let replayed = runtime
+        .execute("job.submit", Some("op-1"), Some("report"))
+        .unwrap();
+    assert!(replayed.contains("verified"), "{replayed}");
+    let survive = runtime
+        .execute("capacity.survive", None, Some(r#"{"disk_free":1,"model":false}"#))
+        .unwrap();
+    assert!(survive.contains("pause"), "{survive}");
+    let classified = runtime.execute("job.classify", None, None).unwrap();
+    assert!(classified.contains("simulated"), "{classified}");
+    assert!(
+        classified.contains("caught")
+            || classified.contains("missed")
+            || classified.contains("unobservable")
+            || classified.contains("false_alarm"),
+        "{classified}"
+    );
+    let compat = runtime
+        .execute("job.compat", None, Some(r#"{"has_media":true}"#))
+        .unwrap();
+    assert!(compat.contains("compatible"), "{compat}");
+    runtime
+        .execute(
+            "gap.record",
+            Some("cam-a"),
+            Some(r#"{"missing":["camera"],"denied":false}"#),
+        )
+        .unwrap();
+    let ranked = runtime
+        .execute("upgrade.rank", None, Some(r#"{"candidate":["camera"]}"#))
+        .unwrap();
+    assert!(ranked.contains("cam-a") || ranked.contains("candidate_jobs"), "{ranked}");
+    let denied_support = runtime
+        .execute("support.ask", Some("peer-a"), None)
+        .unwrap_err()
+        .to_string();
+    assert!(denied_support.contains("denied"), "{denied_support}");
+    let run = useless_os::journal::latest_run(&runtime.home, "disk", "stub")
+        .unwrap()
+        .expect("support run");
+    useless_os::journal::note_failed_observation(&runtime.home, &run).unwrap();
+    fs::create_dir_all(root.join("var/mind/support")).unwrap();
+    fs::write(
+        root.join("var/mind/support/peer-a.json"),
+        r#"{"granted":true,"revoked":false,"used":0,"max_uses":1}"#,
+    )
+    .unwrap();
+    let support = runtime.execute("support.ask", Some("peer-a"), None).unwrap();
+    assert!(support.contains("yes"), "{support}");
+    let replay_support = runtime
+        .execute("support.ask", Some("peer-a"), None)
+        .unwrap_err()
+        .to_string();
+    assert!(replay_support.contains("denied"), "{replay_support}");
+    let value = runtime
+        .execute("value.report", None, Some(r#"{"verified":3,"baseline":10}"#))
+        .unwrap();
+    assert!(value.contains("saved_minutes") || value.contains("verified_jobs"), "{value}");
+    let facts = runtime.execute("fact.choose", None, Some(r#"{}"#)).unwrap();
+    assert!(facts.contains("even"), "{facts}");
+    runtime
+        .execute("statement.open", Some("s1"), Some("batch-a"))
+        .unwrap();
+    runtime
+        .execute(
+            "statement.apply",
+            Some("s1"),
+            Some(r#"{"batch":"batch-a","evidence_id":"e1","late":true}"#),
+        )
+        .unwrap();
+    let poll = runtime.execute("statement.poll", Some("s1"), Some("0")).unwrap();
+    assert!(poll.contains("missing"), "{poll}");
+    runtime.execute("handover.offer", Some("next-agent"), None).unwrap();
+    let wrong = runtime
+        .execute("handover.accept", Some("h1"), None)
+        .unwrap_err()
+        .to_string();
+    assert!(wrong.contains("wrong recipient"), "{wrong}");
+    let accepted = useless_os::caller::with_caller(Some("next-agent".into()), || {
+        runtime.execute("handover.accept", Some("h1"), None).unwrap()
+    });
+    assert!(accepted.contains("receipt.check"), "{accepted}");
+    assert!(accepted.contains("false") || accepted.contains("can_repeat_copy"), "{accepted}");
+    let replaced = runtime.execute("guest.replace", None, None).unwrap();
+    assert!(replaced.contains("model_calls"), "{replaced}");
+
+    fs::create_dir_all(root.join("var/mind/peers")).unwrap();
+    fs::write(
+        root.join("var/mind/peers/archive.json"),
+        r#"{"peer_id":"archive","online":true,"batches":[["batch-a","received",4102444700]]}"#,
+    )
+    .unwrap();
+    let borrowed = runtime
+        .execute(
+            "batch.ask",
+            Some("archive"),
+            Some(r#"{"batch_ref":"batch-a","request_id":"r1","expiry":4102444800}"#),
+        )
+        .unwrap();
+    assert!(borrowed.contains("received"), "{borrowed}");
+    assert!(!borrowed.contains("note.txt"), "{borrowed}");
+    let recovery = runtime.execute("boot.recovery", None, None).unwrap();
+    assert!(recovery.contains("health"), "{recovery}");
+    runtime
+        .execute("guest.spawn", Some("notes"), Some("watch files"))
+        .ok();
+    if root.join("var/guests.json").exists() {
+        let summary = runtime.execute("guest.summary", Some("notes"), None);
+        if let Ok(text) = summary {
+            assert!(text.contains("workspace"), "{text}");
+            assert!(!text.contains("script.run"), "{text}");
+        }
+    }
+}

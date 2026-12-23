@@ -155,6 +155,8 @@ pub fn appear(home: &Home, source: &str, label: &str, scope: &str) -> Result<Str
     if ambiguous {
         insert_locked(&conn, &boot, scope, &run_id, source, "Gap", "gap", None)?;
     }
+    drop(conn);
+    crate::agentjob::feed_questions(home);
     Ok(run_id)
 }
 
@@ -181,6 +183,8 @@ pub fn leave(home: &Home, run_id: &str) -> Result<(), StateError> {
         params![run_id],
     )
     .map_err(sql_err)?;
+    drop(conn);
+    crate::agentjob::feed_questions(home);
     Ok(())
 }
 
@@ -202,6 +206,8 @@ pub fn record_gap(home: &Home, run_id: &str, reason: &str) -> Result<Observation
         params![run_id],
     )
     .map_err(sql_err)?;
+    drop(conn);
+    crate::agentjob::feed_questions(home);
     Ok(obs)
 }
 
@@ -227,7 +233,7 @@ pub fn record_kind(
             "callers cannot assert CopyVerified",
         )));
     }
-    insert_locked(
+    let obs = insert_locked(
         &conn,
         &boot,
         &row.1,
@@ -236,7 +242,10 @@ pub fn record_kind(
         kind,
         coverage,
         verification_ref,
-    )
+    )?;
+    drop(conn);
+    crate::agentjob::feed_questions(home);
+    Ok(obs)
 }
 
 pub fn read_run(
@@ -368,7 +377,7 @@ fn record_verified(home: &Home, run_id: &str, verification_ref: &str) -> Result<
             |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .map_err(sql_err)?;
-    insert_locked(
+    let obs = insert_locked(
         &conn,
         &boot,
         &row.1,
@@ -377,12 +386,26 @@ fn record_verified(home: &Home, run_id: &str, verification_ref: &str) -> Result<
         "CopyVerified",
         "complete",
         Some(verification_ref),
-    )
+    )?;
+    drop(conn);
+    crate::agentjob::feed_questions(home);
+    Ok(obs)
 }
 
 pub fn note_failed_observation(home: &Home, run_id: &str) -> Result<(), StateError> {
     record_gap(home, run_id, "failed observation")?;
     Ok(())
+}
+
+pub fn latest_run(home: &Home, source: &str, label: &str) -> Result<Option<String>, StateError> {
+    let conn = open(home)?;
+    conn.query_row(
+        "SELECT run_id FROM runs WHERE source = ?1 AND label = ?2 ORDER BY rowid DESC LIMIT 1",
+        params![source, label],
+        |row| row.get(0),
+    )
+    .optional()
+    .map_err(sql_err)
 }
 
 pub fn open_run_for(home: &Home, source: &str, label: &str) -> Result<Option<String>, StateError> {

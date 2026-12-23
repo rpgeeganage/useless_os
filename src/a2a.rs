@@ -104,6 +104,20 @@ fn send_message(runtime: &Runtime, id: Value, params: &Value) -> Value {
     if text.trim().is_empty() {
         return caller::jsonrpc_err(id, -32602, "message text is required");
     }
+    let caller_id = caller::current_caller().unwrap_or_else(|| "owner".into());
+    let message_id = message
+        .get("messageId")
+        .and_then(|value| value.as_str())
+        .unwrap_or("")
+        .to_string();
+    if let Some(stored) = crate::agentjob::recall_op(&runtime.home, &caller_id, "a2a", &message_id, text.trim()) {
+        if stored.contains("\"state\":\"conflict\"") {
+            return caller::jsonrpc_err(id, -32009, "operation id reused with a changed payload");
+        }
+        if let Ok(value) = serde_json::from_str::<Value>(&stored) {
+            return caller::jsonrpc_ok(id, value);
+        }
+    }
     let task_id = caller::new_id("task");
     let context_id = message
         .get("contextId")
@@ -111,7 +125,7 @@ fn send_message(runtime: &Runtime, id: Value, params: &Value) -> Value {
         .map(|value| value.to_string())
         .unwrap_or_else(|| caller::new_id("ctx"));
     let user = json!({
-        "messageId": caller::new_id("msg"),
+        "messageId": if message_id.is_empty() { caller::new_id("msg") } else { message_id.clone() },
         "role": "ROLE_USER",
         "parts": [{ "text": text }],
         "contextId": context_id
@@ -137,7 +151,16 @@ fn send_message(runtime: &Runtime, id: Value, params: &Value) -> Value {
                 "caller": caller::current_caller()
             });
             let _ = caller::save_task(&runtime.home, &task);
-            caller::jsonrpc_ok(id, json!({ "task": task }))
+            let result = json!({ "task": task });
+            crate::agentjob::store_op(
+                &runtime.home,
+                &caller_id,
+                "a2a",
+                &message_id,
+                text.trim(),
+                &result.to_string(),
+            );
+            caller::jsonrpc_ok(id, result)
         }
         Err(err) => {
             caller::record_turn(&runtime.home, text.trim(), &err.to_string());
@@ -149,7 +172,16 @@ fn send_message(runtime: &Runtime, id: Value, params: &Value) -> Value {
                 "caller": caller::current_caller()
             });
             let _ = caller::save_task(&runtime.home, &task);
-            caller::jsonrpc_ok(id, json!({ "task": task }))
+            let result = json!({ "task": task });
+            crate::agentjob::store_op(
+                &runtime.home,
+                &caller_id,
+                "a2a",
+                &message_id,
+                text.trim(),
+                &result.to_string(),
+            );
+            caller::jsonrpc_ok(id, result)
         }
     }
 }

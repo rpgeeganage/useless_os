@@ -22,8 +22,12 @@ pub struct Preview {
     pub preview_id: String,
     pub actor: String,
     pub input_versions: Vec<(String, u64)>,
+    #[serde(default)]
+    pub missing: Vec<String>,
     pub changes: Vec<String>,
     pub details: Vec<Change>,
+    #[serde(default)]
+    pub planned_text: Option<String>,
     pub unsupported: Vec<String>,
     pub expiry: u64,
     pub simulated: bool,
@@ -39,7 +43,9 @@ pub fn rehearse(live: &Path, actor: &str, ops: &[FileOp], now: u64) -> Result<Pr
     let _ = fs::remove_dir_all(&workspace);
     fs::create_dir_all(&workspace).map_err(|err| err.to_string())?;
     copy_tree(live, &workspace)?;
-    let mut versions = snapshot_versions(live)?;
+    let versions = snapshot_versions(live)?;
+    let mut missing = Vec::new();
+    let mut planned_text = None;
     let mut changes = Vec::new();
     let mut details = Vec::new();
     let mut unsupported = Vec::new();
@@ -78,17 +84,20 @@ pub fn rehearse(live: &Path, actor: &str, ops: &[FileOp], now: u64) -> Result<Pr
                 new_len: new.len() as u64,
                 diff: format!("-{}+{}", old.len(), new.len()),
             });
-            if !versions.iter().any(|(path, _)| path == &op.path) {
-                versions.push((op.path.clone(), 0));
+            if !live_target.exists() && !missing.iter().any(|path| path == &op.path) {
+                missing.push(op.path.clone());
             }
+            planned_text = op.text.clone();
         }
     }
     let preview = Preview {
         preview_id: format!("prev-{actor}-{now}"),
         actor: actor.into(),
         input_versions: versions,
+        missing,
         changes,
         details,
+        planned_text,
         unsupported,
         expiry: now + 60,
         simulated: true,
@@ -101,15 +110,14 @@ pub fn still_fresh(live: &Path, preview: &Preview, now: u64) -> bool {
     if now > preview.expiry {
         return false;
     }
-    preview.input_versions.iter().all(|(path, len)| {
+    let versions_ok = preview.input_versions.iter().all(|(path, len)| {
         let target = live.join(path);
-        if *len == 0 {
-            return !target.exists();
-        }
         fs::symlink_metadata(&target)
             .map(|meta| !meta.file_type().is_symlink() && meta.len() == *len)
             .unwrap_or(false)
-    })
+    });
+    let missing_ok = preview.missing.iter().all(|path| !live.join(path).exists());
+    versions_ok && missing_ok
 }
 
 fn snapshot_versions(live: &Path) -> Result<Vec<(String, u64)>, String> {
@@ -189,6 +197,24 @@ mod tests {
         assert!(preview.details.iter().any(|item| item.path == "report.txt"));
         assert!(still_fresh(&live, &preview, 2));
         fs::write(live.join("seed.txt"), "changed-now").unwrap();
+        assert!(!still_fresh(&live, &preview, 2));
+        fs::write(live.join("seed.txt"), "old").unwrap();
+        fs::write(live.join("empty.txt"), "").unwrap();
+        let empty = rehearse(
+            &live,
+            "owner",
+            &[FileOp {
+                action: "file.read".into(),
+                path: "empty.txt".into(),
+                text: None,
+            }],
+            6,
+        )
+        .unwrap();
+        assert!(still_fresh(&live, &empty, 7));
+        fs::remove_file(live.join("empty.txt")).unwrap();
+        assert!(!still_fresh(&live, &empty, 7));
+        fs::write(live.join("report.txt"), "").unwrap();
         assert!(!still_fresh(&live, &preview, 2));
         let unsupported = rehearse(
             &live,

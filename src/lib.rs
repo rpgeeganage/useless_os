@@ -3,6 +3,7 @@ pub mod a2c;
 pub mod absence;
 pub mod acp;
 pub mod agent;
+pub mod agentjob;
 pub mod amend;
 pub mod archive;
 pub mod audition;

@@ -3,7 +3,14 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-const ALLOWED: &[&str] = &["camera.detach", "disk.full", "Attached", "Detached", "Gap"];
+const ALLOWED: &[&str] = &[
+    "camera.detach",
+    "disk.full",
+    "Attached",
+    "Detached",
+    "Gap",
+    "CopyVerified",
+];
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Question {

@@ -154,6 +154,20 @@ pub fn record_gap(home: &Home, target: Option<&str>, text: Option<&str>) -> Resu
         gaps.drain(0..gaps.len() - MAX_GAPS);
     }
     write_json(&gaps_path(home), &gaps).map_err(|err| err.to_string())?;
+    if let Ok(spec) = serde_json::from_str::<serde_json::Value>(tried) {
+        let missing = spec
+            .get("missing")
+            .and_then(|value| value.as_array())
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(|item| item.as_str().map(|value| value.to_string()))
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+        let denied = spec.get("denied").and_then(|value| value.as_bool()).unwrap_or(false);
+        crate::agentjob::remember_structured_gap(home, wanted, missing, denied);
+    }
     Ok(format!("recorded missing job {wanted}"))
 }
 

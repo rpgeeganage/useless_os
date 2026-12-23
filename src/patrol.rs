@@ -130,6 +130,7 @@ pub fn tick(home: &Home) -> Result<Vec<String>, StateError> {
         keys_path(home),
         keys.iter().cloned().collect::<Vec<_>>().join("\n"),
     )?;
+    crate::agentjob::tick_watches(home);
     Ok(notices)
 }
 
