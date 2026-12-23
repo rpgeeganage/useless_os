@@ -14,7 +14,7 @@ pub fn tools(runtime: &Runtime) -> Value {
         .map(|name| {
             json!({
                 "name": name,
-                "description": format!("Typed Useless OS body action {name}. There is no shell."),
+                "description": tool_help(&name),
                 "args_schema": {
                     "type": "object",
                     "properties": {
@@ -129,6 +129,19 @@ fn action(runtime: &Runtime, parsed: &Value, seq: u64) -> Value {
             };
             tool_error(seq + 1, session_id, tool_call_id, code, &err)
         }
+    }
+}
+
+fn tool_help(name: &str) -> String {
+    match name {
+        "wifi.list" => "List Wi-Fi networks. There is no shell.".into(),
+        "wifi.join" => "Join a Wi-Fi network named in target.".into(),
+        "wifi.status" => "Report Wi-Fi manager, current network, and whether a passphrase is stored.".into(),
+        "mail.setup" => "Store SMTP host in target and user plus from address in text.".into(),
+        "mail.status" => "Report SMTP host, user, and from address. The password is never returned.".into(),
+        "secret.store" => "Store a wifi or smtp secret from a remote agent. The value is never returned.".into(),
+        "secret.status" => "Report which secrets are stored. Values are never returned.".into(),
+        other => format!("Typed Useless OS body action {other}. There is no shell."),
     }
 }
 

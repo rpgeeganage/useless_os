@@ -46,6 +46,7 @@ pub fn run(runtime: Runtime) -> Result<String, RuntimeError> {
         return Err(RuntimeError::State(crate::state::StateError::NotBooted));
     }
     runtime.home.ensure_layout()?;
+    crate::secret::use_surface();
     if owner_alive(&runtime.home) {
         return Err(RuntimeError::Message("owner is already running".into()));
     }

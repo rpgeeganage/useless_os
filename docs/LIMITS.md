@@ -13,7 +13,7 @@ This cut is an experiment. These statements are true of the current code.
 - Agent console where the terminal line is the user prompt
 - Signed Agent Skills pack for every user-facing job
 - Console and web ASCII banner, bigger-LLM notice, and live USB or device-connect notices
-- Desktop jobs through the console and web viewer: browse a page, use the camera, show pictures, take a screenshot, list sound devices, play a workspace sound, use the clipboard, copy files to and from a removable disk the body lists, and browse workspace files. `browse.open` also opens a real browser when the machine can show one
+- Desktop jobs through the console and web viewer: browse a page, use the camera, show pictures, take a screenshot, list sound devices, play a workspace sound, use the clipboard, copy files to and from a removable disk the body lists, and browse workspace files. `browse.open` renders the page on this device and streams that view to the web console. It does not open the operator desktop browser
 - World facts, reminders, missing-job gaps, workspace backup, a named watch guest, and a sentinel patrol of disk, memory, model, guests, and due reminders
 - Web console world map of patrol, facts, reminders, and the watch guest
 - Directory navigation, everyday file actions, folder copy, file download, pack and unpack, and policy-gated URL fetch
@@ -30,7 +30,7 @@ This cut is an experiment. These statements are true of the current code.
 - Guest build, tell, list, and kill
 - CLI console
 - Resident owning agent with durable history
-- Web console for the owning agent, with a Codex-style terminal layout
+- Web console for the owning agent, with Talk as the home surface and tabs for Desktop, Files, Features, Agents, and Device
 - Linux process, service, connection, user, and machine-log actions
 - Flipper Zero companion actions over USB, with Bluetooth discovery. Guests cannot use those actions
 - Guest history and revive after owner start
@@ -47,11 +47,14 @@ This cut is an experiment. These statements are true of the current code.
 - SQLite agent memory for the owner and each guest
 - Unconfined user-land `script.run`
 - Local mail, internet mail through SMTP, calendar, speech, Wi-Fi list and join, vault lock and unlock, caller authentication on the CLI and the web page, and peer list, login, status, and tell
+- Chat Wi-Fi and SMTP setup through `secret.ask`. The console and the web Talk form capture the secret. The mind never receives it
+- A2C Wi-Fi and SMTP config for another agent: `wifi.list`, `wifi.join`, `wifi.status`, `mail.setup`, `mail.status`, `secret.store`, and `secret.status`
 - User-land Python 3 and JavaScript write and run, jailed away from system writes
 - A2A tasks for the owning mind, ACP sessions for an editor or client, and A2C typed body actions for a remote brain. Remote callers do not get a shell or `script.run`
 - No factory caller passphrase. Localhost leaves authentication off until `secret.ask auth` and `auth.enable`. A public web listener requires authentication immediately
 - Per-caller tokens, per-caller A2A and ACP history, LAN peer discovery, and `peer.tell` over A2A
 - A cold-start documentation path in `docs/LEARN.md` and a 92-skill catalog in `docs/SKILLS.md`
+- A web Features panel that lists every capacity feature as on or off, and a web Agents panel that shows the A2A, ACP, and A2C channel and can issue or revoke a caller token after authentication is on
 
 ## Not implemented
 
@@ -62,7 +65,7 @@ This cut is an experiment. These statements are true of the current code.
 - Booting Debian or the 4B mind on a Flipper Zero
 - A live Flipper hardware check when no Flipper is attached
 - A live Raspberry Pi or x86_64 ISO boot check. The rebuilt ARM64 ISO booted in QEMU on this Mac
-- A live SMTP send. Internet mail is implemented and needs `mail.setup` plus `secret.ask smtp`. The live check is in [Test](TEST.md#live-smtp)
+- A live public SMTP send. Internet mail is implemented. A local SMTP sink received a letter on 23 Dec 2026. The public inbox check is in [Test](TEST.md#live-smtp)
 - A live Wi-Fi join onto a real network. Host list worked on 23 Dec 2026. A missing network is refused. This Mac was not associated with Wi-Fi during the check. The live check is in [Test](TEST.md#real-wi-fi-join)
 - An interactive user shell. Unconfined `script.run` is implemented
 - Booting Useless OS on a Flipper Zero

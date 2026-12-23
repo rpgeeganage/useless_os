@@ -108,6 +108,33 @@ pub fn notice(home: &Home) -> String {
     current(home).notice
 }
 
+pub fn board(home: &Home) -> serde_json::Value {
+    let capacity = current(home);
+    let limited: std::collections::BTreeMap<_, _> = capacity
+        .limited
+        .iter()
+        .map(|limit| (limit.feature.as_str(), limit))
+        .collect();
+    let mut features = Vec::new();
+    for (name, rank) in FEATURE_CATALOG {
+        let limit = limited.get(name);
+        features.push(serde_json::json!({
+            "name": name,
+            "rank": rank,
+            "active": limit.is_none(),
+            "reason": limit.map(|item| item.reason.clone()),
+        }));
+    }
+    serde_json::json!({
+        "tier": capacity.tier,
+        "ram_kb": capacity.ram_kb,
+        "cpu_count": capacity.cpu_count,
+        "disk_free_bytes": capacity.disk_free_bytes,
+        "notice": capacity.notice,
+        "features": features,
+    })
+}
+
 fn from_stub(home: &Home, raw: &str) -> Capacity {
     let mut ram_kb = 8 * GIB_KB;
     let mut cpu_count = 2;
@@ -191,6 +218,43 @@ fn build(ram_kb: u64, cpu_count: usize, disk_free_bytes: u64) -> Capacity {
     }
 }
 
+const FEATURE_CATALOG: &[(&str, &str)] = &[
+    ("files", "essential"),
+    ("skills", "essential"),
+    ("health", "essential"),
+    ("disk", "essential"),
+    ("network", "essential"),
+    ("world", "essential"),
+    ("memory", "essential"),
+    ("reminders", "essential"),
+    ("patrol", "essential"),
+    ("packages", "essential"),
+    ("capacity", "essential"),
+    ("auth", "essential"),
+    ("console", "essential"),
+    ("a2a", "essential"),
+    ("acp", "essential"),
+    ("a2c", "essential"),
+    ("browse", "good"),
+    ("download", "good"),
+    ("camera", "good"),
+    ("screenshot", "good"),
+    ("sound", "good"),
+    ("clipboard", "good"),
+    ("removable-disk", "good"),
+    ("backup", "good"),
+    ("guests", "good"),
+    ("calendar", "good"),
+    ("mail", "good"),
+    ("wifi", "good"),
+    ("scripts", "good"),
+    ("code", "good"),
+    ("speech", "nice"),
+    ("encryption", "nice"),
+    ("peers", "nice"),
+    ("frontier", "nice"),
+];
+
 const GOOD_FEATURES: &[&str] = &[
     "browse",
     "download",
@@ -230,12 +294,13 @@ fn feature_actions(feature: &str) -> &'static [&'static str] {
         "calendar" => &["calendar.add", "calendar.list", "calendar.cancel"],
         "mail" => &[
             "mail.setup",
+            "mail.status",
             "mail.send",
             "mail.list",
             "mail.read",
             "mail.delete",
         ],
-        "wifi" => &["wifi.list", "wifi.join"],
+        "wifi" => &["wifi.list", "wifi.join", "wifi.status"],
         "scripts" => &["script.run"],
         "code" => &["code.write", "code.run"],
         "speech" => &["speech.speak", "speech.listen"],
@@ -281,6 +346,12 @@ mod tests {
         assert!(allows(&home, "auth.enable").is_ok());
         assert!(allows(&home, "caller.add").is_ok());
         assert!(allows(&home, "file.read").is_ok());
+        let board = board(&home);
+        assert_eq!(board["tier"], "survival");
+        let features = board["features"].as_array().unwrap();
+        assert!(features.iter().any(|item| item["name"] == "auth" && item["active"] == true));
+        assert!(features.iter().any(|item| item["name"] == "scripts" && item["active"] == false));
+        assert!(features.iter().any(|item| item["name"] == "a2a" && item["active"] == true));
         let _ = fs::remove_dir_all(&root);
     }
 }

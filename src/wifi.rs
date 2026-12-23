@@ -46,6 +46,60 @@ pub fn list(home: &Home) -> Result<String, String> {
     Err("no Wi-Fi manager is available on this machine".into())
 }
 
+pub fn status(home: &Home) -> Result<String, String> {
+    let manager = if stub_path(home).exists() {
+        "stub"
+    } else if which("nmcli") {
+        "nmcli"
+    } else if cfg!(target_os = "macos") && macos_networksetup() {
+        "networksetup"
+    } else {
+        "none"
+    };
+    let joined = if stub_path(home).exists() {
+        fs::read_to_string(home.mind_dir().join("wifi.joined")).unwrap_or_default()
+    } else if manager == "nmcli" {
+        Command::new("nmcli")
+            .args(["-t", "-f", "ACTIVE,SSID", "device", "wifi"])
+            .stdin(Stdio::null())
+            .output()
+            .ok()
+            .map(|output| {
+                String::from_utf8_lossy(&output.stdout)
+                    .lines()
+                    .find_map(|line| line.strip_prefix("yes:").map(|ssid| ssid.to_string()))
+                    .unwrap_or_default()
+            })
+            .unwrap_or_default()
+    } else if manager == "networksetup" {
+        let device = macos_wifi_device().unwrap_or_else(|_| "en0".into());
+        Command::new("/usr/sbin/networksetup")
+            .args(["-getairportnetwork", &device])
+            .stdin(Stdio::null())
+            .output()
+            .ok()
+            .map(|output| {
+                let text = String::from_utf8_lossy(&output.stdout);
+                let line = text.trim();
+                if line.to_ascii_lowercase().contains("not associated") {
+                    String::new()
+                } else {
+                    line.trim_start_matches("Current Wi-Fi Network: ")
+                        .to_string()
+                }
+            })
+            .unwrap_or_default()
+    } else {
+        String::new()
+    };
+    serde_json::to_string_pretty(&serde_json::json!({
+        "manager": manager,
+        "joined": joined.trim(),
+        "passphrase_stored": crate::secret::stored(home, "wifi"),
+    }))
+    .map_err(|err| err.to_string())
+}
+
 pub fn join(home: &Home, target: Option<&str>) -> Result<String, String> {
     let ssid = target.unwrap_or("").trim();
     if ssid.is_empty() || ssid.len() > 64 {

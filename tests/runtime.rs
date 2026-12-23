@@ -1,6 +1,9 @@
 use std::fs;
+use std::io::{Read, Write};
+use std::net::TcpListener;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::thread;
 use std::time::{SystemTime, UNIX_EPOCH};
 use useless_os::llm::hash_file;
 use useless_os::Runtime;
@@ -54,7 +57,7 @@ fn temp_root() -> PathBuf {
           "network": { "default": "deny", "allow": [] },
           "guests": { "max": 1 },
           "llm": { "drivers": ["stub", "openai"] },
-          "actions": ["self.read", "prompt.read", "llm.read", "mind.ask", "mind.enhance", "skill.list", "skill.read", "file.read", "file.write", "file.append", "file.delete", "file.copy", "file.move", "file.find", "file.download", "file.stat", "file.pack", "file.unpack", "pkg.search", "pkg.install", "dir.pwd", "dir.list", "dir.chdir", "dir.make", "dir.delete", "dir.copy", "net.fetch", "browse.open", "cam.list", "cam.snap", "media.show", "screen.snap", "audio.list", "audio.play", "clip.read", "clip.write", "world.read", "world.write", "world.find", "world.forget", "world.backup", "gap.record", "remind.set", "remind.list", "remind.cancel", "patrol.read", "media.list", "media.copy_in", "media.copy_out", "watch.set", "watch.read", "capacity.read", "memory.read", "memory.write", "memory.find", "memory.forget", "script.run", "code.write", "code.run", "calendar.add", "calendar.list", "calendar.cancel", "mail.setup", "mail.send", "mail.list", "mail.read", "mail.delete", "wifi.list", "wifi.join", "speech.speak", "speech.listen", "crypt.enable", "crypt.status", "crypt.unlock", "auth.enable", "auth.status", "caller.add", "caller.list", "caller.revoke", "peer.add", "peer.list", "peer.scan", "peer.ping", "peer.login", "peer.tell", "peer.status", "net.status", "net.conn", "svc.list", "svc.status", "user.list", "sys.log", "time.read", "health.read", "disk.read", "proc.list", "log.read", "secret.ask", "secret.status", "guest.spawn", "guest.build", "guest.tell", "guest.list", "guest.kill", "flipper.list", "flipper.status", "flipper.storage", "flipper.gpio", "flipper.nfc.read", "flipper.nfc.write", "flipper.ir", "flipper.subghz", "flipper.hid", "flipper.console", "usb.list", "event.list"]
+          "actions": ["self.read", "prompt.read", "llm.read", "mind.ask", "mind.enhance", "skill.list", "skill.read", "file.read", "file.write", "file.append", "file.delete", "file.copy", "file.move", "file.find", "file.download", "file.stat", "file.pack", "file.unpack", "pkg.search", "pkg.install", "dir.pwd", "dir.list", "dir.chdir", "dir.make", "dir.delete", "dir.copy", "net.fetch", "browse.open", "cam.list", "cam.snap", "media.show", "screen.snap", "audio.list", "audio.play", "clip.read", "clip.write", "world.read", "world.write", "world.find", "world.forget", "world.backup", "gap.record", "remind.set", "remind.list", "remind.cancel", "patrol.read", "media.list", "media.copy_in", "media.copy_out", "watch.set", "watch.read", "capacity.read", "memory.read", "memory.write", "memory.find", "memory.forget", "script.run", "code.write", "code.run", "calendar.add", "calendar.list", "calendar.cancel", "mail.setup", "mail.status", "mail.send", "mail.list", "mail.read", "mail.delete", "wifi.list", "wifi.join", "wifi.status", "speech.speak", "speech.listen", "crypt.enable", "crypt.status", "crypt.unlock", "auth.enable", "auth.status", "caller.add", "caller.list", "caller.revoke", "peer.add", "peer.list", "peer.scan", "peer.ping", "peer.login", "peer.tell", "peer.status", "net.status", "net.conn", "svc.list", "svc.status", "user.list", "sys.log", "time.read", "health.read", "disk.read", "proc.list", "log.read", "secret.ask", "secret.store", "secret.status", "guest.spawn", "guest.build", "guest.tell", "guest.list", "guest.kill", "flipper.list", "flipper.status", "flipper.storage", "flipper.gpio", "flipper.nfc.read", "flipper.nfc.write", "flipper.ir", "flipper.subghz", "flipper.hid", "flipper.console", "usb.list", "event.list"]
         }"#,
     )
     .unwrap();
@@ -427,7 +430,7 @@ fn secret_status_never_returns_the_key() {
     fs::create_dir_all(root.join("var/secrets")).unwrap();
     fs::write(root.join("var/secrets/frontier.key"), "test-secret-key").unwrap();
     let status = runtime.execute("secret.status", None, None).unwrap();
-    assert!(status.contains("stored"), "{status}");
+    assert!(status.contains("\"frontier\": true"), "{status}");
     assert!(!status.contains("test-secret-key"), "{status}");
     let err = runtime
         .execute("file.read", Some("../secrets/frontier.key"), None)
@@ -849,6 +852,43 @@ fn stub_camera_saves_a_picture() {
 }
 
 #[test]
+fn browse_open_renders_on_the_device_without_the_user_browser() {
+    let root = temp_root();
+    let policy = fs::read_to_string(root.join("trusted/policy.json")).unwrap();
+    fs::write(
+        root.join("trusted/policy.json"),
+        policy.replace("\"allow\": []", "\"allow\": [\"127.0.0.1\"]"),
+    )
+    .unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    thread::spawn(move || {
+        if let Ok((mut stream, _)) = listener.accept() {
+            let mut buf = [0u8; 1024];
+            let _ = stream.read(&mut buf);
+            let body = "<html><title>Local Page</title><body>hello browse</body></html>";
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = stream.write_all(response.as_bytes());
+        }
+    });
+    let runtime = boot(&root);
+    fs::write(root.join("var/browse.stub"), "1\n").unwrap();
+    let target = format!("http://127.0.0.1:{port}/");
+    let page = runtime.execute("browse.open", Some(&target), None).unwrap();
+    assert!(page.contains("Local Page"), "{page}");
+    assert!(page.contains("hello browse"), "{page}");
+    let frame = root.join("var/workspace/browse/live.png");
+    assert!(frame.is_file(), "device browser frame missing");
+    let view = runtime.home.root.join("mind/view.json");
+    let raw = fs::read_to_string(view).unwrap();
+    assert!(raw.contains("browse"), "{raw}");
+    assert!(raw.contains("browse/live.png"), "{raw}");
+}
+
+#[test]
 fn browse_open_is_denied_without_an_allowed_host() {
     let root = temp_root();
     let runtime = boot(&root);
@@ -1203,4 +1243,80 @@ fn survival_capacity_limits_scripts_and_tells_the_user() {
     runtime
         .execute("file.write", Some("note.txt"), Some("still allowed"))
         .unwrap();
+}
+
+#[test]
+fn chat_secret_wait_stores_wifi_without_echoing_it() {
+    struct Guard;
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            useless_os::secret::clear_surface();
+        }
+    }
+    let root = temp_root();
+    let runtime = boot(&root);
+    useless_os::secret::use_surface();
+    let _guard = Guard;
+    let home = runtime.home.clone();
+    let worker = runtime.clone();
+    let handle = std::thread::spawn(move || worker.execute("secret.ask", Some("wifi"), None));
+    for _ in 0..50 {
+        if useless_os::secret::pending(&home).as_deref() == Some("wifi") {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert_eq!(
+        useless_os::secret::pending(&home).as_deref(),
+        Some("wifi")
+    );
+    useless_os::secret::provide(&home, "wifi-secret-value").unwrap();
+    let stored = handle.join().unwrap().unwrap();
+    assert_eq!(stored, "wifi passphrase stored");
+    assert!(!stored.contains("wifi-secret-value"));
+    let status = runtime.execute("secret.status", None, None).unwrap();
+    assert!(status.contains("\"wifi\": true"), "{status}");
+    assert!(!status.contains("wifi-secret-value"), "{status}");
+    let denied = runtime
+        .execute("secret.store", Some("wifi"), Some("other-secret"))
+        .unwrap_err()
+        .to_string();
+    assert!(denied.contains("remote agent"), "{denied}");
+}
+
+#[test]
+fn remote_agent_can_store_wifi_and_smtp_secrets() {
+    let root = temp_root();
+    let runtime = boot(&root);
+    let stored = useless_os::caller::with_remote_body(|| {
+        runtime
+            .execute("secret.store", Some("wifi"), Some("agent-wifi-secret"))
+            .unwrap()
+    });
+    assert_eq!(stored, "wifi passphrase stored");
+    assert!(!stored.contains("agent-wifi-secret"));
+    useless_os::caller::with_remote_body(|| {
+        runtime
+            .execute(
+                "mail.setup",
+                Some("smtp://127.0.0.1:2525"),
+                Some("mailer from@example.com"),
+            )
+            .unwrap();
+        runtime
+            .execute("secret.store", Some("smtp"), Some("agent-smtp-secret"))
+            .unwrap();
+    });
+    let mail = runtime.execute("mail.status", None, None).unwrap();
+    assert!(mail.contains("smtp://127.0.0.1:2525"), "{mail}");
+    assert!(mail.contains("\"password_stored\": true"), "{mail}");
+    assert!(!mail.contains("agent-smtp-secret"), "{mail}");
+    fs::write(root.join("var/wifi.stub"), "home-net\n").unwrap();
+    runtime
+        .execute("wifi.join", Some("home-net"), None)
+        .unwrap();
+    let wifi = runtime.execute("wifi.status", None, None).unwrap();
+    assert!(wifi.contains("home-net"), "{wifi}");
+    assert!(wifi.contains("\"passphrase_stored\": true"), "{wifi}");
+    assert!(!wifi.contains("agent-wifi-secret"), "{wifi}");
 }

@@ -34,6 +34,7 @@ pub mod policy;
 pub mod remind;
 pub mod runtime;
 pub mod script;
+pub mod secret;
 pub mod selfmodel;
 pub mod skills;
 pub mod speech;

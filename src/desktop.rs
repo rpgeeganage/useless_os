@@ -4,7 +4,19 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+static BROWSE_LOCK: Mutex<()> = Mutex::new(());
+static BROWSE_SHOT: Mutex<Option<(String, Instant)>> = Mutex::new(None);
+
+const STUB_PNG: &[u8] = &[
+    0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
+    0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4,
+    0x89, 0x00, 0x00, 0x00, 0x0A, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0x63, 0x00, 0x01, 0x00, 0x00,
+    0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE,
+    0x42, 0x60, 0x82,
+];
 
 const STUB_JPEG: &[u8] = &[
     0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 0x4A, 0x46, 0x49, 0x46, 0x00, 0x01, 0x01, 0x00, 0x00, 0x01,
@@ -77,17 +89,65 @@ pub fn browse_open(home: &Home, policy: &Policy, target: Option<&str>) -> Result
         text: page.text.clone(),
     };
     save_view(home, &view)?;
-    launch_browser(&page.url);
+    if let Ok(frame) = render_page(home, policy, &page.url) {
+        let mut shown = view;
+        shown.path = frame;
+        save_view(home, &shown)?;
+    }
     Ok(serde_json::to_string_pretty(&page).map_err(|err| err.to_string())?)
 }
 
-pub fn open_in_browser(policy: &Policy, target: Option<&str>) -> Result<String, String> {
+pub fn open_in_browser(home: &Home, policy: &Policy, target: Option<&str>) -> Result<String, String> {
     let url = parse_url(target.unwrap_or(""))?;
     if !policy.allows_host(&url.host) {
         return Err(format!("host {} is not allowed", url.host));
     }
-    launch_browser(&url.href);
+    let mut view = View {
+        kind: "browse".into(),
+        title: url.href.clone(),
+        url: url.href.clone(),
+        ..View::default()
+    };
+    if let Ok(page) = fetch_page(home, policy, Some(&url.href)) {
+        view.title = page.title;
+        view.text = page.text;
+    }
+    save_view(home, &view)?;
+    match render_page(home, policy, &url.href) {
+        Ok(frame) => {
+            view.path = frame;
+            save_view(home, &view)?;
+        }
+        Err(err) if view.text.is_empty() => return Err(err),
+        Err(_) => {}
+    }
     Ok(url.href)
+}
+
+pub fn browse_stub_path(home: &Home) -> PathBuf {
+    home.root.join("browse.stub")
+}
+
+pub fn browse_live_rel() -> &'static str {
+    "browse/live.png"
+}
+
+pub fn browse_frame(home: &Home, policy: &Policy) -> Result<Vec<u8>, String> {
+    let view = load_view(home);
+    if view.kind != "browse" || view.url.is_empty() {
+        return Err("no page is open".into());
+    }
+    match render_page(home, policy, &view.url) {
+        Ok(relative) => media_bytes(home, &relative),
+        Err(err) => {
+            let live = home.workspace_dir().join(browse_live_rel());
+            if live.is_file() {
+                media_bytes(home, browse_live_rel())
+            } else {
+                Err(err)
+            }
+        }
+    }
 }
 
 pub fn browse_html(
@@ -108,12 +168,14 @@ pub fn browse_html(
 pub fn browse_view(home: &Home, policy: &Policy, target: Option<&str>) -> Result<String, String> {
     let (href, html) = browse_html(home, policy, target)?;
     let title = extract_title(&html).unwrap_or_else(|| href.clone());
+    let path = render_page(home, policy, &href).unwrap_or_default();
     save_view(
         home,
         &View {
             kind: "browse".into(),
             title,
             url: href,
+            path,
             ..View::default()
         },
     )?;
@@ -621,36 +683,124 @@ fn fetch_bytes(home: &Home, url: &str, max: u32) -> Result<Vec<u8>, String> {
     Ok(output.stdout)
 }
 
-fn launch_browser(url: &str) {
-    if std::env::var("USELESS_BROWSE_LAUNCH").ok().as_deref() == Some("0") {
-        return;
+fn render_page(home: &Home, policy: &Policy, href: &str) -> Result<String, String> {
+    let url = parse_url(href)?;
+    if !policy.allows_host(&url.host) {
+        return Err(format!("host {} is not allowed", url.host));
     }
-    if cfg!(target_os = "macos") {
-        let _ = Command::new("open")
-            .arg(url)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
-        return;
+    let _guard = BROWSE_LOCK
+        .lock()
+        .map_err(|_| "browse renderer is busy".to_string())?;
+    fs::create_dir_all(home.workspace_dir().join("browse")).map_err(|err| err.to_string())?;
+    let relative = browse_live_rel().to_string();
+    let dest = home.workspace_dir().join(&relative);
+    if dest.is_file() {
+        if let Ok(shot) = BROWSE_SHOT.lock() {
+            if let Some((href, at)) = shot.as_ref() {
+                if href == &url.href && at.elapsed() < Duration::from_secs(8) {
+                    return Ok(relative);
+                }
+            }
+        }
     }
-    for binary in [
-        "xdg-open",
+    if browse_stub_path(home).exists()
+        || std::env::var("USELESS_BROWSE_LAUNCH").ok().as_deref() == Some("0")
+    {
+        fs::write(&dest, STUB_PNG).map_err(|err| err.to_string())?;
+        remember_shot(&url.href);
+        return Ok(relative);
+    }
+    let chrome = chrome_binary().ok_or_else(|| {
+        "no device browser is available. Install Chromium or Chrome.".to_string()
+    })?;
+    let profile = home.mind_dir().join("chrome");
+    fs::create_dir_all(&profile).map_err(|err| err.to_string())?;
+    let mut command = Command::new(chrome);
+    command
+        .arg("--headless=new")
+        .arg("--disable-gpu")
+        .arg("--hide-scrollbars")
+        .arg("--no-first-run")
+        .arg("--disable-extensions")
+        .arg("--window-size=1280,900")
+        .arg(format!("--user-data-dir={}", profile.display()))
+        .arg(format!("--screenshot={}", dest.display()))
+        .arg("--virtual-time-budget=4000")
+        .arg(&url.href);
+    if chrome_no_sandbox() {
+        command.arg("--no-sandbox");
+    }
+    run_ok_for(&mut command, Duration::from_secs(15))?;
+    if !dest.is_file() {
+        let fallback = std::env::current_dir()
+            .ok()
+            .map(|cwd| cwd.join("screenshot.png"))
+            .filter(|path| path.is_file());
+        if let Some(path) = fallback {
+            fs::copy(&path, &dest).map_err(|err| err.to_string())?;
+        }
+    }
+    if !dest.is_file() {
+        return Err("the device browser did not capture the page".into());
+    }
+    remember_shot(&url.href);
+    Ok(relative)
+}
+
+fn remember_shot(href: &str) {
+    if let Ok(mut shot) = BROWSE_SHOT.lock() {
+        *shot = Some((href.to_string(), Instant::now()));
+    }
+}
+
+fn chrome_no_sandbox() -> bool {
+    if Path::new("/.dockerenv").exists()
+        || std::env::var("USELESS_CHROME_NO_SANDBOX").ok().as_deref() == Some("1")
+    {
+        return true;
+    }
+    Command::new("id")
+        .arg("-u")
+        .output()
+        .ok()
+        .and_then(|output| String::from_utf8(output.stdout).ok())
+        .map(|value| value.trim() == "0")
+        .unwrap_or(false)
+}
+
+fn chrome_binary() -> Option<PathBuf> {
+    if let Ok(value) = std::env::var("USELESS_CHROME") {
+        let path = PathBuf::from(value);
+        if path.is_file() {
+            return Some(path);
+        }
+    }
+    let mut candidates = vec![
+        PathBuf::from("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"),
+        PathBuf::from("/Applications/Chromium.app/Contents/MacOS/Chromium"),
+        PathBuf::from("/usr/bin/chromium"),
+        PathBuf::from("/usr/bin/chromium-browser"),
+        PathBuf::from("/usr/bin/google-chrome"),
+        PathBuf::from("/usr/bin/google-chrome-stable"),
+    ];
+    for name in [
         "chromium",
         "chromium-browser",
         "google-chrome",
-        "firefox",
+        "google-chrome-stable",
+        "chrome",
     ] {
-        if which(binary) {
-            let _ = Command::new(binary)
-                .arg(url)
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .spawn();
-            return;
+        if which(name) {
+            candidates.push(PathBuf::from(name));
         }
     }
+    candidates.into_iter().find(|path| {
+        if path.components().count() == 1 {
+            which(path.to_str().unwrap_or(""))
+        } else {
+            path.is_file()
+        }
+    })
 }
 
 fn extract_title(html: &str) -> Option<String> {
@@ -919,7 +1069,7 @@ fn run_ok_for(command: &mut Command, limit: Duration) -> Result<(), String> {
         if started.elapsed() > limit {
             let _ = child.kill();
             let _ = child.wait();
-            return Err("camera capture timed out".into());
+            return Err("timed out".into());
         }
         match child.try_wait() {
             Ok(Some(status)) => {

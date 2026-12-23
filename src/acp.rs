@@ -105,7 +105,13 @@ fn prompt(runtime: &Runtime, id: Value, params: &Value) -> Vec<Value> {
     if text.trim().is_empty() {
         return vec![caller::jsonrpc_err(id, -32602, "prompt text is required")];
     }
-    match crate::owner::turn(runtime, text.trim()) {
+    let worker = runtime.clone();
+    let prompt = text.trim().to_string();
+    match crate::secret::run_turn(
+        &runtime.home,
+        move || crate::owner::turn(&worker, &prompt),
+        crate::runtime::RuntimeError::Message,
+    ) {
         Ok(reply) => {
             caller::record_turn(&runtime.home, text.trim(), &reply);
             let update = json!({

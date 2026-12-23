@@ -6,7 +6,7 @@
   <title>Useless OS</title>
   <link rel="stylesheet" href="/app.css">
 </head>
-<body>
+<body data-tab="talk">
   <form id="login" class="login" hidden>
     <p class="login-title">Caller passphrase</p>
     <p class="login-note">This device asks who is talking. A public listener needs the first passphrase set on the console first.</p>
@@ -16,97 +16,120 @@
     <p id="login-error" class="login-error" hidden></p>
   </form>
   <div class="shell">
-    <aside class="sidebar" aria-label="Device threads">
-      <header class="brand">
-        <p class="brand-title">Useless OS by device</p>
-        <p class="brand-sub">this device <span id="device-state">ready</span></p>
-      </header>
-
-      <button type="button" class="nav-item" id="new-thread">&gt; New thread</button>
-
-      <nav class="tree" aria-label="Threads">
-        <div class="node is-on" data-thread="owner">
-          <button type="button" class="node-row">
-            <span class="node-name">/device/owner</span>
-            <span class="node-meta" id="owner-meta">ready</span>
-          </button>
-          <button type="button" class="child is-on" data-thread="owner">
-            <span class="child-name">› Owning mind</span>
-            <span class="child-meta">Console</span>
-          </button>
-        </div>
-
-        <div class="node" id="guest-node">
-          <button type="button" class="node-row">
-            <span class="node-name">/device/guests</span>
-            <span class="node-meta" id="guest-count">0</span>
-          </button>
-          <ul id="guest-list" class="children"></ul>
-        </div>
-
-        <div class="node">
-          <button type="button" class="node-row">
-            <span class="node-name">/device/session</span>
-            <span class="node-meta" id="session-count">0</span>
-          </button>
-          <ul id="session-list" class="children"></ul>
-          <button type="button" class="show-more" id="show-more" hidden>Show more</button>
-        </div>
-
-        <div class="node">
-          <button type="button" class="node-row">
-            <span class="node-name">/device/files</span>
-            <span class="node-meta" id="file-count">0</span>
-          </button>
-          <ul id="file-list" class="children"></ul>
-        </div>
-
-        <div class="node">
-          <button type="button" class="node-row">
-            <span class="node-name">/device/world</span>
-            <span class="node-meta" id="world-meta">watch</span>
-          </button>
-          <ul id="world-list" class="children"></ul>
-        </div>
+    <header class="topbar">
+      <div class="brand">
+        <p class="brand-title">Useless OS</p>
+        <p class="brand-sub">this device <span id="device-state">ready</span><span id="owner-meta" hidden>ready</span></p>
+      </div>
+      <nav class="tabs" aria-label="Console jobs">
+        <button type="button" class="tab is-on" data-tab="talk" id="tab-talk">Talk</button>
+        <button type="button" class="tab" data-tab="desktop" id="tab-desktop">Desktop</button>
+        <button type="button" class="tab" data-tab="files" id="tab-files">Files</button>
+        <button type="button" class="tab" data-tab="features" id="tab-features">Features</button>
+        <button type="button" class="tab" data-tab="agents" id="tab-agents">Agents</button>
+        <button type="button" class="tab" data-tab="device" id="tab-device">Device</button>
       </nav>
+      <button type="button" class="nav-item" id="new-thread">&gt; New thread</button>
+    </header>
 
-      <p class="side-note">Talk in ordinary language. This is not a shell.</p>
-    </aside>
-
-    <main class="stage">
-      <pre id="banner" class="banner" aria-hidden="true"></pre>
-      <section class="viewer" id="viewer">
-        <header class="viewer-bar">
-          <span id="viewer-title">Desktop</span>
-          <div class="viewer-actions">
-            <button type="button" id="browse-go">Browse</button>
-            <button type="button" id="camera-go">Camera</button>
-            <button type="button" id="shot-go">Screen</button>
-            <button type="button" id="viewer-close">Close</button>
-          </div>
-        </header>
-        <form id="browse-form" class="browse-form">
-          <input id="browse-url" type="text" placeholder="https://" autocomplete="off">
-          <button type="submit" id="browse-open">Open</button>
+    <div class="workspace">
+      <section class="talk-pane" id="talk-pane" aria-label="Talk">
+        <pre id="banner" class="banner" hidden></pre>
+        <div id="transcript" class="transcript" aria-live="polite"></div>
+        <p class="status-line" id="status-line">
+          <span class="star">*</span>
+          <span id="status-text">ready</span>
+        </p>
+        <form id="secret-form" class="secret-form" hidden>
+          <label for="secret-value" id="secret-label">The body needs a secret</label>
+          <input id="secret-value" type="password" autocomplete="off" placeholder="Stays with the body">
+          <button type="submit" id="secret-go">Store</button>
         </form>
-        <iframe id="browse-frame" class="browse-frame" title="Page" sandbox="allow-scripts allow-forms" hidden></iframe>
-        <img id="viewer-image" class="viewer-image" alt="" hidden>
-        <pre id="viewer-text" class="viewer-text" hidden></pre>
+        <form id="composer" class="composer">
+          <label class="sr" for="prompt">Tell me what you want</label>
+          <span class="prompt-mark" aria-hidden="true">&gt;</span>
+          <textarea id="prompt" rows="1" placeholder="Tell me what you want." autocomplete="off"></textarea>
+          <button type="submit" id="send" class="sr">Send</button>
+        </form>
       </section>
-      <div id="transcript" class="transcript" aria-live="polite"></div>
 
-      <p class="status-line" id="status-line">
-        <span class="star">*</span>
-        <span id="status-text">ready</span>
-      </p>
+      <section class="tool-pane" id="tool-pane" aria-label="Device tools">
+        <div class="panel is-on" data-panel="desktop" id="panel-desktop">
+          <section class="viewer" id="viewer">
+            <header class="viewer-bar">
+              <span id="viewer-title">Desktop</span>
+              <div class="viewer-actions">
+                <button type="button" id="browse-go">Browse</button>
+                <button type="button" id="camera-go">Camera</button>
+                <button type="button" id="shot-go">Screen</button>
+                <button type="button" id="viewer-close">Close</button>
+              </div>
+            </header>
+            <form id="browse-form" class="browse-form">
+              <input id="browse-url" type="text" placeholder="https://" autocomplete="off">
+              <button type="submit" id="browse-open">Open</button>
+            </form>
+            <iframe id="browse-frame" class="browse-frame" title="Page" sandbox="allow-scripts allow-forms" hidden></iframe>
+            <img id="viewer-image" class="viewer-image" alt="" hidden>
+            <pre id="viewer-text" class="viewer-text" hidden></pre>
+          </section>
+        </div>
 
-      <form id="composer" class="composer">
-        <label class="sr" for="prompt">Tell me what you want</label>
-        <span class="prompt-mark" aria-hidden="true">&gt;</span>
-        <textarea id="prompt" rows="1" placeholder="Tell me what you want." autocomplete="off"></textarea>
-        <button type="submit" id="send" class="sr">Send</button>
-      </form>
-    </main>
+        <div class="panel" data-panel="files" id="panel-files">
+          <header class="panel-bar">
+            <span>Files</span>
+            <span id="file-count">0</span>
+          </header>
+          <ul id="file-list" class="children panel-list"></ul>
+        </div>
+
+        <div class="panel" data-panel="features" id="panel-features">
+          <header class="panel-bar">
+            <span>Features</span>
+            <span id="features-meta">rank</span>
+          </header>
+          <pre id="features-board" class="board-text"></pre>
+          <ul id="features-list" class="children panel-list"></ul>
+        </div>
+
+        <div class="panel" data-panel="agents" id="panel-agents">
+          <header class="panel-bar">
+            <span>Agents</span>
+            <span id="agents-meta">channel</span>
+          </header>
+          <pre id="agents-board" class="board-text"></pre>
+          <form id="caller-form" class="browse-form" hidden>
+            <input id="caller-name" type="text" placeholder="caller name" autocomplete="off">
+            <button type="submit" id="caller-issue">Issue token</button>
+          </form>
+          <p id="caller-token" class="caller-token" hidden></p>
+          <ul id="agents-list" class="children panel-list"></ul>
+        </div>
+
+        <div class="panel" data-panel="device" id="panel-device">
+          <header class="panel-bar">
+            <span>Device</span>
+            <span id="guest-count">0</span>
+          </header>
+          <div class="device-grid">
+            <section>
+              <h2>Guests</h2>
+              <ul id="guest-list" class="children panel-list"></ul>
+            </section>
+            <section>
+              <h2>Session <span id="session-count">0</span></h2>
+              <ul id="session-list" class="children panel-list"></ul>
+              <button type="button" class="show-more" id="show-more" hidden>Show more</button>
+            </section>
+            <section>
+              <h2>World <span id="world-meta">watch</span></h2>
+              <ul id="world-list" class="children panel-list"></ul>
+            </section>
+          </div>
+        </div>
+      </section>
+    </div>
+    <p class="side-note">Talk in ordinary language. This is not a shell.</p>
   </div>
   <script src="/app.js"></script>
 </body>

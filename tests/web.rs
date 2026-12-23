@@ -116,22 +116,30 @@ fn web_console_serves_the_ui_and_runs_a_stub_turn() {
     );
     assert!(page.contains("Useless OS"), "{page}{last}");
     assert!(page.contains("Tell me what you want"), "{page}");
-    assert!(page.contains("Console"), "{page}");
-    assert!(page.contains("Owning mind"), "{page}");
+    assert!(page.contains("Talk"), "{page}");
+    assert!(page.contains("Desktop"), "{page}");
     assert!(page.contains("banner"), "{page}");
     assert!(page.contains("viewer"), "{page}");
     assert!(page.contains("Camera"), "{page}");
     assert!(page.contains("browse-open"), "{page}");
     assert!(page.contains("allow-scripts"), "{page}");
-    assert!(page.contains("/device/world"), "{page}");
+    assert!(page.contains("id=\"tab-features\""), "{page}");
+    assert!(page.contains("id=\"tab-agents\""), "{page}");
+    assert!(page.contains("id=\"tab-device\""), "{page}");
     assert!(page.contains("Caller passphrase"), "{page}");
     assert!(page.contains("id=\"passphrase\""), "{page}");
+    assert!(page.contains("id=\"secret-form\""), "{page}");
 
     let script = http(
         &addr,
         "GET /app.js HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
     );
     assert!(script.contains("/api/login"), "{script}");
+    assert!(script.contains("/api/features"), "{script}");
+    assert!(script.contains("/api/agents"), "{script}");
+    assert!(script.contains("setTab(\"talk\")"), "{script}");
+    assert!(script.contains("data-tab"), "{script}");
+    assert!(script.contains("/api/secret"), "{script}");
 
     let world = http(
         &addr,
@@ -148,6 +156,20 @@ fn web_console_serves_the_ui_and_runs_a_stub_turn() {
     );
     assert!(view.contains("kind") || view.contains("{}"), "{view}");
 
+    let opened = http(
+        &addr,
+        "GET /api/open?url=https://example.com HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
+    );
+    assert!(opened.contains("example.com"), "{opened}");
+    assert!(
+        root.join("var/workspace/browse/live.png").is_file(),
+        "device browse frame missing"
+    );
+    assert!(
+        script.contains("/api/browse/frame"),
+        "{script}"
+    );
+
     let files = http(
         &addr,
         "GET /api/files HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
@@ -160,6 +182,23 @@ fn web_console_serves_the_ui_and_runs_a_stub_turn() {
     );
     assert!(hello.contains("owning mind"), "{hello}");
     assert!(hello.contains("not connected to a bigger LLM"), "{hello}");
+
+    let features = http(
+        &addr,
+        "GET /api/features HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
+    );
+    assert!(features.contains("\"tier\""), "{features}");
+    assert!(features.contains("\"name\":\"auth\""), "{features}");
+    assert!(features.contains("\"name\":\"a2a\""), "{features}");
+
+    let agents = http(
+        &addr,
+        "GET /api/agents HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
+    );
+    assert!(agents.contains("/.well-known/agent-card.json"), "{agents}");
+    assert!(agents.contains("\"name\":\"A2A\""), "{agents}");
+    assert!(agents.contains("\"name\":\"ACP\""), "{agents}");
+    assert!(agents.contains("\"name\":\"A2C\""), "{agents}");
 
     let status = http(
         &addr,
@@ -486,6 +525,42 @@ fn web_serves_a2a_acp_and_a2c_without_a_shell() {
     let history = fs::read_to_string(root.join("var/mind/callers/desk-agent/history.jsonl")).unwrap();
     assert!(history.contains("caller turn"), "{history}");
 
+    let issue_payload = r#"{"name":"night-agent"}"#;
+    let issued_http = http(
+        &addr,
+        &format!(
+            "POST /api/callers HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{issue_payload}",
+            issue_payload.len()
+        ),
+    );
+    assert!(issued_http.contains("night-agent"), "{issued_http}");
+    assert!(issued_http.contains("\"token\":"), "{issued_http}");
+    let listed = http(
+        &addr,
+        &format!(
+            "GET /api/agents HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {token}\r\nConnection: close\r\n\r\n"
+        ),
+    );
+    assert!(listed.contains("night-agent"), "{listed}");
+    assert!(listed.contains("desk-agent"), "{listed}");
+    let revoke_payload = r#"{"name":"night-agent"}"#;
+    let revoked = http(
+        &addr,
+        &format!(
+            "POST /api/callers/revoke HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{revoke_payload}",
+            revoke_payload.len()
+        ),
+    );
+    assert!(revoked.contains("revoked caller night-agent"), "{revoked}");
+    let after_revoke = http(
+        &addr,
+        &format!(
+            "GET /api/agents HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {token}\r\nConnection: close\r\n\r\n"
+        ),
+    );
+    assert!(!after_revoke.contains("night-agent"), "{after_revoke}");
+    assert!(after_revoke.contains("desk-agent"), "{after_revoke}");
+
     useless_os::owner::stop(&useless_os::state::Home::new(root.join("var")));
 }
 
@@ -529,6 +604,140 @@ fn public_web_listen_requires_caller_authentication() {
         "GET /api/status HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
     );
     assert!(denied.contains("401"), "{denied}");
+
+    useless_os::owner::stop(&useless_os::state::Home::new(root.join("var")));
+}
+
+#[test]
+fn web_agents_can_configure_wifi_and_smtp_and_chat_can_provide_a_secret() {
+    let root = temp_root();
+    fs::write(
+        root.join("trusted/policy.json"),
+        r#"{
+          "version": 1,
+          "filesystem": { "read": ["workspace", "prompt", "skills"], "write": ["workspace"] },
+          "network": { "default": "deny", "allow": ["example.com"] },
+          "guests": { "max": 3 },
+          "llm": { "drivers": ["stub", "llama.cpp", "openai"] },
+          "actions": ["self.read", "skill.list", "skill.read", "dir.list", "file.read", "file.write", "time.read", "health.read", "disk.read", "net.status", "guest.list", "wifi.list", "wifi.join", "wifi.status", "mail.setup", "mail.status", "secret.store", "secret.status", "secret.ask", "reply"]
+        }"#,
+    )
+    .unwrap();
+    std::env::set_var("USELESS_BIN", env!("CARGO_BIN_EXE_useless"));
+    std::env::set_var("USELESS_BROWSE_LAUNCH", "0");
+    let runtime = Runtime::new(root.join("var"), root.join("trusted"));
+    runtime.init().unwrap();
+    runtime.boot().unwrap();
+    fs::write(root.join("var/wifi.stub"), "home-net\n").unwrap();
+    let port = free_port();
+    let addr = format!("127.0.0.1:{port}");
+    let listen = addr.clone();
+    thread::spawn(move || {
+        let _ = web::run(runtime, &listen);
+    });
+    for _ in 0..50 {
+        if TcpStream::connect(&addr).is_ok() {
+            break;
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+
+    let handshake = r#"{"type":"HANDSHAKE","seq":1,"session_id":"cfg"}"#;
+    let hello = http(
+        &addr,
+        &format!(
+            "POST /a2c HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{handshake}",
+            handshake.len()
+        ),
+    );
+    assert!(hello.contains("wifi.join"), "{hello}");
+    assert!(hello.contains("mail.setup"), "{hello}");
+    assert!(hello.contains("secret.store"), "{hello}");
+    assert!(!hello.contains("script.run"), "{hello}");
+
+    let store = r#"{"type":"ACTION","seq":2,"session_id":"cfg","tool":"secret.store","tool_call_id":"c1","args":{"target":"wifi","text":"agent-wifi-secret"}}"#;
+    let stored = http(
+        &addr,
+        &format!(
+            "POST /a2c HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{store}",
+            store.len()
+        ),
+    );
+    assert!(stored.contains("wifi passphrase stored"), "{stored}");
+    assert!(!stored.contains("agent-wifi-secret"), "{stored}");
+
+    let join = r#"{"type":"ACTION","seq":3,"session_id":"cfg","tool":"wifi.join","tool_call_id":"c2","args":{"target":"home-net"}}"#;
+    let joined = http(
+        &addr,
+        &format!(
+            "POST /a2c HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{join}",
+            join.len()
+        ),
+    );
+    assert!(joined.contains("joined home-net"), "{joined}");
+
+    let smtp = r#"{"type":"ACTION","seq":4,"session_id":"cfg","tool":"mail.setup","tool_call_id":"c3","args":{"target":"smtp://127.0.0.1:2525","text":"mailer from@example.com"}}"#;
+    let setup = http(
+        &addr,
+        &format!(
+            "POST /a2c HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{smtp}",
+            smtp.len()
+        ),
+    );
+    assert!(setup.contains("internet mail is ready"), "{setup}");
+
+    let pass = r#"{"type":"ACTION","seq":5,"session_id":"cfg","tool":"secret.store","tool_call_id":"c4","args":{"target":"smtp","text":"agent-smtp-secret"}}"#;
+    let smtp_stored = http(
+        &addr,
+        &format!(
+            "POST /a2c HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{pass}",
+            pass.len()
+        ),
+    );
+    assert!(smtp_stored.contains("smtp password stored"), "{smtp_stored}");
+    assert!(!smtp_stored.contains("agent-smtp-secret"), "{smtp_stored}");
+
+    let status = r#"{"type":"ACTION","seq":6,"session_id":"cfg","tool":"mail.status","tool_call_id":"c5","args":{}}"#;
+    let mail = http(
+        &addr,
+        &format!(
+            "POST /a2c HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{status}",
+            status.len()
+        ),
+    );
+    assert!(mail.contains("password_stored"), "{mail}");
+    assert!(!mail.contains("agent-smtp-secret"), "{mail}");
+
+    fs::create_dir_all(root.join("var/mind")).unwrap();
+    fs::write(root.join("var/mind/secret.pending"), "smtp\n").unwrap();
+    let pending = http(
+        &addr,
+        "GET /api/secret HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
+    );
+    assert!(pending.contains("\"pending\":\"smtp\""), "{pending}");
+    assert!(!pending.contains("agent-smtp-secret"), "{pending}");
+    let payload = r#"{"value":"chat-smtp-secret"}"#;
+    let provided = http(
+        &addr,
+        &format!(
+            "POST /api/secret HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{payload}",
+            payload.len()
+        ),
+    );
+    assert!(provided.contains("secret received"), "{provided}");
+    assert!(!provided.contains("chat-smtp-secret"), "{provided}");
+    let reply = fs::read_to_string(root.join("var/mind/secret.reply")).unwrap();
+    assert_eq!(reply.trim(), "chat-smtp-secret");
+
+    let script = r#"{"type":"ACTION","seq":7,"session_id":"cfg","tool":"script.run","tool_call_id":"c6","args":{"text":"echo hi"}}"#;
+    let no_script = http(
+        &addr,
+        &format!(
+            "POST /a2c HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{script}",
+            script.len()
+        ),
+    );
+    assert!(no_script.contains("TOOL_NOT_FOUND"), "{no_script}");
 
     useless_os::owner::stop(&useless_os::state::Home::new(root.join("var")));
 }

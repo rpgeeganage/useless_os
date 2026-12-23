@@ -67,7 +67,14 @@ fn main() {
             web::run(runtime.clone(), &addr)
         }
         Command::Acp => acp::run_stdio(runtime.clone()),
-        Command::Intend { text } => runtime.intend(&text),
+        Command::Intend { text } => {
+            let worker = runtime.clone();
+            useless_os::secret::run_turn(
+                &runtime.home,
+                move || worker.intend(&text),
+                useless_os::runtime::RuntimeError::Message,
+            )
+        }
         Command::Do {
             action,
             target,

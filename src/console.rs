@@ -124,7 +124,14 @@ fn handle_line(
     if line == "quit" || line == "exit" {
         return Ok(false);
     }
-    match owner::turn(runtime, line) {
+    let worker = runtime.clone();
+    let prompt = line.to_string();
+    let home = runtime.home.clone();
+    match crate::secret::run_turn(
+        &home,
+        move || owner::turn(&worker, &prompt),
+        crate::runtime::RuntimeError::Message,
+    ) {
         Ok(output) => writeln!(stdout, "{output}")?,
         Err(err) => writeln!(stdout, "error: {err}")?,
     }

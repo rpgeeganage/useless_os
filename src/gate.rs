@@ -74,6 +74,8 @@ pub fn execute(home: &Home, bundle: &Bundle, request: Request<'_>) -> Result<Str
         "skill.list" => list_skills(bundle, &bundle.policy),
         "skill.read" => read_skill(bundle, &bundle.policy, request.target),
         "secret.ask" => ask_secret(home, request.target),
+        "secret.store" => crate::secret::store_remote(home, request.target, request.text)
+            .map_err(GateError::Denied),
         "secret.status" => secret_status(home),
         "net.fetch" => fetch_url(&bundle.policy, request.target),
         "net.status" => read_net_status(),
@@ -185,9 +187,10 @@ pub fn execute(home: &Home, bundle: &Bundle, request: Request<'_>) -> Result<Str
         "calendar.cancel" => {
             crate::calendar::cancel(home, request.target).map_err(GateError::Denied)
         }
-        "mail.setup" => {
-            crate::mail::setup(home, request.target, request.text).map_err(GateError::Denied)
-        }
+        "mail.setup" => owner_world(home, || {
+            crate::mail::setup(home, request.target, request.text)
+        }),
+        "mail.status" => owner_world(home, || crate::mail::status(home)),
         "mail.send" => {
             crate::mail::send(home, request.target, request.text).map_err(GateError::Denied)
         }
@@ -196,6 +199,7 @@ pub fn execute(home: &Home, bundle: &Bundle, request: Request<'_>) -> Result<Str
         "mail.delete" => crate::mail::delete(home, request.target).map_err(GateError::Denied),
         "wifi.list" => owner_world(home, || crate::wifi::list(home)),
         "wifi.join" => owner_world(home, || crate::wifi::join(home, request.target)),
+        "wifi.status" => owner_world(home, || crate::wifi::status(home)),
         "speech.speak" => owner_world(home, || crate::speech::speak(home, request.text)),
         "speech.listen" => owner_world(home, || crate::speech::listen(home)),
         "crypt.enable" => owner_world(home, || crate::crypt::enable(home)),
@@ -641,7 +645,10 @@ fn ask_secret(home: &Home, target: Option<&str>) -> Result<String, GateError> {
         return Err(GateError::Denied("a guest cannot store a secret".into()));
     }
     let name = target.unwrap_or("frontier");
-    let key = read_secret_value()?;
+    if !matches!(name, "frontier" | "wifi" | "vault" | "auth" | "smtp") {
+        return Err(GateError::Denied("unknown secret".into()));
+    }
+    let key = read_secret_value(home, name)?;
     if key.trim().is_empty() {
         return Err(GateError::Denied("secret is required".into()));
     }
@@ -672,53 +679,27 @@ fn ask_secret(home: &Home, target: Option<&str>) -> Result<String, GateError> {
 }
 
 fn secret_status(home: &Home) -> Result<String, GateError> {
-    if llm::frontier_ready(home) {
-        Ok("frontier key is stored".into())
-    } else {
-        Ok("frontier key is not stored".into())
-    }
+    crate::secret::status(home).map_err(GateError::Denied)
 }
 
-fn read_secret_value() -> Result<String, GateError> {
-    use std::io::{self, BufRead, IsTerminal, Write};
+fn read_secret_value(home: &Home, target: &str) -> Result<String, GateError> {
+    use std::io::{self, BufRead, IsTerminal};
+    if crate::secret::surface_mode() {
+        return crate::secret::wait(home, target).map_err(GateError::Denied);
+    }
     let stdin = io::stdin();
     if stdin.is_terminal() {
-        let mut stdout = io::stdout();
-        write!(stdout, "Paste the key. It stays with the body.\nKey: ")?;
-        stdout.flush()?;
-        let key = read_hidden_line()?;
-        writeln!(stdout)?;
-        return Ok(key);
+        return crate::secret::capture_line(true).map_err(GateError::Denied);
     }
-    if let Ok(value) = std::env::var("USELESS_FRONTIER_KEY") {
-        if !value.trim().is_empty() {
-            return Ok(value);
+    if target == "frontier" {
+        if let Ok(value) = std::env::var("USELESS_FRONTIER_KEY") {
+            if !value.trim().is_empty() {
+                return Ok(value);
+            }
         }
     }
     let mut line = String::new();
     stdin.lock().read_line(&mut line)?;
-    Ok(line)
-}
-
-fn read_hidden_line() -> Result<String, GateError> {
-    use std::io::{self, BufRead};
-    use std::os::unix::io::AsRawFd;
-    let fd = io::stdin().as_raw_fd();
-    let mut term = unsafe { std::mem::zeroed::<libc::termios>() };
-    if unsafe { libc::tcgetattr(fd, &mut term) } != 0 {
-        return Err(GateError::Denied("could not hide secret input".into()));
-    }
-    let original = term;
-    term.c_lflag &= !libc::ECHO;
-    if unsafe { libc::tcsetattr(fd, libc::TCSANOW, &term) } != 0 {
-        return Err(GateError::Denied("could not hide secret input".into()));
-    }
-    let mut line = String::new();
-    let read = io::stdin().lock().read_line(&mut line);
-    unsafe {
-        libc::tcsetattr(fd, libc::TCSANOW, &original);
-    }
-    read?;
     Ok(line)
 }
 

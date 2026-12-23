@@ -73,6 +73,11 @@ fn handle(session: Arc<Session>, mut request: Request) {
         (Method::Get, "/vendor/wterm.js") => asset("text/javascript; charset=utf-8", WTERM_JS),
         (Method::Get, "/vendor/wterm.css") => asset("text/css; charset=utf-8", WTERM_CSS),
         (Method::Get, "/api/status") => json_ok(status(&session)),
+        (Method::Get, "/api/secret") => json_ok(secret_pending(&session)),
+        (Method::Post, "/api/secret") => match read_body(&mut request) {
+            Ok(body) => provide_secret(&session, &body),
+            Err(err) => json_err(400, &err),
+        },
         (Method::Get, "/api/history") => json_ok(history(&session)),
         (Method::Get, "/api/events") => json_ok(events(&session, request.url())),
         (Method::Get, "/api/hello") => json_ok(hello(&session)),
@@ -86,7 +91,9 @@ fn handle(session: Arc<Session>, mut request: Request) {
             &request_base(&request),
             auth_required(&session),
         )),
-        (Method::Get, "/a2c/tools") => json_ok(crate::a2c::tools(&session.runtime)),
+        (Method::Get, "/a2c/tools") => json_ok(crate::caller::with_remote_body(|| {
+            crate::a2c::tools(&session.runtime)
+        })),
         (Method::Post, "/a2a") => match read_body(&mut request) {
             Ok(body) => {
                 let caller = request_caller(&session, &request);
@@ -122,11 +129,26 @@ fn handle(session: Arc<Session>, mut request: Request) {
             Err(err) => json_err(400, &err),
         },
         (Method::Post, "/a2c") => match read_body(&mut request) {
-            Ok(body) => json_ok(crate::a2c::handle(&session.runtime, &body)),
+            Ok(body) => {
+                let caller = request_caller(&session, &request).or_else(|| Some("a2c".into()));
+                json_ok(crate::caller::with_caller(caller, || {
+                    crate::caller::with_remote_body(|| crate::a2c::handle(&session.runtime, &body))
+                }))
+            }
             Err(err) => json_err(400, &err),
         },
         (Method::Post, "/api/login") => match read_body(&mut request) {
             Ok(body) => login(&session, &body),
+            Err(err) => json_err(400, &err),
+        },
+        (Method::Get, "/api/features") => json_ok(crate::capacity::board(&session.runtime.home)),
+        (Method::Get, "/api/agents") => json_ok(agent_channel(&session, &request)),
+        (Method::Post, "/api/callers") => match read_body(&mut request) {
+            Ok(body) => issue_caller_http(&session, &body),
+            Err(err) => json_err(400, &err),
+        },
+        (Method::Post, "/api/callers/revoke") => match read_body(&mut request) {
+            Ok(body) => revoke_caller_http(&session, &body),
             Err(err) => json_err(400, &err),
         },
         (Method::Get, "/api/world") => json_ok(world_map(&session)),
@@ -135,6 +157,7 @@ fn handle(session: Arc<Session>, mut request: Request) {
         (Method::Get, "/api/media") => media(&session, request.url()),
         (Method::Get, "/api/show") => show_media(&session, request.url()),
         (Method::Get, "/api/browse") => browse(&session, request.url()),
+        (Method::Get, "/api/browse/frame") => browse_frame(&session),
         (Method::Get, "/api/open") => open_page(&session, request.url()),
         (Method::Get, "/api/cam/frame") => camera_frame(&session),
         (Method::Get, "/api/screen") => screen(&session),
@@ -328,6 +351,9 @@ fn status(session: &Session) -> Value {
         "health": fact(session, "health.read"),
         "disk": fact(session, "disk.read"),
         "network": fact(session, "net.status"),
+        "wifi": fact(session, "wifi.status"),
+        "mail": fact(session, "mail.status"),
+        "secrets": fact(session, "secret.status"),
         "guests": fact(session, "guest.list"),
         "self": fact(session, "self.read"),
         "frontier_ready": crate::llm::frontier_ready(&session.runtime.home),
@@ -348,6 +374,80 @@ fn world_map(session: &Session) -> Value {
         "watch": crate::world::load_watch(home).unwrap_or_default(),
         "devices": crate::events::attached_names(home),
     })
+}
+
+fn agent_channel(session: &Session, request: &Request) -> Value {
+    let base = request_base(request);
+    let callers = crate::auth::list_callers(&session.runtime.home)
+        .ok()
+        .and_then(|raw| serde_json::from_str::<Vec<String>>(&raw).ok())
+        .unwrap_or_default();
+    json!({
+        "listen": session.listen,
+        "public": crate::auth::listen_is_public(&session.listen),
+        "advertise": crate::auth::listen_is_public(&session.listen),
+        "auth_required": auth_required(session),
+        "auth_enabled": crate::auth::enabled(&session.runtime.home),
+        "card": format!("{base}/.well-known/agent-card.json"),
+        "doors": [
+            {
+                "name": "A2A",
+                "path": "/a2a",
+                "url": format!("{base}/a2a"),
+                "role": "Ask the owning mind"
+            },
+            {
+                "name": "ACP",
+                "path": "/acp",
+                "url": format!("{base}/acp"),
+                "role": "Drive one editor session with the owning mind"
+            },
+            {
+                "name": "A2C",
+                "path": "/a2c",
+                "url": format!("{base}/a2c"),
+                "role": "Run typed body actions. There is no shell"
+            }
+        ],
+        "callers": callers,
+        "stdio_acp": "useless acp"
+    })
+}
+
+fn issue_caller_http(session: &Session, body: &str) -> Response<std::io::Cursor<Vec<u8>>> {
+    let parsed: Value = match serde_json::from_str(body) {
+        Ok(value) => value,
+        Err(_) => return json_err(400, "send JSON with a name field"),
+    };
+    let name = parsed
+        .get("name")
+        .and_then(|value| value.as_str())
+        .unwrap_or("");
+    match crate::auth::issue_caller(&session.runtime.home, name) {
+        Ok(issued) => {
+            let token = issued
+                .rsplit_once(" token ")
+                .map(|(_, token)| token.to_string())
+                .unwrap_or_default();
+            json_ok(json!({ "ok": true, "caller": name.trim(), "token": token }))
+        }
+        Err(err) => json_err(400, &err),
+    }
+}
+
+fn revoke_caller_http(session: &Session, body: &str) -> Response<std::io::Cursor<Vec<u8>>> {
+    let parsed: Value = match serde_json::from_str(body) {
+        Ok(value) => value,
+        Err(_) => return json_err(400, "send JSON with a name field"),
+    };
+    let name = parsed
+        .get("name")
+        .and_then(|value| value.as_str())
+        .unwrap_or("");
+    match crate::auth::revoke_caller(&session.runtime.home, name) {
+        Ok(text) => json_ok(json!({ "ok": true, "reply": text })),
+        Err(err) => json_err(400, &err),
+    }
 }
 
 fn hello(session: &Session) -> Value {
@@ -438,8 +538,19 @@ fn open_page(session: &Session, url: &str) -> Response<std::io::Cursor<Vec<u8>>>
         Ok(bundle) => bundle.policy,
         Err(err) => return json_err(500, &err.to_string()),
     };
-    match crate::desktop::open_in_browser(&policy, Some(&target)) {
+    match crate::desktop::open_in_browser(&session.runtime.home, &policy, Some(&target)) {
         Ok(href) => json_ok(json!({ "url": href })),
+        Err(err) => json_err(400, &err),
+    }
+}
+
+fn browse_frame(session: &Session) -> Response<std::io::Cursor<Vec<u8>>> {
+    let policy = match session.runtime.current_bundle() {
+        Ok(bundle) => bundle.policy,
+        Err(err) => return json_err(500, &err.to_string()),
+    };
+    match crate::desktop::browse_frame(&session.runtime.home, &policy) {
+        Ok(bytes) => bytes_ok("image/png", bytes),
         Err(err) => json_err(400, &err),
     }
 }
@@ -492,6 +603,31 @@ fn fact(session: &Session, action: &str) -> Value {
     match session.runtime.execute(action, None, None) {
         Ok(text) => serde_json::from_str(&text).unwrap_or(Value::String(text)),
         Err(err) => json!({ "error": err.to_string() }),
+    }
+}
+
+fn secret_pending(session: &Session) -> Value {
+    match crate::secret::pending(&session.runtime.home) {
+        Some(target) => json!({
+            "pending": target,
+            "label": crate::secret::label(&target),
+        }),
+        None => json!({ "pending": null }),
+    }
+}
+
+fn provide_secret(session: &Session, body: &str) -> Response<std::io::Cursor<Vec<u8>>> {
+    let parsed: Value = match serde_json::from_str(body) {
+        Ok(value) => value,
+        Err(_) => return json_err(400, "send JSON with a value field"),
+    };
+    let value = parsed
+        .get("value")
+        .and_then(|item| item.as_str())
+        .unwrap_or("");
+    match crate::secret::provide(&session.runtime.home, value) {
+        Ok(message) => json_ok(json!({ "ok": true, "message": message })),
+        Err(err) => json_err(400, &err),
     }
 }
 

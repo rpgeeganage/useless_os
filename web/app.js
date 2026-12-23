@@ -14,6 +14,15 @@ const fileList = document.getElementById("file-list");
 const fileCount = document.getElementById("file-count");
 const worldList = document.getElementById("world-list");
 const worldMeta = document.getElementById("world-meta");
+const featuresList = document.getElementById("features-list");
+const featuresMeta = document.getElementById("features-meta");
+const featuresBoard = document.getElementById("features-board");
+const agentsList = document.getElementById("agents-list");
+const agentsMeta = document.getElementById("agents-meta");
+const agentsBoard = document.getElementById("agents-board");
+const callerForm = document.getElementById("caller-form");
+const callerName = document.getElementById("caller-name");
+const callerToken = document.getElementById("caller-token");
 const viewer = document.getElementById("viewer");
 const viewerTitle = document.getElementById("viewer-title");
 const browseForm = document.getElementById("browse-form");
@@ -23,6 +32,7 @@ const viewerImage = document.getElementById("viewer-image");
 const viewerText = document.getElementById("viewer-text");
 let viewKey = "";
 let cameraLive = 0;
+let browseLive = 0;
 let filesPath = "";
 
 let busy = false;
@@ -32,10 +42,17 @@ let modelLabel = "mind";
 let eventSeq = 0;
 let unlocked = false;
 let consoleStarted = false;
+let currentTab = "talk";
+let toolTab = "desktop";
 const banner = document.getElementById("banner");
 const loginForm = document.getElementById("login");
 const passphraseBox = document.getElementById("passphrase");
 const loginError = document.getElementById("login-error");
+const secretForm = document.getElementById("secret-form");
+const secretLabel = document.getElementById("secret-label");
+const secretValue = document.getElementById("secret-value");
+let secretPending = "";
+let secretProvided = false;
 
 function escapeHtml(value) {
   return String(value)
@@ -164,12 +181,43 @@ async function refreshStatus() {
   }
 }
 
+async function refreshSecret() {
+  if (!unlocked) return;
+  try {
+    const res = await fetch("/api/secret");
+    if (res.status === 401) {
+      showLogin("caller authentication is required");
+      return;
+    }
+    const data = await res.json();
+    if (data.pending) {
+      if (secretProvided && secretPending === data.pending) {
+        secretForm.hidden = true;
+        return;
+      }
+      secretProvided = false;
+      secretPending = data.pending;
+      secretLabel.textContent = `The body needs the ${data.label || "secret"}. It stays with the body.`;
+      secretForm.hidden = false;
+      setTab("talk");
+      secretValue.focus();
+    } else {
+      secretForm.hidden = true;
+      secretPending = "";
+      secretProvided = false;
+    }
+  } catch (err) {
+    /* keep the last form state */
+  }
+}
+
 async function sendTurn(text) {
   const line = text.trim();
   if (!line || busy || !unlocked) return;
   addLine("user", line);
   sessionTurns.push(`user: ${line}`);
   renderSession();
+  setTab("talk");
   setBusy(true);
   try {
     const res = await fetch("/api/turn", {
@@ -188,8 +236,10 @@ async function sendTurn(text) {
       addLine("agent", data.reply);
       sessionTurns.push(`agent: ${data.reply}`);
       renderSession();
-      refreshView();
+      const beforeView = viewKey;
+      await refreshView();
       refreshFiles();
+      if (viewKey && viewKey !== beforeView) setTab("desktop");
     }
   } catch (err) {
     addLine("agent", "the web console lost the device", true);
@@ -215,7 +265,56 @@ promptBox.addEventListener("keydown", (event) => {
 });
 
 document.getElementById("new-thread").addEventListener("click", () => {
+  setTab("talk");
   promptBox.focus();
+});
+
+secretForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const value = secretValue.value;
+  secretValue.value = "";
+  if (!value.trim()) return;
+  try {
+    const res = await fetch("/api/secret", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ value }),
+    });
+    if (res.status === 401) {
+      showLogin("caller authentication is required");
+      return;
+    }
+    secretForm.hidden = true;
+    secretProvided = true;
+  } catch (err) {
+    addLine("agent", "the body could not store that secret", true);
+  }
+});
+
+function wideLayout() {
+  return window.matchMedia("(min-width: 901px)").matches;
+}
+
+function setTab(next) {
+  currentTab = next;
+  if (next !== "talk") toolTab = next;
+  document.body.dataset.tab = next;
+  document.querySelectorAll(".tab").forEach((button) => {
+    button.classList.toggle("is-on", button.getAttribute("data-tab") === next);
+  });
+  const shown = next === "talk" && wideLayout() ? toolTab : next === "talk" ? "desktop" : next;
+  document.querySelectorAll(".panel").forEach((panel) => {
+    panel.classList.toggle("is-on", panel.getAttribute("data-panel") === shown);
+  });
+  if (next === "features") showFeatures();
+  if (next === "agents") showAgents();
+  if (next === "talk") promptBox.focus();
+}
+
+document.querySelectorAll(".tab").forEach((button) => {
+  button.addEventListener("click", () => {
+    setTab(button.getAttribute("data-tab") || "talk");
+  });
 });
 
 showMore.addEventListener("click", () => {
@@ -274,15 +373,104 @@ function hideViewerParts() {
   browseFrame.hidden = true;
   viewerImage.hidden = true;
   viewerText.hidden = true;
+  if (browseForm) browseForm.hidden = true;
+}
+
+async function refreshFeatures() {
+  if (!unlocked) return;
+  try {
+    const data = await fetch("/api/features").then((res) => res.json());
+    const features = Array.isArray(data.features) ? data.features : [];
+    const active = features.filter((item) => item.active).length;
+    featuresMeta.textContent = `${data.tier || "rank"} · ${active}/${features.length}`;
+    featuresList.innerHTML = features
+      .map((item) => {
+        const state = item.active ? "on" : "off";
+        return `<li><button type="button" data-board="features"><span class="child-name">${escapeHtml(item.name || "")}</span><span class="child-meta ${item.active ? "feature-on" : "feature-off"}">${state}</span></button></li>`;
+      })
+      .join("");
+    return data;
+  } catch (err) {
+    featuresMeta.textContent = "rank";
+    return null;
+  }
+}
+
+async function showFeatures() {
+  const data = await refreshFeatures();
+  if (!data) return;
+  const lines = [
+    `tier ${data.tier}`,
+    `ram ${Math.round((data.ram_kb || 0) / 1024)} MiB · cpu ${data.cpu_count}`,
+    data.notice || "",
+    "",
+  ];
+  (data.features || []).forEach((item) => {
+    const state = item.active ? "on" : "off";
+    const reason = item.active ? item.rank : item.reason || item.rank;
+    lines.push(`${item.name}: ${state} · ${reason}`);
+  });
+  if (featuresBoard) featuresBoard.textContent = lines.join("\n");
+}
+
+async function refreshAgents() {
+  if (!unlocked) return;
+  try {
+    const data = await fetch("/api/agents").then((res) => res.json());
+    const callers = Array.isArray(data.callers) ? data.callers : [];
+    agentsMeta.textContent = data.auth_required ? "auth" : "open";
+    const rows = (data.doors || []).map((door) => {
+      return `<li><button type="button" data-board="agents"><span class="child-name">${escapeHtml(door.name || "")}</span><span class="child-meta">${escapeHtml(door.path || "")}</span></button></li>`;
+    });
+    callers.forEach((name) => {
+      rows.push(`<li><button type="button" data-board="agents" data-revoke="${escapeHtml(name)}"><span class="child-name">${escapeHtml(name)}</span><span class="child-meta">caller</span></button></li>`);
+    });
+    agentsList.innerHTML = rows.join("") || `<li><button type="button" disabled><span class="child-name">No agent doors</span><span class="child-meta">none</span></button></li>`;
+    return data;
+  } catch (err) {
+    agentsMeta.textContent = "channel";
+    return null;
+  }
+}
+
+async function showAgents() {
+  const data = await refreshAgents();
+  if (!data) return;
+  const lines = [
+    `listen ${data.listen}`,
+    `auth ${data.auth_required ? "required" : "open"}`,
+    `card ${data.card}`,
+    `stdio ${data.stdio_acp}`,
+    data.advertise ? "LAN advertise on UDP 8789" : "LAN advertise off on localhost",
+    "",
+  ];
+  (data.doors || []).forEach((door) => {
+    lines.push(`${door.name} ${door.url}`);
+    lines.push(`  ${door.role}`);
+  });
+  lines.push("");
+  lines.push(data.callers && data.callers.length ? `callers: ${data.callers.join(", ")}` : "no caller tokens yet");
+  if (!data.auth_enabled) {
+    lines.push("Turn caller authentication on before issuing a caller token.");
+  } else {
+    lines.push("Issue a token below. The token is shown once.");
+  }
+  if (agentsBoard) agentsBoard.textContent = lines.join("\n");
+  callerForm.hidden = !data.auth_enabled;
 }
 
 function showViewer() {
-  viewer.hidden = false;
+  setTab("desktop");
 }
 
 function stopCamera() {
   if (cameraLive) clearInterval(cameraLive);
   cameraLive = 0;
+}
+
+function stopBrowse() {
+  if (browseLive) clearInterval(browseLive);
+  browseLive = 0;
 }
 
 function browseSrc(url) {
@@ -297,20 +485,20 @@ async function refreshView() {
     if (!view.kind || key === viewKey) return;
     if (view.kind === "camera") {
       viewKey = key;
-      if (!cameraLive) showCamera();
+      if (!cameraLive) startCamera();
       return;
     }
     viewKey = key;
     stopCamera();
-    showViewer();
+    stopBrowse();
     hideViewerParts();
+    if (browseForm) browseForm.hidden = false;
     viewerTitle.textContent = view.title || view.kind;
     if (view.kind === "browse" && view.url) {
       if (document.activeElement !== browseUrl) browseUrl.value = view.url;
-      browseFrame.hidden = false;
-      const next = browseSrc(view.url);
-      if (!browseFrame.src.endsWith(next)) browseFrame.src = next;
+      startBrowse();
     } else if (view.kind === "image" && view.path) {
+      viewerImage.onerror = null;
       viewerImage.hidden = false;
       viewerImage.src = `/api/media?path=${encodeURIComponent(view.path)}&t=${Date.now()}`;
     } else if (view.text) {
@@ -355,22 +543,50 @@ async function openBrowse(url) {
   const target = url.trim();
   if (!target) return;
   stopCamera();
+  stopBrowse();
   showViewer();
   hideViewerParts();
+  if (browseForm) browseForm.hidden = false;
   viewerTitle.textContent = target;
   browseUrl.value = target;
-  browseFrame.hidden = false;
-  browseFrame.src = browseSrc(target);
   try {
     await fetch(`/api/open?url=${encodeURIComponent(target)}`);
   } catch (err) {
-    // The viewer still shows the page if the OS browser cannot open.
+    // Keep the viewer open if the first capture fails.
   }
+  startBrowse();
 }
 
-async function showCamera() {
-  showViewer();
+function startBrowse() {
   hideViewerParts();
+  if (browseForm) browseForm.hidden = false;
+  viewerImage.hidden = false;
+  viewerImage.onerror = async () => {
+    if (!browseLive && viewerImage.hidden) return;
+    try {
+      const view = await fetch("/api/view").then((res) => res.json());
+      viewerImage.hidden = true;
+      viewerText.hidden = false;
+      viewerText.textContent = view.text || "The device could not render this page.";
+    } catch (err) {
+      viewerImage.hidden = true;
+      viewerText.hidden = false;
+      viewerText.textContent = "The device could not render this page.";
+    }
+  };
+  const tick = () => {
+    viewerImage.hidden = false;
+    viewerText.hidden = true;
+    viewerImage.src = `/api/browse/frame?t=${Date.now()}`;
+  };
+  tick();
+  stopBrowse();
+  browseLive = setInterval(tick, 2500);
+}
+
+function startCamera() {
+  hideViewerParts();
+  viewerImage.onerror = null;
   viewerTitle.textContent = "Camera";
   viewerImage.hidden = false;
   const tick = () => {
@@ -381,6 +597,11 @@ async function showCamera() {
   cameraLive = setInterval(tick, 2000);
 }
 
+async function showCamera() {
+  showViewer();
+  startCamera();
+}
+
 browseForm.addEventListener("submit", (event) => {
   event.preventDefault();
   openBrowse(browseUrl.value);
@@ -388,6 +609,8 @@ browseForm.addEventListener("submit", (event) => {
 
 document.getElementById("browse-go").addEventListener("click", () => {
   showViewer();
+  hideViewerParts();
+  if (browseForm) browseForm.hidden = false;
   browseUrl.focus();
 });
 
@@ -399,7 +622,10 @@ document.getElementById("shot-go").addEventListener("click", async () => {
   try {
     const data = await fetch("/api/screen").then((res) => res.json());
     if (data.error) addLine("agent", data.error, true);
-    else refreshView();
+    else {
+      await refreshView();
+      setTab("desktop");
+    }
   } catch (err) {
     addLine("agent", "the screen could not be captured", true);
   }
@@ -407,8 +633,53 @@ document.getElementById("shot-go").addEventListener("click", async () => {
 
 document.getElementById("viewer-close").addEventListener("click", () => {
   stopCamera();
+  stopBrowse();
   hideViewerParts();
+  if (browseForm) browseForm.hidden = false;
   viewerTitle.textContent = "Desktop";
+});
+
+featuresList.addEventListener("click", () => {
+  setTab("features");
+});
+agentsList.addEventListener("click", async (event) => {
+  const button = event.target.closest("button[data-revoke]");
+  if (button) {
+    const name = button.getAttribute("data-revoke");
+    await fetch("/api/callers/revoke", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name }),
+    });
+    showAgents();
+    return;
+  }
+  setTab("agents");
+});
+callerForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const name = callerName.value.trim();
+  if (!name) return;
+  try {
+    const res = await fetch("/api/callers", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      callerToken.hidden = false;
+      callerToken.textContent = data.error || "could not issue a caller token";
+      return;
+    }
+    callerToken.hidden = false;
+    callerToken.textContent = `caller ${data.caller} token ${data.token}`;
+    callerName.value = "";
+    refreshAgents();
+  } catch (err) {
+    callerToken.hidden = false;
+    callerToken.textContent = "could not issue a caller token";
+  }
 });
 
 fileList.addEventListener("click", (event) => {
@@ -427,6 +698,7 @@ fileList.addEventListener("click", (event) => {
     fetch(`/api/show?path=${encodeURIComponent(name)}`)
       .then(() => {
         viewKey = "";
+        setTab("desktop");
         refreshView();
       });
   } else {
@@ -446,11 +718,18 @@ async function startConsole() {
     setInterval(refreshView, 1500);
     setInterval(refreshFiles, 4000);
     setInterval(refreshWorld, 4000);
+    setInterval(refreshFeatures, 5000);
+    setInterval(refreshAgents, 5000);
+    setInterval(refreshSecret, 400);
   }
   refreshStatus();
-  refreshView();
+  await refreshView();
   refreshFiles();
   refreshWorld();
+  refreshFeatures();
+  refreshAgents();
+  refreshSecret();
+  setTab("talk");
   promptBox.focus();
 }
 

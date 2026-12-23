@@ -39,8 +39,8 @@ There are four secrets an operator may set. None of them has a default value.
 | Caller passphrase | No default. Localhost auth off until enabled. Public web listen requires auth immediately | `secret.ask auth`, then `auth.enable`. Or set `USELESS_AUTH_PASSPHRASE` before `auth.enable` | CLI console, web login, and protected HTTP doors |
 | Caller token | None issued | After auth is on: `caller.add NAME`, or `POST /api/login` with `caller` | One external agent. Separate from the operator web cookie |
 | Vault passphrase | Encryption off | `secret.ask vault`, then `crypt.enable`. Or set `USELESS_VAULT_PASSPHRASE` | Vault unlock after boot |
-| Wi-Fi passphrase | None stored | `secret.ask wifi` | `wifi.join` |
-| SMTP password | None stored | `secret.ask smtp` after `mail.setup` | Internet `mail.send` |
+| Wi-Fi passphrase | None stored | Chat: `secret.ask wifi`. Another agent: A2C `secret.store` with target `wifi` | `wifi.join` |
+| SMTP password | None stored | Chat: `secret.ask smtp` after `mail.setup`. Another agent: A2C `secret.store` with target `smtp` | Internet `mail.send` |
 
 `secret.ask` targets are `frontier`, `wifi`, `vault`, `auth`, and `smtp`. The default target is `frontier`.
 
@@ -48,11 +48,14 @@ Do not paste a passphrase, password, or API key into the chat. The body captures
 
 `secret.ask` reads the value as follows:
 
-1. If stdin is a terminal, the body hides the typed line.
-2. If stdin is not a terminal and `USELESS_FRONTIER_KEY` is set, that environment value is used for every `secret.ask` target.
-3. Otherwise the body reads one line from stdin.
+1. During a console, web, `intend`, A2A, or ACP turn, the resident owner waits. The console or the web Talk form asks for the value. The mind never sees it.
+2. For `useless do secret.ask` on a terminal, the body hides the typed line.
+3. If stdin is not a terminal and the target is `frontier` and `USELESS_FRONTIER_KEY` is set, that environment value is used.
+4. Otherwise `useless do secret.ask` reads one line from stdin.
 
 On a scripted check, pipe the secret and keep `USELESS_FRONTIER_KEY` unset.
+
+Another agent configures Wi-Fi and SMTP on A2C. It calls `wifi.list`, `wifi.status`, `secret.store` with target `wifi`, and `wifi.join`. For mail it calls `mail.setup`, `mail.status`, and `secret.store` with target `smtp`. `secret.store` never returns the value. Guests still cannot do this. Chat uses `secret.ask`, not `secret.store`.
 
 Vault encryption is nice-to-have. It stays off when the machine has less than 6 GiB RAM or fewer than 2 CPUs. Caller authentication stays available on a smaller machine, because a public web listener requires it.
 
@@ -130,7 +133,7 @@ The signed catalog has 92 Agent Skills. `skill.list` prints one `name: descripti
 | Area | What the device can do |
 |---|---|
 | Files and folders | Read, write, append, copy, move, find, stat, pack, unpack, download, change folder |
-| Desktop | Browse a page, camera, screenshot, show a picture, sound, clipboard, removable disk |
+| Desktop | Browse a page on this device and stream it to the viewer, camera, screenshot, show a picture, sound, clipboard, removable disk |
 | Machine facts | Time, health, disk, network, processes, services, connections, users, logs |
 | Packages | Search Debian, show the trusted download source, install after the user agrees |
 | Memory | World facts, SQLite agent memory, reminders, calendar, local and internet mail |
@@ -140,7 +143,8 @@ The signed catalog has 92 Agent Skills. `skill.list` prints one `name: descripti
 | Later world | Wi-Fi list and join, speech, vault encryption, caller authentication, peer devices |
 | Companion | Flipper Zero list, status, storage, GPIO, NFC, IR, Sub-GHz, HID, and remote console |
 | Frontier | Store a key with `secret.ask frontier`. `mind.enhance` is extra help. It does not replace the local mind |
-| External agents | A2A and ACP talk to the mind. A2C runs typed body actions. No remote shell |
+| External agents | A2A and ACP talk to the mind. A2C runs typed body actions. No remote shell. The web Agents panel shows the channel and can issue a caller token |
+| Features | The web Features tab lists which capacity features are on |
 
 Capacity ranks turn later features off when RAM, CPU, or disk is short. The console names the limited features.
 
@@ -218,7 +222,21 @@ curl -sS -H 'Content-Type: application/json' \
   http://127.0.0.1:8787/a2c
 ```
 
-The reduced list starts from the guest action list and drops `script.run`. It still includes jailed `code.write` and `code.run`. `shell`, `script.run`, and any undeclared tool return `TOOL_NOT_FOUND`. A denied action returns `PERMISSION_DENIED`. The signed policy is consent for this cut. There is no interactive approval UI. Remote callers cannot change policy, read secrets, install packages, join Wi-Fi, or kill the owner.
+Another agent configures Wi-Fi without chatting:
+
+```sh
+curl -sS -H 'Content-Type: application/json' \
+  -d '{"type":"ACTION","seq":3,"session_id":"learn","tool":"secret.store","tool_call_id":"w1","args":{"target":"wifi","text":"wifi-passphrase"}}' \
+  http://127.0.0.1:8787/a2c
+
+curl -sS -H 'Content-Type: application/json' \
+  -d '{"type":"ACTION","seq":4,"session_id":"learn","tool":"wifi.join","tool_call_id":"w2","args":{"target":"RealSSID"}}' \
+  http://127.0.0.1:8787/a2c
+```
+
+The handshake list includes those tools when the signed policy allows them. The reply never contains the passphrase. Replace the example values. Do not put a real passphrase in chat.
+
+The reduced list starts from the guest action list, drops `script.run`, and adds owner Wi-Fi and SMTP config tools: `wifi.list`, `wifi.join`, `wifi.status`, `mail.setup`, `mail.status`, `secret.store`, and `secret.status`. It still includes jailed `code.write` and `code.run`. `shell`, `script.run`, and any undeclared tool return `TOOL_NOT_FOUND`. A denied action returns `PERMISSION_DENIED`. The signed policy is consent for this cut. There is no interactive approval UI. Remote callers cannot change policy, read secret values, install packages, or kill the owner.
 
 ## 7. Verify the cut
 
@@ -242,7 +260,7 @@ Expected host results:
 
 | Check | Result |
 |---|---|
-| `cargo test` | 21 unit, 50 runtime, 4 web |
+| `cargo test` | 22 unit, 53 runtime, 5 web |
 | `skill.list` | 92 catalog lines |
 | `auth.status` before enable | `caller authentication is off` |
 | `memory.write` | `remembered person:ada` |
@@ -252,8 +270,9 @@ Then start `web` on that same home and confirm:
 
 1. `GET /api/hello` returns the banner and `auth_required`.
 2. `GET /.well-known/agent-card.json` names Useless OS and `/a2a`.
-3. `POST /a2c` `HANDSHAKE` returns `HANDSHAKE_ACK` and no `shell`.
+3. `POST /a2c` `HANDSHAKE` returns `HANDSHAKE_ACK` and no `shell`. When policy allows them, the list includes `wifi.join`, `mail.setup`, and `secret.store`.
 4. After the first caller passphrase is enabled, `POST /a2a` and `POST /a2c` return 401 until login. The A2A card stays public.
+5. Open the web page on Talk. Use the Features and Agents tabs. `GET /api/features` lists each capacity feature as on or off. `GET /api/agents` names the A2A, ACP, and A2C doors. After authentication is on, Agents can issue a caller token. The token is shown once. Click the caller name to revoke it.
 
 ```sh
 cargo run -- --home "$SMOKE" web --listen 127.0.0.1:8788
@@ -270,6 +289,7 @@ Do not write `mail.stub`. That file keeps the letter on the device.
 ```sh
 cargo run -- --home "$SMOKE" do mail.setup smtp.example.com --text "user@example.com from@example.com"
 printf 'smtp-password\n' | cargo run -- --home "$SMOKE" do secret.ask smtp
+cargo run -- --home "$SMOKE" do mail.status
 cargo run -- --home "$SMOKE" do mail.send dest@example.com --text $'useless live smtp\nhello from this device'
 ```
 

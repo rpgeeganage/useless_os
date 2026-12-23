@@ -196,8 +196,9 @@ Allowed default actions:
 | `dir.copy` | folder path | destination folder | Copies a workspace folder and its contents |
 | `skill.list` | unused | unused | Returns the skill catalog of `name` and `description` |
 | `skill.read` | skill name | unused | Returns one vault `SKILL.md` |
-| `secret.ask` | `frontier`, `wifi`, `vault`, `auth`, or `smtp` | unused | Captures a secret without returning it. Default target is `frontier`. First boot stores none of these secrets |
-| `secret.status` | unused | unused | Says whether a frontier key is stored |
+| `secret.ask` | `frontier`, `wifi`, `vault`, `auth`, or `smtp` | unused | Captures a secret without returning it. Default target is `frontier`. First boot stores none of these secrets. During a turn the owner waits for the console or web form |
+| `secret.store` | `wifi` or `smtp` | secret value | Stores a Wi-Fi or SMTP secret for a remote A2C agent. The value is never returned. Chat uses `secret.ask` |
+| `secret.status` | unused | unused | JSON flags for stored secrets. Values are never returned |
 | `net.fetch` | http or https URL | unused | Fetches the URL with `curl` if the host is allowed. Browse and download also keep cookies in `mind/cookies.txt` |
 | `net.status` | unused | unused | Returns hostname, default-route flag, and interface states |
 | `net.conn` | unused | unused | Returns current network connections when the host exposes them |
@@ -228,7 +229,7 @@ Allowed default actions:
 | `flipper.console` | `show`, `press`, or `read` | prompt or button | Stores the remote prompt in `mind/flipper-console.json`. A live show also dumps Flipper buttons. Guests are denied |
 | `usb.list` | unused | unused | Lists USB and Flipper devices. Guests are denied |
 | `event.list` | unused | unused | Lists recorded attach, detach, and network notices. Guests are denied |
-| `browse.open` | URL or site name | unused | Normalizes a site name such as `google` to `https`, opens the page, extracts title, text, and links, sets the viewer, and opens a real browser when the machine can show one |
+| `browse.open` | URL or site name | unused | Normalizes a site name such as `google` to `https`, fetches title, text, and links for the mind, renders the page on this device, and sets the viewer. It does not open the operator desktop browser |
 | `cam.list` | unused | unused | Lists cameras. Guests are denied |
 | `cam.snap` | optional camera name | unused | Saves a JPEG under `workspace/camera/`. Guests are denied |
 | `media.show` | workspace image path | unused | Shows a workspace image in the viewer |
@@ -263,13 +264,15 @@ Allowed default actions:
 | `calendar.add` | event name | time then title | Adds a calendar event |
 | `calendar.list` | unused | unused | Lists calendar events |
 | `calendar.cancel` | event name | unused | Cancels a calendar event |
-| `mail.setup` | SMTP host | user and from address | Stores internet mail settings. Guests are denied |
+| `mail.setup` | SMTP host, or `smtp://` / `smtps://` URL | user and from address | Stores internet mail settings. Guests are denied |
+| `mail.status` | unused | unused | Reports SMTP host, user, from address, and whether a password is stored. Guests are denied |
 | `mail.send` | recipient | subject and body | Sends local device mail, or internet mail when the recipient contains `@` |
 | `mail.list` | unused | unused | Lists local mail |
 | `mail.read` | mail id | unused | Reads one local message |
 | `mail.delete` | mail id | unused | Deletes one local message |
 | `wifi.list` | unused | unused | Lists Wi-Fi networks. Guests are denied |
 | `wifi.join` | network name | unused | Joins a Wi-Fi network. Guests are denied |
+| `wifi.status` | unused | unused | Reports the Wi-Fi manager, current network, and whether a passphrase is stored. Guests are denied |
 | `speech.speak` | unused | words to say | Speaks a short message. Guests are denied |
 | `speech.listen` | unused | unused | Listens for a short phrase. Guests are denied |
 | `crypt.enable` | unused | unused | Turns vault encryption on. Guests are denied |
@@ -321,7 +324,7 @@ The console is not a shell. The mind may still ask the body for `script.run`. Th
 
 `code.write` and `code.run` are the missing-job path. They accept only Python 3 and JavaScript. The program runs in user land. On macOS the body uses `sandbox-exec`. On Linux it uses Landlock writes confined to the workspace. If Landlock is missing, as in some Docker kernels, the body uses a user namespace and remounts the root read-only except for the workspace. The program cannot write outside the workspace or change the system.
 
-`useless web` serves the same agent loop in a browser. The page is a Codex-style terminal: a left sidebar of device, guest, session, and file threads, the same ASCII banner as the CLI, a monospace transcript, a status line, and a bottom `>` prompt. The page shows the bigger-LLM notice, the capacity notice when features are limited, and connected-device notices. User lines appear as `> text`. Agent replies appear as plain terminal text. Device events are polled and drawn in the transcript while the user keeps chatting. The page sends each line to the owning agent. The body still does not parse that language and does not start a shell. `quit` and `exit` do not close the web console.
+`useless web` serves the same agent loop in a browser. Talk is the home surface: a monospace transcript, a status line, and a bottom `>` prompt. Desktop, Files, Features, Agents, and Device are tabs. On a wide screen Talk stays visible and the selected tool opens beside it. On a narrow screen the tabs replace each other, and Talk is first. The page shows the bigger-LLM notice, the capacity notice when features are limited, and connected-device notices in the Talk transcript. Features lists every capacity feature as on or off. Agents shows the A2A, ACP, and A2C channel, the public card, LAN advertise state, and issued caller names. After authentication is on, the operator can issue a caller token from that tab. The token is shown once. Clicking a caller name revokes that token. User lines appear as `> text`. Agent replies appear as plain terminal text. Device events are polled and drawn in the Talk transcript while the user keeps chatting. The page sends each line to the owning agent. The body still does not parse that language and does not start a shell. `quit` and `exit` do not close the web console.
 
 This cut has no factory caller passphrase. On localhost, first boot leaves authentication off. A web listener that is not localhost requires authentication immediately, even before `auth.enable`. Protected paths then return 401 until a passphrase is stored and authentication is on. To set the first passphrase, capture it with `secret.ask auth` or `USELESS_AUTH_PASSPHRASE`, then run `auth.enable`. Those actions stay available on a smaller machine, because a public web listener requires them. ISO and Pi operators set that passphrase on the tty1 console. A Docker web container can unlock with `docker exec` after start.
 
@@ -337,11 +340,11 @@ External agents use three doors on the same web listener, plus `useless acp` on 
 
 The A2A card stays public so discovery works. `/api/agent` serves the same card and follows the current web auth rule. The other protocol paths also follow that rule. A2A is version `1.0`. `POST /a2a` accepts `SendMessage`, `GetTask`, `ListTasks`, and `CancelTask`, plus `message/send`, `tasks/get`, `tasks/list`, and `tasks/cancel`. A JSON body with `message` and no `method` is treated as send. This cut finishes the owner turn before it replies, then stores the task under `mind/a2a/`. `CancelTask` refuses a finished task. ACP is version `1`. Methods are `initialize`, `authenticate`, `session/new`, `session/prompt`, and `session/cancel`. ACP advertises no terminal and no MCP. Session ids are stored under `mind/acp/`. A2A `SendMessage` and ACP `session/prompt` share the same one-turn owner lock as `/api/turn`. `GetTask`, `ListTasks`, `CancelTask`, and non-prompt ACP methods skip that lock.
 
-A2C is the body door, version `0.2.0`. A remote brain sends `HANDSHAKE` and receives `HANDSHAKE_ACK` with typed tools. `GET /a2c/tools` returns the same list. `ACTION` runs `args.target` and `args.text` through the same gate, capacity rank, and audit log as `do`, after a reduced-list check. The reduced list starts from the guest action list and drops `script.run`. Jailed `code.write` and `code.run` stay on that list. `shell`, `script.run`, and any undeclared tool return `TOOL_NOT_FOUND`. The signed policy is consent for this cut. There is no interactive approval UI. Remote callers cannot change policy, read secrets, install packages, join Wi-Fi, or kill the owner.
+A2C is the body door, version `0.2.0`. A remote brain sends `HANDSHAKE` and receives `HANDSHAKE_ACK` with typed tools. `GET /a2c/tools` returns the same list. `ACTION` runs `args.target` and `args.text` through the same gate, capacity rank, and audit log as `do`, after a reduced-list check. The reduced list starts from the guest action list, drops `script.run`, and adds `wifi.list`, `wifi.join`, `wifi.status`, `mail.setup`, `mail.status`, `secret.store`, and `secret.status`. Jailed `code.write` and `code.run` stay on that list. `shell`, `script.run`, and any undeclared tool return `TOOL_NOT_FOUND`. The signed policy is consent for this cut. There is no interactive approval UI. Remote callers cannot change policy, read secret values, install packages, or kill the owner. Another agent configures Wi-Fi and SMTP on this door. Chat uses `secret.ask`.
 
-The web console also has a desktop viewer. Browse opens a policy-checked page through `/api/browse` and keeps that page in `mind/view.json`. Camera shows live frames from `workspace/camera/live.jpg`. Files lists the workspace. Pictures and screenshots appear in the viewer. The CLI reports the same jobs as text and saved paths.
+The Desktop tab has the viewer. Browse opens a policy-checked page, stores title, text, and links in `mind/view.json`, and streams device frames from `/api/browse/frame`. Camera shows live frames from `workspace/camera/live.jpg`. Files lists the workspace. Pictures and screenshots appear in the Desktop viewer. A new browse, camera, or screen result opens the Desktop tab. The CLI reports the same jobs as text and saved paths. If Chromium or Chrome is missing, the viewer shows the extracted page text.
 
-Web library choice: ttyd, gotty, wetty, and just-bash expose or emulate a shell. This cut draws the Codex-style console in the page itself. The backend remains the agent turn API.
+Web library choice: ttyd, gotty, wetty, and just-bash expose or emulate a shell. This cut draws the Talk-first tabbed console in the page itself. The backend remains the agent turn API.
 
 ### Package rules
 
@@ -374,19 +377,19 @@ A guest name is required. The name cannot be empty and cannot contain `/` or `..
 
 ### Secrets and caller authentication
 
-`secret.ask` stores one of `frontier`, `wifi`, `vault`, `auth`, or `smtp`. It never prints the value. On a terminal the body hides the typed line. On a pipe, if `USELESS_FRONTIER_KEY` is set, that environment value is used for every target. Otherwise the body reads one stdin line.
+`secret.ask` stores one of `frontier`, `wifi`, `vault`, `auth`, or `smtp`. It never prints the value. During a console or web turn the owner writes `mind/secret.pending` and waits. The console or Talk form captures the value into `mind/secret.reply`. `useless do secret.ask` on a terminal hides the typed line. On a pipe, `USELESS_FRONTIER_KEY` is used only for the `frontier` target. Otherwise the body reads one stdin line. A remote agent uses `secret.store` for `wifi` or `smtp`.
 
 | Secret file | Written by | Used by |
 |---|---|---|
 | `secrets/frontier.key` | `secret.ask frontier` | `mind.enhance` and frontier readiness |
-| `secrets/wifi.key` | `secret.ask wifi` | `wifi.join` |
+| `secrets/wifi.key` | `secret.ask wifi` or A2C `secret.store wifi` | `wifi.join` |
 | `secrets/vault.key` | `secret.ask vault` | `crypt.enable` and `crypt.unlock`, unless `USELESS_VAULT_PASSPHRASE` is set |
 | `secrets/auth.pass` | `secret.ask auth` | `auth.enable`, unless `USELESS_AUTH_PASSPHRASE` is set |
 | `secrets/auth.hash` | `auth.enable` | Caller check. Presence means authentication is on |
-| `secrets/smtp.pass` | `secret.ask smtp` | Internet `mail.send` |
+| `secrets/smtp.pass` | `secret.ask smtp` or A2C `secret.store smtp` | Internet `mail.send` |
 | `secrets/smtp.json` | `mail.setup` | SMTP host, user, and from address |
 
-First boot creates none of these files. `auth.status` is `caller authentication is off`. `crypt.status` is `vault encryption is off`. `secret.status` reports only whether a frontier key is stored.
+First boot creates none of these files. `auth.status` is `caller authentication is off`. `crypt.status` is `vault encryption is off`. `secret.status` reports which secrets are stored. It never returns a value.
 
 ### Environment variables
 
@@ -406,7 +409,9 @@ First boot creates none of these files. `auth.status` is `caller authentication 
 | `USELESS_WHISPER_MODEL` | Speech recognition model path |
 | `USELESS_FLIPPER_STUB` | Force the Flipper stub when set to `1` |
 | `USELESS_FLIPPER_PORT` | Flipper serial port |
-| `USELESS_BROWSE_LAUNCH` | Set to `0` to keep browse from opening a real browser |
+| `USELESS_BROWSE_LAUNCH` | Set to `0` to keep browse on the stub renderer in tests |
+| `USELESS_CHROME` | Chrome or Chromium binary used to render a page on this device |
+| `USELESS_CHROME_NO_SANDBOX` | Set to `1` when the device browser must run without the Chrome sandbox |
 | `USELESS_BIN` | `useless` binary path used by guests and tests |
 
 ## 7. Drivers
@@ -499,7 +504,8 @@ A successful command exits `0`. A runtime error exits `1`. A CLI parse error exi
 | `src/jail.rs` | User-land code jail |
 | `src/calendar.rs` | Calendar events |
 | `src/mail.rs` | Local device mail and internet SMTP mail |
-| `src/wifi.rs` | Wi-Fi list and join |
+| `src/wifi.rs` | Wi-Fi list, join, and status |
+| `src/secret.rs` | Surface secret capture, remote `secret.store`, and secret status |
 | `src/speech.rs` | Speech speak and listen |
 | `src/crypt.rs` | Vault encryption, lock, and unlock |
 | `src/auth.rs` | Caller authentication and per-caller tokens |
@@ -518,7 +524,7 @@ A successful command exits `0`. A runtime error exits `1`. A CLI parse error exi
 
 ## 12. Tests
 
-`cargo test` runs unit tests in `src/llm.rs`, `src/mind.rs`, `src/observe.rs`, `src/pkg.rs`, `src/events.rs`, `src/desktop.rs`, `src/flipper.rs`, `src/harness.rs`, `src/world.rs`, `src/remind.rs`, `src/patrol.rs`, `src/media.rs`, `src/capacity.rs`, `src/store.rs`, `src/script.rs`, `src/code.rs`, and `src/caller.rs`, plus `tests/runtime.rs` and `tests/web.rs` with the stub driver. The last host run was 21 unit tests, 50 runtime tests, and 4 web tests. The tests cover llama reply extraction, history trim, observation cap, UTC formatting, package-name rejection, signature failure, workspace confinement, symlink and hard-link escape, network deny, guest build/tell/kill, guest history, guest package denial, Agent Skills load and read, missing frontmatter, skill name mismatch, a skill name used as a body action, tampered skill signature, everyday file actions, folder copy, download deny, Linux health jobs, the Linux capability slice, Flipper stub actions, guest Flipper denial, Flipper path and pin rejection, stub USB attach notices, guest device-list denial, stub camera snap, browse deny without an allowed host, guest camera denial, archive escape rejection, package search on the host or Debian, secret status, bad model hash, model symlink escape, `mind.ask`, signed LLM update, update refusal after a prompt change, policy denial of a driver, gated home and list actions, agent turns that do not parse the user prompt, owner history across turns, fetch deny, frontier deny without a key, non-http fetch rejection, world memory, reminders, patrol notices, stub removable-disk copy, clipboard, sound stub, workspace backup, guest world memory, guest patrol and disk denial, SQLite memory, `script.run`, jailed Python and JavaScript, calendar, local and stub internet mail, stub Wi-Fi, stub speech, stub peers, vault lock and unlock, survival capacity limits, a web console stub turn, web caller login, a per-caller token, public-listen authentication, and A2A, ACP, and A2C without a shell.
+`cargo test` runs unit tests in `src/llm.rs`, `src/mind.rs`, `src/observe.rs`, `src/pkg.rs`, `src/events.rs`, `src/desktop.rs`, `src/flipper.rs`, `src/harness.rs`, `src/world.rs`, `src/remind.rs`, `src/patrol.rs`, `src/media.rs`, `src/capacity.rs`, `src/store.rs`, `src/script.rs`, `src/code.rs`, and `src/caller.rs`, plus `tests/runtime.rs` and `tests/web.rs` with the stub driver. The last host run was 22 unit tests, 53 runtime tests, and 5 web tests. Those web tests also cover `/api/features` and `/api/agents`. The tests cover llama reply extraction, history trim, observation cap, UTC formatting, package-name rejection, signature failure, workspace confinement, symlink and hard-link escape, network deny, guest build/tell/kill, guest history, guest package denial, Agent Skills load and read, missing frontmatter, skill name mismatch, a skill name used as a body action, tampered skill signature, everyday file actions, folder copy, download deny, Linux health jobs, the Linux capability slice, Flipper stub actions, guest Flipper denial, Flipper path and pin rejection, stub USB attach notices, guest device-list denial, stub camera snap, device-side browse render, browse deny without an allowed host, guest camera denial, archive escape rejection, package search on the host or Debian, secret status, bad model hash, model symlink escape, `mind.ask`, signed LLM update, update refusal after a prompt change, policy denial of a driver, gated home and list actions, agent turns that do not parse the user prompt, owner history across turns, fetch deny, frontier deny without a key, non-http fetch rejection, world memory, reminders, patrol notices, stub removable-disk copy, clipboard, sound stub, workspace backup, guest world memory, guest patrol and disk denial, SQLite memory, `script.run`, jailed Python and JavaScript, calendar, local and stub internet mail, stub Wi-Fi, stub speech, stub peers, vault lock and unlock, survival capacity limits, a web console stub turn, web caller login, a per-caller token, public-listen authentication, and A2A, ACP, and A2C without a shell.
 
 ## 13. Docker appliance
 

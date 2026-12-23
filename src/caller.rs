@@ -7,7 +7,18 @@ use std::sync::Mutex;
 
 thread_local! {
     static CALLER: RefCell<Option<String>> = const { RefCell::new(None) };
+    static REMOTE_BODY: RefCell<bool> = const { RefCell::new(false) };
 }
+
+const REMOTE_CONFIG: &[&str] = &[
+    "wifi.list",
+    "wifi.join",
+    "wifi.status",
+    "mail.setup",
+    "mail.status",
+    "secret.store",
+    "secret.status",
+];
 
 pub fn with_caller<T>(name: Option<String>, work: impl FnOnce() -> T) -> T {
     CALLER.with(|slot| *slot.borrow_mut() = name);
@@ -18,6 +29,17 @@ pub fn with_caller<T>(name: Option<String>, work: impl FnOnce() -> T) -> T {
 
 pub fn current_caller() -> Option<String> {
     CALLER.with(|slot| slot.borrow().clone())
+}
+
+pub fn with_remote_body<T>(work: impl FnOnce() -> T) -> T {
+    REMOTE_BODY.with(|slot| *slot.borrow_mut() = true);
+    let result = work();
+    REMOTE_BODY.with(|slot| *slot.borrow_mut() = false);
+    result
+}
+
+pub fn remote_body() -> bool {
+    REMOTE_BODY.with(|slot| *slot.borrow())
 }
 
 pub fn record_turn(home: &crate::state::Home, user: &str, reply: &str) {
@@ -40,12 +62,18 @@ pub fn record_turn(home: &crate::state::Home, user: &str, reply: &str) {
 static TASKS: Mutex<Vec<Value>> = Mutex::new(Vec::new());
 
 pub fn reduced_actions(policy: &Policy) -> Vec<String> {
-    policy
+    let mut actions: Vec<String> = policy
         .guest_subset()
         .actions
         .into_iter()
         .filter(|action| action != "script.run")
-        .collect()
+        .collect();
+    for extra in REMOTE_CONFIG {
+        if policy.allows(extra) && !actions.iter().any(|item| item == extra) {
+            actions.push((*extra).into());
+        }
+    }
+    actions
 }
 
 pub fn allows(policy: &Policy, action: &str) -> bool {
@@ -159,5 +187,24 @@ mod tests {
         assert!(!actions.iter().any(|item| item == "script.run"));
         assert!(!allows(&policy, "script.run"));
         assert!(!allows(&policy, "shell"));
+    }
+
+    #[test]
+    fn remote_caller_list_keeps_wifi_and_smtp_config() {
+        let policy: Policy = serde_json::from_str(
+            r#"{
+              "version": 1,
+              "filesystem": { "read": ["workspace"], "write": ["workspace"] },
+              "network": { "default": "deny", "allow": [] },
+              "guests": { "max": 1 },
+              "actions": ["health.read", "script.run", "wifi.join", "mail.setup", "secret.store"]
+            }"#,
+        )
+        .unwrap();
+        let actions = reduced_actions(&policy);
+        assert!(actions.iter().any(|item| item == "wifi.join"));
+        assert!(actions.iter().any(|item| item == "mail.setup"));
+        assert!(actions.iter().any(|item| item == "secret.store"));
+        assert!(!actions.iter().any(|item| item == "script.run"));
     }
 }

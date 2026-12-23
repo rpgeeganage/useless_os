@@ -21,11 +21,11 @@ flowchart LR
 | Surface | What you get |
 |---|---|
 | CLI console | ASCII banner, bigger-LLM notice, capacity notice, device-connect ask |
-| Web console | Same owner, Codex-style terminal, desktop viewer, world map |
+| Web console | Same owner, Talk-first tabs, desktop viewer, world map, Features board, and Agents channel |
 | `intend` | One prompt to the resident owner, with history |
 | `do` | Direct typed body action, used by host checks |
 | A2A / ACP | External agents and editors talk to the same owning mind |
-| A2C | A remote brain runs a reduced list of typed body actions. No shell |
+| A2C | A remote brain runs a reduced list of typed body actions, including Wi-Fi and SMTP setup. No shell |
 
 First boot has **no factory passphrase**. On localhost, caller authentication stays off until you store a passphrase and run `auth.enable`. Docker, ISO, and Pi web listeners are public and require that passphrase immediately. See [Learn Useless OS](docs/LEARN.md).
 

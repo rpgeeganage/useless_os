@@ -35,6 +35,27 @@ pub fn setup(home: &Home, target: Option<&str>, text: Option<&str>) -> Result<St
     Ok(format!("internet mail is ready for {from}"))
 }
 
+pub fn status(home: &Home) -> Result<String, String> {
+    if home.guest.is_some() {
+        return Err("a guest cannot read internet mail settings".into());
+    }
+    match load_smtp(home) {
+        Ok(smtp) => serde_json::to_string_pretty(&serde_json::json!({
+            "ready": true,
+            "host": smtp.host,
+            "user": smtp.user,
+            "from": smtp.from,
+            "password_stored": crate::secret::stored(home, "smtp"),
+        }))
+        .map_err(|err| err.to_string()),
+        Err(_) => Ok(serde_json::to_string_pretty(&serde_json::json!({
+            "ready": false,
+            "password_stored": crate::secret::stored(home, "smtp"),
+        }))
+        .map_err(|err| err.to_string())?),
+    }
+}
+
 pub fn send(home: &Home, target: Option<&str>, text: Option<&str>) -> Result<String, String> {
     let recipient = target.unwrap_or("").trim();
     if recipient.is_empty() || recipient.len() > 128 {
@@ -172,11 +193,7 @@ fn send_internet(home: &Home, recipient: &str, subject: &str, body: &str) -> Res
     );
     let tmp = home.mind_dir().join("mail.smtp");
     fs::write(&tmp, message).map_err(|err| err.to_string())?;
-    let url = if smtp.host.contains("://") {
-        smtp.host.clone()
-    } else {
-        format!("smtps://{}", smtp.host)
-    };
+    let url = smtp_url(&smtp.host);
     let output = Command::new("curl")
         .args([
             "-fsSL",
@@ -222,6 +239,14 @@ fn fs_write_smtp(home: &Home, host: &str, user: &str, from: &str) -> Result<(), 
         &serde_json::to_string(&smtp).map_err(|err| err.to_string())?,
     )
     .map_err(|err| err.to_string())
+}
+
+fn smtp_url(host: &str) -> String {
+    if host.contains("://") {
+        host.to_string()
+    } else {
+        format!("smtps://{host}")
+    }
 }
 
 fn load_smtp(home: &Home) -> Result<Smtp, String> {

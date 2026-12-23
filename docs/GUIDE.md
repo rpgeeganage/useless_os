@@ -62,7 +62,7 @@ Web console:
 cargo run -- web
 ```
 
-Open `http://127.0.0.1:8787`. First boot has no factory passphrase. Localhost stays open until you turn caller authentication on. A public listen address asks for the passphrase immediately.
+Open `http://127.0.0.1:8787`. The page opens on Talk. First boot has no factory passphrase. Localhost stays open until you turn caller authentication on. A public listen address asks for the passphrase immediately. Use Features to see which jobs this machine can run. Use Agents to see the channel another agent should call. After authentication is on, type a caller name on Agents and issue a token. The token is shown once. Click that caller name to revoke it.
 
 ## 3. Start the Docker appliance
 
@@ -129,7 +129,7 @@ cargo run -- do calendar.add meet --text "1h talk to ada"
 cargo run -- do mail.send owner --text "hello"
 ```
 
-Local mail stays on this device. A recipient with `@` is internet mail. Set the SMTP host with `mail.setup`, then store the password with `secret.ask smtp`.
+Local mail stays on this device. A recipient with `@` is internet mail. Ask in ordinary language to set SMTP, or call `mail.setup`, then let the body capture the password with `secret.ask smtp`. Another agent uses A2C `mail.setup` and `secret.store`.
 
 Run a user-land script:
 
@@ -193,10 +193,10 @@ These need the nice-to-have or good-to-have rank, and the matching host tool.
 | Wi-Fi list and join | `nmcli`, macOS `networksetup`, or `wifi.stub` | Write network names into `wifi.stub` |
 | Speak | `say`, `espeak-ng`, or `espeak`, or `speech.stub` | Write heard text into `speech.stub` |
 | Listen | `ffmpeg`, optional `whisper-cli`, or `speech.stub` | Same stub file |
-| Internet mail | `mail.setup`, then `secret.ask smtp` | Write `mail.stub` to keep the letter on the device |
+| Internet mail | Chat `mail.setup` then `secret.ask smtp`, or A2C `mail.setup` then `secret.store smtp` | Write `mail.stub` to keep the letter on the device |
 | Vault encryption | Passphrase in `USELESS_VAULT_PASSPHRASE` or `secret.ask` vault | Host check can enable, lock, and unlock |
 | Caller authentication | First store a passphrase with `secret.ask auth` or `USELESS_AUTH_PASSPHRASE`, then `auth.enable` | CLI console and web page ask for the passphrase. There is no factory default. A public listen requires this immediately |
-| Caller token | `caller.add NAME` after authentication is on | One external agent gets its own token |
+| Caller token | `caller.add NAME`, or issue one on the web Agents panel, after authentication is on | One external agent gets its own token |
 | Peer devices | Another Useless OS web address, `peer.scan`, or `peer.stub` | `peer.login`, `peer.status`, and `peer.tell` talk to that device. `peer.tell` uses A2A |
 
 On localhost this cut ships with caller authentication off. `auth.status` prints `caller authentication is off` until you enable it. A public listen asks for the passphrase immediately, even before `auth.enable`. When authentication is on, the CLI console and the web page both ask for the caller passphrase before the mind answers. Do not paste that passphrase into the chat.

@@ -22,6 +22,8 @@ All mutable device state lives under `--home`, default `var/` on the host and `/
 | `mind/a2a/` | A2A send, get, list, cancel | One JSON task file per A2A task id |
 | `mind/acp/` | ACP `session/new` | One JSON file per ACP session id |
 | `mind/busy` | owner turn | Present while the owner is answering |
+| `mind/secret.pending` | `secret.ask` during a turn | Secret target waiting for the console or web form |
+| `mind/secret.reply` | console, web `/api/secret`, or `intend` | One captured secret, mode `0600`. Deleted after the body stores it |
 | `mind/llama.url` | owner | Resident llama-server URL |
 | `mind/llama.pid` | owner | Resident llama-server pid |
 | `mind/model.ready` | owner | Present when the owner finished model load |
@@ -60,9 +62,11 @@ All mutable device state lives under `--home`, default `var/` on the host and `/
 | `mind/devices.json` | owner watch | Last scanned device snapshot |
 | `mind/view.json` | browse, camera, media, screen | Current desktop viewer state |
 | `mind/cookies.txt` | browse and download | Cookie jar for page fetches and file downloads |
+| `mind/chrome/` | browse render | Headless browser profile for device-side page capture |
 | `workspace/camera/` | `cam.snap` | Camera pictures. Live preview uses `camera/live.jpg` |
 | `workspace/screen/` | `screen.snap` | Screenshots |
-| `workspace/browse/` | `browse.open` | Saved page notes |
+| `workspace/browse/` | `browse.open` | Saved page notes. Live view uses `browse/live.png` |
+| `browse.stub` | test or host check | Present when browse should write a stub frame instead of launching the device browser |
 | `camera.stub` | test or host check | Present when the body should use the stub camera |
 | `devices.stub` | test or host check | Stub device lines used instead of live USB, disk, and network scans |
 | `flipper.stub` | test or host check | Present when the body should use the Flipper stub. Guests cannot call Flipper actions |

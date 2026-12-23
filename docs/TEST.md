@@ -40,7 +40,7 @@ Expected host results:
 
 | Check | Result |
 |---|---|
-| `cargo test` | 21 unit tests, 50 runtime integration tests, and 4 web console tests pass |
+| `cargo test` | 22 unit tests, 53 runtime integration tests, and 5 web console tests pass |
 | `skill.list` | 92 catalog lines |
 | `do world.write place:desk --text "the small lamp"` | `remembered place:desk` |
 | `do remind.list` | JSON reminder list |
@@ -79,7 +79,7 @@ Host `intend`, `console`, and `web` start the resident owner and only echo. They
 cargo run -- --home "$SMOKE" web
 ```
 
-Then open `http://127.0.0.1:8787`. The page should show the ASCII banner, the bigger-LLM notice, the Codex-style terminal, the desktop viewer, and a `>` prompt. If `capacity.stub` forces a small machine, the page also shows the capacity notice. Send a line and confirm the stub reply. Use Browse to open `https://example.com` after that host is allowed. Use Camera after `touch "$SMOKE/camera.stub"` for a stub frame.
+Then open `http://127.0.0.1:8787`. The page should open on Talk, with the bigger-LLM notice, a `>` prompt, and tabs for Desktop, Files, Features, Agents, and Device. On a wide window Talk stays visible beside the selected tool. Features lists which capacity features are on. Agents shows the A2A card and the `/a2a`, `/acp`, and `/a2c` doors. After authentication is on, issue a caller token from Agents and confirm the token is shown once. Click that caller name to revoke it. If `capacity.stub` forces a small machine, Features marks the limited names off and the page also shows the capacity notice. Send a line and confirm the stub reply. Use Desktop Browse to open `https://example.com` after that host is allowed. Use Camera after `touch "$SMOKE/camera.stub"` for a stub frame. `GET /api/features` and `GET /api/agents` return the same facts as JSON.
 
 To prove web caller authentication, store a first passphrase, turn authentication on, reload the page, and enter that passphrase. There is no default value:
 
@@ -90,7 +90,7 @@ cargo run -- --home "$SMOKE" do auth.enable
 
 The page should ask for the passphrase. A wrong passphrase stays on that form. The right passphrase opens the console.
 
-With authentication still on, `GET /.well-known/agent-card.json` stays public. `POST /a2a` and `POST /a2c` return 401 until `/api/login`. After login, an A2C `HANDSHAKE` returns `HANDSHAKE_ACK` and no `shell`. After authentication is on, `do caller.add desk-agent` prints a caller token.
+With authentication still on, `GET /.well-known/agent-card.json` stays public. `POST /a2a` and `POST /a2c` return 401 until `/api/login`. After login, an A2C `HANDSHAKE` returns `HANDSHAKE_ACK` and no `shell`. After authentication is on, `do caller.add desk-agent` prints a caller token. The web Agents panel can issue the same kind of token and can revoke it.
 
 A listen address that is not localhost requires authentication even before `auth.enable`. `/api/hello` then reports `auth_required` true, and protected paths return 401 until the passphrase is stored and authentication is on.
 
@@ -181,6 +181,7 @@ cargo run -- --home "$SMOKE" --trusted trusted init
 cargo run -- --home "$SMOKE" boot
 cargo run -- --home "$SMOKE" do mail.setup smtp.example.com --text "user@example.com from@example.com"
 printf 'smtp-password\n' | cargo run -- --home "$SMOKE" do secret.ask smtp
+cargo run -- --home "$SMOKE" do mail.status
 cargo run -- --home "$SMOKE" do mail.send dest@example.com --text $'useless live smtp\nhello from this device'
 ```
 

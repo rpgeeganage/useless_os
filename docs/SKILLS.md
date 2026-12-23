@@ -11,7 +11,7 @@ Start with `help`, `who-are-you`, `talk`, and `rules`. If no skill covers a real
 | `add-to-file` | Appends text to a file. Use when the user wants to add or append text. |
 | `ask-agent` | Sends work to a named guest agent. Use when the user wants an agent to do something. |
 | `backup-workspace` | Packs the workspace into a backup archive. Use when the user wants to keep a copy of their files. |
-| `browse-web` | Opens a web page so the user can browse it. Use when the user asks to browse, visit, go to a site, or open a web page. |
+| `browse-web` | Opens a web page on this device and shows it in the viewer. Use when the user asks to browse, visit, go to a site, or open a web page. |
 | `build-agent` | Builds a guest agent for a job. Use when the user says build an agent, make an agent, or create a helper. |
 | `calendar` | Adds, lists, or cancels calendar events. Use when the user talks about a meeting, appointment, or a later time. |
 | `caller-auth` | Turns caller authentication on, issues a caller token, or reports its state. Use when the user wants the console or web page to ask for a passphrase, or wants a token for another agent. |

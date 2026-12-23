@@ -106,7 +106,7 @@ Requires boot. Speaks the Agent Client Protocol as newline-delimited JSON-RPC on
 useless web [--listen 127.0.0.1:8787]
 ```
 
-Requires boot. Serves the owning-agent web console. The default listen address is `127.0.0.1:8787`, or `USELESS_WEB_LISTEN` when that variable is set. The page is a Codex-style terminal: sidebar threads, files, the ASCII banner, a desktop viewer, a monospace transcript, and a bottom `>` prompt. It shows the bigger-LLM notice, the capacity notice when features are limited, and live device events. Browse, Camera, and Screen open pages, the webcam, and screenshots in the viewer. Each submitted line is a user prompt sent to the resident owner. The page is not a shell.
+Requires boot. Serves the owning-agent web console. The default listen address is `127.0.0.1:8787`, or `USELESS_WEB_LISTEN` when that variable is set. Talk is the home surface: a monospace transcript and a bottom `>` prompt. Desktop, Files, Features, Agents, and Device are tabs. On a wide screen Talk stays visible. The page shows the bigger-LLM notice, the capacity notice when features are limited, and live device events in Talk. Features lists which capacity features are on. Agents shows the A2A, ACP, and A2C doors and can issue or revoke a caller token after authentication is on. Browse, Camera, and Screen open pages, the webcam, and screenshots in the Desktop tab. Each submitted line is a user prompt sent to the resident owner. The page is not a shell.
 
 If caller authentication is required, the page asks for the passphrase, posts it to `/api/login`, and then keeps a `useless_web` session cookie. Later API calls also accept a `Bearer` token. A login body may include `caller` to receive a separate caller token. The same listener serves the A2A card at `/.well-known/agent-card.json`, JSON-RPC at `/a2a` and `/acp`, and A2C at `/a2c`. First boot has no factory passphrase. Localhost stays open until authentication is enabled. A listen address that is not localhost requires authentication immediately. The card, `/api/hello`, and `/api/login` stay public. See [Learn Useless OS](LEARN.md) and [How Useless OS works](HOW_IT_WORKS.md).
 
@@ -173,6 +173,7 @@ useless do <ACTION> [TARGET] [--text TEXT]
 | `pkg.search` | package name | no |
 | `pkg.install` | package name | no |
 | `secret.ask` | `frontier`, `wifi`, `vault`, `auth`, or `smtp` | no |
+| `secret.store` | `wifi` or `smtp` | secret value. Remote A2C only |
 | `secret.status` | no | no |
 | `guest.spawn` / `guest.build` | guest name | job text |
 | `guest.tell` | guest name | message |
@@ -225,13 +226,15 @@ useless do <ACTION> [TARGET] [--text TEXT]
 | `calendar.add` | event name | time then title |
 | `calendar.list` | no | no |
 | `calendar.cancel` | event name | no |
-| `mail.setup` | SMTP host | user and from address |
+| `mail.setup` | SMTP host, or `smtp://` / `smtps://` URL | user and from address |
+| `mail.status` | no | no |
 | `mail.send` | recipient | subject and body |
 | `mail.list` | no | no |
 | `mail.read` | mail id | no |
 | `mail.delete` | mail id | no |
 | `wifi.list` | no | no |
 | `wifi.join` | network name | no |
+| `wifi.status` | no | no |
 | `speech.speak` | no | words to say |
 | `speech.listen` | no | no |
 | `crypt.enable` | no | no |
@@ -284,7 +287,8 @@ Guests keep a reduced allow list. They may use files, world facts, SQLite memory
 | `pkg.install` | Pretty-printed package preview JSON after install |
 | `secret.ask` | `frontier key stored`, `wifi passphrase stored`, `vault passphrase stored`, `caller passphrase stored`, or `smtp password stored` |
 | `auth.status` | `caller authentication is on` or `caller authentication is off`. First boot is off. There is no factory passphrase |
-| `secret.status` | Whether a frontier key is stored. It does not report wifi, vault, or caller secrets |
+| `secret.store` | `wifi passphrase stored` or `smtp password stored`. The value is never printed |
+| `secret.status` | JSON flags for stored secrets. Values are never printed |
 | `guest.spawn` / `guest.build` | `built <name> pid <pid>` |
 | `guest.tell` | Guest reply text |
 | `guest.list` | Pretty-printed guest JSON |
@@ -301,7 +305,7 @@ Guests keep a reduced allow list. They may use files, world facts, SQLite memory
 | `flipper.console` | Pretty-printed Flipper console JSON |
 | `usb.list` | Pretty-printed USB and Flipper device JSON |
 | `event.list` | Pretty-printed device-event JSON |
-| `browse.open` | Pretty-printed page JSON with title, text, and links. Opens a real browser when the machine can show one |
+| `browse.open` | Pretty-printed page JSON with title, text, and links. Renders the page on this device and streams that view to the web console |
 | `cam.list` | Pretty-printed camera JSON |
 | `cam.snap` | `saved camera/snap-<time>.jpg` |
 | `media.show` | `showing <path>` |
@@ -318,8 +322,10 @@ Guests keep a reduced allow list. They may use files, world facts, SQLite memory
 | `code.write` | `wrote <file>` |
 | `code.run` | Program stdout and stderr, or `code finished` |
 | `mail.setup` | `internet mail is ready for <from>` |
+| `mail.status` | Pretty-printed SMTP JSON. The password is never included |
 | `mail.send` | `sent <id> to <recipient>`, or `sent internet mail to <recipient>` |
 | `wifi.join` | `joined <name>` |
+| `wifi.status` | Pretty-printed Wi-Fi JSON. The passphrase is never included |
 | `speech.speak` | `spoke <text>` |
 | `crypt.enable` | `vault encryption is on` |
 | `crypt.unlock` | `vault unlocked` |
