@@ -25,6 +25,12 @@ All mutable device state lives under `--home`, default `var/` on the host and `/
 | `mind/flipper-console.json` | `flipper.console` | Last Flipper remote prompt and reply |
 | `mind/events.jsonl` | owner watch | Device attach, detach, and network notices |
 | `mind/devices.json` | owner watch | Last scanned device snapshot |
+| `mind/view.json` | browse, camera, media, screen | Current desktop viewer state |
+| `mind/cookies.txt` | browse and download | Cookie jar for page fetches and file downloads |
+| `workspace/camera/` | `cam.snap` | Camera pictures. Live preview uses `camera/live.jpg` |
+| `workspace/screen/` | `screen.snap` | Screenshots |
+| `workspace/browse/` | `browse.open` | Saved page notes |
+| `camera.stub` | test or host check | Present when the body should use the stub camera |
 | `devices.stub` | test or host check | Stub device lines used instead of live USB, disk, and network scans |
 | `flipper.stub` | test or host check | Present when the body should use the Flipper stub. Guests cannot call Flipper actions |
 | `owner.pid` | `owner` | Resident owner pid |

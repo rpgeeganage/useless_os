@@ -90,6 +90,7 @@ fn http(addr: &str, request: &str) -> String {
 fn web_console_serves_the_ui_and_runs_a_stub_turn() {
     let root = temp_root();
     std::env::set_var("USELESS_BIN", env!("CARGO_BIN_EXE_useless"));
+    std::env::set_var("USELESS_BROWSE_LAUNCH", "0");
     let runtime = Runtime::new(root.join("var"), root.join("trusted"));
     runtime.init().unwrap();
     runtime.boot().unwrap();
@@ -118,6 +119,22 @@ fn web_console_serves_the_ui_and_runs_a_stub_turn() {
     assert!(page.contains("Console"), "{page}");
     assert!(page.contains("Owning mind"), "{page}");
     assert!(page.contains("banner"), "{page}");
+    assert!(page.contains("viewer"), "{page}");
+    assert!(page.contains("Camera"), "{page}");
+    assert!(page.contains("browse-open"), "{page}");
+    assert!(page.contains("allow-scripts"), "{page}");
+
+    let view = http(
+        &addr,
+        "GET /api/view HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
+    );
+    assert!(view.contains("kind") || view.contains("{}"), "{view}");
+
+    let files = http(
+        &addr,
+        "GET /api/files HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
+    );
+    assert!(files.contains("[") || files.contains("[]"), "{files}");
 
     let hello = http(
         &addr,

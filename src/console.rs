@@ -9,20 +9,21 @@ pub fn run(runtime: &Runtime) -> Result<String, crate::runtime::RuntimeError> {
     let attached = crate::events::attached_names(&runtime.home);
     let hello = crate::banner::hello(crate::llm::frontier_ready(&runtime.home), &attached);
     writeln!(stdout, "{hello}")?;
+    let seen = latest_seq(runtime);
 
     if io::stdin().is_terminal() {
-        run_live(runtime, &mut stdout)
+        run_live(runtime, &mut stdout, seen)
     } else {
-        run_lines(runtime, &mut stdout)
+        run_lines(runtime, &mut stdout, seen)
     }
 }
 
 fn run_lines(
     runtime: &Runtime,
     stdout: &mut io::Stdout,
+    mut seen: u64,
 ) -> Result<String, crate::runtime::RuntimeError> {
     let stdin = io::stdin();
-    let mut seen = 0;
     loop {
         seen = print_events(runtime, stdout, seen)?;
         write!(stdout, "> ")?;
@@ -41,11 +42,11 @@ fn run_lines(
 fn run_live(
     runtime: &Runtime,
     stdout: &mut io::Stdout,
+    mut seen: u64,
 ) -> Result<String, crate::runtime::RuntimeError> {
     let stdin = io::stdin();
     let fd = stdin.as_raw_fd();
     let original = set_raw(fd);
-    let mut seen = 0;
     let mut line = String::new();
     write!(stdout, "> ")?;
     stdout.flush()?;
@@ -114,6 +115,13 @@ fn handle_line(
     }
     stdout.flush()?;
     Ok(true)
+}
+
+fn latest_seq(runtime: &Runtime) -> u64 {
+    owner::events(runtime, 0)
+        .ok()
+        .and_then(|events| events.last().map(|event| event.seq))
+        .unwrap_or(0)
 }
 
 fn print_events(

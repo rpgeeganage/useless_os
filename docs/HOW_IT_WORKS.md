@@ -170,6 +170,7 @@ Allowed default actions:
 | `file.copy` | source path | destination path | Copies a workspace file |
 | `file.move` | source path | destination path | Moves a workspace file |
 | `file.find` | search text | unused | Finds workspace names that contain the text |
+| `file.download` | http or https URL | optional workspace name | Downloads a file into the workspace if the host is allowed |
 | `file.stat` | relative path | unused | Returns file or folder kind, size, and modified time |
 | `file.pack` | folder path | archive name | Packs a workspace folder into a `.tar.gz` archive |
 | `file.unpack` | archive path | optional destination folder | Unpacks a workspace archive after rejecting links and escaping paths |
@@ -178,11 +179,12 @@ Allowed default actions:
 | `dir.chdir` | path, `home`, or `~` | unused | Changes the session directory inside the workspace |
 | `dir.make` | path | unused | Creates a workspace folder |
 | `dir.delete` | path | unused | Deletes an empty workspace folder |
+| `dir.copy` | folder path | destination folder | Copies a workspace folder and its contents |
 | `skill.list` | unused | unused | Returns the skill catalog of `name` and `description` |
 | `skill.read` | skill name | unused | Returns one vault `SKILL.md` |
 | `secret.ask` | `frontier` | unused | Captures a frontier key without returning it |
 | `secret.status` | unused | unused | Says whether a frontier key is stored |
-| `net.fetch` | http or https URL | unused | Fetches the URL with `curl` if the host is allowed |
+| `net.fetch` | http or https URL | unused | Fetches the URL with `curl` if the host is allowed. Browse and download also keep cookies in `mind/cookies.txt` |
 | `net.status` | unused | unused | Returns hostname, default-route flag, and interface states |
 | `net.conn` | unused | unused | Returns current network connections when the host exposes them |
 | `svc.list` | unused | unused | Returns machine services when systemd is available |
@@ -212,6 +214,12 @@ Allowed default actions:
 | `flipper.console` | `show`, `press`, or `read` | prompt or button | Stores the remote prompt in `mind/flipper-console.json`. A live show also dumps Flipper buttons. Guests are denied |
 | `usb.list` | unused | unused | Lists USB and Flipper devices. Guests are denied |
 | `event.list` | unused | unused | Lists recorded attach, detach, and network notices. Guests are denied |
+| `browse.open` | URL or site name | unused | Normalizes a site name such as `google` to `https`, opens the page, extracts title, text, and links, sets the viewer, and opens a real browser when the machine can show one |
+| `cam.list` | unused | unused | Lists cameras. Guests are denied |
+| `cam.snap` | optional camera name | unused | Saves a JPEG under `workspace/camera/`. Guests are denied |
+| `media.show` | workspace image path | unused | Shows a workspace image in the viewer |
+| `screen.snap` | unused | unused | Saves a screenshot under `workspace/screen/`. Guests are denied |
+| `audio.list` | unused | unused | Lists sound devices. Guests are denied |
 
 Any other action name is denied, including `network.connect`. If the denied name is a skill in the vault, the body says it is a skill and asks for `skill.read`.
 
@@ -231,17 +239,18 @@ The body does not parse the user language. The loop does this:
 
 1. Send the prompt, plus earlier console turns, to the loaded driver. The system prompt includes `USELESS_AGENT`, the vault prompt, and the Agent Skills catalog of `name` and `description`. A skill name is not a body action. The agent then reads one full `SKILL.md` with `skill.read` when a skill matches.
 2. The local signed mind always handles the turn. Frontier is never an automatic fallback and never replaces the main model.
-3. If the model returns plain language, print it.
-4. If the model returns one action JSON object, execute that action through the gate and send the body result back to the agent.
-5. After a successful `skill.read`, the body result tells the agent to request the action named in that skill and not to read the same skill again.
-6. After `pkg.search`, the body result tells the agent to show the Debian source and ask before install. If `pkg.install` or `pkg.search` omitted the package name, the body asks for the same action with the name in `target`.
-7. Repeat until the agent replies or ten body actions have run.
+3. Host tests keep the stub driver and its JSON reply loop. The stub does not call tools.
+4. On `llama.cpp` and `openai`, Rig runs the mind loop. Body actions are native tools. Tool names replace `.` with `_`, so `file.copy` is `file_copy`. Policy still decides whether a tool runs.
+5. `llama-server` starts with `--jinja` so the local mind can use those tools.
+6. Repeat until the agent replies or ten body actions or turns have run.
 
 Home is the workspace root. File and directory targets are resolved from the session cwd, then confined.
 
 The mind never receives a raw shell.
 
-`useless web` serves the same agent loop in a browser. The page is a Codex-style terminal: a left sidebar of device, guest, and session threads, the same ASCII banner as the CLI, a monospace transcript, a status line, and a bottom `>` prompt. The page shows the bigger-LLM notice and connected-device notices. User lines appear as `> text`. Agent replies appear as plain terminal text. Device events are polled and drawn in the transcript while the user keeps chatting. The page sends each line to the owning agent. The body still does not parse that language and does not start a shell. `quit` and `exit` do not close the web console.
+`useless web` serves the same agent loop in a browser. The page is a Codex-style terminal: a left sidebar of device, guest, session, and file threads, the same ASCII banner as the CLI, a monospace transcript, a status line, and a bottom `>` prompt. The page shows the bigger-LLM notice and connected-device notices. User lines appear as `> text`. Agent replies appear as plain terminal text. Device events are polled and drawn in the transcript while the user keeps chatting. The page sends each line to the owning agent. The body still does not parse that language and does not start a shell. `quit` and `exit` do not close the web console.
+
+The web console also has a desktop viewer. Browse opens a policy-checked page through `/api/browse` and keeps that page in `mind/view.json`. Camera shows live frames from `workspace/camera/live.jpg`. Files lists the workspace. Pictures and screenshots appear in the viewer. The CLI reports the same jobs as text and saved paths.
 
 Web library choice: ttyd, gotty, wetty, and just-bash expose or emulate a shell. This cut draws the Codex-style console in the page itself. The backend remains the agent turn API.
 
@@ -343,11 +352,13 @@ A successful command exits `0`. A runtime error exits `1`. A CLI parse error exi
 | `src/web.rs` | Web console HTTP server and owner turn API |
 | `src/owner.rs` | Resident owner process and localhost queue |
 | `src/mind.rs` | Durable history, working-set trim, and observation cap |
-| `src/agent.rs` | Agent turn loop on the local mind |
+| `src/agent.rs` | Agent turn. Stub keeps the JSON loop. Other drivers go through Rig |
+| `src/harness.rs` | Rig mind loop. Body actions are the only tools |
 | `src/skills.rs` | skill pack load, catalog, and vault install |
 | `src/observe.rs` | time, health, disk, network, process, service, user, log, and file facts |
 | `src/flipper.rs` | Flipper USB/Bluetooth discovery and typed companion actions |
 | `src/events.rs` | USB, disk, network, and Flipper watch, plus event notices |
+| `src/desktop.rs` | Browse, camera, pictures, screenshots, and sound devices |
 | `src/banner.rs` | Console ASCII art and the bigger-LLM notice |
 | `src/archive.rs` | workspace pack and unpack |
 | `src/pkg.rs` | Debian package search, source preview, and install |
@@ -358,7 +369,7 @@ A successful command exits `0`. A runtime error exits `1`. A CLI parse error exi
 
 ## 12. Tests
 
-`cargo test` runs unit tests in `src/llm.rs`, `src/mind.rs`, `src/observe.rs`, `src/pkg.rs`, `src/events.rs`, and `src/flipper.rs`, plus `tests/runtime.rs` and `tests/web.rs` with the stub driver. The tests cover llama reply extraction, history trim, observation cap, UTC formatting, package-name rejection, signature failure, workspace confinement, symlink and hard-link escape, network deny, guest build/tell/kill, guest history, guest package denial, Agent Skills load and read, missing frontmatter, skill name mismatch, a skill name used as a body action, tampered skill signature, everyday file actions, Linux health jobs, the Linux capability slice, Flipper stub actions, guest Flipper denial, Flipper path and pin rejection, stub USB attach notices, guest device-list denial, archive escape rejection, package search on the host or Debian, secret status, bad model hash, model symlink escape, `mind.ask`, signed LLM update, update refusal after a prompt change, policy denial of a driver, gated home and list actions, agent turns that do not parse the user prompt, owner history across turns, fetch deny, frontier deny without a key, non-http fetch rejection, and a web console stub turn.
+`cargo test` runs unit tests in `src/llm.rs`, `src/mind.rs`, `src/observe.rs`, `src/pkg.rs`, `src/events.rs`, `src/desktop.rs`, `src/flipper.rs`, and `src/harness.rs`, plus `tests/runtime.rs` and `tests/web.rs` with the stub driver. The tests cover llama reply extraction, history trim, observation cap, UTC formatting, package-name rejection, signature failure, workspace confinement, symlink and hard-link escape, network deny, guest build/tell/kill, guest history, guest package denial, Agent Skills load and read, missing frontmatter, skill name mismatch, a skill name used as a body action, tampered skill signature, everyday file actions, folder copy, download deny, Linux health jobs, the Linux capability slice, Flipper stub actions, guest Flipper denial, Flipper path and pin rejection, stub USB attach notices, guest device-list denial, stub camera snap, browse deny without an allowed host, guest camera denial, archive escape rejection, package search on the host or Debian, secret status, bad model hash, model symlink escape, `mind.ask`, signed LLM update, update refusal after a prompt change, policy denial of a driver, gated home and list actions, agent turns that do not parse the user prompt, owner history across turns, fetch deny, frontier deny without a key, non-http fetch rejection, and a web console stub turn.
 
 ## 13. Docker appliance
 

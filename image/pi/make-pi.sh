@@ -32,7 +32,7 @@ EOF
 
 chroot "$ROOTFS" apt-get update
 chroot "$ROOTFS" apt-get install -y --no-install-recommends \
-  linux-image-arm64 systemd-sysv dbus ca-certificates curl libgomp1 apt kmod \
+  linux-image-arm64 systemd-sysv dbus ca-certificates curl ffmpeg libgomp1 chromium xdg-utils apt kmod \
   initramfs-tools dosfstools raspi-firmware
 
 install -d "$ROOTFS/usr/lib/useless/bin" \
@@ -146,30 +146,33 @@ elif [ -d "$ROOTFS/boot" ]; then
   cp -a "$ROOTFS/boot/." "$ROOTFS/boot/firmware/" || true
 fi
 
+chroot "$ROOTFS" update-initramfs -u -k all || true
+
 KERNEL=$(basename "$ROOTFS"/boot/vmlinuz-* 2>/dev/null || true)
 INITRD=$(basename "$ROOTFS"/boot/initrd.img-* 2>/dev/null || true)
 if [ -n "$KERNEL" ]; then
   cp "$ROOTFS/boot/$KERNEL" "$ROOTFS/boot/firmware/kernel8.img"
+  cp "$ROOTFS/boot/$KERNEL" "$ROOTFS/boot/firmware/$KERNEL"
 fi
 if [ -n "$INITRD" ]; then
   cp "$ROOTFS/boot/$INITRD" "$ROOTFS/boot/firmware/initrd.img"
+  cp "$ROOTFS/boot/$INITRD" "$ROOTFS/boot/firmware/$INITRD"
 fi
 
-cat > "$ROOTFS/boot/firmware/config.txt" <<'EOF'
+write_pi_boot() {
+  dest="$1"
+  cat > "$dest/config.txt" <<'EOF'
 arm_64bit=1
 enable_uart=1
 kernel=kernel8.img
 initramfs initrd.img followkernel
 EOF
-
-cat > "$ROOTFS/boot/firmware/cmdline.txt" <<'EOF'
+  cat > "$dest/cmdline.txt" <<'EOF'
 console=serial0,115200 console=tty1 root=/dev/mmcblk0p2 rootfstype=ext4 fsck.repair=yes rootwait
 EOF
+}
 
-chroot "$ROOTFS" update-initramfs -u -k all || true
-if [ -n "$INITRD" ] && [ -f "$ROOTFS/boot/$INITRD" ]; then
-  cp "$ROOTFS/boot/$INITRD" "$ROOTFS/boot/firmware/initrd.img"
-fi
+write_pi_boot "$ROOTFS/boot/firmware"
 
 cleanup
 trap - EXIT
@@ -187,19 +190,23 @@ parted -s "$OUT_IMG" set 1 boot on
 parted -s "$OUT_IMG" mkpart primary ext4 257MiB 100%
 
 LOOP=$(losetup --show -fP "$OUT_IMG")
-PART=/dev/$(basename "$LOOP")
-mkfs.vfat "${LOOP}p1"
-mkfs.ext4 -F "${LOOP}p2"
+kpartx -avs "$LOOP" >/dev/null
+PART=/dev/mapper/$(basename "$LOOP")
+sleep 1
+mkfs.vfat "${PART}p1"
+mkfs.ext4 -F "${PART}p2"
 mkdir -p /work/pi-boot /work/pi-root
-mount "${LOOP}p1" /work/pi-boot
-mount "${LOOP}p2" /work/pi-root
+mount "${PART}p1" /work/pi-boot
+mount "${PART}p2" /work/pi-root
 cp -a "$ROOTFS"/. /work/pi-root/
 cp -a "$ROOTFS"/boot/firmware/. /work/pi-boot/
+write_pi_boot /work/pi-boot
 cat > /work/pi-root/etc/fstab <<'EOF'
 /dev/mmcblk0p2 / ext4 defaults 0 1
 /dev/mmcblk0p1 /boot/firmware vfat defaults 0 2
 EOF
 umount /work/pi-boot /work/pi-root
+kpartx -d "$LOOP" || true
 losetup -d "$LOOP"
 
 sha256sum "$OUT_IMG" | tee /out/SHA256SUMS.pi

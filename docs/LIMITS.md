@@ -13,7 +13,9 @@ This cut is an experiment. These statements are true of the current code.
 - Agent console where the terminal line is the user prompt
 - Signed Agent Skills pack for every user-facing job
 - Console and web ASCII banner, bigger-LLM notice, and live USB or device-connect notices
-- Directory navigation, everyday file actions, pack and unpack, and policy-gated URL fetch
+- Desktop jobs through the console and web viewer: browse a page, use the camera, show pictures, take a screenshot, list sound devices, and browse workspace files. `browse.open` also opens a real browser when the machine can show one
+- Directory navigation, everyday file actions, folder copy, file download, pack and unpack, and policy-gated URL fetch
+- Rig mind loop for `llama.cpp` and `openai`, with body actions as native tools. Host tests still use the stub JSON loop
 - Read-only time, health, disk, network, process, and audit-log actions
 - Debian package search and install from the configured archive, with the download source shown first
 - Hidden frontier key capture
@@ -45,10 +47,10 @@ This cut is an experiment. These statements are true of the current code.
 - Replacement of the host operating system
 - Kernel confinement of the resident mind process
 - Guest agents that load a second copy of the local model
-- A graphical desktop for the agent civilization
+- A full graphical desktop such as GNOME or a window manager
 - Booting Debian or the 4B mind on a Flipper Zero
 - A live Flipper hardware check when no Flipper is attached
-- A live Raspberry Pi or x86_64 ISO boot check
+- A live Raspberry Pi, ARM64 ISO, or x86_64 ISO boot check
 - Booting Useless OS on a Flipper Zero
 - Live Flipper USB HID typing while the Flipper USB CLI is open
 - A distinct live NFC card-write command beyond presenting a `.nfc` file

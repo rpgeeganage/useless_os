@@ -29,7 +29,11 @@ pub fn turn(
     let bundle = runtime.current_bundle()?;
     let system = agent_system(&runtime.home, &bundle)?;
     let history = crate::mind::working_set(history);
-    let mut prompt = render_prompt(&history, utterance);
+    let prompt = render_prompt(&history, utterance);
+    if bundle.llm.driver != "stub" {
+        return crate::harness::turn(runtime, &system, &prompt);
+    }
+    let mut prompt = prompt;
     let started = std::time::Instant::now();
 
     for _ in 0..MAX_STEPS {
@@ -95,21 +99,20 @@ fn agent_system(home: &Home, bundle: &Bundle) -> Result<String, RuntimeError> {
     };
     let catalog = crate::skills::catalog(&bundle.skills);
     let allowed = if home.guest.is_some() {
-        "skill.list, skill.read, dir.pwd, dir.list, dir.chdir, dir.make, dir.delete, file.read, file.write, file.append, file.delete, file.copy, file.move, file.find, file.stat, file.pack, file.unpack, net.fetch, net.status, net.conn, time.read, health.read, disk.read, proc.list, svc.list, svc.status, self.read, prompt.read, llm.read, reply"
+        "skill.list, skill.read, dir.pwd, dir.list, dir.chdir, dir.make, dir.delete, dir.copy, file.read, file.write, file.append, file.delete, file.copy, file.move, file.find, file.stat, file.pack, file.unpack, file.download, net.fetch, browse.open, media.show, net.status, net.conn, time.read, health.read, disk.read, proc.list, svc.list, svc.status, self.read, prompt.read, llm.read, reply"
     } else {
-        "skill.list, skill.read, dir.pwd, dir.list, dir.chdir, dir.make, dir.delete, file.read, file.write, file.append, file.delete, file.copy, file.move, file.find, file.stat, file.pack, file.unpack, net.fetch, net.status, net.conn, time.read, health.read, disk.read, proc.list, svc.list, svc.status, user.list, sys.log, log.read, pkg.search, pkg.install, self.read, prompt.read, llm.read, mind.enhance, secret.ask, secret.status, guest.build, guest.tell, guest.list, guest.kill, flipper.list, flipper.status, flipper.storage, flipper.gpio, flipper.nfc.read, flipper.nfc.write, flipper.ir, flipper.subghz, flipper.hid, flipper.console, usb.list, event.list, reply"
+        "skill.list, skill.read, dir.pwd, dir.list, dir.chdir, dir.make, dir.delete, dir.copy, file.read, file.write, file.append, file.delete, file.copy, file.move, file.find, file.stat, file.pack, file.unpack, file.download, net.fetch, browse.open, media.show, cam.list, cam.snap, screen.snap, audio.list, net.status, net.conn, time.read, health.read, disk.read, proc.list, svc.list, svc.status, user.list, sys.log, log.read, pkg.search, pkg.install, self.read, prompt.read, llm.read, mind.enhance, secret.ask, secret.status, guest.build, guest.tell, guest.list, guest.kill, flipper.list, flipper.status, flipper.storage, flipper.gpio, flipper.nfc.read, flipper.nfc.write, flipper.ir, flipper.subghz, flipper.hid, flipper.console, usb.list, event.list, reply"
     };
     Ok(format!(
         "USELESS_AGENT\n{}\n\n{role}\n\
 The user line is the prompt. Do not ask the user for shell commands.\n\
-You may answer in plain language, or request one body action as JSON.\n\
+You may answer in plain language, or call a body tool.\n\
 These are Agent Skills. Use a skill when its description matches the task.\n\
 A skill name is not a body action. Load only name and description from the catalog first. Then read the full SKILL.md with skill.read.\n\
 Allowed actions: {allowed}.\n\
 You are the local mind. Do trivial work yourself. Ask mind.enhance only when the local mind cannot finish the job and a frontier key is stored.\n\
 Home is your workspace root. Current directory is {cwd}.\n\
-Action JSON: {{\"action\":\"skill.read\",\"target\":\"help\"}}\n\
-Final JSON: {{\"action\":\"reply\",\"text\":\"...\"}}\n\
+Call a tool such as skill_read with target help. Then answer the user in ordinary language.\n\
 Never ask the user to paste an API key into the chat. Request secret.ask instead.\n\
 The body enforces policy. If an action is denied, explain that to the user.\n\
 Skill catalog:\n{catalog}",

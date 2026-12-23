@@ -59,12 +59,14 @@ pub fn execute(home: &Home, bundle: &Bundle, request: Request<'_>) -> Result<Str
         "file.delete" => delete_file(home, &bundle.policy, request.target),
         "file.copy" => copy_file(home, &bundle.policy, request.target, request.text),
         "file.move" => move_file(home, &bundle.policy, request.target, request.text),
+        "file.download" => download_file(home, &bundle.policy, request.target, request.text),
         "file.find" => find_file(home, &bundle.policy, request.target),
         "dir.pwd" => pwd(home),
         "dir.list" => list_dir(home, &bundle.policy, request.target),
         "dir.chdir" => chdir(home, request.target),
         "dir.make" => make_dir(home, &bundle.policy, request.target),
         "dir.delete" => delete_dir(home, &bundle.policy, request.target),
+        "dir.copy" => copy_dir(home, &bundle.policy, request.target, request.text),
         "skill.list" => list_skills(bundle, &bundle.policy),
         "skill.read" => read_skill(bundle, &bundle.policy, request.target),
         "secret.ask" => ask_secret(home, request.target),
@@ -113,6 +115,13 @@ pub fn execute(home: &Home, bundle: &Bundle, request: Request<'_>) -> Result<Str
         "event.list" => {
             device_call(home, || crate::events::list_events(home).map_err(|err| err.to_string()))
         }
+        "browse.open" => crate::desktop::browse_open(home, &bundle.policy, request.target)
+            .map_err(GateError::Denied),
+        "cam.list" => device_call(home, || crate::desktop::cam_list(home)),
+        "cam.snap" => device_call(home, || crate::desktop::cam_snap(home, request.target)),
+        "media.show" => crate::desktop::media_show(home, request.target).map_err(GateError::Denied),
+        "screen.snap" => device_call(home, || crate::desktop::screen_snap(home)),
+        "audio.list" => device_call(home, crate::desktop::audio_list),
         other => Err(GateError::Denied(format!("unknown action {other}"))),
     };
 
@@ -335,6 +344,134 @@ fn make_dir(home: &Home, policy: &Policy, target: Option<&str>) -> Result<String
     let path = workspace_dir_path(home, target)?;
     fs::create_dir_all(&path)?;
     Ok(format!("made {}", target.unwrap_or(".")))
+}
+
+fn copy_dir(
+    home: &Home,
+    policy: &Policy,
+    target: Option<&str>,
+    text: Option<&str>,
+) -> Result<String, GateError> {
+    if !policy.can_read("workspace") || !policy.can_write("workspace") {
+        return Err(GateError::Denied("workspace copy is not allowed".into()));
+    }
+    let from = workspace_dir_path(home, target)?;
+    if !from.is_dir() {
+        return Err(GateError::Denied("path is not a directory".into()));
+    }
+    let dest_name = text.ok_or_else(|| GateError::Denied("destination is required".into()))?;
+    let to = workspace_join(home, dest_name)?;
+    if to.exists() {
+        return Err(GateError::Denied("destination already exists".into()));
+    }
+    if to.starts_with(&from) {
+        return Err(GateError::Denied(
+            "destination cannot be inside the source folder".into(),
+        ));
+    }
+    copy_tree(&from, &to)?;
+    Ok(format!("copied {} to {dest_name}", target.unwrap_or(".")))
+}
+
+fn copy_tree(from: &Path, to: &Path) -> Result<(), GateError> {
+    if from.is_file() {
+        if let Some(parent) = to.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        fs::copy(from, to)?;
+        return Ok(());
+    }
+    if !from.is_dir() {
+        return Err(GateError::Denied("path is not a file or folder".into()));
+    }
+    fs::create_dir_all(to)?;
+    for entry in fs::read_dir(from)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        crate::paths::confined_join(from, Path::new(&name))
+            .map_err(|_| GateError::Denied("path escapes the workspace".into()))?;
+        copy_tree(&entry.path(), &to.join(&name))?;
+    }
+    Ok(())
+}
+
+fn download_file(
+    home: &Home,
+    policy: &Policy,
+    target: Option<&str>,
+    text: Option<&str>,
+) -> Result<String, GateError> {
+    if !policy.can_write("workspace") {
+        return Err(GateError::Denied("workspace write is not allowed".into()));
+    }
+    let raw = target.ok_or_else(|| GateError::Denied("url is required".into()))?;
+    let url = parse_fetch_url(raw)?;
+    if !policy.allows_host(&url.host) {
+        return Err(GateError::Denied(format!(
+            "host {} is not allowed",
+            url.host
+        )));
+    }
+    let dest_name = text
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(|value| value.to_string())
+        .unwrap_or_else(|| download_name(&url.href));
+    let dest = workspace_join(home, &dest_name)?;
+    if let Some(parent) = dest.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let jar = crate::desktop::cookie_jar(home);
+    let _ = fs::create_dir_all(home.mind_dir());
+    let mut command = Command::new("curl");
+    command
+        .arg("-fsSL")
+        .arg("--max-time")
+        .arg("60")
+        .arg("--max-filesize")
+        .arg("33554432")
+        .arg("-o")
+        .arg(&dest);
+    if jar.exists() || jar.parent().is_some_and(|parent| parent.exists()) {
+        command.arg("-c").arg(&jar).arg("-b").arg(&jar);
+    }
+    let output = command
+        .arg(&url.href)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output()?;
+    if !output.status.success() {
+        let _ = fs::remove_file(&dest);
+        let err = String::from_utf8_lossy(&output.stderr);
+        return Err(GateError::Denied(format!(
+            "download failed: {}",
+            err.trim()
+        )));
+    }
+    if jar.exists() {
+        let _ = crate::state::write_private(
+            &jar,
+            &fs::read_to_string(&jar).unwrap_or_default(),
+        );
+    }
+    Ok(format!("saved {dest_name}"))
+}
+
+fn download_name(href: &str) -> String {
+    let path = href
+        .split('?')
+        .next()
+        .unwrap_or(href)
+        .rsplit('/')
+        .next()
+        .unwrap_or("")
+        .trim();
+    if path.is_empty() || path.contains("..") || path.contains('/') {
+        "download.bin".into()
+    } else {
+        path.to_string()
+    }
 }
 
 fn delete_dir(home: &Home, policy: &Policy, target: Option<&str>) -> Result<String, GateError> {

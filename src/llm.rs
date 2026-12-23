@@ -480,6 +480,7 @@ pub fn start_resident_model(runtime: &crate::runtime::Runtime) -> Result<(), Llm
         .arg("127.0.0.1")
         .arg("--port")
         .arg(port.to_string())
+        .arg("--jinja")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())

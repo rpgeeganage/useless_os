@@ -57,7 +57,7 @@ EOF
 chroot "$ROOTFS" apt-get update
 chroot "$ROOTFS" apt-get install -y --no-install-recommends \
   "$KERNEL_PKG" live-boot systemd-sysv dbus \
-  ca-certificates curl libgomp1 apt kmod \
+  ca-certificates curl ffmpeg libgomp1 chromium xdg-utils apt kmod \
   initramfs-tools grub-efi-"${DEB_ARCH}" grub2-common
 
 install -d "$ROOTFS/usr/lib/useless/bin" \

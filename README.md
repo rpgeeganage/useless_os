@@ -6,7 +6,7 @@ The device exists to run one owning agent. The body owns storage, process contro
 
 Underneath, the machine stays a normal Debian OS. User requirements are handled in user land: the mind, skills, and typed body actions. The body does not give the user a shell.
 
-This cut runs as a Debian Docker image and can build an ARM64 ISO, an x86_64 ISO, and a Raspberry Pi disk image. Talk to the resident owning mind from the CLI console or the web console. The console prints a banner, says if a bigger LLM is missing, and asks when a USB device is connected.
+This cut runs as a Debian Docker image and can build an ARM64 ISO, an x86_64 ISO, and a Raspberry Pi disk image. Talk to the resident owning mind from the CLI console or the web console. The console prints a banner, says if a bigger LLM is missing, and asks when a USB device is connected. The same consoles can browse a page, use the camera, show pictures, and do the other desktop jobs in the skill catalog.
 
 ## Read this first
 
@@ -45,6 +45,10 @@ cargo run -- web
 Open `http://127.0.0.1:8787` after `web` starts.
 
 Ordinary-language jobs run on the Docker image, where the local Qwen mind is loaded. The full local checklist is in [Test](docs/TEST.md). Publish steps are in [Image](docs/IMAGE.md).
+
+## License
+
+This project is free to use for non-commercial purposes. Ruwan Geeganage retains all rights. See [LICENSE](LICENSE). Commercial use requires written permission.
 
 ## Docker appliance
 

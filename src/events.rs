@@ -244,6 +244,9 @@ fn usb_devices() -> Vec<Device> {
                 } else {
                     product
                 };
+                if name.to_ascii_lowercase().contains("hub") {
+                    continue;
+                }
                 devices.push(Device {
                     kind: "usb".into(),
                     name,
@@ -258,6 +261,9 @@ fn usb_devices() -> Vec<Device> {
             let text = String::from_utf8_lossy(&output.stdout);
             for line in text.lines() {
                 if let Some(name) = ioreg_name(line) {
+                    if name.to_ascii_lowercase().contains("hub") {
+                        continue;
+                    }
                     devices.push(Device {
                         kind: "usb".into(),
                         name,

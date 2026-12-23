@@ -91,7 +91,7 @@ Requires boot. Starts the resident owning agent on localhost. Writes `owner.pid`
 useless web [--listen 127.0.0.1:8787]
 ```
 
-Requires boot. Serves the owning-agent web console. The default listen address is `127.0.0.1:8787`, or `USELESS_WEB_LISTEN` when that variable is set. The page is a Codex-style terminal: sidebar threads, the ASCII banner, a monospace transcript, and a bottom `>` prompt. It shows the bigger-LLM notice and live device events. Each submitted line is a user prompt sent to the resident owner. The page is not a shell.
+Requires boot. Serves the owning-agent web console. The default listen address is `127.0.0.1:8787`, or `USELESS_WEB_LISTEN` when that variable is set. The page is a Codex-style terminal: sidebar threads, files, the ASCII banner, a desktop viewer, a monospace transcript, and a bottom `>` prompt. It shows the bigger-LLM notice and live device events. Browse, Camera, and Screen open pages, the webcam, and screenshots in the viewer. Each submitted line is a user prompt sent to the resident owner. The page is not a shell.
 
 ### `guest-serve`
 
@@ -131,6 +131,7 @@ useless do <ACTION> [TARGET] [--text TEXT]
 | `file.copy` | source path | destination path |
 | `file.move` | source path | destination path |
 | `file.find` | search text | no |
+| `file.download` | http or https URL | optional workspace name |
 | `file.stat` | relative workspace path | no |
 | `file.pack` | folder path | archive name |
 | `file.unpack` | archive path | optional destination folder |
@@ -139,6 +140,7 @@ useless do <ACTION> [TARGET] [--text TEXT]
 | `dir.chdir` | path, `home`, or `~` | no |
 | `dir.make` | path | no |
 | `dir.delete` | path | no |
+| `dir.copy` | folder path | destination folder |
 | `net.fetch` | http or https URL | no |
 | `net.status` | no | no |
 | `net.conn` | no | no |
@@ -171,8 +173,14 @@ useless do <ACTION> [TARGET] [--text TEXT]
 | `flipper.console` | `show`, `press`, or `read` | prompt or button |
 | `usb.list` | no | no |
 | `event.list` | no | no |
+| `browse.open` | URL or site name | no |
+| `cam.list` | no | no |
+| `cam.snap` | optional camera name | no |
+| `media.show` | workspace image path | no |
+| `screen.snap` | no | no |
+| `audio.list` | no | no |
 
-Guests are denied every `flipper.*` action, `usb.list`, and `event.list`.
+Guests are denied every `flipper.*` action, `usb.list`, `event.list`, `cam.list`, `cam.snap`, `screen.snap`, and `audio.list`.
 
 ## Action output
 
@@ -198,6 +206,8 @@ Guests are denied every `flipper.*` action, `usb.list`, and `event.list`.
 | `proc.list` | Pretty-printed process JSON |
 | `log.read` | Recent audit lines |
 | `file.stat` | Pretty-printed file JSON |
+| `file.download` | `saved <name>` |
+| `dir.copy` | `copied <folder> to <destination>` |
 | `file.pack` | `packed <folder> to <archive>` |
 | `file.unpack` | `unpacked <archive> to <folder>` |
 | `pkg.search` | Pretty-printed package preview JSON |
@@ -220,6 +230,12 @@ Guests are denied every `flipper.*` action, `usb.list`, and `event.list`.
 | `flipper.console` | Pretty-printed Flipper console JSON |
 | `usb.list` | Pretty-printed USB and Flipper device JSON |
 | `event.list` | Pretty-printed device-event JSON |
+| `browse.open` | Pretty-printed page JSON with title, text, and links. Opens a real browser when the machine can show one |
+| `cam.list` | Pretty-printed camera JSON |
+| `cam.snap` | `saved camera/snap-<time>.jpg` |
+| `media.show` | `showing <path>` |
+| `screen.snap` | `saved screen/snap-<time>.png` |
+| `audio.list` | Pretty-printed sound-device JSON |
 
 ## Help
 

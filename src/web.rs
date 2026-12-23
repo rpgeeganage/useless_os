@@ -58,6 +58,14 @@ fn handle(session: Arc<Session>, mut request: Request) {
         (Method::Get, "/api/history") => json_ok(history(&session)),
         (Method::Get, "/api/events") => json_ok(events(&session, request.url())),
         (Method::Get, "/api/hello") => json_ok(hello(&session)),
+        (Method::Get, "/api/view") => json_ok(view(&session)),
+        (Method::Get, "/api/files") => files(&session, request.url()),
+        (Method::Get, "/api/media") => media(&session, request.url()),
+        (Method::Get, "/api/show") => show_media(&session, request.url()),
+        (Method::Get, "/api/browse") => browse(&session, request.url()),
+        (Method::Get, "/api/open") => open_page(&session, request.url()),
+        (Method::Get, "/api/cam/frame") => camera_frame(&session),
+        (Method::Get, "/api/screen") => screen(&session),
         (Method::Post, "/api/turn") => match read_body(&mut request) {
             Ok(body) => turn(&session, &body),
             Err(err) => json_err(400, &err),
@@ -142,6 +150,107 @@ fn history(session: &Session) -> Value {
     json!({ "turns": turns })
 }
 
+fn view(session: &Session) -> Value {
+    serde_json::to_value(crate::desktop::load_view(&session.runtime.home)).unwrap_or(json!({}))
+}
+
+fn files(session: &Session, url: &str) -> Response<std::io::Cursor<Vec<u8>>> {
+    let path = query_value(url, "path");
+    let target = if path.is_empty() { None } else { Some(path.as_str()) };
+    match crate::desktop::list_files(&session.runtime.home, target) {
+        Ok(text) => asset("application/json; charset=utf-8", &text),
+        Err(err) => json_err(400, &err),
+    }
+}
+
+fn show_media(session: &Session, url: &str) -> Response<std::io::Cursor<Vec<u8>>> {
+    let path = query_value(url, "path");
+    match crate::desktop::media_show(&session.runtime.home, Some(&path)) {
+        Ok(text) => json_ok(json!({ "reply": text })),
+        Err(err) => json_err(400, &err),
+    }
+}
+
+fn media(session: &Session, url: &str) -> Response<std::io::Cursor<Vec<u8>>> {
+    let path = query_value(url, "path");
+    match crate::desktop::media_bytes(&session.runtime.home, &path) {
+        Ok(bytes) => {
+            let kind = crate::desktop::media_kind(std::path::Path::new(&path))
+                .unwrap_or_else(|_| "application/octet-stream".into());
+            bytes_ok(&kind, bytes)
+        }
+        Err(err) => json_err(400, &err),
+    }
+}
+
+fn browse(session: &Session, url: &str) -> Response<std::io::Cursor<Vec<u8>>> {
+    let target = query_value(url, "url");
+    let policy = match session.runtime.current_bundle() {
+        Ok(bundle) => bundle.policy,
+        Err(err) => return json_err(500, &err.to_string()),
+    };
+    match crate::desktop::browse_view(&session.runtime.home, &policy, Some(&target)) {
+        Ok(html) => html_sandboxed(&html),
+        Err(err) => json_err(400, &err),
+    }
+}
+
+fn open_page(session: &Session, url: &str) -> Response<std::io::Cursor<Vec<u8>>> {
+    let target = query_value(url, "url");
+    let policy = match session.runtime.current_bundle() {
+        Ok(bundle) => bundle.policy,
+        Err(err) => return json_err(500, &err.to_string()),
+    };
+    match crate::desktop::open_in_browser(&policy, Some(&target)) {
+        Ok(href) => json_ok(json!({ "url": href })),
+        Err(err) => json_err(400, &err),
+    }
+}
+
+fn camera_frame(session: &Session) -> Response<std::io::Cursor<Vec<u8>>> {
+    match crate::desktop::cam_frame(&session.runtime.home) {
+        Ok(bytes) => bytes_ok("image/jpeg", bytes),
+        Err(err) => json_err(400, &err),
+    }
+}
+
+fn screen(session: &Session) -> Response<std::io::Cursor<Vec<u8>>> {
+    match crate::desktop::screen_snap(&session.runtime.home) {
+        Ok(text) => json_ok(json!({ "reply": text })),
+        Err(err) => json_err(400, &err),
+    }
+}
+
+fn query_value(url: &str, key: &str) -> String {
+    let query = url.split_once('?').map(|(_, value)| value).unwrap_or("");
+    for pair in query.split('&') {
+        if let Some(value) = pair.strip_prefix(&format!("{key}=")) {
+            return percent_decode(value);
+        }
+    }
+    String::new()
+}
+
+fn percent_decode(value: &str) -> String {
+    let bytes = value.as_bytes();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let Ok(hex) = std::str::from_utf8(&bytes[i + 1..i + 3]) {
+                if let Ok(byte) = u8::from_str_radix(hex, 16) {
+                    out.push(byte);
+                    i += 3;
+                    continue;
+                }
+            }
+        }
+        out.push(if bytes[i] == b'+' { b' ' } else { bytes[i] });
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
 fn fact(session: &Session, action: &str) -> Value {
     match session.runtime.execute(action, None, None) {
         Ok(text) => serde_json::from_str(&text).unwrap_or(Value::String(text)),
@@ -160,6 +269,19 @@ fn read_body(request: &mut Request) -> Result<String, String> {
 
 fn html(body: &str) -> Response<std::io::Cursor<Vec<u8>>> {
     asset("text/html; charset=utf-8", body)
+}
+
+fn html_sandboxed(body: &str) -> Response<std::io::Cursor<Vec<u8>>> {
+    Response::from_string(body)
+        .with_header(header("Content-Type", "text/html; charset=utf-8"))
+        .with_header(header(
+            "Content-Security-Policy",
+            "sandbox allow-scripts allow-forms; default-src 'none'; script-src http: https: 'unsafe-inline' 'unsafe-eval'; img-src http: https: data:; style-src 'unsafe-inline' http: https:; connect-src http: https:; font-src http: https: data:;",
+        ))
+}
+
+fn bytes_ok(kind: &str, bytes: Vec<u8>) -> Response<std::io::Cursor<Vec<u8>>> {
+    Response::from_data(bytes).with_header(header("Content-Type", kind))
 }
 
 fn asset(kind: &str, body: &str) -> Response<std::io::Cursor<Vec<u8>>> {

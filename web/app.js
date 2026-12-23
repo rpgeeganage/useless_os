@@ -10,6 +10,18 @@ const guestCount = document.getElementById("guest-count");
 const sessionList = document.getElementById("session-list");
 const sessionCount = document.getElementById("session-count");
 const showMore = document.getElementById("show-more");
+const fileList = document.getElementById("file-list");
+const fileCount = document.getElementById("file-count");
+const viewer = document.getElementById("viewer");
+const viewerTitle = document.getElementById("viewer-title");
+const browseForm = document.getElementById("browse-form");
+const browseUrl = document.getElementById("browse-url");
+const browseFrame = document.getElementById("browse-frame");
+const viewerImage = document.getElementById("viewer-image");
+const viewerText = document.getElementById("viewer-text");
+let viewKey = "";
+let cameraLive = 0;
+let filesPath = "";
 
 let busy = false;
 let sessionTurns = [];
@@ -128,6 +140,8 @@ async function sendTurn(text) {
       addLine("agent", data.reply);
       sessionTurns.push(`agent: ${data.reply}`);
       renderSession();
+      refreshView();
+      refreshFiles();
     }
   } catch (err) {
     addLine("agent", "the web console lost the device", true);
@@ -177,11 +191,11 @@ async function loadHello() {
   }
 }
 
-async function pollEvents() {
+async function pollEvents(show) {
   try {
     const data = await fetch(`/api/events?after=${eventSeq}`).then((res) => res.json());
     (data.events || []).forEach((event) => {
-      addLine("event", event.notice);
+      if (show) addLine("event", event.notice);
       eventSeq = Math.max(eventSeq, event.seq || 0);
     });
   } catch (err) {
@@ -204,10 +218,180 @@ async function loadHistory() {
   }
 }
 
-loadHello();
-loadHistory();
-refreshStatus();
-pollEvents();
-setInterval(refreshStatus, 5000);
-setInterval(pollEvents, 1500);
-promptBox.focus();
+function hideViewerParts() {
+  browseFrame.hidden = true;
+  viewerImage.hidden = true;
+  viewerText.hidden = true;
+}
+
+function showViewer() {
+  viewer.hidden = false;
+}
+
+function stopCamera() {
+  if (cameraLive) clearInterval(cameraLive);
+  cameraLive = 0;
+}
+
+function browseSrc(url) {
+  return `/api/browse?url=${encodeURIComponent(url)}`;
+}
+
+async function refreshView() {
+  try {
+    const view = await fetch("/api/view").then((res) => res.json());
+    const key = JSON.stringify(view);
+    if (!view.kind || key === viewKey) return;
+    if (view.kind === "camera") {
+      viewKey = key;
+      if (!cameraLive) showCamera();
+      return;
+    }
+    viewKey = key;
+    stopCamera();
+    showViewer();
+    hideViewerParts();
+    viewerTitle.textContent = view.title || view.kind;
+    if (view.kind === "browse" && view.url) {
+      if (document.activeElement !== browseUrl) browseUrl.value = view.url;
+      browseFrame.hidden = false;
+      const next = browseSrc(view.url);
+      if (!browseFrame.src.endsWith(next)) browseFrame.src = next;
+    } else if (view.kind === "image" && view.path) {
+      viewerImage.hidden = false;
+      viewerImage.src = `/api/media?path=${encodeURIComponent(view.path)}&t=${Date.now()}`;
+    } else if (view.text) {
+      viewerText.hidden = false;
+      viewerText.textContent = view.text;
+    }
+  } catch (err) {
+    // Keep the console open if the viewer cannot refresh.
+  }
+}
+
+function fileButtons(list, prefix) {
+  const rows = [];
+  if (prefix) {
+    rows.push(`<li><button type="button" data-name="" data-kind="up"><span class="child-name">..</span><span class="child-meta">up</span></button></li>`);
+  }
+  list.forEach((item) => {
+    const name = item.name || "file";
+    const kind = item.kind || "file";
+    const path = prefix ? `${prefix}/${name}` : name;
+    rows.push(`<li><button type="button" data-name="${escapeHtml(path)}" data-kind="${escapeHtml(kind)}"><span class="child-name">${escapeHtml(name)}</span><span class="child-meta">${escapeHtml(kind)}</span></button></li>`);
+  });
+  return rows.length
+    ? rows.join("")
+    : `<li><button type="button" disabled><span class="child-name">No files yet</span><span class="child-meta">empty</span></button></li>`;
+}
+
+async function refreshFiles() {
+  try {
+    const query = filesPath ? `?path=${encodeURIComponent(filesPath)}` : "";
+    const items = await fetch(`/api/files${query}`).then((res) => res.json());
+    const list = Array.isArray(items) ? items : [];
+    fileCount.textContent = String(list.length);
+    fileList.innerHTML = fileButtons(list, filesPath);
+  } catch (err) {
+    fileCount.textContent = "0";
+  }
+}
+
+async function openBrowse(url) {
+  const target = url.trim();
+  if (!target) return;
+  stopCamera();
+  showViewer();
+  hideViewerParts();
+  viewerTitle.textContent = target;
+  browseUrl.value = target;
+  browseFrame.hidden = false;
+  browseFrame.src = browseSrc(target);
+  try {
+    await fetch(`/api/open?url=${encodeURIComponent(target)}`);
+  } catch (err) {
+    // The viewer still shows the page if the OS browser cannot open.
+  }
+}
+
+async function showCamera() {
+  showViewer();
+  hideViewerParts();
+  viewerTitle.textContent = "Camera";
+  viewerImage.hidden = false;
+  const tick = () => {
+    viewerImage.src = `/api/cam/frame?t=${Date.now()}`;
+  };
+  tick();
+  stopCamera();
+  cameraLive = setInterval(tick, 2000);
+}
+
+browseForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  openBrowse(browseUrl.value);
+});
+
+document.getElementById("browse-go").addEventListener("click", () => {
+  showViewer();
+  browseUrl.focus();
+});
+
+document.getElementById("camera-go").addEventListener("click", () => {
+  showCamera();
+});
+
+document.getElementById("shot-go").addEventListener("click", async () => {
+  try {
+    const data = await fetch("/api/screen").then((res) => res.json());
+    if (data.error) addLine("agent", data.error, true);
+    else refreshView();
+  } catch (err) {
+    addLine("agent", "the screen could not be captured", true);
+  }
+});
+
+document.getElementById("viewer-close").addEventListener("click", () => {
+  stopCamera();
+  hideViewerParts();
+  viewerTitle.textContent = "Desktop";
+});
+
+fileList.addEventListener("click", (event) => {
+  const button = event.target.closest("button[data-name]");
+  if (!button) return;
+  const name = button.getAttribute("data-name") || "";
+  const kind = button.getAttribute("data-kind");
+  if (kind === "up") {
+    filesPath = filesPath.split("/").slice(0, -1).join("/");
+    refreshFiles();
+  } else if (kind === "dir") {
+    filesPath = name;
+    refreshFiles();
+  } else if (/\.(png|jpe?g|gif|webp)$/i.test(name)) {
+    stopCamera();
+    fetch(`/api/show?path=${encodeURIComponent(name)}`)
+      .then(() => {
+        viewKey = "";
+        refreshView();
+      });
+  } else {
+    sendTurn(`read file ${name}`);
+  }
+});
+
+async function startConsole() {
+  await loadHello();
+  await loadHistory();
+  await pollEvents(false);
+  refreshStatus();
+  refreshView();
+  refreshFiles();
+  setInterval(refreshStatus, 5000);
+  setInterval(() => pollEvents(true), 1500);
+  setInterval(refreshView, 1500);
+  setInterval(refreshFiles, 4000);
+  promptBox.focus();
+}
+
+startConsole();

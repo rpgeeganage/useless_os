@@ -105,4 +105,4 @@ gunzip useless-os-arm64.iso.gz
 
 ## 6. License and secrets
 
-Licensing is deferred. Do not put API keys, owner keys, or `bundle.sig` from a development home into a published image. The Docker entrypoint creates a fresh owner key on first start.
+The project is free to use for non-commercial purposes. Ruwan Geeganage retains all rights. See `LICENSE`. Do not put API keys, owner keys, or `bundle.sig` from a development home into a published image. The Docker entrypoint creates a fresh owner key on first start.

@@ -41,7 +41,7 @@ mind request
    -> policy allow list
    -> typed handler
    -> driver, if the action is mind.ask or mind.enhance
-   -> OS tool, if the action is net.fetch, pkg.search, or pkg.install
+   -> OS tool, if the action is net.fetch, file.download, browse.open, cam.snap, screen.snap, pkg.search, or pkg.install
    -> audit line
    -> result
 ```

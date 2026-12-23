@@ -35,8 +35,8 @@ Expected host results:
 
 | Check | Result |
 |---|---|
-| `cargo test` | 10 unit tests, 39 runtime integration tests, and 1 web console test pass |
-| `skill.list` | 56 catalog lines |
+| `cargo test` | 12 unit tests, 44 runtime integration tests, and 1 web console test pass |
+| `skill.list` | 64 catalog lines |
 | Linux typed actions | JSON for time, health, disk, network, processes, users, connections, and services |
 | `flipper.list` with no Flipper attached | `[]` or Bluetooth names only |
 | `flipper.list` after `touch "$SMOKE/flipper.stub"` | USB and Bluetooth stub devices |
@@ -64,7 +64,21 @@ Host `intend`, `console`, and `web` start the resident owner and only echo. They
 cargo run -- --home "$SMOKE" web
 ```
 
-Then open `http://127.0.0.1:8787`. The page should show the ASCII banner, the bigger-LLM notice, the Codex-style terminal, and a `>` prompt. Send a line and confirm the stub reply.
+Then open `http://127.0.0.1:8787`. The page should show the ASCII banner, the bigger-LLM notice, the Codex-style terminal, the desktop viewer, and a `>` prompt. Send a line and confirm the stub reply. Use Browse to open `https://example.com` after that host is allowed. Use Camera after `touch "$SMOKE/camera.stub"` for a stub frame.
+
+To prove a live device notice, keep that page open and write a stub device:
+
+```sh
+printf 'usb Flipper Zero\n' > "$SMOKE/devices.stub"
+```
+
+Within a few seconds the transcript should show `There is a connected device: Flipper Zero. Do you want me to show them?`. The prompt stays usable. The body does not parse a yes or no answer.
+
+The CLI console prints the same banner and notice:
+
+```sh
+cargo run -- --home "$SMOKE" console
+```
 
 ## 2. Docker appliance checks
 
@@ -88,7 +102,7 @@ Expected Docker results:
 
 | Check | Result |
 |---|---|
-| `skill.list` | 56 catalog lines |
+| `skill.list` | 64 catalog lines |
 | `health.read` | Debian 13 facts |
 | `proc.list` | Owner role, guests, and Debian processes |
 | `user.list` | Debian user names |
@@ -114,5 +128,7 @@ Then say `I want wget`, read the Debian source, and answer `yes` if you want the
 ## 3. What host tests do not prove
 
 - The stub is not Qwen. Host `intend` does not search packages or move folders.
+- Host camera checks can use `camera.stub`. A live webcam needs the machine camera and `ffmpeg` or `fswebcam`.
 - macOS has no `apt-get`. Package search and install are Docker checks.
 - ISO boot is a separate check after `bash image/iso/build.sh`. See [Image](IMAGE.md).
+- Raspberry Pi boot is a separate check after `bash image/pi/build.sh`.

@@ -44,6 +44,14 @@
           <ul id="session-list" class="children"></ul>
           <button type="button" class="show-more" id="show-more" hidden>Show more</button>
         </div>
+
+        <div class="node">
+          <button type="button" class="node-row">
+            <span class="node-name">/device/files</span>
+            <span class="node-meta" id="file-count">0</span>
+          </button>
+          <ul id="file-list" class="children"></ul>
+        </div>
       </nav>
 
       <p class="side-note">Talk in ordinary language. This is not a shell.</p>
@@ -51,6 +59,24 @@
 
     <main class="stage">
       <pre id="banner" class="banner" aria-hidden="true"></pre>
+      <section class="viewer" id="viewer">
+        <header class="viewer-bar">
+          <span id="viewer-title">Desktop</span>
+          <div class="viewer-actions">
+            <button type="button" id="browse-go">Browse</button>
+            <button type="button" id="camera-go">Camera</button>
+            <button type="button" id="shot-go">Screen</button>
+            <button type="button" id="viewer-close">Close</button>
+          </div>
+        </header>
+        <form id="browse-form" class="browse-form">
+          <input id="browse-url" type="text" placeholder="https://" autocomplete="off">
+          <button type="submit" id="browse-open">Open</button>
+        </form>
+        <iframe id="browse-frame" class="browse-frame" title="Page" sandbox="allow-scripts allow-forms" hidden></iframe>
+        <img id="viewer-image" class="viewer-image" alt="" hidden>
+        <pre id="viewer-text" class="viewer-text" hidden></pre>
+      </section>
       <div id="transcript" class="transcript" aria-live="polite"></div>
 
       <p class="status-line" id="status-line">

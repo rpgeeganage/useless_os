@@ -54,7 +54,7 @@ fn temp_root() -> PathBuf {
           "network": { "default": "deny", "allow": [] },
           "guests": { "max": 1 },
           "llm": { "drivers": ["stub", "openai"] },
-          "actions": ["self.read", "prompt.read", "llm.read", "mind.ask", "mind.enhance", "skill.list", "skill.read", "file.read", "file.write", "file.append", "file.delete", "file.copy", "file.move", "file.find", "file.stat", "file.pack", "file.unpack", "pkg.search", "pkg.install", "dir.pwd", "dir.list", "dir.chdir", "dir.make", "dir.delete", "net.fetch", "net.status", "net.conn", "svc.list", "svc.status", "user.list", "sys.log", "time.read", "health.read", "disk.read", "proc.list", "log.read", "secret.ask", "secret.status", "guest.spawn", "guest.build", "guest.tell", "guest.list", "guest.kill", "flipper.list", "flipper.status", "flipper.storage", "flipper.gpio", "flipper.nfc.read", "flipper.nfc.write", "flipper.ir", "flipper.subghz", "flipper.hid", "flipper.console", "usb.list", "event.list"]
+          "actions": ["self.read", "prompt.read", "llm.read", "mind.ask", "mind.enhance", "skill.list", "skill.read", "file.read", "file.write", "file.append", "file.delete", "file.copy", "file.move", "file.find", "file.download", "file.stat", "file.pack", "file.unpack", "pkg.search", "pkg.install", "dir.pwd", "dir.list", "dir.chdir", "dir.make", "dir.delete", "dir.copy", "net.fetch", "browse.open", "cam.list", "cam.snap", "media.show", "screen.snap", "audio.list", "net.status", "net.conn", "svc.list", "svc.status", "user.list", "sys.log", "time.read", "health.read", "disk.read", "proc.list", "log.read", "secret.ask", "secret.status", "guest.spawn", "guest.build", "guest.tell", "guest.list", "guest.kill", "flipper.list", "flipper.status", "flipper.storage", "flipper.gpio", "flipper.nfc.read", "flipper.nfc.write", "flipper.ir", "flipper.subghz", "flipper.hid", "flipper.console", "usb.list", "event.list"]
         }"#,
     )
     .unwrap();
@@ -63,6 +63,7 @@ fn temp_root() -> PathBuf {
 
 fn boot(root: &PathBuf) -> Runtime {
     std::env::set_var("USELESS_BIN", env!("CARGO_BIN_EXE_useless"));
+    std::env::set_var("USELESS_BROWSE_LAUNCH", "0");
     let runtime = Runtime::new(root.join("var"), root.join("trusted"));
     runtime.init().unwrap();
     runtime.boot().unwrap();
@@ -399,6 +400,11 @@ fn everyday_file_actions_stay_in_the_workspace() {
         .execute("file.copy", Some("notes/a.txt"), Some("notes/b.txt"))
         .unwrap();
     runtime
+        .execute("dir.copy", Some("notes"), Some("notes-copy"))
+        .unwrap();
+    let copied = runtime.execute("file.read", Some("notes-copy/a.txt"), None).unwrap();
+    assert_eq!(copied, "one two");
+    runtime
         .execute("file.move", Some("notes/b.txt"), Some("notes/c.txt"))
         .unwrap();
     let found = runtime.execute("file.find", Some("c.txt"), None).unwrap();
@@ -619,6 +625,28 @@ fn fetch_rejects_a_non_http_url() {
 }
 
 #[test]
+fn download_is_denied_without_an_allowed_host() {
+    let root = temp_root();
+    let runtime = boot(&root);
+    let err = runtime
+        .execute("file.download", Some("https://example.com/file.bin"), Some("file.bin"))
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("not allowed"), "{err}");
+}
+
+#[test]
+fn download_rejects_a_non_http_url() {
+    let root = temp_root();
+    let runtime = boot(&root);
+    let err = runtime
+        .execute("file.download", Some("file:///etc/passwd"), Some("passwd"))
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("http or https"), "{err}");
+}
+
+#[test]
 fn owner_keeps_history_across_turns() {
     let root = temp_root();
     let runtime = boot(&root);
@@ -779,6 +807,51 @@ fn body_notices_a_stub_usb_device() {
     assert!(listed.contains("Flipper Zero"), "{listed}");
     let logged = runtime.execute("event.list", None, None).unwrap();
     assert!(logged.contains("connected device"), "{logged}");
+}
+
+#[test]
+fn stub_camera_saves_a_picture() {
+    let root = temp_root();
+    let runtime = boot(&root);
+    fs::write(root.join("var/camera.stub"), "1\n").unwrap();
+    let listed = runtime.execute("cam.list", None, None).unwrap();
+    assert!(listed.contains("stub camera"), "{listed}");
+    let saved = runtime.execute("cam.snap", None, None).unwrap();
+    assert!(saved.contains("camera/snap-"), "{saved}");
+    let shown = runtime
+        .execute("media.show", Some(saved.trim_start_matches("saved ").trim()), None)
+        .unwrap();
+    assert!(shown.contains("showing camera/snap-"), "{shown}");
+}
+
+#[test]
+fn browse_open_is_denied_without_an_allowed_host() {
+    let root = temp_root();
+    let runtime = boot(&root);
+    let err = runtime
+        .execute("browse.open", Some("https://example.com"), None)
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("not allowed") || err.contains("denied"), "{err}");
+}
+
+#[test]
+fn guest_cannot_use_the_camera() {
+    let root = temp_root();
+    let runtime = boot(&root);
+    runtime
+        .execute("guest.build", Some("helper"), Some("answer questions"))
+        .unwrap();
+    let guest = Runtime {
+        home: useless_os::state::Home::for_guest(root.join("var"), "helper"),
+        trusted_dir: root.join("trusted"),
+    };
+    let err = guest.execute("cam.list", None, None).unwrap_err().to_string();
+    runtime.execute("guest.kill", Some("helper"), None).unwrap();
+    assert!(
+        err.contains("not allowed") || err.contains("guest"),
+        "{err}"
+    );
 }
 
 #[test]

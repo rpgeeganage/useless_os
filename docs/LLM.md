@@ -51,6 +51,7 @@ The body copies the verified model into the vault. Later `mind.ask` calls use th
 
 - `llm.read` reports the loaded driver and hashes.
 - `mind.ask --text "..."` asks the driver.
-- The console and `intend` send the user prompt to the agent. The agent may then request gated actions.
+- The console and `intend` send the user prompt to the agent. On `llama.cpp` and `openai`, Rig runs that turn and the body actions are native tools. Host tests use the stub driver.
+- The resident `llama-server` starts with `--jinja`.
 
 The mind cannot write `llm.json`, replace weights, or choose a driver.
