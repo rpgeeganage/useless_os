@@ -48,7 +48,45 @@ pub fn state_path(home: &Home) -> std::path::PathBuf {
     home.mind_dir().join("model.state")
 }
 
-pub fn write_status(home: &Home, status: Status, reason: &str) {
+fn status_lock_path(home: &Home) -> std::path::PathBuf {
+    home.mind_dir().join("model.state.lock")
+}
+
+struct StatusGuard {
+    file: fs::File,
+}
+
+impl Drop for StatusGuard {
+    fn drop(&mut self) {
+        #[cfg(unix)]
+        {
+            use std::os::unix::io::AsRawFd;
+            unsafe {
+                libc::flock(self.file.as_raw_fd(), libc::LOCK_UN);
+            }
+        }
+    }
+}
+
+fn lock_status(home: &Home) -> Option<StatusGuard> {
+    let _ = home.ensure_layout();
+    let file = fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(status_lock_path(home))
+        .ok()?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::io::AsRawFd;
+        unsafe {
+            libc::flock(file.as_raw_fd(), libc::LOCK_EX);
+        }
+    }
+    Some(StatusGuard { file })
+}
+
+fn write_status_unlocked(home: &Home, status: Status, reason: &str) {
     let body = if reason.trim().is_empty() {
         format!("{}\n", status.as_str())
     } else {
@@ -57,11 +95,21 @@ pub fn write_status(home: &Home, status: Status, reason: &str) {
     let _ = crate::state::write_private(&state_path(home), &body);
 }
 
-pub fn read_status(home: &Home) -> Status {
+fn read_status_unlocked(home: &Home) -> Status {
     fs::read_to_string(state_path(home))
         .ok()
         .and_then(|raw| raw.lines().next().map(Status::parse))
         .unwrap_or(Status::Starting)
+}
+
+pub fn write_status(home: &Home, status: Status, reason: &str) {
+    let _guard = lock_status(home);
+    write_status_unlocked(home, status, reason);
+}
+
+pub fn read_status(home: &Home) -> Status {
+    let _guard = lock_status(home);
+    read_status_unlocked(home)
 }
 
 pub fn reason(home: &Home) -> String {
@@ -72,23 +120,33 @@ pub fn reason(home: &Home) -> String {
 }
 
 pub fn usable(home: &Home) -> bool {
-    matches!(read_status(home), Status::Ready | Status::Stub)
+    match read_status(home) {
+        Status::Stub => true,
+        Status::Ready => probe_ok(home),
+        _ => false,
+    }
 }
 
 pub fn mark_start(home: &Home, driver: &str) {
+    let _guard = lock_status(home);
     if driver == "stub" {
-        write_status(home, Status::Stub, "stub driver");
+        write_status_unlocked(home, Status::Stub, "stub driver");
     } else {
-        write_status(home, Status::Starting, "");
+        write_status_unlocked(home, Status::Starting, "");
     }
 }
 
 pub fn after_start(home: &Home, driver: &str, result: Result<(), String>) {
+    let _guard = lock_status(home);
     match (driver, result) {
-        ("stub", _) => write_status(home, Status::Stub, "stub driver"),
-        (_, Ok(())) if probe_ok(home) => write_status(home, Status::Ready, ""),
-        (_, Ok(())) => write_status(home, Status::Degraded, "model health check failed"),
-        (_, Err(err)) => write_status(home, Status::Degraded, &err),
+        ("stub", _) => {
+            if read_status_unlocked(home) != Status::Degraded {
+                write_status_unlocked(home, Status::Stub, "stub driver");
+            }
+        }
+        (_, Ok(())) if probe_ok(home) => write_status_unlocked(home, Status::Ready, ""),
+        (_, Ok(())) => write_status_unlocked(home, Status::Degraded, "model health check failed"),
+        (_, Err(err)) => write_status_unlocked(home, Status::Degraded, &err),
     }
 }
 
@@ -99,7 +157,7 @@ pub fn probe_ok(home: &Home) -> bool {
     if let Ok(raw) = std::env::var("USELESS_MODEL_PROBE") {
         return raw == "ok";
     }
-    if read_status(home) == Status::Stub {
+    if read_status_unlocked(home) == Status::Stub {
         return true;
     }
     let Ok(url) = fs::read_to_string(home.llama_url_path()) else {
@@ -113,7 +171,14 @@ pub fn wait_ready(home: &Home, timeout: Duration) -> Result<Status, String> {
     loop {
         let status = read_status(home);
         match status {
-            Status::Ready | Status::Stub => return Ok(status),
+            Status::Stub => return Ok(status),
+            Status::Ready => {
+                if probe_ok(home) {
+                    return Ok(status);
+                }
+                write_status(home, Status::Degraded, "model health check failed");
+                return Err("model health check failed".into());
+            }
             Status::Degraded => {
                 let reason = reason(home);
                 if reason.is_empty() {
@@ -178,6 +243,16 @@ pub fn note_probe_failure(home: &Home) -> u32 {
         let _ = restart_locked(home, &mut guard);
     }
     guard.failed_probes
+}
+
+pub fn supervise(home: &Home) {
+    note_child_exit(home);
+    if read_status(home) == Status::Ready && !probe_ok(home) {
+        note_probe_failure(home);
+        if !probe_ok(home) {
+            write_status(home, Status::Degraded, "model health check failed");
+        }
+    }
 }
 
 pub fn note_child_exit(home: &Home) {

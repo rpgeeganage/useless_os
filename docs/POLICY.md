@@ -146,9 +146,47 @@ Do not treat the development allow list as the bench allow list.
     "peer.ping",
     "peer.login",
     "peer.tell",
-    "peer.status"
+    "peer.status",
+    "observe.read",
+    "observe.eval",
+    "run.compare",
+    "question.ask",
+    "question.read",
+    "question.cancel",
+    "bind.register",
+    "bind.arrive",
+    "bind.ack",
+    "job.preview",
+    "job.apply",
+    "job.decision",
+    "receipt.read",
+    "job.replay",
+    "fixture.save",
+    "mind.audition",
+    "watch.bind",
+    "watch.status",
+    "watch.revoke",
+    "job.submit",
+    "capacity.survive",
+    "job.classify",
+    "job.compat",
+    "upgrade.rank",
+    "support.ask",
+    "value.report",
+    "fact.choose",
+    "statement.open",
+    "statement.apply",
+    "statement.poll",
+    "handover.offer",
+    "handover.accept",
+    "guest.replace",
+    "batch.ask",
+    "guest.summary",
+    "boot.recovery"
   ]
 }
+
+The development policy includes the owner agent-job actions above. Named A2A, ACP, and A2C callers may discover and invoke those granted jobs. Guests stay on the guest ceiling. `watch.rehearse` stays off that default list and runs only under an explicit signed grant. The bench allow list stays the exact twelve actions named at the top of this page.
 ```
 
 If `llm` is omitted, this cut defaults the driver allow list to `stub`, `llama.cpp`, and `openai`.

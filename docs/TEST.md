@@ -49,7 +49,7 @@ Expected host results:
 
 | Check | Result |
 |---|---|
-| `cargo test --locked --no-fail-fast` | 2026-12-23 PASS on this Mac. 82 unit, 99 runtime, 29 web |
+| `cargo test --locked --no-fail-fast` | 2026-12-23 PASS on this Mac. 83 unit, 101 runtime, 29 web |
 | `cargo fmt --all -- --check` | 2026-12-23 PASS |
 | `cargo clippy --locked --all-targets -- -D warnings` | 2026-12-23 PASS |
 | `python3 scripts/bench_soak.py --dry-run` | Prints a UTC dry-run plan with 10080 slots. This is not a device soak |

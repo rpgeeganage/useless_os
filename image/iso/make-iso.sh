@@ -58,7 +58,7 @@ chroot "$ROOTFS" apt-get update
 chroot "$ROOTFS" apt-get install -y --no-install-recommends \
   "$KERNEL_PKG" live-boot systemd-sysv dbus \
   ca-certificates curl ffmpeg libgomp1 chromium xdg-utils alsa-utils espeak-ng apt kmod \
-  python3 nodejs network-manager \
+  python3 nodejs network-manager passwd \
   initramfs-tools grub-efi-"${DEB_ARCH}" grub2-common
 
 install -d "$ROOTFS/usr/lib/useless/bin" \
@@ -78,6 +78,8 @@ cp /payload/llm.json "$ROOTFS/usr/lib/useless/trusted/llm.json"
 cp -a /payload/skills/. "$ROOTFS/usr/lib/useless/trusted/skills/"
 cp /payload/mind.gguf "$ROOTFS/usr/lib/useless/trusted/models/mind.gguf"
 echo "$MODEL_HASH  $ROOTFS/usr/lib/useless/trusted/models/mind.gguf" | sha256sum -c
+chroot "$ROOTFS" useradd --system --home-dir /var/lib/useless --shell /usr/sbin/nologin --no-create-home useless || true
+chroot "$ROOTFS" chown -R useless:useless /var/lib/useless
 
 cat > "$ROOTFS/usr/local/bin/useless-session" <<'EOF'
 #!/bin/sh
@@ -128,6 +130,8 @@ Environment=USELESS_TRUSTED=/usr/lib/useless/trusted
 Environment=USELESS_LLAMA_BIN=/usr/lib/useless/bin/llama-cli
 Environment=USELESS_LLAMA_SERVER=/usr/lib/useless/bin/llama-server
 Environment=USELESS_WEB_LISTEN=0.0.0.0:8787
+User=useless
+Group=useless
 ExecStartPre=/bin/sh -c 'until useless --home /var/lib/useless status >/dev/null 2>&1; do sleep 1; done'
 ExecStart=/usr/local/bin/useless --home /var/lib/useless web
 TimeoutStartSec=900
@@ -148,6 +152,8 @@ Environment=USELESS_HOME=/var/lib/useless
 Environment=USELESS_TRUSTED=/usr/lib/useless/trusted
 Environment=USELESS_LLAMA_BIN=/usr/lib/useless/bin/llama-cli
 Environment=USELESS_LLAMA_SERVER=/usr/lib/useless/bin/llama-server
+User=useless
+Group=useless
 ExecStartPre=/bin/sh -c 'mkdir -p /var/lib/useless; if [ ! -f /var/lib/useless/config.json ]; then useless --home /var/lib/useless --trusted /usr/lib/useless/trusted init; fi; useless --home /var/lib/useless boot'
 ExecStart=/usr/local/bin/useless --home /var/lib/useless owner
 TimeoutStartSec=900

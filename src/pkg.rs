@@ -73,12 +73,18 @@ pub fn install(policy: &Policy, raw_name: &str) -> Result<PackagePreview, String
     if preview.downloads.is_empty() {
         return Err("no trusted download URI is available for this package".into());
     }
+    let version = preview
+        .version
+        .as_deref()
+        .filter(|value| !value.is_empty() && *value != "(none)")
+        .ok_or_else(|| "package version is unpinned".to_string())?;
+    let pinned = format!("{}={}", preview.name, version);
     let output = Command::new("apt-get")
         .env("DEBIAN_FRONTEND", "noninteractive")
         .arg("install")
         .arg("-y")
         .arg("--no-install-recommends")
-        .arg(&preview.name)
+        .arg(&pinned)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

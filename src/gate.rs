@@ -38,6 +38,11 @@ pub fn execute(
     if !home.is_booted() {
         return Err(GateError::State(StateError::NotBooted));
     }
+    if crate::caller::deadline_expired() {
+        return Err(GateError::Denied(
+            "the turn deadline expired before a new effect".into(),
+        ));
+    }
     if model_execution_denied(context, request.action) {
         audit_record(
             home,
@@ -54,7 +59,10 @@ pub fn execute(
         )));
     }
     let remote_mind = context.remote_mind();
-    if remote_mind && !crate::caller::mind_allows(&bundle.policy, request.action) {
+    let handover_body = matches!(request.action, "handover.offer" | "handover.accept")
+        && crate::caller::allows(&bundle.policy, request.action);
+    if remote_mind && !crate::caller::mind_allows(&bundle.policy, request.action) && !handover_body
+    {
         audit_record(
             home,
             request.action,
@@ -1740,6 +1748,9 @@ fn model_decision(
             | crate::context::Origin::System
             | crate::context::Origin::A2c
     ) {
+        return Ok(());
+    }
+    if crate::agentjob::handles(action) || action == "watch.rehearse" {
         return Ok(());
     }
     if matches!(

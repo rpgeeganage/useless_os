@@ -78,7 +78,7 @@ impl Home {
         match &self.guest {
             Some(name) => self.root.join("workspace").join("agents").join(name),
             None => {
-                if let Some(id) = crate::caller::current_caller() {
+                if let Some(id) = crate::caller::workspace_actor() {
                     self.root.join(Self::actor_root(&id)).join(id)
                 } else if matches!(
                     crate::caller::current_channel().as_str(),
@@ -113,7 +113,7 @@ impl Home {
         match &self.guest {
             Some(name) => self.agent_dir(name).join("cwd"),
             None => {
-                if crate::caller::current_caller().is_some()
+                if crate::caller::workspace_actor().is_some()
                     || matches!(
                         crate::caller::current_channel().as_str(),
                         "acp" | "a2a" | "a2c"

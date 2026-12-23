@@ -12,6 +12,8 @@ thread_local! {
     static SESSION: RefCell<Option<String>> = const { RefCell::new(None) };
     static PROVISIONING: RefCell<bool> = const { RefCell::new(false) };
     static REQUEST: RefCell<Option<String>> = const { RefCell::new(None) };
+    static WORKSPACE: RefCell<Option<String>> = const { RefCell::new(None) };
+    static DEADLINE: RefCell<Option<std::time::Instant>> = const { RefCell::new(None) };
 }
 
 const REMOTE_PRIVATE: &[&str] = &[
@@ -49,9 +51,9 @@ const REMOTE_CONFIG: &[&str] = &[
 ];
 
 pub fn with_caller<T>(name: Option<String>, work: impl FnOnce() -> T) -> T {
-    CALLER.with(|slot| *slot.borrow_mut() = name);
+    let previous = CALLER.with(|slot| slot.replace(name));
     let result = work();
-    CALLER.with(|slot| *slot.borrow_mut() = None);
+    CALLER.with(|slot| *slot.borrow_mut() = previous);
     result
 }
 
@@ -59,10 +61,21 @@ pub fn current_caller() -> Option<String> {
     CALLER.with(|slot| slot.borrow().clone())
 }
 
-pub fn with_channel<T>(channel: Option<String>, work: impl FnOnce() -> T) -> T {
-    CHANNEL.with(|slot| *slot.borrow_mut() = channel);
+pub fn with_workspace<T>(id: Option<String>, work: impl FnOnce() -> T) -> T {
+    let previous = WORKSPACE.with(|slot| slot.replace(id));
     let result = work();
-    CHANNEL.with(|slot| *slot.borrow_mut() = None);
+    WORKSPACE.with(|slot| *slot.borrow_mut() = previous);
+    result
+}
+
+pub fn workspace_actor() -> Option<String> {
+    current_caller().or_else(|| WORKSPACE.with(|slot| slot.borrow().clone()))
+}
+
+pub fn with_channel<T>(channel: Option<String>, work: impl FnOnce() -> T) -> T {
+    let previous = CHANNEL.with(|slot| slot.replace(channel));
+    let result = work();
+    CHANNEL.with(|slot| *slot.borrow_mut() = previous);
     result
 }
 
@@ -73,9 +86,9 @@ pub fn current_channel() -> String {
 }
 
 pub fn with_origin<T>(origin: crate::context::Origin, work: impl FnOnce() -> T) -> T {
-    ORIGIN.with(|slot| *slot.borrow_mut() = Some(origin));
+    let previous = ORIGIN.with(|slot| slot.replace(Some(origin)));
     let result = work();
-    ORIGIN.with(|slot| *slot.borrow_mut() = None);
+    ORIGIN.with(|slot| *slot.borrow_mut() = previous);
     result
 }
 
@@ -84,9 +97,9 @@ pub fn current_origin() -> Option<crate::context::Origin> {
 }
 
 pub fn with_session<T>(session: Option<String>, work: impl FnOnce() -> T) -> T {
-    SESSION.with(|slot| *slot.borrow_mut() = session);
+    let previous = SESSION.with(|slot| slot.replace(session));
     let result = work();
-    SESSION.with(|slot| *slot.borrow_mut() = None);
+    SESSION.with(|slot| *slot.borrow_mut() = previous);
     result
 }
 
@@ -102,10 +115,24 @@ pub fn with_provisioning<T>(granted: bool, work: impl FnOnce() -> T) -> T {
 }
 
 pub fn with_request<T>(id: Option<String>, work: impl FnOnce() -> T) -> T {
-    REQUEST.with(|slot| *slot.borrow_mut() = id);
+    let previous = REQUEST.with(|slot| slot.replace(id));
     let result = work();
-    REQUEST.with(|slot| *slot.borrow_mut() = None);
+    REQUEST.with(|slot| *slot.borrow_mut() = previous);
     result
+}
+
+pub fn with_deadline<T>(deadline: Option<std::time::Instant>, work: impl FnOnce() -> T) -> T {
+    let previous = DEADLINE.with(|slot| slot.replace(deadline));
+    let result = work();
+    DEADLINE.with(|slot| *slot.borrow_mut() = previous);
+    result
+}
+
+pub fn deadline_expired() -> bool {
+    DEADLINE.with(|slot| {
+        slot.borrow()
+            .is_some_and(|deadline| std::time::Instant::now() > deadline)
+    })
 }
 
 pub fn current_request() -> Option<String> {
@@ -173,7 +200,7 @@ pub fn allows(policy: &Policy, action: &str) -> bool {
 }
 
 pub fn mind_actions(policy: &Policy) -> Vec<String> {
-    policy
+    let mut actions: Vec<String> = policy
         .guest_subset()
         .actions
         .into_iter()
@@ -182,7 +209,13 @@ pub fn mind_actions(policy: &Policy) -> Vec<String> {
                 && policy.allows(action)
                 && !REMOTE_PRIVATE.iter().any(|private| private == action)
         })
-        .collect()
+        .collect();
+    for extra in crate::agentjob::ACTIONS {
+        if policy.allows(extra) && !actions.iter().any(|item| item == extra) {
+            actions.push((*extra).into());
+        }
+    }
+    actions
 }
 
 pub fn mind_allows(policy: &Policy, action: &str) -> bool {
@@ -370,5 +403,23 @@ mod tests {
         assert!(!actions.iter().any(|item| item == "wifi.join"));
         assert!(!actions.iter().any(|item| item == "pkg.install"));
         assert!(!mind_allows(&policy, "script.run"));
+    }
+
+    #[test]
+    fn remote_mind_list_keeps_granted_agent_jobs() {
+        let policy: Policy = serde_json::from_str(
+            r#"{
+              "version": 1,
+              "filesystem": { "read": ["workspace"], "write": ["workspace"] },
+              "network": { "default": "deny", "allow": [] },
+              "guests": { "max": 1 },
+              "actions": ["health.read", "file.read", "observe.read", "handover.offer"]
+            }"#,
+        )
+        .unwrap();
+        let actions = mind_actions(&policy);
+        assert!(actions.iter().any(|item| item == "observe.read"));
+        assert!(actions.iter().any(|item| item == "handover.offer"));
+        assert!(!actions.iter().any(|item| item == "script.run"));
     }
 }

@@ -24,7 +24,7 @@ pub fn current_selector(home: &Home) -> HistorySelector {
     }
     let channel = crate::caller::current_channel();
     let session = crate::caller::current_session().unwrap_or_default();
-    if let Some(id) = crate::caller::current_caller() {
+    if let Some(id) = crate::caller::workspace_actor() {
         return HistorySelector {
             namespace: channel,
             actor: id,

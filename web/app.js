@@ -36,6 +36,8 @@ let browseLive = 0;
 let filesPath = "";
 
 let busy = false;
+let waitStarted = 0;
+let waitTimer = 0;
 let sessionTurns = [];
 let showAllTurns = false;
 let modelLabel = "mind";
@@ -93,9 +95,25 @@ function setStatus(kind, text) {
 function setBusy(next) {
   busy = next;
   sendBtn.disabled = next;
-  promptBox.disabled = next;
-  if (next) setStatus("busy", `thinking · ${modelLabel}`);
-  else setStatus("ready", `ready · ${modelLabel}`);
+  if (next) {
+    if (!waitStarted) waitStarted = Date.now();
+    const elapsed = Math.max(0, Math.round((Date.now() - waitStarted) / 1000));
+    setStatus("busy", `thinking · ${elapsed}s · ${modelLabel}`);
+    if (!waitTimer) {
+      waitTimer = setInterval(() => {
+        if (!busy) return;
+        const seconds = Math.max(0, Math.round((Date.now() - waitStarted) / 1000));
+        setStatus("busy", `thinking · ${seconds}s · ${modelLabel}`);
+      }, 1000);
+    }
+  } else {
+    waitStarted = 0;
+    if (waitTimer) {
+      clearInterval(waitTimer);
+      waitTimer = 0;
+    }
+    setStatus("ready", `ready · ${modelLabel}`);
+  }
 }
 
 function sessionPrompts() {
@@ -200,7 +218,7 @@ async function refreshStatus() {
     deviceState.textContent = data.busy ? "thinking" : modelState;
     ownerMeta.textContent = deviceState.textContent;
     const hint = document.getElementById("bench-hint");
-    if (hint) hint.hidden = !(data.self && String(data.self).includes("health.read") && String(data.driver || "") !== "");
+    if (hint) hint.hidden = !data.bench;
     if (!busy) setBusy(Boolean(data.busy));
     const list = guestRecords(data.guests);
     guestCount.textContent = String(list.length);

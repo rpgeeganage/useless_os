@@ -499,22 +499,24 @@ fn run_turn(state: &Arc<Mutex<OwnerState>>, request: &Request) -> Reply {
         .clone()
         .or_else(|| runtime.context.task_id.clone());
     let request_id = runtime.context.request_id.clone();
-    let result = crate::caller::with_request(Some(request_id), || {
-        crate::caller::with_channel(channel_name, || {
-            crate::caller::with_caller(caller_name, || {
-                crate::caller::with_session(session, || {
-                    wait_for_model(&runtime.home)?;
-                    if let Some(ms) = turn_sleep_ms(&runtime.home) {
-                        thread::sleep(Duration::from_millis(ms));
-                    }
-                    if Instant::now() > deadline {
-                        return Err(RuntimeError::Message("the turn deadline expired".into()));
-                    }
-                    let history = mind::working_set(&mind::load_history(&runtime.home)?);
-                    let reply = runtime.turn(text, &history)?;
-                    mind::append_turn(&runtime.home, text, &reply)?;
-                    let _ = runtime.execute("self.read", None, None);
-                    Ok::<String, RuntimeError>(reply)
+    let result = crate::caller::with_deadline(Some(deadline), || {
+        crate::caller::with_request(Some(request_id), || {
+            crate::caller::with_channel(channel_name, || {
+                crate::caller::with_caller(caller_name, || {
+                    crate::caller::with_session(session, || {
+                        wait_for_model(&runtime.home)?;
+                        if let Some(ms) = turn_sleep_ms(&runtime.home) {
+                            thread::sleep(Duration::from_millis(ms));
+                        }
+                        if Instant::now() > deadline {
+                            return Err(RuntimeError::Message("the turn deadline expired".into()));
+                        }
+                        let history = mind::working_set(&mind::load_history(&runtime.home)?);
+                        let reply = runtime.turn(text, &history)?;
+                        mind::append_turn(&runtime.home, text, &reply)?;
+                        let _ = runtime.execute("self.read", None, None);
+                        Ok::<String, RuntimeError>(reply)
+                    })
                 })
             })
         })

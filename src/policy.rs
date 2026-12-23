@@ -168,11 +168,16 @@ impl Policy {
             .write
             .retain(|root| signed.can_write(root));
         clamped.network.default = signed.network.default.clone();
-        clamped
-            .network
-            .allow
-            .retain(|host| signed.allows_host(host) || host == "*");
-        if signed.network.allow.iter().all(|host| host != "*") {
+        let guest_wild = clamped.network.allow.iter().any(|host| host == "*");
+        let signed_wild = signed.network.allow.iter().any(|host| host == "*");
+        if guest_wild && !signed_wild {
+            clamped.network.allow = signed.network.allow.clone();
+        } else if signed_wild {
+            clamped
+                .network
+                .allow
+                .retain(|host| signed.allows_host(host) || host == "*");
+        } else {
             clamped
                 .network
                 .allow
@@ -287,7 +292,7 @@ mod tests {
             vec!["health.read".to_string(), "file.read".to_string()]
         );
         assert_eq!(clamped.filesystem.write, Vec::<String>::new());
-        assert!(clamped.network.allow.is_empty());
+        assert_eq!(clamped.network.allow, vec!["good.example".to_string()]);
         assert_eq!(clamped.llm.drivers, vec!["stub".to_string()]);
         assert_eq!(clamped.guests.max, 0);
 

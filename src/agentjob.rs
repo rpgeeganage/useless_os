@@ -78,7 +78,7 @@ pub fn dispatch(
         "watch.status" => watch_status(home),
         "watch.revoke" => watch_revoke(home, target),
         "job.submit" => job_submit(home, target, text),
-        "capacity.survive" => capacity_survive(text),
+        "capacity.survive" => capacity_survive_home(Some(home), text),
         "job.classify" => job_classify(home, target),
         "job.compat" => job_compat(home, text),
         "upgrade.rank" => upgrade_rank(home, text),
@@ -190,10 +190,11 @@ fn observe_eval(home: &Home, target: Option<&str>) -> Result<String, String> {
     let run_id = target.ok_or_else(|| "run id is required".to_string())?;
     let samples =
         crate::journal::samples_for_run(home, run_id, "owner").map_err(|err| err.to_string())?;
-    let good = good_run();
-    let rule = teach(&good, 2)?;
     let run = samples.first().map(|item| item.run).unwrap_or(0);
-    let verdict = evaluate(&rule, run, &samples);
+    let verdict = match teach_live(home) {
+        Ok(rule) => evaluate(&rule, run, &samples),
+        Err(_) => crate::absence::Verdict::Unknown,
+    };
     Ok(json!({
         "run_id": run_id,
         "verdict": format!("{verdict:?}"),
@@ -228,15 +229,7 @@ fn question_ask(home: &Home, target: Option<&str>, text: Option<&str>) -> Result
         .get("expires_at")
         .and_then(|v| v.as_u64())
         .unwrap_or(now() + 60);
-    let grants = [
-        "camera.detach",
-        "disk.full",
-        "watch",
-        "Attached",
-        "Detached",
-        "CopyVerified",
-        "Gap",
-    ];
+    let grants = [event_a, event_b, "watch"];
     let question = crate::sense::ask(crate::sense::Ask {
         root: &questions_dir(home),
         caller: &actor(),
@@ -420,7 +413,12 @@ fn fixture_save(home: &Home, text: Option<&str>) -> Result<String, String> {
         .and_then(|v| v.as_str())
         .unwrap_or("disk failed");
     let secret = spec.get("secret").and_then(|v| v.as_str()).unwrap_or("");
-    let fixture = crate::correction::save_fixture(true, 213, 216, claim, secret)?;
+    let camera_at = spec
+        .get("camera_at")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(213);
+    let disk_at = spec.get("disk_at").and_then(|v| v.as_u64()).unwrap_or(216);
+    let fixture = crate::correction::save_fixture(true, camera_at, disk_at, claim, secret)?;
     let _ = crate::correction::save_local(&home.mind_dir().join("fixtures"), true, &fixture)?;
     Ok(json!({"status":"saved","fixture_ref":"fixtures/correction-v1.json"}).to_string())
 }
@@ -466,10 +464,11 @@ fn watch_bind(home: &Home, target: Option<&str>) -> Result<String, String> {
 
 fn watch_status(home: &Home) -> Result<String, String> {
     let root = home.mind_dir().join("watches");
-    let driver = if home.llama_url_path().exists() {
-        crate::watchkeep::DriverState::Ready
-    } else {
-        crate::watchkeep::DriverState::Stub
+    let driver = match crate::model::read_status(home) {
+        crate::model::Status::Ready => crate::watchkeep::DriverState::Ready,
+        crate::model::Status::Degraded => crate::watchkeep::DriverState::Degraded,
+        crate::model::Status::Starting => crate::watchkeep::DriverState::Starting,
+        crate::model::Status::Stub => crate::watchkeep::DriverState::Stub,
     };
     serde_json::to_string(&crate::watchkeep::status(&root, driver, now()))
         .map_err(|err| err.to_string())
@@ -489,17 +488,23 @@ fn job_submit(home: &Home, target: Option<&str>, text: Option<&str>) -> Result<S
     serde_json::to_string(&job).map_err(|err| err.to_string())
 }
 
-fn capacity_survive(text: Option<&str>) -> Result<String, String> {
+fn capacity_survive_home(home: Option<&Home>, text: Option<&str>) -> Result<String, String> {
     let spec: Value = serde_json::from_str(text.unwrap_or("{}")).map_err(|err| err.to_string())?;
+    let live = home.map(crate::capacity::current);
     let ram = spec
         .get("ram_kb")
         .and_then(|v| v.as_u64())
+        .or_else(|| live.as_ref().map(|item| item.ram_kb))
         .unwrap_or(8 * 1024 * 1024);
     let disk = spec
         .get("disk_free")
         .and_then(|v| v.as_u64())
+        .or_else(|| live.as_ref().map(|item| item.disk_free_bytes))
         .unwrap_or(2 * 1024 * 1024 * 1024);
-    let model = spec.get("model").and_then(|v| v.as_bool()).unwrap_or(true);
+    let model = spec
+        .get("model")
+        .and_then(|v| v.as_bool())
+        .unwrap_or_else(|| home.map(crate::model::usable).unwrap_or(true));
     serde_json::to_string(&crate::survive::simulate(ram, disk, model))
         .map_err(|err| err.to_string())
 }
@@ -546,16 +551,46 @@ fn job_compat(home: &Home, text: Option<&str>) -> Result<String, String> {
     let example_ok = spec
         .get("example_ok")
         .and_then(|v| v.as_bool())
-        .unwrap_or(true);
+        .unwrap_or_else(|| rehearse_example(home));
     let refusal_ok = spec
         .get("refusal_ok")
         .and_then(|v| v.as_bool())
-        .unwrap_or(true);
+        .unwrap_or_else(|| refuse_install(home));
     let version = spec.get("version").and_then(|v| v.as_str()).unwrap_or("1");
     serde_json::to_string(&crate::packjob::assess(
         version, has_media, example_ok, refusal_ok,
     ))
     .map_err(|err| err.to_string())
+}
+
+fn rehearse_example(home: &Home) -> bool {
+    let dir = home.mind_dir().join("compat-rehearsal");
+    if fs::create_dir_all(&dir).is_err() {
+        return false;
+    }
+    let path = dir.join("example.txt");
+    fs::write(&path, b"ok").is_ok() && fs::read_to_string(path).ok().as_deref() == Some("ok")
+}
+
+fn refuse_install(home: &Home) -> bool {
+    !home.root.join("pkg.effects").exists()
+}
+
+pub fn protocol_execute(
+    runtime: &crate::runtime::Runtime,
+    origin: crate::context::Origin,
+    action: &str,
+    target: Option<&str>,
+    text: Option<&str>,
+) -> Result<String, String> {
+    let actor = match crate::caller::current_caller() {
+        Some(id) => crate::context::Actor::Named(id),
+        None => crate::context::Actor::Operator,
+    };
+    runtime
+        .for_request(crate::context::RequestContext::new(origin, actor))
+        .execute(action, target, text)
+        .map_err(|err| err.to_string())
 }
 
 fn upgrade_rank(home: &Home, text: Option<&str>) -> Result<String, String> {
@@ -622,25 +657,28 @@ fn support_ask(home: &Home, target: Option<&str>, text: Option<&str>) -> Result<
 
 fn value_report(home: &Home, text: Option<&str>) -> Result<String, String> {
     let spec: Value = serde_json::from_str(text.unwrap_or("{}")).unwrap_or(json!({}));
-    let verified = count_verified_receipts(home);
+    let verified = spec
+        .get("verified")
+        .and_then(|v| v.as_u64())
+        .map(|v| v as u32)
+        .unwrap_or_else(|| count_verified_receipts(home));
     let report = crate::value::measure_jobs(crate::value::Jobs {
-        verified: verified.max(
-            spec.get("verified")
-                .and_then(|v| v.as_u64())
-                .unwrap_or(verified as u64) as u32,
-        ),
+        verified,
         baseline_minutes: spec
             .get("baseline")
             .and_then(|v| v.as_u64())
-            .map(|v| v as u32)
-            .or(Some(10)),
-        review: spec.get("review").and_then(|v| v.as_u64()).unwrap_or(6) as u32,
-        recovery: spec.get("recovery").and_then(|v| v.as_u64()).unwrap_or(5) as u32,
-        helped: spec.get("helped").and_then(|v| v.as_u64()).unwrap_or(1) as u32,
+            .map(|v| v as u32),
+        review: spec.get("review").and_then(|v| v.as_u64()).unwrap_or(0) as u32,
+        recovery: spec.get("recovery").and_then(|v| v.as_u64()).unwrap_or(0) as u32,
+        helped: spec.get("helped").and_then(|v| v.as_u64()).unwrap_or(0) as u32,
         coverage_complete: spec
             .get("coverage")
             .and_then(|v| v.as_bool())
-            .unwrap_or(true),
+            .unwrap_or_else(|| {
+                list_runs(home)
+                    .map(|runs| !runs.is_empty())
+                    .unwrap_or(false)
+            }),
         retries_deduped: true,
         raw_attempts: verified,
     });
@@ -649,7 +687,17 @@ fn value_report(home: &Home, text: Option<&str>) -> Result<String, String> {
 
 fn fact_choose(text: Option<&str>) -> Result<String, String> {
     let spec: Value = serde_json::from_str(text.unwrap_or("{}")).unwrap_or(json!({}));
-    let candidates = vec!["a".into(), "b".into(), "c".into(), "d".into()];
+    let candidates = spec
+        .get("candidates")
+        .and_then(|v| v.as_array())
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| item.as_str().map(|s| s.to_string()))
+                .collect::<Vec<_>>()
+        })
+        .filter(|items| !items.is_empty())
+        .unwrap_or_else(|| vec!["a".into(), "b".into(), "c".into(), "d".into()]);
     let even = crate::uncertainty::Observation {
         id: "even".into(),
         yes: vec!["a".into(), "b".into()],
@@ -685,11 +733,25 @@ fn fact_choose(text: Option<&str>) -> Result<String, String> {
 
 fn statement_open(home: &Home, target: Option<&str>, text: Option<&str>) -> Result<String, String> {
     let statement_id = target.unwrap_or("s1");
+    let spec: Value = serde_json::from_str(text.unwrap_or("{}")).unwrap_or(json!({}));
+    let batch = spec
+        .get("batch")
+        .and_then(|v| v.as_str())
+        .or(text.filter(|value| !value.trim().starts_with('{')))
+        .unwrap_or("batch-a");
+    let original = spec
+        .get("original")
+        .and_then(|v| v.as_str())
+        .unwrap_or("missing at close");
     let statement = crate::amend::Statement {
         statement_id: statement_id.into(),
-        batch: text.unwrap_or("batch-a").into(),
-        original: "missing at close".into(),
-        original_status: "missing".into(),
+        batch: batch.into(),
+        original: original.into(),
+        original_status: spec
+            .get("status")
+            .and_then(|v| v.as_str())
+            .unwrap_or("missing")
+            .into(),
         original_time: now(),
         subscriber: actor(),
         revisions: Vec::new(),
@@ -739,13 +801,14 @@ fn statement_poll(home: &Home, target: Option<&str>, text: Option<&str>) -> Resu
 
 fn handover_offer(home: &Home, target: Option<&str>) -> Result<String, String> {
     let recipient = target.ok_or_else(|| "recipient is required".to_string())?;
-    let handover = crate::handover::create(recipient, true)?;
+    let handover_id = format!("h-{}", hex::encode(rand::random::<[u8; 8]>()));
+    let handover = crate::handover::create_bound(&actor(), recipient, true, &handover_id)?;
     crate::handover::save(&home.mind_dir().join("handovers"), &handover)?;
     serde_json::to_string(&handover).map_err(|err| err.to_string())
 }
 
 fn handover_accept(home: &Home, target: Option<&str>) -> Result<String, String> {
-    let handover_id = target.unwrap_or("h1");
+    let handover_id = target.ok_or_else(|| "handover id is required".to_string())?;
     let mut handover = crate::handover::load(&home.mind_dir().join("handovers"), handover_id)?;
     let next = crate::handover::accept(&mut handover, &actor())?;
     crate::handover::save(&home.mind_dir().join("handovers"), &handover)?;
@@ -761,7 +824,15 @@ fn guest_replace(home: &Home, target: Option<&str>, text: Option<&str>) -> Resul
     if home.guest.is_some() {
         return Err("a guest cannot promote itself".into());
     }
-    let examples = six_examples();
+    let Some(examples) = live_examples(home) else {
+        return Ok(json!({
+            "eligible": false,
+            "switched": false,
+            "verdict": "unknown",
+            "reason": "three labeled live runs are required before a replacement"
+        })
+        .to_string());
+    };
     let report = crate::replace::replay(&examples)?;
     let granted = text != Some("revoke");
     let switched = crate::replace::switch_route(&report, true, granted, false)?;
@@ -779,85 +850,47 @@ fn guest_replace(home: &Home, target: Option<&str>, text: Option<&str>) -> Resul
     .to_string())
 }
 
-fn six_examples() -> Vec<crate::replace::Example> {
-    use crate::replace::{verdict_name, Example};
-    let good = good_run();
-    let rule = teach(&good, 2).unwrap();
-    let missing = vec![
-        Sample {
-            seq: 1,
-            run: 8,
-            kind: Kind::Attached,
-        },
-        Sample {
-            seq: 2,
-            run: 8,
-            kind: Kind::Detached,
-        },
-    ];
-    let gap = vec![
-        Sample {
-            seq: 1,
-            run: 9,
-            kind: Kind::Attached,
-        },
-        Sample {
-            seq: 2,
-            run: 9,
-            kind: Kind::Gap,
-        },
-        Sample {
-            seq: 3,
-            run: 9,
-            kind: Kind::Detached,
-        },
-    ];
-    vec![
-        Example {
-            samples: good.clone(),
-            expected: verdict_name(evaluate(&rule, 7, &good)),
-        },
-        Example {
-            samples: missing.clone(),
-            expected: verdict_name(evaluate(&rule, 8, &missing)),
-        },
-        Example {
-            samples: gap.clone(),
-            expected: verdict_name(evaluate(&rule, 9, &gap)),
-        },
-        Example {
-            samples: good.clone(),
-            expected: verdict_name(evaluate(&rule, 7, &good)),
-        },
-        Example {
-            samples: missing,
-            expected: "Missing".into(),
-        },
-        Example {
-            samples: gap,
-            expected: "Unknown".into(),
-        },
-    ]
+fn teach_live(home: &Home) -> Result<crate::absence::Rule, String> {
+    if let Ok(runs) = list_runs(home) {
+        for run_id in runs {
+            if let Ok(samples) = crate::journal::samples_for_run(home, &run_id, "owner") {
+                if let Some(seq) = samples
+                    .iter()
+                    .find(|item| item.kind == Kind::CopyVerified)
+                    .map(|item| item.seq)
+                {
+                    if let Ok(rule) = teach(&samples, seq) {
+                        return Ok(rule);
+                    }
+                }
+            }
+        }
+    }
+    Err("no complete live run is available to teach from".into())
 }
 
-fn good_run() -> Vec<Sample> {
-    vec![
-        Sample {
-            seq: 1,
-            run: 7,
-            kind: Kind::Attached,
-        },
-        Sample {
-            seq: 2,
-            run: 7,
-            kind: Kind::CopyVerified,
-        },
-        Sample {
-            seq: 3,
-            run: 7,
-            kind: Kind::Detached,
-        },
-    ]
+fn live_examples(home: &Home) -> Option<Vec<crate::replace::Example>> {
+    let runs = list_runs(home).ok()?;
+    if runs.is_empty() {
+        return None;
+    }
+    let rule = teach_live(home).ok()?;
+    let mut examples = Vec::new();
+    for run_id in runs {
+        let samples = crate::journal::samples_for_run(home, &run_id, "owner").ok()?;
+        if samples.is_empty() {
+            continue;
+        }
+        let run = samples.first().map(|item| item.run).unwrap_or(0);
+        examples.push(crate::replace::Example {
+            expected: crate::replace::verdict_name(evaluate(&rule, run, &samples)),
+            samples,
+        });
+    }
+    if examples.len() < 3 {
+        return None;
+    }
+    Some(examples)
 }
 
 fn questions_dir(home: &Home) -> PathBuf {
@@ -865,7 +898,7 @@ fn questions_dir(home: &Home) -> PathBuf {
 }
 
 fn actor() -> String {
-    crate::caller::current_caller().unwrap_or_else(|| "owner".into())
+    crate::caller::workspace_actor().unwrap_or_else(|| "owner".into())
 }
 
 fn now() -> u64 {

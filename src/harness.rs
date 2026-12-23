@@ -160,6 +160,25 @@ pub fn tool_schema(action: &str) -> serde_json::Value {
             },
             "required": ["target", "text"]
         }),
+        "observe.read" | "observe.eval" | "job.replay" | "receipt.read" | "question.read"
+        | "question.cancel" | "handover.accept" | "statement.poll" => json!({
+            "type": "object",
+            "properties": {
+                "target": { "type": "string", "description": "Scoped run, question, receipt, handover, or statement id" },
+                "text": { "type": "string", "description": "Optional page, cursor, or amendment JSON" }
+            },
+            "required": ["target"]
+        }),
+        "run.compare" | "question.ask" | "job.apply" | "handover.offer" | "statement.open" => {
+            json!({
+                "type": "object",
+                "properties": {
+                    "target": { "type": "string", "description": "Reference run, question, preview, recipient, or statement id" },
+                    "text": { "type": "string", "description": "Candidate run, question JSON, preview bytes, or statement JSON" }
+                },
+                "required": ["target"]
+            })
+        }
         _ => json!({
             "type": "object",
             "properties": {

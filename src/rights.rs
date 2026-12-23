@@ -42,7 +42,15 @@ pub fn effective(home: &Home, policy: &Policy, actor: Actor) -> EffectiveRights 
             actions
         }
         Actor::RemoteBody => crate::caller::reduced_actions(policy),
-        Actor::RemoteMind => crate::caller::mind_actions(policy),
+        Actor::RemoteMind => {
+            let mut actions = crate::caller::mind_actions(policy);
+            for extra in ["handover.offer", "handover.accept"] {
+                if policy.allows(extra) && !actions.iter().any(|item| item == extra) {
+                    actions.push(extra.into());
+                }
+            }
+            actions
+        }
     };
     allowed.retain(|action| {
         if matches!(actor, Actor::RemoteBody) {

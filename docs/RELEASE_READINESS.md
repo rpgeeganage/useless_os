@@ -11,7 +11,7 @@ A development build can still be evaluated in isolation. A pilot is a separate f
 | Field | Value |
 |---|---|
 | Date | 2026-12-23 |
-| Commit | `5a4aa15` plus a dirty working tree |
+| Commit | `a6982d3` plus a dirty working tree |
 | Package version in tree | unchanged |
 | Smallest supported profile | none claimed. Bench files exist; a signed bench image is UNRUN |
 | Smallest supported hardware | none claimed. No current-tree device boot is recorded here |
@@ -25,7 +25,7 @@ A development build can still be evaluated in isolation. A pilot is a separate f
 |---|---|---|---|
 | `cargo fmt --all -- --check` | PASS | repository maintainer | rerun on this revision |
 | `cargo clippy --locked --all-targets -- -D warnings` | PASS | repository maintainer | rerun on this revision |
-| `cargo test --locked --no-fail-fast` | PASS. 82 unit, 99 runtime, 29 web | repository maintainer | rerun the locked suite on this revision |
+| `cargo test --locked --no-fail-fast` | PASS. 83 unit, 101 runtime, 29 web | repository maintainer | rerun the locked suite on this revision |
 | Python soak tests | PASS. Included in 35 bench tests | repository maintainer | `python3 -m unittest discover -s tests -p 'test_bench_soak.py'` |
 | Python manifest tests | PASS. 6 tests | repository maintainer | `python3 -m unittest discover -s tests -p 'test_release_manifest.py'` |
 | Bench verifier tests | PASS. 19 tests | repository maintainer | `python3 -m unittest discover -s tests -p 'test_bench_eval.py'` |

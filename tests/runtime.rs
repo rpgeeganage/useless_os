@@ -58,7 +58,7 @@ fn temp_root() -> PathBuf {
           "network": { "default": "deny", "allow": [] },
           "guests": { "max": 1 },
           "llm": { "drivers": ["stub", "openai"] },
-          "actions": ["self.read", "prompt.read", "llm.read", "mind.ask", "mind.enhance", "skill.list", "skill.read", "file.read", "file.write", "file.append", "file.delete", "file.copy", "file.move", "file.find", "file.download", "file.stat", "file.pack", "file.unpack", "pkg.search", "pkg.install", "dir.pwd", "dir.list", "dir.chdir", "dir.make", "dir.delete", "dir.copy", "net.fetch", "browse.open", "cam.list", "cam.snap", "media.show", "screen.snap", "audio.list", "audio.play", "clip.read", "clip.write", "world.read", "world.write", "world.find", "world.forget", "world.backup", "gap.record", "remind.set", "remind.list", "remind.cancel", "patrol.read", "media.list", "media.copy_in", "media.copy_out", "watch.set", "watch.read", "capacity.read", "memory.read", "memory.write", "memory.find", "memory.forget", "script.run", "code.write", "code.run", "calendar.add", "calendar.list", "calendar.cancel", "mail.setup", "mail.status", "mail.send", "mail.list", "mail.read", "mail.delete", "wifi.list", "wifi.join", "wifi.status", "speech.speak", "speech.listen", "crypt.enable", "crypt.status", "crypt.unlock", "auth.enable", "auth.status", "caller.add", "caller.list", "caller.revoke", "peer.add", "peer.list", "peer.scan", "peer.ping", "peer.login", "peer.tell", "peer.status", "net.status", "net.conn", "svc.list", "svc.status", "user.list", "sys.log", "time.read", "health.read", "disk.read", "proc.list", "log.read", "secret.ask", "secret.store", "secret.status", "guest.spawn", "guest.build", "guest.tell", "guest.list", "guest.kill", "flipper.list", "flipper.status", "flipper.storage", "flipper.gpio", "flipper.nfc.read", "flipper.nfc.write", "flipper.ir", "flipper.subghz", "flipper.hid", "flipper.console", "usb.list", "event.list"]
+          "actions": ["self.read", "prompt.read", "llm.read", "mind.ask", "mind.enhance", "skill.list", "skill.read", "file.read", "file.write", "file.append", "file.delete", "file.copy", "file.move", "file.find", "file.download", "file.stat", "file.pack", "file.unpack", "pkg.search", "pkg.install", "dir.pwd", "dir.list", "dir.chdir", "dir.make", "dir.delete", "dir.copy", "net.fetch", "browse.open", "cam.list", "cam.snap", "media.show", "screen.snap", "audio.list", "audio.play", "clip.read", "clip.write", "world.read", "world.write", "world.find", "world.forget", "world.backup", "gap.record", "remind.set", "remind.list", "remind.cancel", "patrol.read", "media.list", "media.copy_in", "media.copy_out", "watch.set", "watch.read", "capacity.read", "memory.read", "memory.write", "memory.find", "memory.forget", "script.run", "code.write", "code.run", "calendar.add", "calendar.list", "calendar.cancel", "mail.setup", "mail.status", "mail.send", "mail.list", "mail.read", "mail.delete", "wifi.list", "wifi.join", "wifi.status", "speech.speak", "speech.listen", "crypt.enable", "crypt.status", "crypt.unlock", "auth.enable", "auth.status", "caller.add", "caller.list", "caller.revoke", "peer.add", "peer.list", "peer.scan", "peer.ping", "peer.login", "peer.tell", "peer.status", "observe.read", "observe.eval", "run.compare", "question.ask", "question.read", "question.cancel", "bind.register", "bind.arrive", "bind.ack", "job.preview", "job.apply", "job.decision", "receipt.read", "job.replay", "fixture.save", "mind.audition", "watch.bind", "watch.status", "watch.revoke", "job.submit", "capacity.survive", "job.classify", "job.compat", "upgrade.rank", "support.ask", "value.report", "fact.choose", "statement.open", "statement.apply", "statement.poll", "handover.offer", "handover.accept", "guest.replace", "batch.ask", "guest.summary", "boot.recovery", "net.status", "net.conn", "svc.list", "svc.status", "user.list", "sys.log", "time.read", "health.read", "disk.read", "proc.list", "log.read", "secret.ask", "secret.store", "secret.status", "guest.spawn", "guest.build", "guest.tell", "guest.list", "guest.kill", "flipper.list", "flipper.status", "flipper.storage", "flipper.gpio", "flipper.nfc.read", "flipper.nfc.write", "flipper.ir", "flipper.subghz", "flipper.hid", "flipper.console", "usb.list", "event.list"]
         }"#,
     )
     .unwrap();
@@ -1979,10 +1979,42 @@ fn ten_first_demonstration_reads_live_stub_runs() {
     );
 }
 
+fn withhold_agent_jobs(root: &Path) {
+    let raw = fs::read_to_string(root.join("trusted/policy.json")).unwrap();
+    let mut policy: serde_json::Value = serde_json::from_str(&raw).unwrap();
+    if let Some(actions) = policy
+        .get_mut("actions")
+        .and_then(|value| value.as_array_mut())
+    {
+        actions.retain(|item| {
+            item.as_str()
+                .map(|action| !useless_os::agentjob::ACTIONS.contains(&action))
+                .unwrap_or(true)
+        });
+    }
+    fs::write(
+        root.join("trusted/policy.json"),
+        serde_json::to_vec_pretty(&policy).unwrap(),
+    )
+    .unwrap();
+}
+
 #[test]
 fn ten_agent_jobs_run_headless_and_refuse_without_grant() {
     let root = temp_root();
-    let denied_runtime = boot(&root);
+    let runtime = boot(&root);
+    let missing = runtime
+        .execute("observe.read", Some("run-missing"), None)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        !missing.contains("not allowed"),
+        "default development policy should grant observe.read: {missing}"
+    );
+
+    let withheld = temp_root();
+    withhold_agent_jobs(&withheld);
+    let denied_runtime = boot(&withheld);
     let denied = denied_runtime
         .execute("observe.read", Some("run-missing"), None)
         .unwrap_err()
@@ -2201,17 +2233,21 @@ fn ten_agent_jobs_run_headless_and_refuse_without_grant() {
         .execute("statement.poll", Some("s1"), Some("0"))
         .unwrap();
     assert!(poll.contains("missing"), "{poll}");
-    runtime
+    let offered = runtime
         .execute("handover.offer", Some("next-agent"), None)
         .unwrap();
+    let handover_id = serde_json::from_str::<serde_json::Value>(&offered).unwrap()["handover_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
     let wrong = runtime
-        .execute("handover.accept", Some("h1"), None)
+        .execute("handover.accept", Some(&handover_id), None)
         .unwrap_err()
         .to_string();
     assert!(wrong.contains("wrong recipient"), "{wrong}");
     let accepted = useless_os::caller::with_caller(Some("next-agent".into()), || {
         runtime
-            .execute("handover.accept", Some("h1"), None)
+            .execute("handover.accept", Some(&handover_id), None)
             .unwrap()
     });
     assert!(accepted.contains("receipt.check"), "{accepted}");
@@ -2219,8 +2255,18 @@ fn ten_agent_jobs_run_headless_and_refuse_without_grant() {
         accepted.contains("false") || accepted.contains("can_repeat_copy"),
         "{accepted}"
     );
+    for _ in 0..3 {
+        fs::create_dir_all(root.join("var/media.stub")).unwrap();
+        fs::write(root.join("var/media.stub/note.txt"), "cycle").unwrap();
+        runtime
+            .execute("media.copy_in", Some("stub/note.txt"), Some("cycle.txt"))
+            .ok();
+        fs::remove_dir_all(root.join("var/media.stub")).unwrap();
+        let _ = useless_os::events::scan_and_record(&runtime.home);
+    }
     let replaced = runtime.execute("guest.replace", None, None).unwrap();
     assert!(replaced.contains("model_calls"), "{replaced}");
+    assert!(!replaced.contains("three labeled live runs"), "{replaced}");
 
     fs::create_dir_all(root.join("var/mind/peers")).unwrap();
     fs::write(
@@ -2293,7 +2339,10 @@ fn t02_reload_clamps_saved_guest_writes_hosts_and_guests() {
     assert!(bundle.policy.allows("health.read"));
     assert!(!bundle.policy.allows("file.write"));
     assert!(bundle.policy.filesystem.write.is_empty());
-    assert!(bundle.policy.network.allow.is_empty());
+    assert_eq!(
+        bundle.policy.network.allow,
+        vec!["kept.example".to_string()]
+    );
     assert_eq!(bundle.policy.guests.max, 0);
     assert_eq!(bundle.policy.llm.drivers, vec!["stub".to_string()]);
     let denied = guest
@@ -2792,6 +2841,22 @@ fn t13_remote_workspaces_and_cwd_stay_apart() {
         let missing = runtime.execute("file.read", Some("desk-a2c.txt"), None);
         assert!(missing.is_err());
     });
+    let named = runtime.for_request(useless_os::context::RequestContext::new(
+        useless_os::context::Origin::A2c,
+        useless_os::context::Actor::Named("enr-desk".into()),
+    ));
+    named
+        .execute("file.write", Some("bound.txt"), Some("named-context"))
+        .unwrap();
+    let desk_root = root.join("var/actors/enr-desk/bound.txt");
+    let desk_nested = root.join("var/actors/enr-desk/nested/bound.txt");
+    let written = if desk_root.exists() {
+        desk_root
+    } else {
+        desk_nested
+    };
+    assert_eq!(fs::read_to_string(written).unwrap(), "named-context");
+    assert!(!root.join("var/workspace/bound.txt").exists());
 }
 
 #[test]
@@ -3907,16 +3972,19 @@ fn t27_model_readiness_is_truthful() {
     useless_os::owner::ensure(&runtime).unwrap();
     let mut settled = false;
     for _ in 0..50 {
-        if matches!(
-            useless_os::model::read_status(&runtime.home),
-            useless_os::model::Status::Stub | useless_os::model::Status::Ready
-        ) {
+        if runtime.home.owner_sock_path().exists()
+            && matches!(
+                useless_os::model::read_status(&runtime.home),
+                useless_os::model::Status::Stub | useless_os::model::Status::Ready
+            )
+        {
             settled = true;
             break;
         }
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
     assert!(settled, "owner model start did not settle");
+    std::thread::sleep(std::time::Duration::from_millis(80));
     useless_os::model::write_status(
         &runtime.home,
         useless_os::model::Status::Degraded,
@@ -4247,5 +4315,105 @@ fn t51_select_profile_refuses_missing_or_wrong_inputs() {
     assert_eq!(
         fs::read_to_string(trusted.join("prompt.md")).unwrap(),
         "bench\n"
+    );
+}
+
+#[test]
+fn f30_a2a_and_acp_handover_transport() {
+    let root = temp_root();
+    let runtime = boot(&root);
+    let offered = useless_os::caller::with_channel(Some("a2a".into()), || {
+        useless_os::caller::with_caller(Some("owner-agent".into()), || {
+            useless_os::a2a::handle(
+                &runtime,
+                r#"{"jsonrpc":"2.0","id":1,"method":"handover/offer","params":{"to_actor":"next-agent"}}"#,
+            )
+        })
+    });
+    let handover_id = offered["result"]["handover_id"]
+        .as_str()
+        .unwrap_or("")
+        .to_string();
+    assert!(!handover_id.is_empty(), "{offered}");
+    let wrong = useless_os::caller::with_caller(Some("other-agent".into()), || {
+        useless_os::a2a::handle(
+            &runtime,
+            &format!(
+                r#"{{"jsonrpc":"2.0","id":2,"method":"handover/accept","params":{{"handover_id":"{handover_id}"}}}}"#
+            ),
+        )
+    });
+    assert!(wrong.to_string().contains("wrong recipient"), "{wrong}");
+    let accepted = useless_os::caller::with_channel(Some("acp".into()), || {
+        useless_os::caller::with_caller(Some("next-agent".into()), || {
+            useless_os::acp::handle(
+                &runtime,
+                &format!(
+                    r#"{{"jsonrpc":"2.0","id":3,"method":"handover/accept","params":{{"handover_id":"{handover_id}"}}}}"#
+                ),
+            )
+        })
+    });
+    assert!(accepted.to_string().contains("receipt.check"), "{accepted}");
+    let withheld = temp_root();
+    withhold_agent_jobs(&withheld);
+    let denied = boot(&withheld);
+    let refused = useless_os::caller::with_caller(Some("owner-agent".into()), || {
+        useless_os::a2a::handle(
+            &denied,
+            r#"{"jsonrpc":"2.0","id":4,"method":"handover/offer","params":{"to_actor":"next-agent"}}"#,
+        )
+    });
+    assert!(
+        refused.to_string().contains("not allowed")
+            || refused.to_string().contains("not available")
+            || refused.to_string().contains("denied"),
+        "{refused}"
+    );
+}
+
+#[test]
+fn ten_named_a2a_reads_granted_observe() {
+    let root = temp_root();
+    let runtime = boot(&root);
+    fs::create_dir_all(root.join("var/media.stub")).unwrap();
+    fs::write(root.join("var/media.stub/note.txt"), "alpha").unwrap();
+    runtime
+        .execute("media.copy_in", Some("stub/note.txt"), Some("note.txt"))
+        .unwrap();
+    fs::remove_dir_all(root.join("var/media.stub")).unwrap();
+    let _ = useless_os::events::scan_and_record(&runtime.home);
+    let run = useless_os::journal::latest_run(&runtime.home, "disk", "stub")
+        .unwrap()
+        .expect("run");
+    let remote = runtime.for_request(useless_os::context::RequestContext::new(
+        useless_os::context::Origin::A2A,
+        useless_os::context::Actor::Named("enr-desk".into()),
+    ));
+    let page = remote
+        .execute(
+            "observe.read",
+            Some(&run),
+            Some(r#"{"after_seq":0,"limit":8}"#),
+        )
+        .unwrap();
+    assert!(
+        page.contains("Attached") || page.contains("CopyVerified"),
+        "{page}"
+    );
+    let withheld = temp_root();
+    withhold_agent_jobs(&withheld);
+    let denied = boot(&withheld);
+    let remote_denied = denied.for_request(useless_os::context::RequestContext::new(
+        useless_os::context::Origin::A2A,
+        useless_os::context::Actor::Named("enr-desk".into()),
+    ));
+    let err = remote_denied
+        .execute("observe.read", Some("run-missing"), None)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err.contains("not allowed") || err.contains("not available") || err.contains("denied"),
+        "{err}"
     );
 }

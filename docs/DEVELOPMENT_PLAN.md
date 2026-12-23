@@ -126,7 +126,7 @@ Host tests and this Mac stay on the full rank unless `capacity.stub` forces a sm
 
 | Date | Revision | Device | Method | Result |
 |---|---|---|---|---|
-| 2026-12-23 | `5a4aa15` dirty | this Mac | `cargo test --locked --no-fail-fast` | PASS. 82 unit, 99 runtime, 29 web |
+| 2026-12-23 | `a6982d3` dirty | this Mac | `cargo test --locked --no-fail-fast` | PASS. 83 unit, 101 runtime, 29 web |
 | 2026-12-23 | `5a4aa15` dirty | this Mac | `cargo fmt --all -- --check` | PASS |
 | 2026-12-23 | `5a4aa15` dirty | this Mac | `cargo clippy --locked --all-targets -- -D warnings` | PASS |
 | 2026-12-23 | `5a4aa15` dirty | this Mac | Python bench and manifest tests | PASS. 35 bench tests, 6 manifest tests |

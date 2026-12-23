@@ -76,6 +76,8 @@ pub fn handle(runtime: &Runtime, body: &str) -> Value {
         "GetTask" | "tasks/get" => get_task(runtime, id, &params),
         "ListTasks" | "tasks/list" => list_tasks(runtime, id),
         "CancelTask" | "tasks/cancel" => cancel_task(runtime, id, &params),
+        "handover/offer" | "HandoverOffer" => handover_offer(runtime, id, &params),
+        "handover/accept" | "HandoverAccept" => handover_accept(runtime, id, &params),
         _ => caller::jsonrpc_err(id, -32601, "method not found"),
     }
 }
@@ -266,6 +268,54 @@ fn cancel_task(runtime: &Runtime, id: Value, params: &Value) -> Value {
             caller::jsonrpc_ok(id, json!({ "task": task }))
         }
         Err(err) => caller::jsonrpc_err(id, -32001, &err),
+    }
+}
+
+fn handover_offer(runtime: &Runtime, id: Value, params: &Value) -> Value {
+    let recipient = params
+        .get("to_actor")
+        .or_else(|| params.get("recipient"))
+        .and_then(|value| value.as_str())
+        .unwrap_or("");
+    if recipient.is_empty() {
+        return caller::jsonrpc_err(id, -32602, "recipient is required");
+    }
+    match crate::agentjob::protocol_execute(
+        runtime,
+        crate::context::Origin::A2A,
+        "handover.offer",
+        Some(recipient),
+        None,
+    ) {
+        Ok(output) => caller::jsonrpc_ok(
+            id,
+            serde_json::from_str(&output).unwrap_or(json!({ "output": output })),
+        ),
+        Err(err) => caller::jsonrpc_err(id, -32003, &err),
+    }
+}
+
+fn handover_accept(runtime: &Runtime, id: Value, params: &Value) -> Value {
+    let handover_id = params
+        .get("handover_id")
+        .or_else(|| params.get("id"))
+        .and_then(|value| value.as_str())
+        .unwrap_or("");
+    if handover_id.is_empty() {
+        return caller::jsonrpc_err(id, -32602, "handover id is required");
+    }
+    match crate::agentjob::protocol_execute(
+        runtime,
+        crate::context::Origin::A2A,
+        "handover.accept",
+        Some(handover_id),
+        None,
+    ) {
+        Ok(output) => caller::jsonrpc_ok(
+            id,
+            serde_json::from_str(&output).unwrap_or(json!({ "output": output })),
+        ),
+        Err(err) => caller::jsonrpc_err(id, -32003, &err),
     }
 }
 

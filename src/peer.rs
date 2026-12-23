@@ -1,6 +1,7 @@
 use crate::state::Home;
 use rusqlite::params;
 use serde::Serialize;
+use std::io::Write;
 use std::process::{Command, Stdio};
 
 #[derive(Serialize)]
@@ -74,7 +75,7 @@ pub fn login(home: &Home, target: Option<&str>, text: Option<&str>) -> Result<St
         json_string(pass),
         json_string(&caller)
     );
-    let output = Command::new("curl")
+    let mut child = Command::new("curl")
         .args([
             "-fsS",
             "--max-redirs",
@@ -83,13 +84,21 @@ pub fn login(home: &Home, target: Option<&str>, text: Option<&str>) -> Result<St
             "8",
             "-H",
             "Content-Type: application/json",
+            "-d",
+            "@-",
         ])
-        .arg("-d")
-        .arg(payload)
         .arg(format!("{}/api/login", addr.trim_end_matches('/')))
-        .stdin(Stdio::null())
-        .output()
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
         .map_err(|err| err.to_string())?;
+    if let Some(mut stdin) = child.stdin.take() {
+        stdin
+            .write_all(payload.as_bytes())
+            .map_err(|err| err.to_string())?;
+    }
+    let output = child.wait_with_output().map_err(|err| err.to_string())?;
     if !output.status.success() {
         return Err(format!("peer {name} login failed"));
     }

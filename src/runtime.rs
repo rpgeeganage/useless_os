@@ -219,18 +219,24 @@ impl Runtime {
         let bundle = self.current_bundle()?;
         let mut context = self.context.clone();
         context.request_id = format!("req-{}", hex::encode(rand::random::<[u8; 8]>()));
-        crate::caller::with_request(Some(context.request_id.clone()), || {
-            crate::caller::with_origin(context.origin, || {
-                gate::execute(
-                    &self.home,
-                    &bundle,
-                    Request {
-                        action,
-                        target,
-                        text,
-                    },
-                    &context,
-                )
+        let workspace = crate::caller::current_caller().or_else(|| match &context.actor {
+            crate::context::Actor::Named(id) => Some(id.clone()),
+            _ => None,
+        });
+        crate::caller::with_workspace(workspace, || {
+            crate::caller::with_request(Some(context.request_id.clone()), || {
+                crate::caller::with_origin(context.origin, || {
+                    gate::execute(
+                        &self.home,
+                        &bundle,
+                        Request {
+                            action,
+                            target,
+                            text,
+                        },
+                        &context,
+                    )
+                })
             })
         })
         .map_err(RuntimeError::from)

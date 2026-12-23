@@ -498,6 +498,7 @@ fn status(session: &Session) -> Value {
         "model": bundle.as_ref().map(|item| item.llm.model.name.clone()),
         "busy": session.busy.load(Ordering::SeqCst) || crate::owner::busy(&session.runtime),
         "model_state": crate::model::read_status(&session.runtime.home).as_str(),
+        "bench": bundle.as_ref().is_some_and(|item| is_bench_policy(&item.policy)),
         "time": fact(session, "time.read"),
         "health": fact(session, "health.read"),
         "disk": fact(session, "disk.read"),
@@ -855,6 +856,27 @@ fn provide_secret(session: &Session, body: &str) -> Response<std::io::Cursor<Vec
 
 const BODY_LIMIT: usize = 64 * 1024;
 
+fn is_bench_policy(policy: &crate::policy::Policy) -> bool {
+    let mut actions = policy.actions.clone();
+    actions.sort();
+    let mut expected = vec![
+        "capacity.read",
+        "dir.list",
+        "dir.pwd",
+        "disk.read",
+        "file.read",
+        "file.stat",
+        "file.write",
+        "health.read",
+        "self.read",
+        "skill.list",
+        "skill.read",
+        "time.read",
+    ];
+    expected.sort();
+    actions == expected && policy.guests.max == 0
+}
+
 fn read_body(request: &mut Request) -> Result<String, String> {
     if let Some(declared) = request.body_length() {
         if declared > BODY_LIMIT {
@@ -862,11 +884,22 @@ fn read_body(request: &mut Request) -> Result<String, String> {
         }
     }
     let mut bytes = Vec::new();
-    request
-        .as_reader()
-        .take((BODY_LIMIT as u64) + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|_| "request body is unreadable".to_string())?;
+    let started = std::time::Instant::now();
+    let mut reader = request.as_reader().take((BODY_LIMIT as u64) + 1);
+    let mut chunk = [0u8; 4096];
+    loop {
+        if started.elapsed() > std::time::Duration::from_secs(8) {
+            return Err("request body timed out".into());
+        }
+        match reader.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(n) => bytes.extend_from_slice(&chunk[..n]),
+            Err(_) => return Err("request body is unreadable".into()),
+        }
+        if bytes.len() > BODY_LIMIT {
+            break;
+        }
+    }
     if bytes.len() > BODY_LIMIT {
         return Err("request body too large".into());
     }

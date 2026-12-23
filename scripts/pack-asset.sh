@@ -14,7 +14,17 @@ rm -f "$DIST/$NAME.gz"
   sha256sum "$NAME.gz.part-"* >> SHA256SUMS
 )
 
-if [ -n "${USELESS_REVISION:-}${USELESS_PROFILE:-}${USELESS_ARCH:-}${USELESS_BINARY_SHA256:-}${USELESS_MODEL_SHA256:-}${USELESS_ARTIFACT_SHA256:-}" ]; then
+if [ "${USELESS_REQUIRE_MANIFEST:-}" = "1" ]; then
+  for key in USELESS_REVISION USELESS_PROFILE USELESS_ARCH USELESS_BINARY_SHA256 USELESS_MODEL_SHA256; do
+    eval "value=\${$key:-}"
+    if [ -z "$value" ]; then
+      echo "missing $key for release manifest" >&2
+      exit 1
+    fi
+  done
+fi
+
+if [ -n "${USELESS_REQUIRE_MANIFEST:-}${USELESS_REVISION:-}${USELESS_PROFILE:-}${USELESS_ARCH:-}${USELESS_BINARY_SHA256:-}${USELESS_MODEL_SHA256:-}${USELESS_ARTIFACT_SHA256:-}" ]; then
   ARTIFACT_SHA="${USELESS_ARTIFACT_SHA256:-}"
   if [ -z "$ARTIFACT_SHA" ]; then
     if command -v sha256sum >/dev/null 2>&1; then

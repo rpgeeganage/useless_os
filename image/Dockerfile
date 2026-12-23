@@ -63,5 +63,8 @@ ENV USELESS_WEB_LISTEN=0.0.0.0:8787
 ENV USELESS_PROFILE=$USELESS_PROFILE
 EXPOSE 8787
 
+RUN useradd --system --home-dir /var/lib/useless --shell /usr/sbin/nologin --no-create-home useless \
+    && chown -R useless:useless /var/lib/useless
+USER useless
 WORKDIR /var/lib/useless
 ENTRYPOINT ["/usr/local/bin/useless-entrypoint"]

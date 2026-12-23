@@ -1,18 +1,30 @@
 {
   "version": 1,
   "filesystem": {
-    "read": ["workspace", "prompt", "skills"],
-    "write": ["workspace"]
+    "read": [
+      "workspace",
+      "prompt",
+      "skills"
+    ],
+    "write": [
+      "workspace"
+    ]
   },
   "network": {
     "default": "deny",
-    "allow": ["*"]
+    "allow": [
+      "*"
+    ]
   },
   "guests": {
     "max": 3
   },
   "llm": {
-    "drivers": ["stub", "llama.cpp", "openai"]
+    "drivers": [
+      "stub",
+      "llama.cpp",
+      "openai"
+    ]
   },
   "actions": [
     "self.read",
@@ -133,6 +145,42 @@
     "peer.ping",
     "peer.login",
     "peer.tell",
-    "peer.status"
+    "peer.status",
+    "observe.read",
+    "observe.eval",
+    "run.compare",
+    "question.ask",
+    "question.read",
+    "question.cancel",
+    "bind.register",
+    "bind.arrive",
+    "bind.ack",
+    "job.preview",
+    "job.apply",
+    "job.decision",
+    "receipt.read",
+    "job.replay",
+    "fixture.save",
+    "mind.audition",
+    "watch.bind",
+    "watch.status",
+    "watch.revoke",
+    "job.submit",
+    "capacity.survive",
+    "job.classify",
+    "job.compat",
+    "upgrade.rank",
+    "support.ask",
+    "value.report",
+    "fact.choose",
+    "statement.open",
+    "statement.apply",
+    "statement.poll",
+    "handover.offer",
+    "handover.accept",
+    "guest.replace",
+    "batch.ask",
+    "guest.summary",
+    "boot.recovery"
   ]
 }

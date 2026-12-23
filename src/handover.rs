@@ -19,12 +19,24 @@ pub fn path(root: &Path, handover_id: &str) -> PathBuf {
 }
 
 pub fn create(to_actor: &str, granted: bool) -> Result<Handover, String> {
+    create_bound("owner", to_actor, granted, "h1")
+}
+
+pub fn create_bound(
+    from_actor: &str,
+    to_actor: &str,
+    granted: bool,
+    handover_id: &str,
+) -> Result<Handover, String> {
     if !granted {
         return Err("denied".into());
     }
+    if handover_id.trim().is_empty() || to_actor.trim().is_empty() {
+        return Err("handover id and recipient are required".into());
+    }
     Ok(Handover {
-        handover_id: "h1".into(),
-        from_actor: "owner".into(),
+        handover_id: handover_id.into(),
+        from_actor: from_actor.into(),
         to_actor: to_actor.into(),
         verified: vec!["copy".into()],
         blocked_repeats: vec!["copy".into()],

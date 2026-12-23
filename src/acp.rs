@@ -58,6 +58,8 @@ fn handle_line(runtime: &Runtime, line: &str) -> Vec<Value> {
         "session/new" => vec![caller::jsonrpc_ok(id, new_session(runtime))],
         "session/prompt" => prompt(runtime, id, &params),
         "session/cancel" => cancel(runtime, id, &params),
+        "handover/offer" => handover_offer(runtime, id, &params),
+        "handover/accept" => handover_accept(runtime, id, &params),
         _ => vec![caller::jsonrpc_err(id, -32601, "method not found")],
     }
 }
@@ -240,6 +242,53 @@ fn require_session(runtime: &Runtime, session_id: &str) -> Result<(), String> {
         Ok(())
     } else {
         Err(format!("session {session_id} was not found"))
+    }
+}
+
+fn handover_offer(runtime: &Runtime, id: Value, params: &Value) -> Vec<Value> {
+    let recipient = params
+        .get("to_actor")
+        .or_else(|| params.get("recipient"))
+        .and_then(|value| value.as_str())
+        .unwrap_or("");
+    if recipient.is_empty() {
+        return vec![caller::jsonrpc_err(id, -32602, "recipient is required")];
+    }
+    match crate::agentjob::protocol_execute(
+        runtime,
+        crate::context::Origin::Acp,
+        "handover.offer",
+        Some(recipient),
+        None,
+    ) {
+        Ok(output) => vec![caller::jsonrpc_ok(
+            id,
+            serde_json::from_str(&output).unwrap_or(json!({ "output": output })),
+        )],
+        Err(err) => vec![caller::jsonrpc_err(id, -32003, &err)],
+    }
+}
+
+fn handover_accept(runtime: &Runtime, id: Value, params: &Value) -> Vec<Value> {
+    let handover_id = params
+        .get("handover_id")
+        .and_then(|value| value.as_str())
+        .unwrap_or("");
+    if handover_id.is_empty() {
+        return vec![caller::jsonrpc_err(id, -32602, "handover id is required")];
+    }
+    match crate::agentjob::protocol_execute(
+        runtime,
+        crate::context::Origin::Acp,
+        "handover.accept",
+        Some(handover_id),
+        None,
+    ) {
+        Ok(output) => vec![caller::jsonrpc_ok(
+            id,
+            serde_json::from_str(&output).unwrap_or(json!({ "output": output })),
+        )],
+        Err(err) => vec![caller::jsonrpc_err(id, -32003, &err)],
     }
 }
 

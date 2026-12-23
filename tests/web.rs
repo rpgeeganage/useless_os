@@ -100,17 +100,30 @@ fn caller_histories(dir: &std::path::Path) -> String {
 }
 
 fn http(addr: &str, request: &str) -> String {
-    let mut stream = TcpStream::connect(addr).unwrap();
-    stream
-        .set_read_timeout(Some(Duration::from_secs(8)))
-        .unwrap();
-    stream
-        .set_write_timeout(Some(Duration::from_secs(8)))
-        .unwrap();
-    stream.write_all(request.as_bytes()).unwrap();
-    let mut body = String::new();
-    stream.read_to_string(&mut body).unwrap();
-    body
+    let mut last = String::new();
+    for _ in 0..8 {
+        if let Ok(mut stream) = TcpStream::connect(addr) {
+            stream
+                .set_read_timeout(Some(Duration::from_secs(8)))
+                .unwrap();
+            stream
+                .set_write_timeout(Some(Duration::from_secs(8)))
+                .unwrap();
+            if stream.write_all(request.as_bytes()).is_err() {
+                thread::sleep(Duration::from_millis(40));
+                continue;
+            }
+            let mut body = String::new();
+            match stream.read_to_string(&mut body) {
+                Ok(_) if !body.is_empty() => return body,
+                Ok(_) => last = body,
+                Err(_) => {}
+            }
+        }
+        thread::sleep(Duration::from_millis(40));
+    }
+    assert!(!last.is_empty(), "http {addr} returned no body");
+    last
 }
 
 #[test]
@@ -795,8 +808,20 @@ fn web_agents_can_configure_wifi_and_smtp_and_chat_can_provide_a_secret() {
 
 fn wait_http(addr: &str) {
     for _ in 0..200 {
-        if TcpStream::connect(addr).is_ok() {
-            return;
+        if let Ok(mut stream) = TcpStream::connect(addr) {
+            let _ = stream.set_read_timeout(Some(Duration::from_millis(400)));
+            let _ = stream.set_write_timeout(Some(Duration::from_millis(400)));
+            if stream
+                .write_all(
+                    b"GET /api/hello HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
+                )
+                .is_ok()
+            {
+                let mut body = String::new();
+                if stream.read_to_string(&mut body).is_ok() && body.contains("HTTP/1.1") {
+                    return;
+                }
+            }
         }
         thread::sleep(Duration::from_millis(20));
     }

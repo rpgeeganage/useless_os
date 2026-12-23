@@ -33,6 +33,7 @@ pub fn read(home: &Home) -> Result<String, String> {
 
 pub fn tick(home: &Home) -> Result<Vec<String>, StateError> {
     home.ensure_layout()?;
+    crate::model::supervise(home);
     let now = now_unix();
     let mut found: Vec<(String, String)> = Vec::new();
 
@@ -131,6 +132,7 @@ pub fn tick(home: &Home) -> Result<Vec<String>, StateError> {
         keys.iter().cloned().collect::<Vec<_>>().join("\n"),
     )?;
     crate::agentjob::tick_watches(home);
+    crate::agentjob::feed_questions(home);
     Ok(notices)
 }
 
