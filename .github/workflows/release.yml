@@ -209,6 +209,7 @@ jobs:
       - name: Create a draft GitHub release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
         run: |
           gh release create "${GITHUB_REF_NAME}" \
             --draft \
@@ -224,6 +225,7 @@ jobs:
       - name: Upload ARM64 assets
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
         run: |
           df -h
           cat dist/SHA256SUMS >> SHA256SUMS
@@ -241,6 +243,7 @@ jobs:
       - name: Upload x86_64 assets
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
         run: |
           df -h
           cat dist/SHA256SUMS >> SHA256SUMS
@@ -258,6 +261,7 @@ jobs:
       - name: Upload Pi assets
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
         run: |
           df -h
           cat dist/SHA256SUMS >> SHA256SUMS
@@ -269,4 +273,5 @@ jobs:
       - name: Publish the GitHub release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
         run: gh release edit "${GITHUB_REF_NAME}" --draft=false
