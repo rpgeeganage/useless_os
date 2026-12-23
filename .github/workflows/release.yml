@@ -193,10 +193,27 @@ jobs:
     runs-on: ubuntu-latest
     if: github.ref_type == 'tag'
     steps:
+      - name: Free runner disk
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL \
+            /usr/local/.ghcup /usr/share/swift /usr/share/miniconda /opt/microsoft /opt/google \
+            /usr/local/share/powershell /usr/local/share/chromium /usr/share/mysql
+          sudo docker system prune -af || true
+          df -h
+
       - name: Download changelog
         uses: actions/download-artifact@v4
         with:
           name: changelog
+
+      - name: Create a draft GitHub release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" \
+            --draft \
+            --title "${GITHUB_REF_NAME}" \
+            --notes-file CHANGELOG.release.md
 
       - name: Download ARM64 assets
         uses: actions/download-artifact@v4
@@ -204,11 +221,33 @@ jobs:
           name: arm64
           path: dist
 
+      - name: Upload ARM64 assets
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          df -h
+          cat dist/SHA256SUMS >> SHA256SUMS
+          rm -f dist/SHA256SUMS
+          gh release upload "${GITHUB_REF_NAME}" dist/*
+          rm -rf dist
+          df -h
+
       - name: Download x86_64 assets
         uses: actions/download-artifact@v4
         with:
           name: amd64
           path: dist
+
+      - name: Upload x86_64 assets
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          df -h
+          cat dist/SHA256SUMS >> SHA256SUMS
+          rm -f dist/SHA256SUMS
+          gh release upload "${GITHUB_REF_NAME}" dist/*
+          rm -rf dist
+          df -h
 
       - name: Download Pi assets
         uses: actions/download-artifact@v4
@@ -216,11 +255,18 @@ jobs:
           name: pi
           path: dist
 
-      - name: Publish the GitHub release
+      - name: Upload Pi assets
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release create "${GITHUB_REF_NAME}" \
-            --title "${GITHUB_REF_NAME}" \
-            --notes-file CHANGELOG.release.md \
-            dist/* CHANGELOG.release.md
+          df -h
+          cat dist/SHA256SUMS >> SHA256SUMS
+          rm -f dist/SHA256SUMS
+          gh release upload "${GITHUB_REF_NAME}" dist/* SHA256SUMS
+          rm -rf dist
+          df -h
+
+      - name: Publish the GitHub release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release edit "${GITHUB_REF_NAME}" --draft=false

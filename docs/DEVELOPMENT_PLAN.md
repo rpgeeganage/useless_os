@@ -83,9 +83,9 @@ The owning agent is a resident process. Console, web, and `intend` are surfaces 
 | Docker local-model smoke | Not rerun in this cut |
 | License | Non-commercial. Ruwan Geeganage keeps all rights |
 | Secondary verification | Passed. Independent check reran `cargo test`, CLI smoke for 64 skills, folder copy, download, Google browse, Flipper list, and the web viewer. Docker, live Qwen tools, and hardware were not run |
-| Release workflow | `v0.0.2` run `51311561592` built ARM64 and Pi images. The x86_64 ISO failed because the runner had about 2.1 GiB free when xorriso needed about 3.3 GiB. The workflow now frees more runner disk, drops the CLI image and model cache before the ISO write, and checks free space before xorriso |
-| ISO, VM disk, and Pi image | ARM64 ISO `3.3G`, ARM64 VM disk `5.3G`, and Pi image `5.7G` built on that run. The x86_64 ISO and VM disk did not finish |
+| Release workflow | Run `51311561592` failed the x86_64 ISO with about 2.1 GiB free. Rebuild `51321235071` built ARM64, x86_64, and Pi images. Publish then failed while downloading the Pi artifact after the ARM64 and x86_64 artifacts were already on the runner. The publish job now uploads one image family at a time |
+| ISO, VM disk, and Pi image | Rebuild `51321235071` produced x86_64 ISO `2.9G`, x86_64 VM disk `4.7G`, ARM64 ISO `3.3G`, ARM64 VM disk `5.3G`, and Pi image `5.7G`. The GitHub release was not created on that run |
 
 ## Next concrete step
 
-Republish `v0.0.2` after the disk fix and watch the x86_64 ISO job through publish. Then boot the x86_64 ISO in a VM and the Pi image on a Pi. Connect a real camera and a real Flipper. Run a Qwen ordinary-language turn that uses native tools. Live `mind.enhance` still needs a frontier key.
+Publish `v0.0.2` from the successful rebuild artifacts, then boot the x86_64 ISO in a VM and the Pi image on a Pi. Connect a real camera and a real Flipper. Run a Qwen ordinary-language turn that uses native tools. Live `mind.enhance` still needs a frontier key.
