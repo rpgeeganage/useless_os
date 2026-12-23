@@ -87,9 +87,9 @@ The owning agent is a resident process. Console, web, and `intend` are surfaces 
 | Docker local-model smoke | Not rerun in this cut |
 | License | Non-commercial. Ruwan Geeganage keeps all rights |
 | Secondary verification | Passed. Independent check reran `cargo test`, 79-skill smoke, world memory, reminders, patrol, stub disk copy, clipboard, sound stub, backup, gaps, guest world memory, and guest patrol/disk denial. Docker, live Qwen tools, ISO boot, real clipboard hardware, and real USB disks were not run |
-| Release workflow | Run `51311561592` failed the x86_64 ISO with about 2.1 GiB free. Rebuild `51321235071` built ARM64, x86_64, and Pi images. Publish then failed while downloading the Pi artifact after the ARM64 and x86_64 artifacts were already on the runner. The tag publish job now uploads one image family at a time, and `Publish release artifacts` can publish a finished run |
-| ISO, VM disk, and Pi image | Rebuild `51321235071` produced x86_64 ISO `2.9G`, x86_64 VM disk `4.7G`, ARM64 ISO `3.3G`, ARM64 VM disk `5.3G`, and Pi image `5.7G`. The GitHub release was not created on that run |
+| Release workflow | Run `51311561592` failed the x86_64 ISO with about 2.1 GiB free. Rebuild `51321235071` built every image. Tag publish then failed while downloading the Pi artifact. `Publish release artifacts` run `51332866920` published `v0.0.2` |
+| ISO, VM disk, and Pi image | Rebuild `51321235071` produced x86_64 ISO `2.9G`, x86_64 VM disk `4.7G`, ARM64 ISO `3.3G`, ARM64 VM disk `5.3G`, and Pi image `5.7G`. Those parts are on the `v0.0.2` GitHub release |
 
 ## Next concrete step
 
-Publish `v0.0.2` from the successful rebuild artifacts, then boot the x86_64 ISO in a VM and the Pi image on a Pi. Connect a real camera and a real Flipper. Run a Qwen ordinary-language turn that uses native tools, including a reminder or world-memory job. Live `mind.enhance` still needs a frontier key. Commit and push this sentinel cut when asked.
+Boot the x86_64 ISO in a VM and the Pi image on a Pi. Connect a real camera and a real Flipper. Run a Qwen ordinary-language turn that uses native tools, including a reminder or world-memory job. Live `mind.enhance` still needs a frontier key.
