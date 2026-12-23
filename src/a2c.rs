@@ -9,7 +9,12 @@ pub fn tools(runtime: &Runtime) -> Value {
         Ok(bundle) => bundle,
         Err(err) => return json!({ "error": err.to_string() }),
     };
-    let tools = caller::reduced_actions(&bundle.policy)
+    let tools = crate::rights::effective(
+        &runtime.home,
+        &bundle.policy,
+        crate::rights::Actor::RemoteBody,
+    )
+    .allowed_actions
         .into_iter()
         .map(|name| {
             json!({
@@ -141,6 +146,7 @@ fn tool_help(name: &str) -> String {
         "mail.status" => "Report SMTP host, user, and from address. The password is never returned.".into(),
         "secret.store" => "Store a wifi or smtp secret from a remote agent. The value is never returned.".into(),
         "secret.status" => "Report which secrets are stored. Values are never returned.".into(),
+        "watch.rehearse" => "Rehearse the import.v1 watch with target import.v1. Returns simulated JSON. There is no live watch.".into(),
         other => format!("Typed Useless OS body action {other}. There is no shell."),
     }
 }

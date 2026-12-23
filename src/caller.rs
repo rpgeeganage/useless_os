@@ -7,6 +7,7 @@ use std::sync::Mutex;
 
 thread_local! {
     static CALLER: RefCell<Option<String>> = const { RefCell::new(None) };
+    static CHANNEL: RefCell<Option<String>> = const { RefCell::new(None) };
     static REMOTE_BODY: RefCell<bool> = const { RefCell::new(false) };
     static REMOTE_MIND: RefCell<bool> = const { RefCell::new(false) };
 }
@@ -19,6 +20,7 @@ const REMOTE_CONFIG: &[&str] = &[
     "mail.status",
     "secret.store",
     "secret.status",
+    "watch.rehearse",
 ];
 
 pub fn with_caller<T>(name: Option<String>, work: impl FnOnce() -> T) -> T {
@@ -30,6 +32,19 @@ pub fn with_caller<T>(name: Option<String>, work: impl FnOnce() -> T) -> T {
 
 pub fn current_caller() -> Option<String> {
     CALLER.with(|slot| slot.borrow().clone())
+}
+
+pub fn with_channel<T>(channel: Option<String>, work: impl FnOnce() -> T) -> T {
+    CHANNEL.with(|slot| *slot.borrow_mut() = channel);
+    let result = work();
+    CHANNEL.with(|slot| *slot.borrow_mut() = None);
+    result
+}
+
+pub fn current_channel() -> String {
+    CHANNEL
+        .with(|slot| slot.borrow().clone())
+        .unwrap_or_else(|| "local".into())
 }
 
 pub fn with_remote_body<T>(work: impl FnOnce() -> T) -> T {
@@ -54,21 +69,8 @@ pub fn remote_mind() -> bool {
     REMOTE_MIND.with(|slot| *slot.borrow())
 }
 
-pub fn record_turn(home: &crate::state::Home, user: &str, reply: &str) {
-    let Some(name) = current_caller() else {
-        return;
-    };
-    let dir = home.mind_dir().join("callers").join(name);
-    let _ = fs::create_dir_all(&dir);
-    let line = serde_json::json!({ "user": user, "agent": reply });
-    let _ = fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(dir.join("history.jsonl"))
-        .and_then(|mut file| {
-            use std::io::Write;
-            writeln!(file, "{line}")
-        });
+pub fn record_turn(_home: &crate::state::Home, _user: &str, _reply: &str) {
+    // History is written by mind::append_turn into the scoped caller record.
 }
 
 static TASKS: Mutex<Vec<Value>> = Mutex::new(Vec::new());
@@ -78,9 +80,12 @@ pub fn reduced_actions(policy: &Policy) -> Vec<String> {
         .guest_subset()
         .actions
         .into_iter()
-        .filter(|action| action != "script.run")
+        .filter(|action| action != "script.run" && policy.allows(action))
         .collect();
     for extra in REMOTE_CONFIG {
+        if *extra == "watch.rehearse" && crate::caller::current_caller().is_none() {
+            continue;
+        }
         if policy.allows(extra) && !actions.iter().any(|item| item == extra) {
             actions.push((*extra).into());
         }

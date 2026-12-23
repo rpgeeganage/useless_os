@@ -68,6 +68,13 @@ fn handle(session: Arc<Session>, mut request: Request) {
         let _ = request.respond(json_err(401, "caller authentication is required"));
         return;
     }
+    let token = request_token(&request);
+    if crate::auth::named_token(&session.runtime.home, &token)
+        && !crate::identity::named_route_allowed(path)
+    {
+        let _ = request.respond(json_err(403, "named caller is limited to protocol endpoints"));
+        return;
+    }
     let response = match (method, path) {
         (Method::Get, "/") => html(INDEX),
         (Method::Get, "/app.css") => asset("text/css; charset=utf-8", CSS),
@@ -102,13 +109,17 @@ fn handle(session: Arc<Session>, mut request: Request) {
                 let caller = request_caller(&session, &request);
                 if a2a_needs_mind(&body) {
                     mind_json(&session, || {
-                        crate::caller::with_caller(caller, || {
-                            crate::a2a::handle(&session.runtime, &body)
+                        crate::caller::with_channel(Some("a2a".into()), || {
+                            crate::caller::with_caller(caller, || {
+                                crate::a2a::handle(&session.runtime, &body)
+                            })
                         })
                     })
                 } else {
-                    json_ok(crate::caller::with_caller(caller, || {
-                        crate::a2a::handle(&session.runtime, &body)
+                    json_ok(crate::caller::with_channel(Some("a2a".into()), || {
+                        crate::caller::with_caller(caller, || {
+                            crate::a2a::handle(&session.runtime, &body)
+                        })
                     }))
                 }
             }
@@ -119,13 +130,17 @@ fn handle(session: Arc<Session>, mut request: Request) {
                 let caller = request_caller(&session, &request);
                 if acp_needs_mind(&body) {
                     mind_json(&session, || {
-                        crate::caller::with_caller(caller, || {
-                            crate::acp::handle_http(&session.runtime, &body)
+                        crate::caller::with_channel(Some("acp".into()), || {
+                            crate::caller::with_caller(caller, || {
+                                crate::acp::handle_http(&session.runtime, &body)
+                            })
                         })
                     })
                 } else {
-                    json_ok(crate::caller::with_caller(caller, || {
-                        crate::acp::handle_http(&session.runtime, &body)
+                    json_ok(crate::caller::with_channel(Some("acp".into()), || {
+                        crate::caller::with_caller(caller, || {
+                            crate::acp::handle_http(&session.runtime, &body)
+                        })
                     }))
                 }
             }
@@ -133,9 +148,13 @@ fn handle(session: Arc<Session>, mut request: Request) {
         },
         (Method::Post, "/a2c") => match read_body(&mut request) {
             Ok(body) => {
-                let caller = request_caller(&session, &request).or_else(|| Some("a2c".into()));
-                json_ok(crate::caller::with_caller(caller, || {
-                    crate::caller::with_remote_body(|| crate::a2c::handle(&session.runtime, &body))
+                let caller = request_caller(&session, &request);
+                json_ok(crate::caller::with_channel(Some("a2c".into()), || {
+                    crate::caller::with_caller(caller, || {
+                        crate::caller::with_remote_body(|| {
+                            crate::a2c::handle(&session.runtime, &body)
+                        })
+                    })
                 }))
             }
             Err(err) => json_err(400, &err),
@@ -238,7 +257,7 @@ fn caller_ok(session: &Session, request: &Request) -> bool {
 }
 
 fn request_caller(session: &Session, request: &Request) -> Option<String> {
-    crate::auth::caller_name(&session.runtime.home, &request_token(request))
+    crate::auth::enrollment_id(&session.runtime.home, &request_token(request))
 }
 
 fn request_token(request: &Request) -> String {

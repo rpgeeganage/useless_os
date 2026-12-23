@@ -23,6 +23,8 @@ struct Request {
     rights: String,
     #[serde(default)]
     caller: String,
+    #[serde(default)]
+    channel: String,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -158,6 +160,7 @@ fn turn_with(
             text: text.into(),
             rights: rights.into(),
             caller: caller.unwrap_or_default(),
+            channel: crate::caller::current_channel(),
         },
     )?;
     if reply.ok {
@@ -279,6 +282,7 @@ fn handle(state: Arc<Mutex<OwnerState>>, mut stream: TcpStream) -> Result<(), Ru
             request.text.trim(),
             request.rights.trim(),
             request.caller.trim(),
+            request.channel.trim(),
         ),
         other => Reply {
             ok: false,
@@ -293,7 +297,13 @@ fn handle(state: Arc<Mutex<OwnerState>>, mut stream: TcpStream) -> Result<(), Ru
     Ok(())
 }
 
-fn run_turn(state: &Arc<Mutex<OwnerState>>, text: &str, rights: &str, caller: &str) -> Reply {
+fn run_turn(
+    state: &Arc<Mutex<OwnerState>>,
+    text: &str,
+    rights: &str,
+    caller: &str,
+    channel: &str,
+) -> Reply {
     if text.is_empty() {
         return fail("user prompt is required");
     }
@@ -321,20 +331,27 @@ fn run_turn(state: &Arc<Mutex<OwnerState>>, text: &str, rights: &str, caller: &s
         Some(caller.to_string())
     };
     runtime.set_remote_mind(remote);
-    let result = crate::caller::with_caller(caller_name, || {
-        let work = || {
-            wait_for_model(&runtime.home)?;
-            let history = mind::working_set(&mind::load_history(&runtime.home)?);
-            let reply = runtime.turn(text, &history)?;
-            mind::append_turn(&runtime.home, text, &reply)?;
-            let _ = runtime.execute("self.read", None, None);
-            Ok::<String, RuntimeError>(reply)
-        };
-        if remote {
-            crate::caller::with_remote_mind(work)
-        } else {
-            work()
-        }
+    let channel_name = if channel.is_empty() {
+        None
+    } else {
+        Some(channel.to_string())
+    };
+    let result = crate::caller::with_channel(channel_name, || {
+        crate::caller::with_caller(caller_name, || {
+            let work = || {
+                wait_for_model(&runtime.home)?;
+                let history = mind::working_set(&mind::load_history(&runtime.home)?);
+                let reply = runtime.turn(text, &history)?;
+                mind::append_turn(&runtime.home, text, &reply)?;
+                let _ = runtime.execute("self.read", None, None);
+                Ok::<String, RuntimeError>(reply)
+            };
+            if remote {
+                crate::caller::with_remote_mind(work)
+            } else {
+                work()
+            }
+        })
     });
     runtime.set_remote_mind(false);
 

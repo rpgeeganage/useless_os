@@ -32,6 +32,10 @@ pub fn handle_http(runtime: &Runtime, body: &str) -> Value {
         .unwrap_or_else(|| caller::jsonrpc_err(Value::Null, -32603, "no response"))
 }
 
+pub fn handle(runtime: &Runtime, body: &str) -> Value {
+    handle_http(runtime, body)
+}
+
 fn handle_line(runtime: &Runtime, line: &str) -> Vec<Value> {
     let parsed: Value = match serde_json::from_str(line) {
         Ok(value) => value,

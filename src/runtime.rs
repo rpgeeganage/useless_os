@@ -87,21 +87,64 @@ impl Runtime {
         self.home.ensure_layout()?;
         let config = self.home.load_config()?;
         let verifying_key = parse_verifying_key(&config.owner_pub)?;
-        let bundle = bundle::load_verified(&config.trusted_dir, &verifying_key)?;
+        let (prepared, recovery) = crate::generation::prepare_boot(
+            &self.home,
+            &config.trusted_dir,
+            &verifying_key,
+        )
+        .map_err(RuntimeError::Message)?;
+        let Some(bundle) = prepared else {
+            return Err(RuntimeError::Message(format!(
+                "safe stop: {}",
+                recovery
+                    .rollback_reason
+                    .unwrap_or_else(|| "no safe generation".into())
+            )));
+        };
         ensure_driver_ready(&self.home, &bundle)?;
         backup_vault(&self.home)?;
-        gate::install_vault(&self.home, &bundle, &config.trusted_dir)?;
+        let install_from = if recovery.rollback_reason.is_some() {
+            crate::generation::restore_previous_bundle(&self.home, &verifying_key)
+                .map_err(RuntimeError::Message)?;
+            let previous = self.home.root.join("generations/previous");
+            let current = self.home.root.join("generations/current");
+            if previous.join("bundle.sig").exists() {
+                previous
+            } else {
+                current
+            }
+        } else {
+            config.trusted_dir.clone()
+        };
+        let bundle = if recovery.rollback_reason.is_some() {
+            crate::generation::restore_previous_bundle(&self.home, &verifying_key)
+                .map_err(RuntimeError::Message)?
+        } else {
+            bundle
+        };
+        gate::install_vault(&self.home, &bundle, &install_from)?;
+        if recovery.rollback_reason.is_none() {
+            crate::generation::remember_active(&self.home, &bundle, &config.trusted_dir)
+                .map_err(RuntimeError::Message)?;
+        }
         self.home.mark_booted()?;
+        let _ = crate::journal::rotate_boot(&self.home);
         let capacity = crate::capacity::remember(&self.home);
         let _ = crate::crypt::boot_unlock(&self.home);
         let _ = self.execute("self.read", None, None);
-        if capacity.limited.is_empty() {
-            Ok(format!("booted {}", bundle.bundle_hash))
+        let prefix = if recovery.rollback_reason.is_some() {
+            format!(
+                "recovered {} ({})",
+                bundle.bundle_hash,
+                recovery.rollback_reason.clone().unwrap_or_default()
+            )
         } else {
-            Ok(format!(
-                "booted {}\n{}",
-                bundle.bundle_hash, capacity.notice
-            ))
+            format!("booted {}", bundle.bundle_hash)
+        };
+        if capacity.limited.is_empty() {
+            Ok(prefix)
+        } else {
+            Ok(format!("{prefix}\n{}", capacity.notice))
         }
     }
 
@@ -177,9 +220,15 @@ impl Runtime {
             let dir = self.home.agent_dir(name);
             bundle.prompt = fs::read_to_string(dir.join("prompt.md"))?;
             let policy_raw = fs::read_to_string(dir.join("policy.json"))?;
-            bundle.policy = crate::policy::Policy::parse(&policy_raw)
-                .map_err(|err| RuntimeError::Message(err.to_string()))?;
-            bundle.policy_raw = policy_raw;
+            let parsed = crate::policy::Policy::parse(&policy_raw)
+                .or_else(|_| serde_json::from_str(&policy_raw).map_err(|err| RuntimeError::Message(err.to_string())))
+                .map_err(|err| match err {
+                    RuntimeError::Message(message) => RuntimeError::Message(message),
+                    other => other,
+                })?;
+            let signed = gate::load_vault_bundle(&self.home)?.policy;
+            bundle.policy = parsed.clamp_guest(&signed);
+            bundle.policy_raw = serde_json::to_string(&bundle.policy)?;
         }
         Ok(bundle)
     }

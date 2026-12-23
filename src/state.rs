@@ -72,7 +72,13 @@ impl Home {
     pub fn workspace_dir(&self) -> PathBuf {
         match &self.guest {
             Some(name) => self.root.join("workspace").join("agents").join(name),
-            None => self.root.join("workspace"),
+            None => {
+                if let Some(id) = crate::caller::current_caller() {
+                    self.root.join("workspace").join("callers").join(id)
+                } else {
+                    self.root.join("workspace")
+                }
+            }
         }
     }
 
@@ -91,7 +97,17 @@ impl Home {
     pub fn cwd_path(&self) -> PathBuf {
         match &self.guest {
             Some(name) => self.agent_dir(name).join("cwd"),
-            None => self.root.join("cwd"),
+            None => {
+                if let Some(id) = crate::caller::current_caller() {
+                    self.root
+                        .join("workspace")
+                        .join("callers")
+                        .join(id)
+                        .join("cwd")
+                } else {
+                    self.root.join("cwd")
+                }
+            }
         }
     }
 
@@ -106,7 +122,17 @@ impl Home {
     pub fn history_path(&self) -> PathBuf {
         match &self.guest {
             Some(name) => self.agent_dir(name).join("history.jsonl"),
-            None => self.mind_dir().join("history.jsonl"),
+            None => {
+                if let Some(id) = crate::caller::current_caller() {
+                    self.mind_dir()
+                        .join("callers")
+                        .join(id)
+                        .join(crate::caller::current_channel())
+                        .join("history.jsonl")
+                } else {
+                    self.mind_dir().join("history.jsonl")
+                }
+            }
         }
     }
 

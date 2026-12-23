@@ -72,17 +72,39 @@ pub fn issue_caller(home: &Home, name: &str) -> Result<String, String> {
         return Err("turn caller authentication on before issuing a caller token".into());
     }
     let token = hex::encode(rand::random::<[u8; 16]>());
-    let mut callers = load_callers(home);
-    callers.insert(name.clone(), token.clone());
-    save_callers(home, &callers)?;
+    let mut callers = load_records(home);
+    let enrollment = callers
+        .get(&name)
+        .map(|record| record.id.clone())
+        .unwrap_or_else(|| format!("enr-{}", hex::encode(rand::random::<[u8; 8]>())));
+    callers.insert(
+        name.clone(),
+        CallerRecord {
+            token: token.clone(),
+            id: enrollment,
+        },
+    );
+    save_records(home, &callers)?;
     Ok(format!("caller {name} token {token}"))
+}
+
+fn save_records(
+    home: &Home,
+    callers: &std::collections::BTreeMap<String, CallerRecord>,
+) -> Result<(), String> {
+    fs::create_dir_all(home.secrets_dir()).map_err(|err| err.to_string())?;
+    crate::state::write_private(
+        &callers_path(home),
+        &serde_json::to_string(callers).map_err(|err| err.to_string())?,
+    )
+    .map_err(|err| err.to_string())
 }
 
 pub fn list_callers(home: &Home) -> Result<String, String> {
     if home.guest.is_some() {
         return Err("a guest cannot list caller tokens".into());
     }
-    let names: Vec<String> = load_callers(home).into_keys().collect();
+    let names: Vec<String> = load_records(home).into_keys().collect();
     serde_json::to_string_pretty(&names).map_err(|err| err.to_string())
 }
 
@@ -91,11 +113,11 @@ pub fn revoke_caller(home: &Home, name: &str) -> Result<String, String> {
         return Err("a guest cannot revoke a caller token".into());
     }
     let name = clean_caller_name(name)?;
-    let mut callers = load_callers(home);
+    let mut callers = load_records(home);
     if callers.remove(&name).is_none() {
         return Err(format!("no caller named {name}"));
     }
-    save_callers(home, &callers)?;
+    save_records(home, &callers)?;
     Ok(format!("revoked caller {name}"))
 }
 
@@ -108,14 +130,33 @@ pub fn token_accepted(home: &Home, offered: &str) -> bool {
             return true;
         }
     }
-    load_callers(home).values().any(|token| token == offered)
+    load_records(home)
+        .values()
+        .any(|record| record.token == offered)
 }
 
 pub fn caller_name(home: &Home, offered: &str) -> Option<String> {
-    load_callers(home)
+    load_records(home)
         .into_iter()
-        .find(|(_, token)| token == offered)
+        .find(|(_, record)| record.token == offered)
         .map(|(name, _)| name)
+}
+
+pub fn enrollment_id(home: &Home, offered: &str) -> Option<String> {
+    load_records(home)
+        .into_iter()
+        .find(|(_, record)| record.token == offered)
+        .map(|(_, record)| record.id)
+}
+
+pub fn named_token(home: &Home, offered: &str) -> bool {
+    enrollment_id(home, offered).is_some()
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+struct CallerRecord {
+    token: String,
+    id: String,
 }
 
 fn clean_caller_name(name: &str) -> Result<String, String> {
@@ -132,23 +173,29 @@ fn clean_caller_name(name: &str) -> Result<String, String> {
     Ok(name.to_string())
 }
 
-fn load_callers(home: &Home) -> std::collections::BTreeMap<String, String> {
-    fs::read_to_string(callers_path(home))
-        .ok()
-        .and_then(|raw| serde_json::from_str(&raw).ok())
-        .unwrap_or_default()
-}
-
-fn save_callers(
-    home: &Home,
-    callers: &std::collections::BTreeMap<String, String>,
-) -> Result<(), String> {
-    fs::create_dir_all(home.secrets_dir()).map_err(|err| err.to_string())?;
-    crate::state::write_private(
-        &callers_path(home),
-        &serde_json::to_string(callers).map_err(|err| err.to_string())?,
-    )
-    .map_err(|err| err.to_string())
+fn load_records(home: &Home) -> std::collections::BTreeMap<String, CallerRecord> {
+    let Ok(raw) = fs::read_to_string(callers_path(home)) else {
+        return Default::default();
+    };
+    if let Ok(records) = serde_json::from_str::<std::collections::BTreeMap<String, CallerRecord>>(&raw)
+    {
+        return records;
+    }
+    let Ok(legacy) = serde_json::from_str::<std::collections::BTreeMap<String, String>>(&raw) else {
+        return Default::default();
+    };
+    legacy
+        .into_iter()
+        .map(|(name, token)| {
+            (
+                name,
+                CallerRecord {
+                    token,
+                    id: format!("enr-{}", hex::encode(rand::random::<[u8; 8]>())),
+                },
+            )
+        })
+        .collect()
 }
 
 pub fn ensure_web_token(home: &Home) -> Result<String, String> {

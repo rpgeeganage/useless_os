@@ -16,7 +16,15 @@ pub fn load_history(home: &Home) -> Result<Vec<String>, StateError> {
         .lines()
         .map(str::trim)
         .filter(|line| !line.is_empty())
-        .map(ToOwned::to_owned)
+        .map(|line| {
+            if let Ok(value) = serde_json::from_str::<serde_json::Value>(line) {
+                let user = value.get("user").and_then(|item| item.as_str()).unwrap_or("");
+                let agent = value.get("agent").and_then(|item| item.as_str()).unwrap_or("");
+                format!("user: {user}\nagent: {agent}")
+            } else {
+                line.to_string()
+            }
+        })
         .collect())
 }
 
@@ -28,8 +36,13 @@ pub fn append_turn(home: &Home, user: &str, agent: &str) -> Result<(), StateErro
         .create(true)
         .append(true)
         .open(home.history_path())?;
-    writeln!(file, "user: {user}")?;
-    writeln!(file, "agent: {agent}")?;
+    if crate::caller::current_caller().is_some() {
+        let line = serde_json::json!({ "user": user, "agent": agent });
+        writeln!(file, "{line}")?;
+    } else {
+        writeln!(file, "user: {user}")?;
+        writeln!(file, "agent: {agent}")?;
+    }
     Ok(())
 }
 

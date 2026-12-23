@@ -85,8 +85,13 @@ fn boot_requires_a_valid_signature() {
     runtime.boot().unwrap();
 
     fs::write(root.join("trusted/prompt.md"), "tampered\n").unwrap();
-    let err = runtime.boot().unwrap_err().to_string();
-    assert!(err.contains("signature"), "{err}");
+    let recovered = runtime.boot().unwrap();
+    assert!(
+        recovered.contains("recovered") || recovered.contains("signature"),
+        "{recovered}"
+    );
+    let recovery = useless_os::generation::last_recovery(&runtime.home).unwrap();
+    assert_eq!(recovery.rollback_reason.as_deref(), Some("signature failed"));
 }
 
 #[test]
@@ -1361,4 +1366,485 @@ fn remote_mind_refuses_owner_jobs() {
     let again = runtime.intend("what can you do").unwrap();
     assert!(again.contains("stub heard: what can you do"), "{again}");
     stop_owner(&root);
+}
+
+#[test]
+fn f07_guest_rights_follow_signed_policy_and_recheck() {
+    let root = temp_root();
+    fs::write(
+        root.join("trusted/policy.json"),
+        r#"{
+          "version": 1,
+          "filesystem": { "read": ["workspace", "prompt", "skills"], "write": ["workspace"] },
+          "network": { "default": "deny", "allow": [] },
+          "guests": { "max": 1 },
+          "llm": { "drivers": ["stub", "openai"] },
+          "actions": ["health.read", "pkg.install", "self.read", "prompt.read", "skill.list", "guest.build", "guest.list", "guest.kill"]
+        }"#,
+    )
+    .unwrap();
+    let runtime = boot(&root);
+    let signed = runtime.current_bundle().unwrap().policy;
+    let subset = signed.guest_subset();
+    assert!(subset.actions.iter().any(|item| item == "health.read"));
+    assert!(!subset.actions.iter().any(|item| item == "pkg.install"));
+    assert!(subset.actions.iter().all(|item| signed.allows(item)));
+
+    runtime
+        .execute("guest.build", Some("probe"), Some("read health"))
+        .unwrap();
+    let guest_home = useless_os::state::Home::for_guest(root.join("var"), "probe");
+    let guest = Runtime::from_home(guest_home, root.join("trusted"));
+    guest.execute("health.read", None, None).unwrap();
+    let denied = guest
+        .execute("pkg.install", Some("curl"), None)
+        .unwrap_err()
+        .to_string();
+    assert!(denied.contains("not allowed") || denied.contains("not_in_policy"), "{denied}");
+
+    let discovered = useless_os::a2c::tools(&runtime);
+    let names: Vec<String> = discovered["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|tool| tool["name"].as_str().map(|name| name.to_string()))
+        .collect();
+    assert!(names.iter().any(|name| name == "health.read"), "{names:?}");
+    assert!(!names.iter().any(|name| name == "pkg.install"), "{names:?}");
+
+    let vault_policy = root.join("var/vault/policy.json");
+    let mut vault: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&vault_policy).unwrap()).unwrap();
+    vault["actions"] = serde_json::json!(["pkg.install", "self.read"]);
+    fs::write(&vault_policy, serde_json::to_vec_pretty(&vault).unwrap()).unwrap();
+    let stale = guest.execute("health.read", None, None).unwrap_err().to_string();
+    assert!(
+        stale.contains("not allowed") || stale.contains("not_in_policy") || stale.contains("denied"),
+        "{stale}"
+    );
+
+    let _ = runtime.execute("guest.kill", Some("probe"), None);
+}
+
+#[test]
+fn f07_capacity_reduction_hides_and_denies_script_run() {
+    let root = temp_root();
+    let runtime = boot(&root);
+    runtime
+        .execute("script.run", Some("inline"), Some("print(1)"))
+        .ok();
+    fs::write(root.join("var/capacity.stub"), "ram_kb 1048576\ncpu_count 1\n").unwrap();
+    let rights = useless_os::rights::effective(
+        &runtime.home,
+        &runtime.current_bundle().unwrap().policy,
+        useless_os::rights::Actor::Owner,
+    );
+    assert!(!rights
+        .allowed_actions
+        .iter()
+        .any(|item| item == "script.run"));
+    let denied = runtime
+        .execute("script.run", Some("inline"), Some("print(1)"))
+        .unwrap_err()
+        .to_string();
+    assert!(
+        denied.contains("limited") || denied.contains("capacity") || denied.contains("denied"),
+        "{denied}"
+    );
+}
+
+#[test]
+fn f08_named_callers_keep_private_files_and_history() {
+    let root = temp_root();
+    let runtime = boot(&root);
+    runtime
+        .execute("file.write", Some("marker.txt"), Some("operator-marker"))
+        .unwrap();
+    useless_os::caller::with_channel(Some("a2c".into()), || {
+        useless_os::caller::with_caller(Some("enr-desk".into()), || {
+            runtime
+                .execute("file.write", Some("marker.txt"), Some("desk-marker"))
+                .unwrap();
+            let text = runtime.execute("file.read", Some("marker.txt"), None).unwrap();
+            assert_eq!(text, "desk-marker");
+        });
+    });
+    useless_os::caller::with_channel(Some("a2a".into()), || {
+        useless_os::caller::with_caller(Some("enr-night".into()), || {
+            runtime
+                .execute("file.write", Some("marker.txt"), Some("night-marker"))
+                .unwrap();
+            let text = runtime.execute("file.read", Some("marker.txt"), None).unwrap();
+            assert_eq!(text, "night-marker");
+        });
+    });
+    let owner = runtime.execute("file.read", Some("marker.txt"), None).unwrap();
+    assert_eq!(owner, "operator-marker");
+    let desk = fs::read_to_string(root.join("var/workspace/callers/enr-desk/marker.txt")).unwrap();
+    let night = fs::read_to_string(root.join("var/workspace/callers/enr-night/marker.txt")).unwrap();
+    assert_eq!(desk, "desk-marker");
+    assert_eq!(night, "night-marker");
+
+    useless_os::mind::append_turn(&runtime.home, "owner-only", "owner-reply").unwrap();
+    useless_os::caller::with_channel(Some("a2a".into()), || {
+        useless_os::caller::with_caller(Some("enr-desk".into()), || {
+            useless_os::mind::append_turn(&runtime.home, "desk-secret", "desk-reply").unwrap();
+            let history = useless_os::mind::load_history(&runtime.home).unwrap().join("\n");
+            assert!(history.contains("desk-secret"), "{history}");
+            assert!(!history.contains("owner-only"), "{history}");
+            assert!(!history.contains("night-marker"), "{history}");
+            let prompt = useless_os::agent::rendered_input(&runtime, "continue").unwrap();
+            assert!(prompt.contains("desk-secret"), "{prompt}");
+            assert!(!prompt.contains("owner-only"), "{prompt}");
+        });
+    });
+    let restarted = Runtime::new(root.join("var"), root.join("trusted"));
+    restarted.boot().unwrap();
+    useless_os::caller::with_channel(Some("a2a".into()), || {
+        useless_os::caller::with_caller(Some("enr-desk".into()), || {
+            let text = restarted.execute("file.read", Some("marker.txt"), None).unwrap();
+            assert_eq!(text, "desk-marker");
+            let history = useless_os::mind::load_history(&restarted.home).unwrap().join("\n");
+            assert!(history.contains("desk-secret"), "{history}");
+            assert!(!history.contains("owner-only"), "{history}");
+            let prompt = useless_os::agent::rendered_input(&restarted, "continue").unwrap();
+            assert!(prompt.contains("desk-secret"), "{prompt}");
+            assert!(!prompt.contains("owner-only"), "{prompt}");
+        });
+    });
+    useless_os::caller::with_caller(Some("enr-night".into()), || {
+        let text = restarted.execute("file.read", Some("marker.txt"), None).unwrap();
+        assert_eq!(text, "night-marker");
+    });
+    let desk_runtime = runtime.clone();
+    let night_runtime = runtime.clone();
+    let desk_thread = thread::spawn(move || {
+        useless_os::caller::with_caller(Some("enr-desk".into()), || {
+            desk_runtime
+                .execute("file.write", Some("live.txt"), Some("desk-live"))
+                .unwrap();
+            desk_runtime.execute("file.read", Some("live.txt"), None).unwrap()
+        })
+    });
+    let night_thread = thread::spawn(move || {
+        useless_os::caller::with_caller(Some("enr-night".into()), || {
+            night_runtime
+                .execute("file.write", Some("live.txt"), Some("night-live"))
+                .unwrap();
+            night_runtime.execute("file.read", Some("live.txt"), None).unwrap()
+        })
+    });
+    assert_eq!(desk_thread.join().unwrap(), "desk-live");
+    assert_eq!(night_thread.join().unwrap(), "night-live");
+    useless_os::caller::with_caller(Some("enr-desk".into()), || {
+        useless_os::caller::save_task(
+            &runtime.home,
+            &serde_json::json!({"id":"task-desk","caller":"enr-desk","status":{"state":"TASK_STATE_COMPLETED"}}),
+        )
+        .unwrap();
+        std::fs::create_dir_all(runtime.home.mind_dir().join("acp")).unwrap();
+        std::fs::write(
+            runtime.home.mind_dir().join("acp/sess-desk.json"),
+            r#"{"caller":"enr-desk"}"#,
+        )
+        .unwrap();
+    });
+    let restarted = Runtime::new(root.join("var"), root.join("trusted"));
+    restarted.boot().unwrap();
+    useless_os::caller::with_caller(Some("enr-desk".into()), || {
+        let tasks = useless_os::caller::list_tasks(&restarted.home);
+        assert!(tasks.iter().any(|task| task["id"] == "task-desk" && useless_os::caller::task_visible(task)));
+        let prompt = useless_os::acp::handle(
+            &restarted,
+            r#"{"jsonrpc":"2.0","id":1,"method":"session/prompt","params":{"sessionId":"sess-desk","prompt":"desk session"}}"#,
+        );
+        let blob = serde_json::to_string(&prompt).unwrap();
+        assert!(blob.contains("stub heard: desk session") || blob.contains("desk session"), "{blob}");
+    });
+    useless_os::caller::with_caller(Some("enr-night".into()), || {
+        let tasks = useless_os::caller::list_tasks(&restarted.home);
+        assert!(!tasks.iter().any(|task| task["id"] == "task-desk" && useless_os::caller::task_visible(task)));
+        let prompt = useless_os::acp::handle(
+            &restarted,
+            r#"{"jsonrpc":"2.0","id":2,"method":"session/prompt","params":{"sessionId":"sess-desk","prompt":"night peek"}}"#,
+        );
+        let blob = serde_json::to_string(&prompt).unwrap();
+        assert!(blob.contains("not found") || blob.contains("error"), "{blob}");
+    });
+}
+
+#[test]
+fn f26_owner_can_rehearse_when_granted() {
+    let root = temp_root();
+    let policy = fs::read_to_string(root.join("trusted/policy.json")).unwrap();
+    fs::write(
+        root.join("trusted/policy.json"),
+        policy.replace(
+            "\"watch.read\"",
+            "\"watch.read\", \"watch.rehearse\"",
+        ),
+    )
+    .unwrap();
+    let runtime = boot(&root);
+    let output = runtime
+        .execute("watch.rehearse", Some("import.v1"), None)
+        .unwrap();
+    let value: serde_json::Value = serde_json::from_str(&output).unwrap();
+    assert_eq!(value["schema"], 1);
+    assert_eq!(value["simulated"], true);
+    assert_eq!(value["satisfied_run"], 7);
+    assert_eq!(value["missing_run"], 8);
+    assert_eq!(value["unknown_run"], 9);
+    assert_eq!(value["omitted_seq"], 2);
+    let bad = runtime
+        .execute("watch.rehearse", Some("other"), None)
+        .unwrap_err()
+        .to_string();
+    assert!(bad.contains("unsupported"), "{bad}");
+    let text = runtime
+        .execute("watch.rehearse", Some("import.v1"), Some("nope"))
+        .unwrap_err()
+        .to_string();
+    assert!(text.contains("free text"), "{text}");
+}
+
+#[test]
+fn f26_rehearse_is_denied_without_grant() {
+    let root = temp_root();
+    let runtime = boot(&root);
+    let denied = runtime
+        .execute("watch.rehearse", Some("import.v1"), None)
+        .unwrap_err()
+        .to_string();
+    assert!(denied.contains("not allowed"), "{denied}");
+    let tools = useless_os::a2c::tools(&runtime);
+    let names = tools["tools"].as_array().unwrap();
+    assert!(!names.iter().any(|tool| tool["name"] == "watch.rehearse"));
+}
+
+#[test]
+fn f11_receipts_cover_write_read_and_hide_secrets() {
+    let root = temp_root();
+    let runtime = boot(&root);
+    runtime
+        .execute("file.write", Some("note.txt"), Some("hello SECRET-MARKER-xyz"))
+        .unwrap();
+    runtime.execute("file.read", Some("note.txt"), None).unwrap();
+    let blob = useless_os::receipt::serialized(&runtime.home);
+    assert!(blob.contains("file.write"), "{blob}");
+    assert!(blob.contains("file.read"), "{blob}");
+    assert!(blob.contains("\"status\":\"verified\"") || blob.contains("\"status\": \"verified\""), "{blob}");
+    assert!(!blob.contains("SECRET-MARKER-xyz"), "{blob}");
+    let owner_receipts: Vec<_> = blob
+        .lines()
+        .filter_map(|line| serde_json::from_str::<useless_os::receipt::Receipt>(line).ok())
+        .filter(|item| item.actor_id == "owner")
+        .collect();
+    assert!(owner_receipts.iter().any(|item| item.action == "file.write"));
+    assert!(owner_receipts.iter().any(|item| item.action == "file.read" && item.status == "verified"));
+    let write_id = owner_receipts
+        .iter()
+        .find(|item| item.action == "file.write")
+        .unwrap()
+        .request_id
+        .clone();
+    assert!(useless_os::receipt::load(&runtime.home, &write_id, "night")
+        .unwrap()
+        .is_empty());
+    fs::write(root.join("var/mind/fail.finish"), "1").unwrap();
+    let unknown = runtime
+        .execute("file.write", Some("uncertain.txt"), Some("effect"))
+        .unwrap_err()
+        .to_string();
+    assert!(unknown.contains("unknown"), "{unknown}");
+    assert_eq!(
+        fs::read_to_string(root.join("var/workspace/uncertain.txt")).unwrap(),
+        "effect"
+    );
+    fs::remove_file(root.join("var/mind/fail.finish")).unwrap();
+    fs::remove_file(root.join("var/mind/receipts.jsonl")).ok();
+    fs::create_dir_all(root.join("var/mind/receipts.jsonl")).unwrap();
+    let blocked = runtime
+        .execute("file.write", Some("blocked.txt"), Some("nope"))
+        .unwrap_err()
+        .to_string();
+    assert!(blocked.contains("audit start failed"), "{blocked}");
+    assert!(!root.join("var/workspace/blocked.txt").exists());
+}
+
+#[test]
+fn f19_guest_cannot_run_scripts_or_code() {
+    let root = temp_root();
+    let runtime = boot(&root);
+    runtime
+        .execute("guest.build", Some("held"), Some("stay confined"))
+        .unwrap();
+    let guest = Runtime::from_home(
+        useless_os::state::Home::for_guest(root.join("var"), "held"),
+        root.join("trusted"),
+    );
+    let script = guest
+        .execute("script.run", Some("inline"), Some("echo no"))
+        .unwrap_err()
+        .to_string();
+    assert!(
+        script.contains("not allowed") || script.contains("denied"),
+        "{script}"
+    );
+    let code = guest
+        .execute("code.run", Some("hello.py"), None)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        code.contains("not allowed") || code.contains("denied"),
+        "{code}"
+    );
+    guest
+        .execute("file.write", Some("note.txt"), Some("guest-only"))
+        .unwrap();
+    assert!(root.join("var/workspace/agents/held/note.txt").exists());
+    assert!(!root.join("var/workspace/note.txt").exists());
+    let owner_escape = guest
+        .execute("file.read", Some("../note.txt"), None)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        owner_escape.contains("escapes") || owner_escape.contains("denied"),
+        "{owner_escape}"
+    );
+    let listed = runtime.execute("guest.list", None, None).unwrap();
+    assert!(listed.contains("workspace/agents/held"), "{listed}");
+    assert!(!listed.contains("script.run"), "{listed}");
+    let _ = runtime.execute("guest.kill", Some("held"), None);
+    let listed = runtime.execute("guest.list", None, None).unwrap();
+    assert!(listed.contains("\"alive\": false"), "{listed}");
+    let guests = runtime.home.load_guests().unwrap();
+    let mut stale = guests;
+    if let Some(guest) = stale.iter_mut().find(|item| item.name == "held") {
+        guest.pid = 1;
+        guest.alive = true;
+        guest.stopped = false;
+    }
+    runtime.home.save_guests(&stale).unwrap();
+    let listed = runtime.execute("guest.list", None, None).unwrap();
+    assert!(listed.contains("\"alive\": false"), "{listed}");
+    let guest_policy = root.join("var/agents/held/policy.json");
+    if guest_policy.exists() {
+        fs::write(
+            &guest_policy,
+            r#"{"version":1,"filesystem":{"read":["workspace"],"write":["workspace"]},"network":{"default":"deny","allow":[]},"guests":{"max":0},"llm":{"drivers":["stub"]},"actions":["script.run","file.read"]}"#,
+        )
+        .unwrap();
+    }
+    let revived = Runtime::from_home(
+        useless_os::state::Home::for_guest(root.join("var"), "held"),
+        root.join("trusted"),
+    );
+    let denied = revived
+        .execute("script.run", Some("inline"), Some("echo no"))
+        .unwrap_err()
+        .to_string();
+    assert!(denied.contains("not allowed") || denied.contains("denied"), "{denied}");
+    fs::create_dir_all(root.join("var/agents/held")).unwrap();
+    fs::write(root.join("var/agents/held/timeout"), "1").unwrap();
+    let listed = runtime.execute("guest.list", None, None).unwrap();
+    assert!(listed.contains("timeout"), "{listed}");
+    assert!(listed.contains("workspace/agents/held"), "{listed}");
+}
+
+#[test]
+fn f15_modified_companion_invalidates_signature() {
+    let root = temp_root();
+    let runtime = Runtime::new(root.join("var"), root.join("trusted"));
+    runtime.init().unwrap();
+    fs::write(
+        root.join("trusted/skills/help/check.json"),
+        r#"{"actions":["file.write"],"check":"file_equals","max_tools":2}"#,
+    )
+    .unwrap();
+    runtime.sign().unwrap();
+    runtime.boot().unwrap();
+    fs::write(
+        root.join("trusted/skills/help/check.json"),
+        r#"{"actions":["file.write"],"check":"file_equals","max_tools":9}"#,
+    )
+    .unwrap();
+    let recovered = runtime.boot().unwrap();
+    assert!(recovered.contains("recovered"), "{recovered}");
+    let recovery = useless_os::generation::last_recovery(&runtime.home).unwrap();
+    assert_eq!(recovery.rollback_reason.as_deref(), Some("signature failed"));
+    let skill = runtime
+        .execute("skill.read", Some("help"), Some("ok"))
+        .unwrap();
+    assert!(skill.contains("check:file_equals"), "{skill}");
+    assert!(skill.contains("loaded:true"), "{skill}");
+    runtime
+        .execute("file.write", Some("report.txt"), Some("ok"))
+        .unwrap();
+    let job = useless_os::skillcheck::last(&runtime.home).unwrap();
+    assert_eq!(job.skill_ref, "help");
+    assert_eq!(job.check_id, "file_equals");
+    assert_eq!(job.result, "verified");
+    let companion =
+        useless_os::skillcheck::load(&root.join("var/vault/skills/help/check.json")).unwrap();
+    assert_eq!(
+        useless_os::skillcheck::dispatch(
+            &companion,
+            1,
+            true,
+            "ok",
+            &root.join("var/workspace/report.txt"),
+            true,
+        ),
+        useless_os::skillcheck::CheckResult::Verified
+    );
+    runtime
+        .execute("file.write", Some("report.txt"), Some("nope"))
+        .unwrap();
+    let mismatch = useless_os::skillcheck::last(&runtime.home).unwrap();
+    assert_eq!(mismatch.result, "mismatch");
+}
+
+#[test]
+fn f06_body_copy_emits_verified_observation() {
+    let root = temp_root();
+    let runtime = boot(&root);
+    fs::create_dir_all(root.join("var/media.stub")).unwrap();
+    fs::write(root.join("var/media.stub/note.txt"), "alpha").unwrap();
+    runtime
+        .execute("media.copy_in", Some("stub/note.txt"), Some("note.txt"))
+        .unwrap();
+    let run = useless_os::journal::open_run_for(&runtime.home, "disk", "stub")
+        .unwrap()
+        .expect("stub run");
+    let page = useless_os::journal::read_run(&runtime.home, &run, 0, 20, "owner").unwrap();
+    assert!(
+        page.observations.iter().any(|item| item.kind == "CopyVerified"),
+        "{page:?}"
+    );
+    assert!(useless_os::journal::record_kind(
+        &runtime.home,
+        &run,
+        "CopyVerified",
+        "complete",
+        Some("caller")
+    )
+    .is_err());
+}
+
+#[test]
+fn f20_boot_recovers_previous_signed_generation() {
+    let root = temp_root();
+    let runtime = boot(&root);
+    runtime
+        .execute("file.write", Some("keep.txt"), Some("same"))
+        .unwrap();
+    fs::write(root.join("trusted/prompt.md"), "broken generation\n").unwrap();
+    let recovered = runtime.boot().unwrap();
+    assert!(recovered.contains("recovered"), "{recovered}");
+    let kept = runtime.execute("file.read", Some("keep.txt"), None).unwrap();
+    assert_eq!(kept, "same");
+    let recovery = useless_os::generation::last_recovery(&runtime.home).unwrap();
+    assert_eq!(recovery.health, "ready");
+    assert!(recovery.rollback_reason.is_some());
 }

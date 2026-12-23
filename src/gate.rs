@@ -67,7 +67,36 @@ pub fn execute(
         audit(home, request.action, "deny", &reason)?;
         return Err(GateError::Denied(reason));
     }
+    let actor = crate::rights::actor_for(
+        home,
+        crate::caller::remote_body(),
+        remote_mind || crate::caller::remote_mind(),
+    );
+    if !crate::rights::allows(home, &bundle.policy, actor, request.action) {
+        let denial = crate::rights::deny_reason(home, &bundle.policy, actor, request.action);
+        audit(home, request.action, "deny", &denial.code)?;
+        return Err(GateError::Denied(format!(
+            "{} denied ({})",
+            request.action, denial.code
+        )));
+    }
 
+    let request_id = format!(
+        "req-{}",
+        hex::encode(rand::random::<[u8; 6]>())
+    );
+    let actor_id = crate::caller::current_caller().unwrap_or_else(|| "owner".into());
+    crate::receipt::start(
+        home,
+        &request_id,
+        &actor_id,
+        &crate::caller::current_channel(),
+        request.action,
+        bundle.policy.version,
+    )
+    .map_err(|err| GateError::Denied(format!("audit start failed: {err}")))?;
+
+    let started = std::time::Instant::now();
     let result = match request.action {
         "self.read" => read_self(home, bundle),
         "prompt.read" => read_prompt(home, &bundle.policy),
@@ -89,7 +118,7 @@ pub fn execute(
         "dir.delete" => delete_dir(home, &bundle.policy, request.target),
         "dir.copy" => copy_dir(home, &bundle.policy, request.target, request.text),
         "skill.list" => list_skills(bundle, &bundle.policy),
-        "skill.read" => read_skill(bundle, &bundle.policy, request.target),
+        "skill.read" => read_skill(home, bundle, &bundle.policy, request.target, request.text),
         "secret.ask" => ask_secret(home, request.target),
         "secret.store" => crate::secret::store_remote(home, request.target, request.text)
             .map_err(GateError::Denied),
@@ -106,6 +135,8 @@ pub fn execute(
         "user.list" => list_users(home),
         "sys.log" => read_machine_log(home, request.target),
         "log.read" => read_log(home, request.target),
+        "watch.rehearse" => crate::rehearse::rehearse_json(request.target.unwrap_or(""), request.text)
+            .map_err(GateError::Denied),
         "file.stat" => stat_file(home, &bundle.policy, request.target),
         "file.pack" => pack_file(home, &bundle.policy, request.target, request.text),
         "file.unpack" => unpack_file(home, &bundle.policy, request.target, request.text),
@@ -170,7 +201,18 @@ pub fn execute(
         "patrol.read" => owner_world(home, || crate::patrol::read(home)),
         "media.list" => owner_world(home, || crate::media::list(home)),
         "media.copy_in" => owner_world(home, || {
-            crate::media::copy_in(home, request.target, request.text)
+            let devices = crate::events::scan(home);
+            let _ = crate::journal::sync_stub_sources(home, &devices);
+            let copied = crate::media::copy_in(home, request.target, request.text)?;
+            if let (Some(target), Some(dest_name)) = (request.target, request.text) {
+                if let (Ok(source), Ok(dest)) = (
+                    crate::media::source_file(home, target),
+                    crate::media::dest_file(home, dest_name),
+                ) {
+                    let _ = crate::journal::verify_open_stub_copy(home, &source, &dest);
+                }
+            }
+            Ok(copied)
         }),
         "media.copy_out" => owner_world(home, || {
             crate::media::copy_out(home, request.target, request.text)
@@ -253,6 +295,37 @@ pub fn execute(
         Ok(_) => audit(home, request.action, "allow", "")?,
         Err(GateError::Denied(reason)) => audit(home, request.action, "deny", reason)?,
         Err(_) => audit(home, request.action, "error", "runtime error")?,
+    }
+    let status = match &result {
+        Ok(_) if request.action == "file.read" => "verified",
+        Ok(_) => "applied",
+        Err(GateError::Denied(_)) => "denied",
+        Err(_) => "unknown",
+    };
+    let reason = match &result {
+        Ok(_) => "",
+        Err(GateError::Denied(reason)) => reason.as_str(),
+        Err(_) => "runtime error",
+    };
+    if crate::receipt::finish(
+        home,
+        &request_id,
+        &actor_id,
+        &crate::caller::current_channel(),
+        request.action,
+        bundle.policy.version,
+        status,
+        reason,
+        request
+            .target
+            .filter(|_| result.is_ok())
+            .map(|value| value.to_string()),
+        started.elapsed().as_millis() as u64,
+    )
+    .is_err()
+        && result.is_ok()
+    {
+        return Err(GateError::Denied("effect unknown after receipt write failure".into()));
     }
     result
 }
@@ -649,13 +722,28 @@ fn list_skills(bundle: &Bundle, policy: &Policy) -> Result<String, GateError> {
     Ok(crate::skills::catalog(&bundle.skills))
 }
 
-fn read_skill(bundle: &Bundle, policy: &Policy, target: Option<&str>) -> Result<String, GateError> {
+fn read_skill(
+    home: &Home,
+    bundle: &Bundle,
+    policy: &Policy,
+    target: Option<&str>,
+    text: Option<&str>,
+) -> Result<String, GateError> {
     if !policy.can_read("skills") {
         return Err(GateError::Denied("skill read is not allowed".into()));
     }
     let name = target.ok_or_else(|| GateError::Denied("skill name is required".into()))?;
     let skill = crate::skills::find(&bundle.skills, name)
         .ok_or_else(|| GateError::Denied(format!("skill {name} was not found")))?;
+    let companion = home.vault_dir().join("skills").join(name).join("check.json");
+    if companion.is_file() {
+        let check = crate::skillcheck::load(&companion).map_err(GateError::Denied)?;
+        let bound = crate::skillcheck::bind(home, name, &check, text).map_err(GateError::Denied)?;
+        return Ok(format!(
+            "{}\ncheck:{} max_tools:{}\nskill_ref:{} loaded:{}",
+            skill.body, check.check, check.max_tools, bound.skill_ref, bound.loaded
+        ));
+    }
     Ok(skill.body.clone())
 }
 
@@ -808,6 +896,8 @@ fn write_file(
         fs::create_dir_all(parent)?;
     }
     fs::write(&path, text.unwrap_or(""))?;
+    let read_ok = policy.can_read("workspace");
+    let _ = crate::skillcheck::after_write(home, &path, text.unwrap_or(""), read_ok);
     Ok(format!("wrote {}", target.unwrap_or("")))
 }
 
@@ -955,7 +1045,29 @@ fn valid_guest_name(name: &str) -> bool {
 
 fn list_guests(home: &Home) -> Result<String, GateError> {
     let guests = refresh_guests(home)?;
-    Ok(serde_json::to_string_pretty(&guests)?)
+    let policy = load_vault_bundle(home)?.policy;
+    let mut rows = Vec::new();
+    for guest in guests {
+        let guest_home = Home::for_guest(&home.root, &guest.name);
+        let actions = crate::rights::effective(
+            &guest_home,
+            &policy.guest_subset(),
+            crate::rights::Actor::Guest,
+        )
+        .allowed_actions;
+        let timed_out = guest.stopped && !guest.alive
+            || home.agent_dir(&guest.name).join("timeout").exists();
+        let limits = crate::guestlimit::summary(&guest.name, actions, timed_out);
+        rows.push(serde_json::json!({
+            "name": guest.name,
+            "pid": guest.pid,
+            "alive": guest.alive,
+            "job": guest.job,
+            "stopped": guest.stopped,
+            "limits": limits,
+        }));
+    }
+    Ok(serde_json::to_string_pretty(&rows)?)
 }
 
 fn kill_guest(home: &Home, target: Option<&str>) -> Result<String, GateError> {
@@ -1431,10 +1543,19 @@ fn audit(home: &Home, action: &str, decision: &str, detail: &str) -> Result<(), 
         .create(true)
         .append(true)
         .open(home.audit_path())?;
+    let actor = crate::caller::current_caller().unwrap_or_else(|| "owner".into());
     let line = serde_json::json!({
         "action": action,
         "decision": decision,
-        "detail": detail,
+        "detail": if detail.contains("SECRET") { "redacted" } else { detail },
+        "version": 1,
+        "utc": std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0),
+        "request_id": format!("req-{}", actor),
+        "actor_id": actor,
+        "origin": crate::caller::current_channel(),
+        "status": decision,
+        "reason": if detail.contains("SECRET") { "redacted" } else { detail },
+        "policy_version": 1,
     });
     writeln!(file, "{line}")?;
     Ok(())

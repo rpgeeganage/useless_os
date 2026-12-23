@@ -20,6 +20,14 @@ pub fn list(home: &Home) -> Result<String, String> {
     serde_json::to_string_pretty(&disks(home)).map_err(|err| err.to_string())
 }
 
+pub(crate) fn source_file(home: &Home, target: &str) -> Result<PathBuf, String> {
+    media_path(home, Some(target))
+}
+
+pub(crate) fn dest_file(home: &Home, dest_name: &str) -> Result<PathBuf, String> {
+    workspace_path(home, dest_name)
+}
+
 pub fn copy_in(home: &Home, target: Option<&str>, text: Option<&str>) -> Result<String, String> {
     let source = media_path(home, target)?;
     let dest_name = text

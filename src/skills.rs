@@ -77,6 +77,10 @@ pub fn load_pack(root: &Path) -> Result<SkillPack, SkillError> {
             )));
         }
         hash_skill_dir(&skill_dir, &name, &mut blob)?;
+        let companion = skill_dir.join("check.json");
+        if companion.is_file() {
+            crate::skillcheck::load(&companion).map_err(SkillError::Invalid)?;
+        }
         skills.push(Skill {
             name,
             description: frontmatter.description,

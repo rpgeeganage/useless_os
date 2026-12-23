@@ -66,7 +66,7 @@ impl Policy {
                 "network default must be deny in this experiment".into(),
             ));
         }
-        if self.actions.is_empty() {
+        if self.actions.is_empty() && self.guests.max > 0 {
             return Err(PolicyError::Invalid("actions must not be empty".into()));
         }
         if self.llm.drivers.is_empty() {
@@ -146,9 +146,7 @@ impl Policy {
             "memory.write".into(),
             "memory.find".into(),
             "memory.forget".into(),
-            "script.run".into(),
-            "code.write".into(),
-            "code.run".into(),
+            // F19: guests cannot run scripts or code.
             "calendar.add".into(),
             "calendar.list".into(),
             "calendar.cancel".into(),
@@ -157,6 +155,69 @@ impl Policy {
             "mail.read".into(),
             "mail.delete".into(),
         ];
+        subset.actions.retain(|action| self.allows(action));
         subset
+    }
+
+    pub fn clamp_guest(&self, signed: &Self) -> Self {
+        let mut clamped = self.clone();
+        clamped.guests.max = 0;
+        clamped.filesystem.read.retain(|root| signed.can_read(root));
+        clamped.filesystem.write.retain(|root| signed.can_write(root));
+        clamped.network.default = signed.network.default.clone();
+        clamped
+            .network
+            .allow
+            .retain(|host| signed.allows_host(host) || host == "*");
+        if signed.network.allow.iter().all(|host| host != "*") {
+            clamped.network.allow.retain(|host| signed.allows_host(host));
+        }
+        clamped.actions.retain(|action| signed.allows(action) && self.allows(action));
+        let ceiling = signed.guest_subset();
+        clamped
+            .actions
+            .retain(|action| ceiling.actions.iter().any(|allowed| allowed == action));
+        clamped
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn policy(actions: &[&str]) -> Policy {
+        Policy {
+            version: 1,
+            filesystem: FilesystemPolicy {
+                read: vec!["workspace".into()],
+                write: vec!["workspace".into()],
+            },
+            network: NetworkPolicy {
+                default: "deny".into(),
+                allow: vec![],
+            },
+            guests: GuestPolicy { max: 1 },
+            llm: LlmPolicy::default(),
+            actions: actions.iter().map(|item| (*item).to_string()).collect(),
+        }
+    }
+
+    #[test]
+    fn f07_guest_subset_intersects_signed_actions() {
+        let signed = policy(&["health.read", "pkg.install"]);
+        let subset = signed.guest_subset();
+        assert_eq!(subset.actions, vec!["health.read".to_string()]);
+        let none = policy(&["pkg.install"]).guest_subset();
+        assert!(none.actions.is_empty());
+    }
+
+    #[test]
+    fn f07_stale_saved_guest_policy_is_clamped() {
+        let signed = policy(&["health.read"]);
+        let stale = policy(&["health.read", "file.write", "pkg.install"]);
+        let clamped = stale.clamp_guest(&signed);
+        assert_eq!(clamped.actions, vec!["health.read".to_string()]);
+        assert!(!clamped.allows("file.write"));
+        assert!(clamped.actions.is_empty() || clamped.allows("health.read"));
     }
 }

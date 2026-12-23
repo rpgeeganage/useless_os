@@ -79,6 +79,22 @@ fn free_port() -> u16 {
         .port()
 }
 
+fn caller_histories(dir: &std::path::Path) -> String {
+    let mut out = String::new();
+    let Ok(entries) = fs::read_dir(dir) else {
+        return out;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            out.push_str(&caller_histories(&path));
+        } else if path.file_name().and_then(|name| name.to_str()) == Some("history.jsonl") {
+            out.push_str(&fs::read_to_string(path).unwrap_or_default());
+        }
+    }
+    out
+}
+
 fn http(addr: &str, request: &str) -> String {
     let mut stream = TcpStream::connect(addr).unwrap();
     stream.write_all(request.as_bytes()).unwrap();
@@ -528,8 +544,7 @@ fn web_serves_a2a_acp_and_a2c_without_a_shell() {
         caller_a2a.contains("stub heard: caller turn"),
         "{caller_a2a}"
     );
-    let history =
-        fs::read_to_string(root.join("var/mind/callers/desk-agent/history.jsonl")).unwrap();
+    let history = caller_histories(&root.join("var/mind/callers"));
     assert!(history.contains("caller turn"), "{history}");
 
     let issue_payload = r#"{"name":"night-agent"}"#;
@@ -957,6 +972,82 @@ fn web_protocol_isolates_callers_and_checks_sessions() {
 }
 
 #[test]
+fn f08_named_caller_cannot_use_console_turn_and_revoke_resets_identity() {
+    let root = temp_root();
+    std::env::set_var("USELESS_BIN", env!("CARGO_BIN_EXE_useless"));
+    std::env::set_var("USELESS_BROWSE_LAUNCH", "0");
+    let runtime = Runtime::new(root.join("var"), root.join("trusted"));
+    runtime.init().unwrap();
+    runtime.boot().unwrap();
+    write_caller_hash(&root.join("var"), "caller-pass");
+    let port = free_port();
+    let addr = format!("127.0.0.1:{port}");
+    let listen = addr.clone();
+    thread::spawn(move || {
+        let _ = web::run(runtime, &listen);
+    });
+    for _ in 0..50 {
+        if TcpStream::connect(&addr).is_ok() {
+            break;
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+    let desk = json_token(&post_json(
+        &addr,
+        "/api/login",
+        "",
+        r#"{"passphrase":"caller-pass","caller":"desk"}"#,
+    ));
+    let denied = post_json(&addr, "/api/turn", &desk, r#"{"text":"hello"}"#);
+    assert!(
+        denied.contains("403") || denied.contains("named caller"),
+        "{denied}"
+    );
+    let first_id = useless_os::auth::enrollment_id(
+        &useless_os::state::Home::new(root.join("var")),
+        &desk,
+    )
+    .unwrap();
+    let rotated = json_token(&post_json(
+        &addr,
+        "/api/login",
+        "",
+        r#"{"passphrase":"caller-pass","caller":"desk"}"#,
+    ));
+    let same_id = useless_os::auth::enrollment_id(
+        &useless_os::state::Home::new(root.join("var")),
+        &rotated,
+    )
+    .unwrap();
+    assert_eq!(first_id, same_id);
+    let operator = json_token(&post_json(
+        &addr,
+        "/api/login",
+        "",
+        r#"{"passphrase":"caller-pass"}"#,
+    ));
+    let _ = post_json(
+        &addr,
+        "/api/callers/revoke",
+        &operator,
+        r#"{"name":"desk"}"#,
+    );
+    let reused = json_token(&post_json(
+        &addr,
+        "/api/login",
+        "",
+        r#"{"passphrase":"caller-pass","caller":"desk"}"#,
+    ));
+    let new_id = useless_os::auth::enrollment_id(
+        &useless_os::state::Home::new(root.join("var")),
+        &reused,
+    )
+    .unwrap();
+    assert_ne!(first_id, new_id);
+    useless_os::owner::stop(&useless_os::state::Home::new(root.join("var")));
+}
+
+#[test]
 fn stdio_acp_emits_session_update_before_the_result() {
     let root = temp_root();
     std::env::set_var("USELESS_BIN", env!("CARGO_BIN_EXE_useless"));
@@ -1084,13 +1175,111 @@ fn peer_login_stores_a_named_caller_token() {
     let matched = caller_map
         .as_object()
         .map(|items| {
-            items
-                .values()
-                .any(|value| value.as_str() == Some(peer_token))
+            items.values().any(|value| {
+                value.as_str() == Some(peer_token)
+                    || value.get("token").and_then(|token| token.as_str()) == Some(peer_token)
+            })
         })
         .unwrap_or(false);
     assert!(matched);
 
     useless_os::owner::stop(&useless_os::state::Home::new(peer_root.join("var")));
     useless_os::owner::stop(&useless_os::state::Home::new(local_root.join("var")));
+}
+
+#[test]
+fn f26_named_a2c_discovers_and_rehearses() {
+    let root = temp_root();
+    fs::write(
+        root.join("trusted/policy.json"),
+        r#"{
+          "version": 1,
+          "filesystem": { "read": ["workspace", "prompt", "skills"], "write": ["workspace"] },
+          "network": { "default": "deny", "allow": ["example.com"] },
+          "guests": { "max": 3 },
+          "llm": { "drivers": ["stub", "llama.cpp", "openai"] },
+          "actions": ["self.read", "skill.list", "skill.read", "dir.list", "file.read", "file.write", "time.read", "health.read", "disk.read", "net.status", "guest.list", "watch.rehearse"]
+        }"#,
+    )
+    .unwrap();
+    std::env::set_var("USELESS_BIN", env!("CARGO_BIN_EXE_useless"));
+    std::env::set_var("USELESS_BROWSE_LAUNCH", "0");
+    let runtime = Runtime::new(root.join("var"), root.join("trusted"));
+    runtime.init().unwrap();
+    runtime.boot().unwrap();
+    write_caller_hash(&root.join("var"), "caller-pass");
+    let port = free_port();
+    let addr = format!("127.0.0.1:{port}");
+    let listen = addr.clone();
+    thread::spawn(move || {
+        let _ = web::run(runtime, &listen);
+    });
+    wait_http(&addr);
+    let card = http(
+        &addr,
+        "GET /.well-known/agent-card.json HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
+    );
+    assert!(card.contains("200") || card.contains("useless") || card.contains("name"), "{card}");
+    let unauth = post_json(
+        &addr,
+        "/a2c",
+        "",
+        r#"{"type":"HANDSHAKE","seq":1,"session_id":"bench-1"}"#,
+    );
+    assert!(
+        unauth.contains("401") || unauth.contains("authentication"),
+        "{unauth}"
+    );
+    let token = json_token(&post_json(
+        &addr,
+        "/api/login",
+        "",
+        r#"{"passphrase":"caller-pass","caller":"bench"}"#,
+    ));
+    let handshake = post_json(
+        &addr,
+        "/a2c",
+        &token,
+        r#"{"type":"HANDSHAKE","seq":1,"session_id":"bench-1"}"#,
+    );
+    assert!(handshake.contains("HANDSHAKE_ACK"), "{handshake}");
+    assert!(handshake.contains("watch.rehearse"), "{handshake}");
+    let action = post_json(
+        &addr,
+        "/a2c",
+        &token,
+        r#"{"type":"ACTION","seq":2,"session_id":"bench-1","tool_call_id":"case-1","tool":"watch.rehearse","args":{"target":"import.v1"}}"#,
+    );
+    assert!(action.contains("TOOL_RESULT"), "{action}");
+    let json_start = action.find('{').expect("json body");
+    let envelope: serde_json::Value = serde_json::from_str(action[json_start..].trim()).unwrap();
+    assert_eq!(envelope["status"], "success");
+    assert_eq!(envelope["session_id"], "bench-1");
+    assert_eq!(envelope["tool_call_id"], "case-1");
+    let output: serde_json::Value =
+        serde_json::from_str(envelope["output"].as_str().unwrap()).unwrap();
+    assert_eq!(output["schema"], 1);
+    assert_eq!(output["simulated"], true);
+    assert_eq!(output["satisfied_run"], 7);
+    assert_eq!(output["missing_run"], 8);
+    assert_eq!(output["unknown_run"], 9);
+    assert_eq!(output["omitted_seq"], 2);
+    let operator = json_token(&post_json(
+        &addr,
+        "/api/login",
+        "",
+        r#"{"passphrase":"caller-pass"}"#,
+    ));
+    let _ = post_json(&addr, "/api/callers/revoke", &operator, r#"{"name":"bench"}"#);
+    let revoked = post_json(
+        &addr,
+        "/a2c",
+        &token,
+        r#"{"type":"HANDSHAKE","seq":1,"session_id":"bench-1"}"#,
+    );
+    assert!(
+        revoked.contains("401") || revoked.contains("authentication"),
+        "{revoked}"
+    );
+    useless_os::owner::stop(&useless_os::state::Home::new(root.join("var")));
 }

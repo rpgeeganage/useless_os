@@ -101,15 +101,37 @@ fn agent_system(runtime: &Runtime, bundle: &Bundle) -> Result<String, RuntimeErr
     };
     let catalog = crate::skills::catalog(&bundle.skills);
     let remote_allowed;
+    let guest_allowed;
     let allowed = if home.guest.is_some() {
-        "skill.list, skill.read, dir.pwd, dir.list, dir.chdir, dir.make, dir.delete, dir.copy, file.read, file.write, file.append, file.delete, file.copy, file.move, file.find, file.stat, file.pack, file.unpack, file.download, net.fetch, browse.open, media.show, net.status, net.conn, time.read, health.read, disk.read, proc.list, svc.list, svc.status, world.read, world.write, world.find, world.forget, remind.set, remind.list, remind.cancel, capacity.read, memory.read, memory.write, memory.find, memory.forget, script.run, code.write, code.run, calendar.add, calendar.list, calendar.cancel, mail.send, mail.list, mail.read, mail.delete, self.read, prompt.read, llm.read, reply"
+        let mut actions = crate::rights::effective(
+            home,
+            &bundle.policy,
+            crate::rights::Actor::Guest,
+        )
+        .allowed_actions;
+        actions.push("reply".into());
+        guest_allowed = actions.join(", ");
+        guest_allowed.as_str()
     } else if runtime.remote_mind() {
-        let mut actions = crate::caller::mind_actions(&bundle.policy);
+        let mut actions = crate::rights::effective(
+            home,
+            &bundle.policy,
+            crate::rights::Actor::RemoteMind,
+        )
+        .allowed_actions;
         actions.push("reply".into());
         remote_allowed = actions.join(", ");
         remote_allowed.as_str()
     } else {
-        "skill.list, skill.read, dir.pwd, dir.list, dir.chdir, dir.make, dir.delete, dir.copy, file.read, file.write, file.append, file.delete, file.copy, file.move, file.find, file.stat, file.pack, file.unpack, file.download, net.fetch, browse.open, media.show, cam.list, cam.snap, screen.snap, audio.list, audio.play, clip.read, clip.write, net.status, net.conn, time.read, health.read, disk.read, proc.list, svc.list, svc.status, user.list, sys.log, log.read, pkg.search, pkg.install, world.read, world.write, world.find, world.forget, world.backup, gap.record, remind.set, remind.list, remind.cancel, patrol.read, media.list, media.copy_in, media.copy_out, watch.set, watch.read, capacity.read, memory.read, memory.write, memory.find, memory.forget, script.run, code.write, code.run, calendar.add, calendar.list, calendar.cancel, mail.setup, mail.status, mail.send, mail.list, mail.read, mail.delete, wifi.list, wifi.join, wifi.status, speech.speak, speech.listen, crypt.enable, crypt.status, crypt.unlock, auth.enable, auth.status, caller.add, caller.list, caller.revoke, peer.add, peer.list, peer.scan, peer.ping, peer.login, peer.tell, peer.status, self.read, prompt.read, llm.read, mind.enhance, secret.ask, secret.status, guest.build, guest.tell, guest.list, guest.kill, flipper.list, flipper.status, flipper.storage, flipper.gpio, flipper.nfc.read, flipper.nfc.write, flipper.ir, flipper.subghz, flipper.hid, flipper.console, usb.list, event.list, reply"
+        let mut actions = crate::rights::effective(
+            home,
+            &bundle.policy,
+            crate::rights::Actor::Owner,
+        )
+        .allowed_actions;
+        actions.push("reply".into());
+        remote_allowed = actions.join(", ");
+        remote_allowed.as_str()
     };
     Ok(format!(
         "USELESS_AGENT\n{}\n\n{role}\n\
@@ -126,6 +148,13 @@ The body enforces policy. If an action is denied, explain that to the user.\n\
 Skill catalog:\n{catalog}",
         bundle.prompt
     ))
+}
+
+pub fn rendered_input(runtime: &Runtime, utterance: &str) -> Result<String, RuntimeError> {
+    let bundle = runtime.current_bundle()?;
+    let system = agent_system(runtime, &bundle)?;
+    let history = crate::mind::working_set(&crate::mind::load_history(&runtime.home)?);
+    Ok(format!("{system}\n{}", render_prompt(&history, utterance)))
 }
 
 fn render_prompt(history: &[String], utterance: &str) -> String {
