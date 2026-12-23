@@ -116,6 +116,18 @@ fn web_console_serves_the_ui_and_runs_a_stub_turn() {
     assert!(page.contains("Useless OS"), "{page}{last}");
     assert!(page.contains("Tell me what you want"), "{page}");
     assert!(page.contains("Console"), "{page}");
+    assert!(page.contains("Owning mind"), "{page}");
+    assert!(page.contains("banner"), "{page}");
+
+    let hello = http(
+        &addr,
+        "GET /api/hello HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
+    );
+    assert!(hello.contains("owning mind"), "{hello}");
+    assert!(
+        hello.contains("not connected to a bigger LLM"),
+        "{hello}"
+    );
 
     let status = http(
         &addr,

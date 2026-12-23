@@ -4,61 +4,68 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Useless OS</title>
-  <link rel="stylesheet" href="/vendor/wterm.css">
   <link rel="stylesheet" href="/app.css">
 </head>
 <body>
   <div class="shell">
-    <header class="top">
-      <div class="brand">
-        <span class="mark" aria-hidden="true"></span>
-        <div>
-          <p class="eyebrow">Resident mind</p>
-          <h1>Useless OS</h1>
+    <aside class="sidebar" aria-label="Device threads">
+      <header class="brand">
+        <p class="brand-title">Useless OS by device</p>
+        <p class="brand-sub">this device <span id="device-state">ready</span></p>
+      </header>
+
+      <button type="button" class="nav-item" id="new-thread">&gt; New thread</button>
+
+      <nav class="tree" aria-label="Threads">
+        <div class="node is-on" data-thread="owner">
+          <button type="button" class="node-row">
+            <span class="node-name">/device/owner</span>
+            <span class="node-meta" id="owner-meta">ready</span>
+          </button>
+          <button type="button" class="child is-on" data-thread="owner">
+            <span class="child-name">› Owning mind</span>
+            <span class="child-meta">Console</span>
+          </button>
         </div>
-      </div>
-      <div class="meta">
-        <span id="mind-state" class="pill">checking</span>
-        <span id="model-name" class="quiet">mind</span>
-      </div>
-    </header>
+
+        <div class="node" id="guest-node">
+          <button type="button" class="node-row">
+            <span class="node-name">/device/guests</span>
+            <span class="node-meta" id="guest-count">0</span>
+          </button>
+          <ul id="guest-list" class="children"></ul>
+        </div>
+
+        <div class="node">
+          <button type="button" class="node-row">
+            <span class="node-name">/device/session</span>
+            <span class="node-meta" id="session-count">0</span>
+          </button>
+          <ul id="session-list" class="children"></ul>
+          <button type="button" class="show-more" id="show-more" hidden>Show more</button>
+        </div>
+      </nav>
+
+      <p class="side-note">Talk in ordinary language. This is not a shell.</p>
+    </aside>
 
     <main class="stage">
-      <aside class="rail" aria-label="Device status">
-        <section>
-          <h2>Device</h2>
-          <dl id="device-facts"></dl>
-        </section>
-        <section>
-          <h2>Guests</h2>
-          <ul id="guest-list" class="guests"></ul>
-        </section>
-        <p class="rail-note">Talk in ordinary language. This page is not a shell.</p>
-      </aside>
+      <pre id="banner" class="banner" aria-hidden="true"></pre>
+      <div id="transcript" class="transcript" aria-live="polite"></div>
 
-      <section class="work console-on">
-        <div class="tabs" role="tablist">
-          <button type="button" class="tab is-on" data-view="console" role="tab" aria-selected="true">Console</button>
-          <button type="button" class="tab" data-view="talk" role="tab" aria-selected="false">Talk</button>
-        </div>
+      <p class="status-line" id="status-line">
+        <span class="star">*</span>
+        <span id="status-text">ready</span>
+      </p>
 
-        <div id="console-view" class="view">
-          <div id="terminal" class="wterm"></div>
-        </div>
-        <div id="talk-view" class="view is-hidden">
-          <div id="transcript" class="transcript" aria-live="polite"></div>
-        </div>
-
-        <form id="composer" class="composer">
-          <label class="sr" for="prompt">Tell me what you want</label>
-          <textarea id="prompt" rows="2" placeholder="Tell me what you want." autocomplete="off"></textarea>
-          <button type="submit" id="send">Send</button>
-        </form>
-        <p id="hint" class="hint">The local mind answers. A turn can take a few minutes.</p>
-      </section>
+      <form id="composer" class="composer">
+        <label class="sr" for="prompt">Tell me what you want</label>
+        <span class="prompt-mark" aria-hidden="true">&gt;</span>
+        <textarea id="prompt" rows="1" placeholder="Tell me what you want." autocomplete="off"></textarea>
+        <button type="submit" id="send" class="sr">Send</button>
+      </form>
     </main>
   </div>
-  <script src="/vendor/wterm.js"></script>
   <script src="/app.js"></script>
 </body>
 </html>

@@ -30,6 +30,8 @@ struct Reply {
     turns: Vec<String>,
     #[serde(default)]
     busy: bool,
+    #[serde(default)]
+    events: Vec<crate::events::DeviceEvent>,
 }
 
 struct OwnerState {
@@ -62,6 +64,7 @@ pub fn run(runtime: Runtime) -> Result<String, RuntimeError> {
         );
     }
     crate::gate::revive_guests(&runtime.home).map_err(RuntimeError::from)?;
+    crate::events::watch(runtime.home.clone());
     let _ = runtime.execute("self.read", None, None);
 
     let state = Arc::new(Mutex::new(OwnerState {
@@ -145,6 +148,22 @@ pub fn busy(runtime: &Runtime) -> bool {
     runtime.home.owner_busy_path().exists()
 }
 
+pub fn events(runtime: &Runtime, after: u64) -> Result<Vec<crate::events::DeviceEvent>, RuntimeError> {
+    ensure(runtime)?;
+    let reply = call(
+        &runtime.home,
+        Request {
+            op: "events".into(),
+            text: after.to_string(),
+        },
+    )?;
+    if reply.ok {
+        Ok(reply.events)
+    } else {
+        Err(RuntimeError::Message(reply.error))
+    }
+}
+
 pub fn stop(home: &Home) {
     if let Ok(raw) = fs::read_to_string(home.owner_pid_path()) {
         if let Ok(pid) = raw.trim().parse::<i32>() {
@@ -172,6 +191,7 @@ fn handle(state: Arc<Mutex<OwnerState>>, mut stream: TcpStream) -> Result<(), Ru
             error: String::new(),
             turns: Vec::new(),
             busy: state.lock().unwrap().busy,
+            events: Vec::new(),
         },
         "history" => {
             let runtime = state.lock().unwrap().runtime.clone();
@@ -181,6 +201,20 @@ fn handle(state: Arc<Mutex<OwnerState>>, mut stream: TcpStream) -> Result<(), Ru
                 error: String::new(),
                 turns: mind::load_history(&runtime.home)?,
                 busy: state.lock().unwrap().busy,
+                events: Vec::new(),
+            }
+        }
+        "events" => {
+            let runtime = state.lock().unwrap().runtime.clone();
+            let after = request.text.trim().parse::<u64>().unwrap_or(0);
+            let _ = crate::events::scan_and_record(&runtime.home);
+            Reply {
+                ok: true,
+                reply: String::new(),
+                error: String::new(),
+                turns: Vec::new(),
+                busy: state.lock().unwrap().busy,
+                events: crate::events::events_after(&runtime.home, after)?,
             }
         }
         "status" => {
@@ -191,6 +225,7 @@ fn handle(state: Arc<Mutex<OwnerState>>, mut stream: TcpStream) -> Result<(), Ru
                 error: String::new(),
                 turns: Vec::new(),
                 busy,
+                events: Vec::new(),
             }
         }
         "turn" => run_turn(&state, request.text.trim()),
@@ -200,6 +235,7 @@ fn handle(state: Arc<Mutex<OwnerState>>, mut stream: TcpStream) -> Result<(), Ru
             error: format!("unknown owner op {other}"),
             turns: Vec::new(),
             busy: false,
+            events: Vec::new(),
         },
     };
     writeln!(stream, "{}", serde_json::to_string(&reply)?)?;
@@ -248,6 +284,7 @@ fn run_turn(state: &Arc<Mutex<OwnerState>>, text: &str) -> Reply {
             error: String::new(),
             turns: Vec::new(),
             busy: false,
+            events: Vec::new(),
         },
         Err(err) => fail(&err.to_string()),
     }
@@ -260,6 +297,7 @@ fn fail(error: &str) -> Reply {
         error: error.into(),
         turns: Vec::new(),
         busy: false,
+        events: Vec::new(),
     }
 }
 

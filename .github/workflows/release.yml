@@ -11,33 +11,45 @@ permissions:
   contents: write
 
 jobs:
-  release:
+  changelog:
     runs-on: ubuntu-latest
-    timeout-minutes: 180
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
     steps:
-      - name: Check out the tagged tree
+      - name: Check out the tree
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
 
-      - name: Free runner disk
-        run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
-          df -h
-
-      - name: Enable ARM64 containers
-        uses: docker/setup-qemu-action@v3
-        with:
-          platforms: arm64
-
       - name: Generate the changelog
+        id: tag
         run: |
           chmod +x scripts/changelog.sh
           TAG="${GITHUB_REF_NAME}"
           if [ "${GITHUB_REF_TYPE}" != "tag" ]; then
             TAG="unreleased"
           fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           scripts/changelog.sh "$TAG" | tee CHANGELOG.release.md
+
+      - name: Keep the changelog
+        uses: actions/upload-artifact@v4
+        with:
+          name: changelog
+          path: CHANGELOG.release.md
+
+  arm64:
+    needs: changelog
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 180
+    steps:
+      - name: Check out the tree
+        uses: actions/checkout@v4
+
+      - name: Free runner disk
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h
 
       - name: Download and pin the mind model
         run: |
@@ -46,38 +58,158 @@ jobs:
             https://huggingface.co/unsloth/Qwen3-4B-Instruct-2507-GGUF/resolve/main/Qwen3-4B-Instruct-2507-Q4_K_M.gguf
           echo "3605803b982cb64aead44f6c1b2ae36e3acdb41d8e46c8a94c6533bc4c67e597  image/cache/mind.gguf" | sha256sum -c
 
-      - name: Build the CLI appliance image
+      - name: Build the ARM64 CLI image
         run: docker build --platform linux/arm64 -f image/Dockerfile -t useless-os:cli .
 
-      - name: Build the bootable ISO and VM disk
+      - name: Build the ARM64 EFI ISO and VM disk
         run: |
           chmod +x image/iso/build.sh image/iso/make-iso.sh
-          bash image/iso/build.sh
-          ls -lh image/cache/useless-os-arm64.iso image/cache/useless-os-arm64.img image/cache/SHA256SUMS
+          USELESS_ARCH=arm64 bash image/iso/build.sh
+          ls -lh image/cache/useless-os-arm64.iso image/cache/useless-os-arm64.img
 
-      - name: Package release assets
+      - name: Package ARM64 assets
         run: |
+          chmod +x scripts/pack-asset.sh
           mkdir -p dist
-          cp CHANGELOG.release.md dist/CHANGELOG.md
-          cp image/cache/SHA256SUMS dist/SHA256SUMS
-          gzip -c image/cache/useless-os-arm64.iso > dist/useless-os-arm64.iso.gz
-          gzip -c image/cache/useless-os-arm64.img > dist/useless-os-arm64.img.gz
-          # GitHub release files must stay under 2 GiB.
-          split -b 1900M -d -a 2 dist/useless-os-arm64.iso.gz dist/useless-os-arm64.iso.gz.part-
-          split -b 1900M -d -a 2 dist/useless-os-arm64.img.gz dist/useless-os-arm64.img.gz.part-
-          rm -f dist/useless-os-arm64.iso.gz dist/useless-os-arm64.img.gz
-          (
-            cd dist
-            sha256sum useless-os-arm64.iso.gz.part-* useless-os-arm64.img.gz.part-* >> SHA256SUMS
-          )
-          ls -lh dist
+          docker image rm -f useless-os:cli useless-os:iso-builder-arm64 || true
+          rm -rf image/cache/iso-payload-arm64 image/cache/mind.gguf
+          scripts/pack-asset.sh image/cache/useless-os-arm64.iso dist
+          rm -f image/cache/useless-os-arm64.iso
+          scripts/pack-asset.sh image/cache/useless-os-arm64.img dist
+          rm -f image/cache/useless-os-arm64.img
+          df -h
+
+      - name: Keep ARM64 assets
+        uses: actions/upload-artifact@v4
+        with:
+          name: arm64
+          path: dist
+
+  amd64:
+    needs: changelog
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - name: Check out the tree
+        uses: actions/checkout@v4
+
+      - name: Free runner disk
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h
+
+      - name: Download and pin the mind model
+        run: |
+          mkdir -p image/cache
+          curl -L --fail -o image/cache/mind.gguf \
+            https://huggingface.co/unsloth/Qwen3-4B-Instruct-2507-GGUF/resolve/main/Qwen3-4B-Instruct-2507-Q4_K_M.gguf
+          echo "3605803b982cb64aead44f6c1b2ae36e3acdb41d8e46c8a94c6533bc4c67e597  image/cache/mind.gguf" | sha256sum -c
+
+      - name: Build the x86_64 CLI image
+        run: docker build --platform linux/amd64 -f image/Dockerfile -t useless-os:cli-amd64 .
+
+      - name: Build the x86_64 EFI ISO and VM disk
+        run: |
+          chmod +x image/iso/build.sh image/iso/make-iso.sh
+          USELESS_ARCH=amd64 bash image/iso/build.sh
+          ls -lh image/cache/useless-os-amd64.iso image/cache/useless-os-amd64.img
+
+      - name: Package x86_64 assets
+        run: |
+          chmod +x scripts/pack-asset.sh
+          mkdir -p dist
+          docker image rm -f useless-os:cli-amd64 useless-os:iso-builder-amd64 || true
+          rm -rf image/cache/iso-payload-amd64 image/cache/mind.gguf
+          scripts/pack-asset.sh image/cache/useless-os-amd64.iso dist
+          rm -f image/cache/useless-os-amd64.iso
+          scripts/pack-asset.sh image/cache/useless-os-amd64.img dist
+          rm -f image/cache/useless-os-amd64.img
+          df -h
+
+      - name: Keep x86_64 assets
+        uses: actions/upload-artifact@v4
+        with:
+          name: amd64
+          path: dist
+
+  pi:
+    needs: changelog
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 180
+    steps:
+      - name: Check out the tree
+        uses: actions/checkout@v4
+
+      - name: Free runner disk
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h
+
+      - name: Download and pin the mind model
+        run: |
+          mkdir -p image/cache
+          curl -L --fail -o image/cache/mind.gguf \
+            https://huggingface.co/unsloth/Qwen3-4B-Instruct-2507-GGUF/resolve/main/Qwen3-4B-Instruct-2507-Q4_K_M.gguf
+          echo "3605803b982cb64aead44f6c1b2ae36e3acdb41d8e46c8a94c6533bc4c67e597  image/cache/mind.gguf" | sha256sum -c
+
+      - name: Build the ARM64 CLI image
+        run: docker build --platform linux/arm64 -f image/Dockerfile -t useless-os:cli .
+
+      - name: Build the Raspberry Pi image
+        run: |
+          chmod +x image/pi/build.sh image/pi/make-pi.sh
+          bash image/pi/build.sh
+          ls -lh image/cache/useless-os-pi-arm64.img
+
+      - name: Package the Pi image
+        run: |
+          chmod +x scripts/pack-asset.sh
+          mkdir -p dist
+          docker image rm -f useless-os:cli useless-os:pi-builder || true
+          rm -rf image/cache/pi-payload image/cache/mind.gguf
+          scripts/pack-asset.sh image/cache/useless-os-pi-arm64.img dist
+          rm -f image/cache/useless-os-pi-arm64.img
+          df -h
+
+      - name: Keep the Pi asset
+        uses: actions/upload-artifact@v4
+        with:
+          name: pi
+          path: dist
+
+  publish:
+    needs: [changelog, arm64, amd64, pi]
+    runs-on: ubuntu-latest
+    if: github.ref_type == 'tag'
+    steps:
+      - name: Download changelog
+        uses: actions/download-artifact@v4
+        with:
+          name: changelog
+
+      - name: Download ARM64 assets
+        uses: actions/download-artifact@v4
+        with:
+          name: arm64
+          path: dist
+
+      - name: Download x86_64 assets
+        uses: actions/download-artifact@v4
+        with:
+          name: amd64
+          path: dist
+
+      - name: Download Pi assets
+        uses: actions/download-artifact@v4
+        with:
+          name: pi
+          path: dist
 
       - name: Publish the GitHub release
-        if: github.ref_type == 'tag'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           gh release create "${GITHUB_REF_NAME}" \
             --title "${GITHUB_REF_NAME}" \
             --notes-file CHANGELOG.release.md \
-            dist/*
+            dist/* CHANGELOG.release.md

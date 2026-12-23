@@ -97,7 +97,7 @@ fn agent_system(home: &Home, bundle: &Bundle) -> Result<String, RuntimeError> {
     let allowed = if home.guest.is_some() {
         "skill.list, skill.read, dir.pwd, dir.list, dir.chdir, dir.make, dir.delete, file.read, file.write, file.append, file.delete, file.copy, file.move, file.find, file.stat, file.pack, file.unpack, net.fetch, net.status, net.conn, time.read, health.read, disk.read, proc.list, svc.list, svc.status, self.read, prompt.read, llm.read, reply"
     } else {
-        "skill.list, skill.read, dir.pwd, dir.list, dir.chdir, dir.make, dir.delete, file.read, file.write, file.append, file.delete, file.copy, file.move, file.find, file.stat, file.pack, file.unpack, net.fetch, net.status, net.conn, time.read, health.read, disk.read, proc.list, svc.list, svc.status, user.list, sys.log, log.read, pkg.search, pkg.install, self.read, prompt.read, llm.read, mind.enhance, secret.ask, secret.status, guest.build, guest.tell, guest.list, guest.kill, reply"
+        "skill.list, skill.read, dir.pwd, dir.list, dir.chdir, dir.make, dir.delete, file.read, file.write, file.append, file.delete, file.copy, file.move, file.find, file.stat, file.pack, file.unpack, net.fetch, net.status, net.conn, time.read, health.read, disk.read, proc.list, svc.list, svc.status, user.list, sys.log, log.read, pkg.search, pkg.install, self.read, prompt.read, llm.read, mind.enhance, secret.ask, secret.status, guest.build, guest.tell, guest.list, guest.kill, flipper.list, flipper.status, flipper.storage, flipper.gpio, flipper.nfc.read, flipper.nfc.write, flipper.ir, flipper.subghz, flipper.hid, flipper.console, usb.list, event.list, reply"
     };
     Ok(format!(
         "USELESS_AGENT\n{}\n\n{role}\n\

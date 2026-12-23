@@ -16,7 +16,9 @@ The device exists to run one owning agent. The body is the runtime. The mind is 
 | Vault | Byte-for-byte copy of the last verified prompt, policy, skills, manifest, and model. |
 | Self-model | JSON record of identity, hashes, driver, rights, guests, and health. |
 | Guests | Named natural-language agents owned by the body. |
-| Machine | Debian 13 ARM64 container for this cut. |
+| Flipper | Companion device. The body talks to it. It does not run the owning mind. |
+| Events | USB, disk, network, and Flipper changes. The owner pushes a notice to the open console. |
+| Machine | Debian 13 container, ARM64 or x86_64 ISO, or Raspberry Pi image. |
 
 ## Boot order
 

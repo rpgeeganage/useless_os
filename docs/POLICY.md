@@ -64,7 +64,19 @@ The policy is `policy.json` in the trusted directory. Boot copies the verified b
     "guest.build",
     "guest.tell",
     "guest.list",
-    "guest.kill"
+    "guest.kill",
+    "flipper.list",
+    "flipper.status",
+    "flipper.storage",
+    "flipper.gpio",
+    "flipper.nfc.read",
+    "flipper.nfc.write",
+    "flipper.ir",
+    "flipper.subghz",
+    "flipper.hid",
+    "flipper.console",
+    "usb.list",
+    "event.list"
   ]
 }
 ```
@@ -93,7 +105,7 @@ Even if an action is listed, the handler still applies its own checks:
 - `file.read` also requires `filesystem.read` to contain `workspace`
 - `file.write` also requires `filesystem.write` to contain `workspace`
 - `disk.read`, `file.stat`, `file.pack`, and `file.unpack` also require workspace read, and pack/unpack also require workspace write
-- `log.read`, `sys.log`, and `user.list` are denied for guests
+- `log.read`, `sys.log`, `user.list`, `usb.list`, `event.list`, and every `flipper.*` action are denied for guests
 - `pkg.search` and `pkg.install` are denied for guests and accept only a plain package name
 - `svc.status` accepts only a plain service name
 - `pkg.install` runs only when the package comes from a configured Debian archive
@@ -103,7 +115,7 @@ Even if an action is listed, the handler still applies its own checks:
 
 The signed `llm.json` driver must also be in `llm.drivers` at `init`, `sign`, `boot`, and `llm-update`.
 
-A guest does not keep the owner allow list. `guest.build` writes a reduced policy with `guests.max` `0` and these actions only: `self.read`, `prompt.read`, `skill.list`, `skill.read`, workspace file and directory actions, `file.stat`, `file.pack`, `file.unpack`, `net.fetch`, `net.status`, `net.conn`, `time.read`, `health.read`, `disk.read`, `proc.list`, `svc.list`, and `svc.status`. Guests cannot call `pkg.search`, `pkg.install`, `log.read`, `sys.log`, `user.list`, secrets, frontier enhancement, or guest management.
+A guest does not keep the owner allow list. `guest.build` writes a reduced policy with `guests.max` `0` and these actions only: `self.read`, `prompt.read`, `skill.list`, `skill.read`, workspace file and directory actions, `file.stat`, `file.pack`, `file.unpack`, `net.fetch`, `net.status`, `net.conn`, `time.read`, `health.read`, `disk.read`, `proc.list`, `svc.list`, and `svc.status`. Guests cannot call `pkg.search`, `pkg.install`, `log.read`, `sys.log`, `user.list`, Flipper actions, secrets, frontier enhancement, or guest management.
 
 ## Filesystem roots
 

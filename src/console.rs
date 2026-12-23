@@ -1,33 +1,185 @@
 use crate::owner;
 use crate::runtime::Runtime;
-use std::io::{self, BufRead, Write};
+use std::io::{self, BufRead, IsTerminal, Write};
+use std::os::fd::AsRawFd;
 
 pub fn run(runtime: &Runtime) -> Result<String, crate::runtime::RuntimeError> {
     owner::ensure(runtime)?;
-    let stdin = io::stdin();
     let mut stdout = io::stdout();
-    writeln!(stdout, "Useless OS. Tell me what you want. quit exits.")?;
+    let attached = crate::events::attached_names(&runtime.home);
+    let hello = crate::banner::hello(crate::llm::frontier_ready(&runtime.home), &attached);
+    writeln!(stdout, "{hello}")?;
 
+    if io::stdin().is_terminal() {
+        run_live(runtime, &mut stdout)
+    } else {
+        run_lines(runtime, &mut stdout)
+    }
+}
+
+fn run_lines(
+    runtime: &Runtime,
+    stdout: &mut io::Stdout,
+) -> Result<String, crate::runtime::RuntimeError> {
+    let stdin = io::stdin();
+    let mut seen = 0;
     loop {
+        seen = print_events(runtime, stdout, seen)?;
         write!(stdout, "> ")?;
         stdout.flush()?;
-
         let mut line = String::new();
         if stdin.lock().read_line(&mut line)? == 0 {
             break;
         }
-        let line = line.trim();
-        if line.is_empty() {
-            continue;
-        }
-        if line == "quit" || line == "exit" {
+        if !handle_line(runtime, stdout, line.trim())? {
             break;
         }
-        match owner::turn(runtime, line) {
-            Ok(output) => writeln!(stdout, "{output}")?,
-            Err(err) => writeln!(stdout, "error: {err}")?,
-        }
-        stdout.flush()?;
     }
     Ok("console closed".into())
+}
+
+fn run_live(
+    runtime: &Runtime,
+    stdout: &mut io::Stdout,
+) -> Result<String, crate::runtime::RuntimeError> {
+    let stdin = io::stdin();
+    let fd = stdin.as_raw_fd();
+    let original = set_raw(fd);
+    let mut seen = 0;
+    let mut line = String::new();
+    write!(stdout, "> ")?;
+    stdout.flush()?;
+    let result = loop {
+        seen = match print_events_inline(runtime, stdout, seen, &line) {
+            Ok(next) => next,
+            Err(err) => break Err(err),
+        };
+        if !poll_stdin(200) {
+            continue;
+        }
+        let mut buf = [0_u8; 1];
+        let read = unsafe { libc::read(fd, buf.as_mut_ptr() as *mut _, 1) };
+        if read <= 0 {
+            break Ok("console closed".into());
+        }
+        match buf[0] {
+            b'\n' | b'\r' => {
+                writeln!(stdout)?;
+                let text = line.trim().to_string();
+                line.clear();
+                match handle_line(runtime, stdout, &text) {
+                    Ok(true) => {
+                        write!(stdout, "> ")?;
+                        stdout.flush()?;
+                    }
+                    Ok(false) => break Ok("console closed".into()),
+                    Err(err) => break Err(err),
+                }
+            }
+            127 | 8 => {
+                if line.pop().is_some() {
+                    write!(stdout, "\u{8} \u{8}")?;
+                    stdout.flush()?;
+                }
+            }
+            3 | 4 => break Ok("console closed".into()),
+            byte if byte.is_ascii_control() => {}
+            byte => {
+                line.push(byte as char);
+                write!(stdout, "{}", byte as char)?;
+                stdout.flush()?;
+            }
+        }
+    };
+    if let Some(term) = original {
+        restore(fd, term);
+    }
+    result
+}
+
+fn handle_line(
+    runtime: &Runtime,
+    stdout: &mut io::Stdout,
+    line: &str,
+) -> Result<bool, crate::runtime::RuntimeError> {
+    if line.is_empty() {
+        return Ok(true);
+    }
+    if line == "quit" || line == "exit" {
+        return Ok(false);
+    }
+    match owner::turn(runtime, line) {
+        Ok(output) => writeln!(stdout, "{output}")?,
+        Err(err) => writeln!(stdout, "error: {err}")?,
+    }
+    stdout.flush()?;
+    Ok(true)
+}
+
+fn print_events(
+    runtime: &Runtime,
+    stdout: &mut io::Stdout,
+    seen: u64,
+) -> Result<u64, crate::runtime::RuntimeError> {
+    let events = owner::events(runtime, seen).unwrap_or_default();
+    let mut last = seen;
+    for event in events {
+        writeln!(stdout, "{}", event.notice)?;
+        last = event.seq;
+    }
+    stdout.flush()?;
+    Ok(last)
+}
+
+fn print_events_inline(
+    runtime: &Runtime,
+    stdout: &mut io::Stdout,
+    seen: u64,
+    current: &str,
+) -> Result<u64, crate::runtime::RuntimeError> {
+    let events = owner::events(runtime, seen).unwrap_or_default();
+    if events.is_empty() {
+        return Ok(seen);
+    }
+    let mut last = seen;
+    write!(stdout, "\r\n")?;
+    for event in events {
+        writeln!(stdout, "{}", event.notice)?;
+        last = event.seq;
+    }
+    write!(stdout, "> {current}")?;
+    stdout.flush()?;
+    Ok(last)
+}
+
+fn poll_stdin(timeout_ms: i32) -> bool {
+    let mut poll = libc::pollfd {
+        fd: io::stdin().as_raw_fd(),
+        events: libc::POLLIN,
+        revents: 0,
+    };
+    unsafe { libc::poll(&mut poll, 1, timeout_ms) > 0 }
+}
+
+fn set_raw(fd: i32) -> Option<libc::termios> {
+    unsafe {
+        let mut term = std::mem::zeroed::<libc::termios>();
+        if libc::tcgetattr(fd, &mut term) != 0 {
+            return None;
+        }
+        let original = term;
+        term.c_lflag &= !(libc::ICANON | libc::ECHO);
+        term.c_cc[libc::VMIN] = 0;
+        term.c_cc[libc::VTIME] = 0;
+        if libc::tcsetattr(fd, libc::TCSANOW, &term) != 0 {
+            return None;
+        }
+        Some(original)
+    }
+}
+
+fn restore(fd: i32, term: libc::termios) {
+    unsafe {
+        libc::tcsetattr(fd, libc::TCSANOW, &term);
+    }
 }

@@ -91,6 +91,28 @@ pub fn execute(home: &Home, bundle: &Bundle, request: Request<'_>) -> Result<Str
         "guest.tell" => tell_guest(home, request.target, request.text),
         "guest.list" => list_guests(home),
         "guest.kill" => kill_guest(home, request.target),
+        "flipper.list" => flipper_call(home, || crate::flipper::list(home)),
+        "flipper.status" => flipper_call(home, || crate::flipper::status(home)),
+        "flipper.storage" => flipper_call(home, || crate::flipper::storage(home, request.target)),
+        "flipper.gpio" => {
+            flipper_call(home, || crate::flipper::gpio(home, request.target, request.text))
+        }
+        "flipper.nfc.read" => flipper_call(home, || crate::flipper::nfc_read(home)),
+        "flipper.nfc.write" => flipper_call(home, || {
+            crate::flipper::nfc_write(home, request.target, request.text)
+        }),
+        "flipper.ir" => flipper_call(home, || crate::flipper::ir(home, request.target, request.text)),
+        "flipper.subghz" => {
+            flipper_call(home, || crate::flipper::subghz(home, request.target, request.text))
+        }
+        "flipper.hid" => flipper_call(home, || crate::flipper::hid(home, request.text)),
+        "flipper.console" => flipper_call(home, || {
+            crate::flipper::console(home, request.target, request.text)
+        }),
+        "usb.list" => device_call(home, || crate::events::list_usb(home).map_err(|err| err.to_string())),
+        "event.list" => {
+            device_call(home, || crate::events::list_events(home).map_err(|err| err.to_string()))
+        }
         other => Err(GateError::Denied(format!("unknown action {other}"))),
     };
 
@@ -851,6 +873,22 @@ fn service_status(target: Option<&str>) -> Result<String, GateError> {
     let name = target.ok_or_else(|| GateError::Denied("service name is required".into()))?;
     let status = crate::observe::service_status(name).map_err(GateError::Denied)?;
     Ok(serde_json::to_string_pretty(&status)?)
+}
+
+fn flipper_call(home: &Home, run: impl FnOnce() -> Result<String, String>) -> Result<String, GateError> {
+    if home.guest.is_some() {
+        return Err(GateError::Denied("a guest cannot control a Flipper".into()));
+    }
+    run().map_err(GateError::Denied)
+}
+
+fn device_call(home: &Home, run: impl FnOnce() -> Result<String, String>) -> Result<String, GateError> {
+    if home.guest.is_some() {
+        return Err(GateError::Denied(
+            "a guest cannot list host devices or events".into(),
+        ));
+    }
+    run().map_err(GateError::Denied)
 }
 
 fn list_users(home: &Home) -> Result<String, GateError> {

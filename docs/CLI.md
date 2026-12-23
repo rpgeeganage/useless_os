@@ -79,7 +79,7 @@ updated <driver> <model_hash>
 
 ### `console`
 
-Requires boot. Opens the agent terminal. Each line is the user prompt. `quit` and `exit` close the console. The console attaches to the resident owner.
+Requires boot. Opens the agent terminal. The console prints the Useless OS ASCII banner, the bigger-LLM notice, and any already attached device. Device attach and detach notices appear while the console stays open. Each line is the user prompt. `quit` and `exit` close the console. The console attaches to the resident owner.
 
 ### `owner`
 
@@ -91,7 +91,7 @@ Requires boot. Starts the resident owning agent on localhost. Writes `owner.pid`
 useless web [--listen 127.0.0.1:8787]
 ```
 
-Requires boot. Serves the owning-agent web console. The default listen address is `127.0.0.1:8787`, or `USELESS_WEB_LISTEN` when that variable is set. Each submitted line is a user prompt sent to the resident owner. The page is not a shell.
+Requires boot. Serves the owning-agent web console. The default listen address is `127.0.0.1:8787`, or `USELESS_WEB_LISTEN` when that variable is set. The page is a Codex-style terminal: sidebar threads, the ASCII banner, a monospace transcript, and a bottom `>` prompt. It shows the bigger-LLM notice and live device events. Each submitted line is a user prompt sent to the resident owner. The page is not a shell.
 
 ### `guest-serve`
 
@@ -159,6 +159,20 @@ useless do <ACTION> [TARGET] [--text TEXT]
 | `guest.tell` | guest name | message |
 | `guest.list` | no | no |
 | `guest.kill` | guest name | no |
+| `flipper.list` | no | no |
+| `flipper.status` | no | no |
+| `flipper.storage` | optional `/ext` or `/int` path | no |
+| `flipper.gpio` | pin name | `read`, `in`, `out`, `set 0`, or `set 1` |
+| `flipper.nfc.read` | no | no |
+| `flipper.nfc.write` | Flipper `.nfc` path | `emulate` or `write` |
+| `flipper.ir` | `rx` or `tx` | send text when target is `tx` |
+| `flipper.subghz` | `rx` or `tx` | frequency or Flipper file path |
+| `flipper.hid` | no | text to type |
+| `flipper.console` | `show`, `press`, or `read` | prompt or button |
+| `usb.list` | no | no |
+| `event.list` | no | no |
+
+Guests are denied every `flipper.*` action, `usb.list`, and `event.list`.
 
 ## Action output
 
@@ -194,6 +208,18 @@ useless do <ACTION> [TARGET] [--text TEXT]
 | `guest.tell` | Guest reply text |
 | `guest.list` | Pretty-printed guest JSON |
 | `guest.kill` | `killed <name>` |
+| `flipper.list` | Pretty-printed Flipper device JSON |
+| `flipper.status` | Pretty-printed Flipper status JSON |
+| `flipper.storage` | Pretty-printed Flipper storage JSON |
+| `flipper.gpio` | Pretty-printed GPIO JSON |
+| `flipper.nfc.read` | Pretty-printed NFC scan JSON |
+| `flipper.nfc.write` | Pretty-printed NFC write JSON |
+| `flipper.ir` | Pretty-printed IR JSON |
+| `flipper.subghz` | Pretty-printed Sub-GHz JSON |
+| `flipper.hid` | Pretty-printed HID JSON |
+| `flipper.console` | Pretty-printed Flipper console JSON |
+| `usb.list` | Pretty-printed USB and Flipper device JSON |
+| `event.list` | Pretty-printed device-event JSON |
 
 ## Help
 

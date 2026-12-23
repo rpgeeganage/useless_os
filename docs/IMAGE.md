@@ -1,6 +1,6 @@
 # Publish Useless OS as an image
 
-This cut ships as a Debian 13 ARM64 Docker image and can also build a bootable ARM64 ISO plus a VM disk. The machine underneath stays Debian. User land handles every user request. The ISO starts the same `useless` console.
+This cut ships as a Debian 13 Docker image and can also build a bootable ARM64 ISO, an x86_64 ISO, matching VM disks, and a Raspberry Pi ARM64 image. The machine underneath stays Debian. User land handles every user request. The images start the same `useless` console.
 
 ## 1. Build the appliance image
 
@@ -52,21 +52,32 @@ Load it on another ARM64 Docker host with `docker load`.
 
 ## 3. Build the bootable ISO and VM disk
 
-Build the CLI image first, then:
+Build the matching CLI image first, then:
 
 ```sh
-bash image/iso/build.sh
+USELESS_ARCH=arm64 bash image/iso/build.sh
+USELESS_ARCH=amd64 bash image/iso/build.sh
 ```
 
 That writes:
 
 - `image/cache/useless-os-arm64.iso`
 - `image/cache/useless-os-arm64.img`
+- `image/cache/useless-os-amd64.iso`
+- `image/cache/useless-os-amd64.img`
 - `image/cache/SHA256SUMS`
 
-The ISO is a live ARM64 EFI image. The `.img` file is a persistent VM disk. Both keep Debian underneath, start the resident owner, start the agent console on tty1, and serve the web console on port 8787. A local build produced a 2.8G ISO marked bootable and an 8.0G disk with GRUB EFI. Booting that ISO in a VM is still a separate check.
+The ISO is a live EFI image. The `.img` file is a persistent VM disk. Both keep Debian underneath, start the resident owner, start the agent console on tty1, and serve the web console on port 8787. Booting those images in a VM is still a separate check.
 
-## 4. Release tags
+## 4. Build the Raspberry Pi image
+
+```sh
+bash image/pi/build.sh
+```
+
+That writes `image/cache/useless-os-pi-arm64.img`. Flash it to a Pi 4 or Pi 5 SD card or USB disk. The Pi image uses Raspberry Pi firmware and the same owning console. An 8 GB Pi is the realistic local 4B mind floor. Booting that image on a Pi is still a separate check.
+
+## 5. Release tags
 
 Push a version tag to build and publish automatically:
 
@@ -78,9 +89,10 @@ git push origin v0.1.0
 `.github/workflows/release.yml` then:
 
 1. Generates `CHANGELOG.md` from the commits since the previous tag
-2. Downloads the pinned GGUF and checks its SHA-256
-3. Builds the CLI image, the ISO, and the VM disk
-4. Creates a GitHub release with the changelog and the image parts
+2. Builds the ARM64 ISO and VM disk on `ubuntu-24.04-arm`
+3. Builds the x86_64 ISO and VM disk on `ubuntu-latest`
+4. Builds the Raspberry Pi image on `ubuntu-24.04-arm`
+5. Creates a GitHub release with the changelog and the image parts
 
 GitHub release files must stay under 2 GiB, so the workflow gzips the images and splits them into parts. Reassemble with:
 
@@ -91,6 +103,6 @@ gunzip useless-os-arm64.iso.gz
 
 `workflow_dispatch` builds the same artifacts without creating a release.
 
-## 5. License and secrets
+## 6. License and secrets
 
 Licensing is deferred. Do not put API keys, owner keys, or `bundle.sig` from a development home into a published image. The Docker entrypoint creates a fresh owner key on first start.

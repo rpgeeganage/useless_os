@@ -57,6 +57,18 @@
     "guest.build",
     "guest.tell",
     "guest.list",
-    "guest.kill"
+    "guest.kill",
+    "flipper.list",
+    "flipper.status",
+    "flipper.storage",
+    "flipper.gpio",
+    "flipper.nfc.read",
+    "flipper.nfc.write",
+    "flipper.ir",
+    "flipper.subghz",
+    "flipper.hid",
+    "flipper.console",
+    "usb.list",
+    "event.list"
   ]
 }

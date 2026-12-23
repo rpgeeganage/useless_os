@@ -6,7 +6,7 @@ The device exists to run one owning agent. The body owns storage, process contro
 
 Underneath, the machine stays a normal Debian OS. User requirements are handled in user land: the mind, skills, and typed body actions. The body does not give the user a shell.
 
-This cut runs as a Debian ARM64 Docker image and can build a bootable ARM64 ISO. Talk to the resident owning mind from the CLI console or the web console.
+This cut runs as a Debian Docker image and can build an ARM64 ISO, an x86_64 ISO, and a Raspberry Pi disk image. Talk to the resident owning mind from the CLI console or the web console. The console prints a banner, says if a bigger LLM is missing, and asks when a USB device is connected.
 
 ## Read this first
 

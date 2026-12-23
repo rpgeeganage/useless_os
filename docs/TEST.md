@@ -23,6 +23,9 @@ cargo run -- do user.list
 cargo run -- do net.conn
 cargo run -- do svc.list
 cargo run -- do sys.log
+cargo run -- do flipper.list
+cargo run -- do usb.list
+cargo run -- do event.list
 cargo run -- do pkg.search curl
 cargo run -- intend "what can you do"
 cargo run -- intend "what did I just ask"
@@ -32,9 +35,14 @@ Expected host results:
 
 | Check | Result |
 |---|---|
-| `cargo test` | 6 unit tests, 35 runtime integration tests, and 1 web console test pass |
-| `skill.list` | 47 catalog lines |
+| `cargo test` | 10 unit tests, 39 runtime integration tests, and 1 web console test pass |
+| `skill.list` | 56 catalog lines |
 | Linux typed actions | JSON for time, health, disk, network, processes, users, connections, and services |
+| `flipper.list` with no Flipper attached | `[]` or Bluetooth names only |
+| `flipper.list` after `touch "$SMOKE/flipper.stub"` | USB and Bluetooth stub devices |
+| Guest `flipper.list` | Denied |
+| `usb.list` after a stub USB attach | JSON that names the stub device |
+| Guest `usb.list` | Denied |
 | `pkg.search curl` on macOS | `the package manager is not available on this machine` |
 | `pkg.search 'curl;id'` | `package name is invalid` |
 | `intend "..."` | `stub heard: ...`. The stub does not carry out the job. The resident owner keeps history in `mind/history.jsonl` |
@@ -56,7 +64,7 @@ Host `intend`, `console`, and `web` start the resident owner and only echo. They
 cargo run -- --home "$SMOKE" web
 ```
 
-Then open `http://127.0.0.1:8787`, send a line, and confirm the stub reply.
+Then open `http://127.0.0.1:8787`. The page should show the ASCII banner, the bigger-LLM notice, the Codex-style terminal, and a `>` prompt. Send a line and confirm the stub reply.
 
 ## 2. Docker appliance checks
 
@@ -80,7 +88,7 @@ Expected Docker results:
 
 | Check | Result |
 |---|---|
-| `skill.list` | 47 catalog lines |
+| `skill.list` | 56 catalog lines |
 | `health.read` | Debian 13 facts |
 | `proc.list` | Owner role, guests, and Debian processes |
 | `user.list` | Debian user names |

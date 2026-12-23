@@ -1,18 +1,22 @@
 const transcript = document.getElementById("transcript");
 const promptBox = document.getElementById("prompt");
 const sendBtn = document.getElementById("send");
-const hint = document.getElementById("hint");
-const mindState = document.getElementById("mind-state");
-const modelName = document.getElementById("model-name");
-const facts = document.getElementById("device-facts");
+const statusLine = document.getElementById("status-line");
+const statusText = document.getElementById("status-text");
+const deviceState = document.getElementById("device-state");
+const ownerMeta = document.getElementById("owner-meta");
 const guests = document.getElementById("guest-list");
-const talkView = document.getElementById("talk-view");
-const consoleView = document.getElementById("console-view");
-const work = document.querySelector(".work");
+const guestCount = document.getElementById("guest-count");
+const sessionList = document.getElementById("session-list");
+const sessionCount = document.getElementById("session-count");
+const showMore = document.getElementById("show-more");
 
 let busy = false;
-let term = null;
-let termLine = "";
+let sessionTurns = [];
+let showAllTurns = false;
+let modelLabel = "mind";
+let eventSeq = 0;
+const banner = document.getElementById("banner");
 
 function escapeHtml(value) {
   return String(value)
@@ -30,108 +34,86 @@ function renderMarkdown(value) {
   return html;
 }
 
-function addMessage(role, text, isError) {
-  const node = document.createElement("article");
-  node.className = `msg ${role}${isError ? " error" : ""}`;
-  const who = document.createElement("span");
-  who.className = "who";
-  who.textContent = role === "user" ? "You" : "Useless";
-  const body = document.createElement("div");
+function addLine(role, text, isError) {
+  const node = document.createElement("p");
+  node.className = `line ${role}${isError ? " error" : ""}`;
   if (role === "agent" && !isError) {
-    body.innerHTML = renderMarkdown(text);
+    node.innerHTML = renderMarkdown(text);
   } else {
-    body.textContent = text;
+    node.textContent = text;
   }
-  node.append(who, body);
   transcript.append(node);
   transcript.scrollTop = transcript.scrollHeight;
+}
+
+function setStatus(kind, text) {
+  statusLine.className = `status-line ${kind}`;
+  statusText.textContent = text;
+  deviceState.textContent = kind === "busy" ? "thinking" : kind === "error" ? "offline" : "ready";
+  ownerMeta.textContent = deviceState.textContent;
 }
 
 function setBusy(next) {
   busy = next;
   sendBtn.disabled = next;
   promptBox.disabled = next;
-  mindState.textContent = next ? "thinking" : "ready";
-  mindState.className = `pill ${next ? "busy" : "ready"}`;
-  hint.textContent = next
-    ? "The mind is working. Keep this page open."
-    : "The local mind answers. A turn can take a few minutes.";
+  if (next) setStatus("busy", `thinking · ${modelLabel}`);
+  else setStatus("ready", `ready · ${modelLabel}`);
 }
 
-function gb(bytes) {
-  if (typeof bytes !== "number") return "—";
-  return `${(bytes / 1024 / 1024 / 1024).toFixed(1)} GB`;
+function sessionPrompts() {
+  return sessionTurns.filter((line) => line.startsWith("user: ")).slice().reverse();
 }
 
-function factValue(label, value) {
-  if (value == null) return "—";
-  if (typeof value === "string") return value;
-  if (value.error) return value.error;
-  if (label === "Time") return value.utc || "—";
-  if (label === "Health") {
-    const memory = value.memory_available_kb
-      ? `${Math.round(value.memory_available_kb / 1024)} MB free`
-      : "";
-    return [value.health, value.hostname, memory].filter(Boolean).join(" · ");
-  }
-  if (label === "Disk") return `${gb(value.filesystem_free_bytes)} free`;
-  if (label === "Network") {
-    return value.default_route ? `${value.hostname} · connected` : `${value.hostname} · no route`;
-  }
-  if (Array.isArray(value)) return value.length ? `${value.length}` : "none";
-  return String(value);
+function renderSession() {
+  const prompts = sessionPrompts();
+  sessionCount.textContent = String(prompts.length);
+  const visible = showAllTurns ? prompts : prompts.slice(0, 6);
+  sessionList.innerHTML = visible.length
+    ? visible
+        .map((line) => {
+          const text = line.slice(6);
+          return `<li><button type="button"><span class="child-name">${escapeHtml(text)}</span><span class="child-meta">turn</span></button></li>`;
+        })
+        .join("")
+    : `<li><button type="button" disabled><span class="child-name">No turns yet</span><span class="child-meta">idle</span></button></li>`;
+  showMore.hidden = prompts.length <= 6;
+  showMore.textContent = showAllTurns ? "Show less" : "Show more";
+}
+
+function guestRecords(data) {
+  if (Array.isArray(data)) return data;
+  if (Array.isArray(data?.guests)) return data.guests;
+  return [];
 }
 
 async function refreshStatus() {
   try {
     const data = await fetch("/api/status").then((res) => res.json());
-    modelName.textContent = [data.model, data.driver].filter(Boolean).join(" · ");
+    modelLabel = [data.model, data.driver].filter(Boolean).join(" · ") || "mind";
     if (!busy) setBusy(Boolean(data.busy));
-    const rows = [
-      ["Boot", data.booted ? data.booted.slice(0, 12) : "not booted"],
-      ["Time", factValue("Time", data.time)],
-      ["Health", factValue("Health", data.health)],
-      ["Disk", factValue("Disk", data.disk)],
-      ["Network", factValue("Network", data.network)],
-    ];
-    facts.innerHTML = rows
-      .map(([label, value]) => `<div><dt>${escapeHtml(label)}</dt><dd>${escapeHtml(value)}</dd></div>`)
-      .join("");
-    const list = Array.isArray(data.guests) ? data.guests : data.guests?.guests || [];
+    const list = guestRecords(data.guests);
+    guestCount.textContent = String(list.length);
     guests.innerHTML = list.length
-      ? list.map((guest) => `<li>${escapeHtml(guest.name || JSON.stringify(guest))}</li>`).join("")
-      : "<li>No guest agents</li>";
+      ? list
+          .map((guest) => {
+            const name = guest.name || "guest";
+            const state = guest.alive ? "alive" : "stopped";
+            return `<li><button type="button"><span class="child-name">${escapeHtml(name)}</span><span class="child-meta">${escapeHtml(state)}</span></button></li>`;
+          })
+          .join("")
+      : `<li><button type="button" disabled><span class="child-name">No guest agents</span><span class="child-meta">none</span></button></li>`;
   } catch (err) {
-    mindState.textContent = "offline";
-    mindState.className = "pill";
+    setStatus("error", "offline");
   }
-}
-
-function writeTerm(text) {
-  if (!term) return;
-  term.write(String(text).replaceAll("\n", "\r\n"));
-}
-
-function writeMarkdown(text) {
-  if (!term) return;
-  if (typeof MarkdownRenderer === "function") {
-    const md = new MarkdownRenderer({ width: term.cols || 80 });
-    const rendered = md.push(`${text}\n`) + md.flush();
-    term.write(rendered.replaceAll("\n", "\r\n"));
-    return;
-  }
-  writeTerm(text);
-}
-
-function promptTerm() {
-  writeTerm("\r\n> ");
 }
 
 async function sendTurn(text) {
   const line = text.trim();
   if (!line || busy) return;
-  addMessage("user", line);
-  writeTerm(`${line}\r\n`);
+  addLine("user", line);
+  sessionTurns.push(`user: ${line}`);
+  renderSession();
   setBusy(true);
   try {
     const res = await fetch("/api/turn", {
@@ -141,88 +123,20 @@ async function sendTurn(text) {
     });
     const data = await res.json();
     if (!res.ok) {
-      addMessage("agent", data.error || "the mind could not answer", true);
-      writeTerm(`error: ${data.error || "the mind could not answer"}\r\n`);
+      addLine("agent", data.error || "the mind could not answer", true);
     } else {
-      addMessage("agent", data.reply);
-      writeMarkdown(data.reply);
-      writeTerm("\r\n");
+      addLine("agent", data.reply);
+      sessionTurns.push(`agent: ${data.reply}`);
+      renderSession();
     }
   } catch (err) {
-    addMessage("agent", "the web console lost the device", true);
-    writeTerm("error: the web console lost the device\r\n");
+    addLine("agent", "the web console lost the device", true);
   } finally {
     setBusy(false);
-    promptTerm();
-    if (work.classList.contains("console-on") && term) term.focus();
-    else promptBox.focus();
+    promptBox.focus();
     refreshStatus();
   }
 }
-
-async function setupTerm() {
-  if (term) return;
-  term = new WTerm(document.getElementById("terminal"), {
-    cursorBlink: true,
-    autoResize: true,
-    onData(data) {
-      if (busy) return;
-      if (data === "\r") {
-        const line = termLine;
-        termLine = "";
-        sendTurn(line);
-        return;
-      }
-      if (data === "\u007f") {
-        if (termLine.length) {
-          termLine = termLine.slice(0, -1);
-          term.write("\b \b");
-        }
-        return;
-      }
-      if (data >= " ") {
-        termLine += data;
-        term.write(data);
-      }
-    },
-  });
-  await term.init();
-  term.write("Useless OS. Tell me what you want.\r\n");
-  term.write("This console talks to the owning mind. It is not a shell.\r\n");
-  try {
-    const data = await fetch("/api/history").then((res) => res.json());
-    (data.turns || []).forEach((line) => {
-      term.write("\r\n");
-      term.write(String(line).replaceAll("\n", "\r\n"));
-      term.write("\r\n");
-    });
-  } catch (err) {
-    // Keep the greeting if history is unavailable.
-  }
-  promptTerm();
-  term.focus();
-}
-
-function showView(name) {
-  const consoleOn = name === "console";
-  document.querySelectorAll(".tab").forEach((item) => {
-    const on = item.dataset.view === name;
-    item.classList.toggle("is-on", on);
-    item.setAttribute("aria-selected", on ? "true" : "false");
-  });
-  talkView.classList.toggle("is-hidden", consoleOn);
-  consoleView.classList.toggle("is-hidden", !consoleOn);
-  work.classList.toggle("console-on", consoleOn);
-  if (consoleOn) {
-    setupTerm().then(() => term && term.focus());
-  } else {
-    promptBox.focus();
-  }
-}
-
-document.querySelectorAll(".tab").forEach((tab) => {
-  tab.addEventListener("click", () => showView(tab.dataset.view));
-});
 
 document.getElementById("composer").addEventListener("submit", (event) => {
   event.preventDefault();
@@ -238,20 +152,62 @@ promptBox.addEventListener("keydown", (event) => {
   }
 });
 
-async function loadHistory() {
-  addMessage("agent", "Useless OS. Tell me what you want.");
+document.getElementById("new-thread").addEventListener("click", () => {
+  promptBox.focus();
+});
+
+showMore.addEventListener("click", () => {
+  showAllTurns = !showAllTurns;
+  renderSession();
+});
+
+async function loadHello() {
   try {
-    const data = await fetch("/api/history").then((res) => res.json());
-    (data.turns || []).forEach((line) => {
-      if (line.startsWith("user: ")) addMessage("user", line.slice(6));
-      else if (line.startsWith("agent: ")) addMessage("agent", line.slice(7));
-    });
+    const data = await fetch("/api/hello").then((res) => res.json());
+    banner.textContent = data.banner || "";
+    if (data.frontier_notice) addLine("status", data.frontier_notice);
+    if (Array.isArray(data.attached) && data.attached.length) {
+      addLine(
+        "event",
+        `There is a connected device: ${data.attached.join(", ")}. Do you want me to show them?`
+      );
+    }
   } catch (err) {
-    // Keep the greeting if history is unavailable.
+    banner.textContent = "";
   }
 }
 
+async function pollEvents() {
+  try {
+    const data = await fetch(`/api/events?after=${eventSeq}`).then((res) => res.json());
+    (data.events || []).forEach((event) => {
+      addLine("event", event.notice);
+      eventSeq = Math.max(eventSeq, event.seq || 0);
+    });
+  } catch (err) {
+    // Keep the chat open if an event poll fails.
+  }
+}
+
+async function loadHistory() {
+  addLine("status", "Useless OS. Tell me what you want.");
+  try {
+    const data = await fetch("/api/history").then((res) => res.json());
+    sessionTurns = data.turns || [];
+    sessionTurns.forEach((line) => {
+      if (line.startsWith("user: ")) addLine("user", line.slice(6));
+      else if (line.startsWith("agent: ")) addLine("agent", line.slice(7));
+    });
+    renderSession();
+  } catch (err) {
+    renderSession();
+  }
+}
+
+loadHello();
 loadHistory();
 refreshStatus();
+pollEvents();
 setInterval(refreshStatus, 5000);
-showView("console");
+setInterval(pollEvents, 1500);
+promptBox.focus();

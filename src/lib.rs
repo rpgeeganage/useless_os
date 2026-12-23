@@ -1,7 +1,10 @@
 pub mod agent;
 pub mod archive;
+pub mod banner;
 pub mod bundle;
 pub mod console;
+pub mod events;
+pub mod flipper;
 pub mod gate;
 pub mod guest;
 pub mod llm;

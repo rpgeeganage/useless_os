@@ -22,6 +22,11 @@ All mutable device state lives under `--home`, default `var/` on the host and `/
 | `mind/busy` | owner turn | Present while the owner is answering |
 | `mind/llama.url` | owner | Resident llama-server URL |
 | `mind/llama.pid` | owner | Resident llama-server pid |
+| `mind/flipper-console.json` | `flipper.console` | Last Flipper remote prompt and reply |
+| `mind/events.jsonl` | owner watch | Device attach, detach, and network notices |
+| `mind/devices.json` | owner watch | Last scanned device snapshot |
+| `devices.stub` | test or host check | Stub device lines used instead of live USB, disk, and network scans |
+| `flipper.stub` | test or host check | Present when the body should use the Flipper stub. Guests cannot call Flipper actions |
 | `owner.pid` | `owner` | Resident owner pid |
 | `owner.port` | `owner` | Resident owner localhost port |
 | `vault.prev/` | `boot` | Copy of the previous vault |

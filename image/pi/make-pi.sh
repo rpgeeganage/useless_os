@@ -1,0 +1,206 @@
+#!/bin/bash
+set -euo pipefail
+
+ROOTFS=/work/rootfs
+OUT_IMG=/out/useless-os-pi-arm64.img
+MODEL_HASH=3605803b982cb64aead44f6c1b2ae36e3acdb41d8e46c8a94c6533bc4c67e597
+
+export DEBIAN_FRONTEND=noninteractive
+
+rm -rf "$ROOTFS"
+mkdir -p "$ROOTFS" /out
+
+debootstrap --arch=arm64 --variant=minbase trixie "$ROOTFS" http://deb.debian.org/debian
+
+mount -t proc proc "$ROOTFS/proc"
+mount -t sysfs sysfs "$ROOTFS/sys"
+mount --bind /dev "$ROOTFS/dev"
+mount --bind /dev/pts "$ROOTFS/dev/pts"
+
+cleanup() {
+  umount "$ROOTFS/dev/pts" || true
+  umount "$ROOTFS/dev" || true
+  umount "$ROOTFS/sys" || true
+  umount "$ROOTFS/proc" || true
+}
+trap cleanup EXIT
+
+cat > "$ROOTFS/etc/apt/sources.list" <<'EOF'
+deb http://deb.debian.org/debian trixie main contrib non-free-firmware
+deb http://deb.debian.org/debian-security trixie-security main contrib non-free-firmware
+EOF
+
+chroot "$ROOTFS" apt-get update
+chroot "$ROOTFS" apt-get install -y --no-install-recommends \
+  linux-image-arm64 systemd-sysv dbus ca-certificates curl libgomp1 apt kmod \
+  initramfs-tools dosfstools raspi-firmware
+
+install -d "$ROOTFS/usr/lib/useless/bin" \
+  "$ROOTFS/usr/lib/useless/trusted/models" \
+  "$ROOTFS/usr/lib/useless/trusted/skills" \
+  "$ROOTFS/var/lib/useless" \
+  "$ROOTFS/usr/local/bin" \
+  "$ROOTFS/boot/firmware"
+
+install -m 0755 /payload/useless "$ROOTFS/usr/local/bin/useless"
+install -m 0755 /payload/llama-cli "$ROOTFS/usr/lib/useless/bin/llama-cli"
+install -m 0755 /payload/llama-server "$ROOTFS/usr/lib/useless/bin/llama-server"
+ln -sf /usr/lib/useless/bin/llama-cli "$ROOTFS/usr/local/bin/llama-cli"
+ln -sf /usr/lib/useless/bin/llama-server "$ROOTFS/usr/local/bin/llama-server"
+cp /payload/prompt.md "$ROOTFS/usr/lib/useless/trusted/prompt.md"
+cp /payload/policy.json "$ROOTFS/usr/lib/useless/trusted/policy.json"
+cp /payload/llm.json "$ROOTFS/usr/lib/useless/trusted/llm.json"
+cp -a /payload/skills/. "$ROOTFS/usr/lib/useless/trusted/skills/"
+cp /payload/mind.gguf "$ROOTFS/usr/lib/useless/trusted/models/mind.gguf"
+echo "$MODEL_HASH  $ROOTFS/usr/lib/useless/trusted/models/mind.gguf" | sha256sum -c
+
+cat > "$ROOTFS/usr/local/bin/useless-session" <<'EOF'
+#!/bin/sh
+set -eu
+export USELESS_HOME=/var/lib/useless
+export USELESS_TRUSTED=/usr/lib/useless/trusted
+export USELESS_LLAMA_BIN=/usr/lib/useless/bin/llama-cli
+export USELESS_LLAMA_SERVER=/usr/lib/useless/bin/llama-server
+until [ -f "$USELESS_HOME/owner.port" ]; do
+  sleep 1
+done
+exec useless --home "$USELESS_HOME" console
+EOF
+chmod 0755 "$ROOTFS/usr/local/bin/useless-session"
+
+cat > "$ROOTFS/etc/systemd/system/useless-console.service" <<'EOF'
+[Unit]
+Description=Useless OS agent console
+After=useless-owner.service systemd-user-sessions.service
+Requires=useless-owner.service
+Conflicts=getty@tty1.service
+
+[Service]
+ExecStart=/usr/local/bin/useless-session
+StandardInput=tty
+StandardOutput=tty
+TTYPath=/dev/tty1
+TTYReset=yes
+TTYVHangup=yes
+Restart=always
+RestartSec=1
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+cat > "$ROOTFS/etc/systemd/system/useless-web.service" <<'EOF'
+[Unit]
+Description=Useless OS agent web console
+After=useless-owner.service network-online.target
+Requires=useless-owner.service
+Wants=network-online.target
+
+[Service]
+Environment=USELESS_HOME=/var/lib/useless
+Environment=USELESS_TRUSTED=/usr/lib/useless/trusted
+Environment=USELESS_LLAMA_BIN=/usr/lib/useless/bin/llama-cli
+Environment=USELESS_LLAMA_SERVER=/usr/lib/useless/bin/llama-server
+Environment=USELESS_WEB_LISTEN=0.0.0.0:8787
+ExecStartPre=/bin/sh -c 'until useless --home /var/lib/useless status >/dev/null 2>&1; do sleep 1; done'
+ExecStart=/usr/local/bin/useless --home /var/lib/useless web
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+cat > "$ROOTFS/etc/systemd/system/useless-owner.service" <<'EOF'
+[Unit]
+Description=Useless OS resident owning agent
+After=local-fs.target
+
+[Service]
+Environment=USELESS_HOME=/var/lib/useless
+Environment=USELESS_TRUSTED=/usr/lib/useless/trusted
+Environment=USELESS_LLAMA_BIN=/usr/lib/useless/bin/llama-cli
+Environment=USELESS_LLAMA_SERVER=/usr/lib/useless/bin/llama-server
+ExecStartPre=/bin/sh -c 'mkdir -p /var/lib/useless; if [ ! -f /var/lib/useless/config.json ]; then useless --home /var/lib/useless --trusted /usr/lib/useless/trusted init; fi; useless --home /var/lib/useless boot'
+ExecStart=/usr/local/bin/useless --home /var/lib/useless owner
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+chroot "$ROOTFS" systemctl enable useless-owner.service
+chroot "$ROOTFS" systemctl enable useless-console.service
+chroot "$ROOTFS" systemctl enable useless-web.service
+chroot "$ROOTFS" systemctl mask getty@tty1.service
+echo useless-os > "$ROOTFS/etc/hostname"
+cat > "$ROOTFS/etc/hosts" <<'EOF'
+127.0.0.1 localhost
+127.0.1.1 useless-os
+EOF
+
+if [ -d "$ROOTFS/usr/lib/raspi-firmware" ]; then
+  cp -a "$ROOTFS/usr/lib/raspi-firmware/." "$ROOTFS/boot/firmware/"
+elif [ -d "$ROOTFS/boot" ]; then
+  cp -a "$ROOTFS/boot/." "$ROOTFS/boot/firmware/" || true
+fi
+
+KERNEL=$(basename "$ROOTFS"/boot/vmlinuz-* 2>/dev/null || true)
+INITRD=$(basename "$ROOTFS"/boot/initrd.img-* 2>/dev/null || true)
+if [ -n "$KERNEL" ]; then
+  cp "$ROOTFS/boot/$KERNEL" "$ROOTFS/boot/firmware/kernel8.img"
+fi
+if [ -n "$INITRD" ]; then
+  cp "$ROOTFS/boot/$INITRD" "$ROOTFS/boot/firmware/initrd.img"
+fi
+
+cat > "$ROOTFS/boot/firmware/config.txt" <<'EOF'
+arm_64bit=1
+enable_uart=1
+kernel=kernel8.img
+initramfs initrd.img followkernel
+EOF
+
+cat > "$ROOTFS/boot/firmware/cmdline.txt" <<'EOF'
+console=serial0,115200 console=tty1 root=/dev/mmcblk0p2 rootfstype=ext4 fsck.repair=yes rootwait
+EOF
+
+chroot "$ROOTFS" update-initramfs -u -k all || true
+if [ -n "$INITRD" ] && [ -f "$ROOTFS/boot/$INITRD" ]; then
+  cp "$ROOTFS/boot/$INITRD" "$ROOTFS/boot/firmware/initrd.img"
+fi
+
+cleanup
+trap - EXIT
+
+ROOT_MB=$(du -sm "$ROOTFS" | awk '{print $1}')
+DISK_MB=$((ROOT_MB + 1280))
+if [ "$DISK_MB" -lt 4096 ]; then
+  DISK_MB=4096
+fi
+
+truncate -s "${DISK_MB}M" "$OUT_IMG"
+parted -s "$OUT_IMG" mklabel msdos
+parted -s "$OUT_IMG" mkpart primary fat32 1MiB 257MiB
+parted -s "$OUT_IMG" set 1 boot on
+parted -s "$OUT_IMG" mkpart primary ext4 257MiB 100%
+
+LOOP=$(losetup --show -fP "$OUT_IMG")
+PART=/dev/$(basename "$LOOP")
+mkfs.vfat "${LOOP}p1"
+mkfs.ext4 -F "${LOOP}p2"
+mkdir -p /work/pi-boot /work/pi-root
+mount "${LOOP}p1" /work/pi-boot
+mount "${LOOP}p2" /work/pi-root
+cp -a "$ROOTFS"/. /work/pi-root/
+cp -a "$ROOTFS"/boot/firmware/. /work/pi-boot/
+cat > /work/pi-root/etc/fstab <<'EOF'
+/dev/mmcblk0p2 / ext4 defaults 0 1
+/dev/mmcblk0p1 /boot/firmware vfat defaults 0 2
+EOF
+umount /work/pi-boot /work/pi-root
+losetup -d "$LOOP"
+
+sha256sum "$OUT_IMG" | tee /out/SHA256SUMS.pi
+ls -lh "$OUT_IMG"

@@ -1,10 +1,32 @@
 #!/bin/bash
 set -euo pipefail
 
+ARCH="${USELESS_ARCH:-arm64}"
+case "$ARCH" in
+  arm64|aarch64)
+    ARCH=arm64
+    DEB_ARCH=arm64
+    KERNEL_PKG=linux-image-arm64
+    GRUB_TARGET=arm64-efi
+    EFI_NAME=BOOTAA64.EFI
+    ;;
+  amd64|x86_64)
+    ARCH=amd64
+    DEB_ARCH=amd64
+    KERNEL_PKG=linux-image-amd64
+    GRUB_TARGET=x86_64-efi
+    EFI_NAME=BOOTX64.EFI
+    ;;
+  *)
+    echo "unsupported arch $ARCH" >&2
+    exit 1
+    ;;
+esac
+
 ROOTFS=/work/rootfs
 ISO=/work/iso
-OUT_ISO=/out/useless-os-arm64.iso
-OUT_IMG=/out/useless-os-arm64.img
+OUT_ISO=/out/useless-os-${ARCH}.iso
+OUT_IMG=/out/useless-os-${ARCH}.img
 MODEL_HASH=3605803b982cb64aead44f6c1b2ae36e3acdb41d8e46c8a94c6533bc4c67e597
 
 export DEBIAN_FRONTEND=noninteractive
@@ -12,7 +34,7 @@ export DEBIAN_FRONTEND=noninteractive
 rm -rf "$ROOTFS" "$ISO" /work/efi
 mkdir -p "$ROOTFS" "$ISO/live" "$ISO/boot/grub" "$ISO/EFI/BOOT" /out
 
-debootstrap --arch=arm64 --variant=minbase trixie "$ROOTFS" http://deb.debian.org/debian
+debootstrap --arch="$DEB_ARCH" --variant=minbase trixie "$ROOTFS" http://deb.debian.org/debian
 
 mount -t proc proc "$ROOTFS/proc"
 mount -t sysfs sysfs "$ROOTFS/sys"
@@ -34,9 +56,9 @@ EOF
 
 chroot "$ROOTFS" apt-get update
 chroot "$ROOTFS" apt-get install -y --no-install-recommends \
-  linux-image-arm64 live-boot systemd-sysv dbus \
+  "$KERNEL_PKG" live-boot systemd-sysv dbus \
   ca-certificates curl libgomp1 apt kmod \
-  initramfs-tools grub-efi-arm64 grub2-common
+  initramfs-tools grub-efi-"${DEB_ARCH}" grub2-common
 
 install -d "$ROOTFS/usr/lib/useless/bin" \
   "$ROOTFS/usr/lib/useless/trusted/models" \
@@ -163,10 +185,13 @@ menuentry "Useless OS" {
   initrd /live/initrd.img
 }
 EOF
+if [ "$ARCH" = amd64 ]; then
+  sed -i 's/console=ttyAMA0/console=ttyS0/' "$ISO/boot/grub/grub.cfg"
+fi
 
 grub-mkstandalone \
-  --format=arm64-efi \
-  --output="$ISO/EFI/BOOT/BOOTAA64.EFI" \
+  --format="$GRUB_TARGET" \
+  --output="$ISO/EFI/BOOT/$EFI_NAME" \
   --locales="" \
   --fonts="" \
   "boot/grub/grub.cfg=$ISO/boot/grub/grub.cfg"
@@ -175,7 +200,7 @@ mkdir -p /work/efi
 dd if=/dev/zero of=/work/efi/efi.img bs=1M count=8
 mkfs.vfat /work/efi/efi.img
 mmd -i /work/efi/efi.img ::/EFI ::/EFI/BOOT
-mcopy -i /work/efi/efi.img "$ISO/EFI/BOOT/BOOTAA64.EFI" ::/EFI/BOOT/BOOTAA64.EFI
+mcopy -i /work/efi/efi.img "$ISO/EFI/BOOT/$EFI_NAME" ::/EFI/BOOT/"$EFI_NAME"
 cp /work/efi/efi.img "$ISO/efi.img"
 
 xorriso -as mkisofs \
@@ -186,8 +211,13 @@ xorriso -as mkisofs \
   -appended_part_as_gpt \
   "$ISO"
 
-# Persistent VM disk with EFI and the same root filesystem.
-truncate -s 8G "$OUT_IMG"
+ROOT_MB=$(du -sm "$ROOTFS" | awk '{print $1}')
+DISK_MB=$((ROOT_MB + 1024))
+if [ "$DISK_MB" -lt 4096 ]; then
+  DISK_MB=4096
+fi
+
+truncate -s "${DISK_MB}M" "$OUT_IMG"
 parted -s "$OUT_IMG" mklabel gpt
 parted -s "$OUT_IMG" mkpart ESP fat32 1MiB 101MiB
 parted -s "$OUT_IMG" set 1 esp on
@@ -203,24 +233,33 @@ mount "${PART}p2" /work/disk
 cp -a "$ROOTFS"/. /work/disk/
 mkdir -p /work/disk/boot/efi
 mount "${PART}p1" /work/disk/boot/efi
-cat > /work/disk/etc/fstab <<'EOF'
-/dev/vda2 / ext4 defaults 0 1
+if [ "$ARCH" = amd64 ]; then
+  ROOTDEV=/dev/vda2
+else
+  ROOTDEV=/dev/vda2
+fi
+cat > /work/disk/etc/fstab <<EOF
+$ROOTDEV / ext4 defaults 0 1
 /dev/vda1 /boot/efi vfat defaults 0 2
 EOF
 
 mount -t proc proc /work/disk/proc
 mount -t sysfs sysfs /work/disk/sys
 mount --bind /dev /work/disk/dev
-chroot /work/disk grub-install --target=arm64-efi --efi-directory=/boot/efi --boot-directory=/boot --removable --no-nvram
-cat > /work/disk/boot/grub/grub.cfg <<'EOF'
+chroot /work/disk grub-install --target="$GRUB_TARGET" --efi-directory=/boot/efi --boot-directory=/boot --removable --no-nvram
+if [ "$ARCH" = amd64 ]; then
+  CONSOLE=ttyS0
+else
+  CONSOLE=ttyAMA0
+fi
+cat > /work/disk/boot/grub/grub.cfg <<EOF
 set timeout=3
 set default=0
 menuentry "Useless OS" {
-  linux /boot/KERNEL_NAME root=/dev/vda2 rw console=tty0 console=ttyAMA0
-  initrd /boot/INITRD_NAME
+  linux /boot/$KERNEL root=/dev/vda2 rw console=tty0 console=$CONSOLE
+  initrd /boot/$INITRD
 }
 EOF
-sed -i "s/KERNEL_NAME/$KERNEL/; s/INITRD_NAME/$INITRD/" /work/disk/boot/grub/grub.cfg
 umount /work/disk/dev /work/disk/sys /work/disk/proc /work/disk/boot/efi /work/disk
 kpartx -d "$LOOP" || true
 losetup -d "$LOOP"

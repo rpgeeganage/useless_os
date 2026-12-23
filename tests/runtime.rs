@@ -54,7 +54,7 @@ fn temp_root() -> PathBuf {
           "network": { "default": "deny", "allow": [] },
           "guests": { "max": 1 },
           "llm": { "drivers": ["stub", "openai"] },
-          "actions": ["self.read", "prompt.read", "llm.read", "mind.ask", "mind.enhance", "skill.list", "skill.read", "file.read", "file.write", "file.append", "file.delete", "file.copy", "file.move", "file.find", "file.stat", "file.pack", "file.unpack", "pkg.search", "pkg.install", "dir.pwd", "dir.list", "dir.chdir", "dir.make", "dir.delete", "net.fetch", "net.status", "net.conn", "svc.list", "svc.status", "user.list", "sys.log", "time.read", "health.read", "disk.read", "proc.list", "log.read", "secret.ask", "secret.status", "guest.spawn", "guest.build", "guest.tell", "guest.list", "guest.kill"]
+          "actions": ["self.read", "prompt.read", "llm.read", "mind.ask", "mind.enhance", "skill.list", "skill.read", "file.read", "file.write", "file.append", "file.delete", "file.copy", "file.move", "file.find", "file.stat", "file.pack", "file.unpack", "pkg.search", "pkg.install", "dir.pwd", "dir.list", "dir.chdir", "dir.make", "dir.delete", "net.fetch", "net.status", "net.conn", "svc.list", "svc.status", "user.list", "sys.log", "time.read", "health.read", "disk.read", "proc.list", "log.read", "secret.ask", "secret.status", "guest.spawn", "guest.build", "guest.tell", "guest.list", "guest.kill", "flipper.list", "flipper.status", "flipper.storage", "flipper.gpio", "flipper.nfc.read", "flipper.nfc.write", "flipper.ir", "flipper.subghz", "flipper.hid", "flipper.console", "usb.list", "event.list"]
         }"#,
     )
     .unwrap();
@@ -693,5 +693,132 @@ fn guest_cannot_list_users_or_read_the_machine_log() {
     assert!(
         log_err.contains("not allowed") || log_err.contains("guest"),
         "{log_err}"
+    );
+}
+
+#[test]
+fn body_talks_to_a_stub_flipper() {
+    let root = temp_root();
+    let runtime = boot(&root);
+    fs::write(root.join("var/flipper.stub"), "1\n").unwrap();
+
+    let listed = runtime.execute("flipper.list", None, None).unwrap();
+    assert!(listed.contains("usb"), "{listed}");
+    assert!(listed.contains("bluetooth"), "{listed}");
+    let status = runtime.execute("flipper.status", None, None).unwrap();
+    assert!(status.contains("Flipper Zero stub"), "{status}");
+    let storage = runtime.execute("flipper.storage", Some("/ext"), None).unwrap();
+    assert!(storage.contains("/ext"), "{storage}");
+    let gpio = runtime
+        .execute("flipper.gpio", Some("PA7"), Some("read"))
+        .unwrap();
+    assert!(gpio.contains("PA7"), "{gpio}");
+    let nfc = runtime.execute("flipper.nfc.read", None, None).unwrap();
+    assert!(nfc.contains("ISO14443"), "{nfc}");
+    let written = runtime
+        .execute("flipper.nfc.write", Some("/ext/nfc/card.nfc"), Some("emulate"))
+        .unwrap();
+    assert!(written.contains("card.nfc"), "{written}");
+    let ir = runtime.execute("flipper.ir", Some("rx"), None).unwrap();
+    assert!(ir.contains("rx"), "{ir}");
+    let ir_tx = runtime
+        .execute("flipper.ir", Some("tx"), Some("NEC 00 01"))
+        .unwrap();
+    assert!(ir_tx.contains("ir tx"), "{ir_tx}");
+    let radio = runtime
+        .execute("flipper.subghz", Some("rx"), Some("433920000"))
+        .unwrap();
+    assert!(radio.contains("433920000"), "{radio}");
+    let radio_tx = runtime
+        .execute("flipper.subghz", Some("tx"), Some("/ext/subghz/door.sub"))
+        .unwrap();
+    assert!(radio_tx.contains("door.sub"), "{radio_tx}");
+    let hid = runtime
+        .execute("flipper.hid", None, Some("hello flipper"))
+        .unwrap();
+    assert!(hid.contains("hello flipper"), "{hid}");
+    let shown = runtime
+        .execute("flipper.console", Some("show"), Some("status please"))
+        .unwrap();
+    assert!(shown.contains("status please"), "{shown}");
+    let pressed = runtime
+        .execute("flipper.console", Some("press"), Some("ok"))
+        .unwrap();
+    assert!(pressed.contains("button ok"), "{pressed}");
+
+    let bad_path = runtime
+        .execute("flipper.storage", Some("/tmp/secret"), None)
+        .unwrap_err()
+        .to_string();
+    assert!(bad_path.contains("Flipper path"), "{bad_path}");
+    let bad_pin = runtime
+        .execute("flipper.gpio", Some("PD0"), Some("read"))
+        .unwrap_err()
+        .to_string();
+    assert!(bad_pin.contains("gpio pin"), "{bad_pin}");
+}
+
+#[test]
+fn body_notices_a_stub_usb_device() {
+    let root = temp_root();
+    let runtime = boot(&root);
+    fs::write(root.join("var/devices.stub"), "").unwrap();
+    useless_os::events::record_baseline(&runtime.home).unwrap();
+    fs::write(root.join("var/devices.stub"), "usb Flipper Zero\n").unwrap();
+    let events = useless_os::events::scan_and_record(&runtime.home).unwrap();
+    assert_eq!(events.len(), 1);
+    assert!(events[0].notice.contains("Flipper Zero"), "{}", events[0].notice);
+    assert!(
+        events[0]
+            .notice
+            .contains("Do you want me to show them?"),
+        "{}",
+        events[0].notice
+    );
+    let listed = runtime.execute("usb.list", None, None).unwrap();
+    assert!(listed.contains("Flipper Zero"), "{listed}");
+    let logged = runtime.execute("event.list", None, None).unwrap();
+    assert!(logged.contains("connected device"), "{logged}");
+}
+
+#[test]
+fn guest_cannot_list_host_devices() {
+    let root = temp_root();
+    let runtime = boot(&root);
+    runtime
+        .execute("guest.build", Some("helper"), Some("answer questions"))
+        .unwrap();
+    let guest = Runtime {
+        home: useless_os::state::Home::for_guest(root.join("var"), "helper"),
+        trusted_dir: root.join("trusted"),
+    };
+    let err = guest.execute("usb.list", None, None).unwrap_err().to_string();
+    runtime.execute("guest.kill", Some("helper"), None).unwrap();
+    assert!(
+        err.contains("not allowed") || err.contains("guest"),
+        "{err}"
+    );
+}
+
+#[test]
+fn guest_cannot_control_a_flipper() {
+    let root = temp_root();
+    let runtime = boot(&root);
+    fs::write(root.join("var/flipper.stub"), "1\n").unwrap();
+    runtime
+        .execute("guest.build", Some("helper"), Some("answer questions"))
+        .unwrap();
+    let guest = Runtime {
+        home: useless_os::state::Home::for_guest(root.join("var"), "helper"),
+        trusted_dir: root.join("trusted"),
+    };
+    let err = guest
+        .execute("flipper.list", None, None)
+        .unwrap_err()
+        .to_string();
+    runtime.execute("guest.kill", Some("helper"), None).unwrap();
+    assert!(
+        err.contains("not allowed") || err.contains("guest"),
+        "{err}"
     );
 }

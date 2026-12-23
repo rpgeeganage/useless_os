@@ -56,6 +56,8 @@ fn handle(session: Arc<Session>, mut request: Request) {
         (Method::Get, "/vendor/wterm.css") => asset("text/css; charset=utf-8", WTERM_CSS),
         (Method::Get, "/api/status") => json_ok(status(&session)),
         (Method::Get, "/api/history") => json_ok(history(&session)),
+        (Method::Get, "/api/events") => json_ok(events(&session, request.url())),
+        (Method::Get, "/api/hello") => json_ok(hello(&session)),
         (Method::Post, "/api/turn") => match read_body(&mut request) {
             Ok(body) => turn(&session, &body),
             Err(err) => json_err(400, &err),
@@ -107,7 +109,32 @@ fn status(session: &Session) -> Value {
         "network": fact(session, "net.status"),
         "guests": fact(session, "guest.list"),
         "self": fact(session, "self.read"),
+        "frontier_ready": crate::llm::frontier_ready(&session.runtime.home),
+        "frontier_notice": crate::banner::frontier_notice(crate::llm::frontier_ready(&session.runtime.home)),
+        "banner": crate::banner::ART,
     })
+}
+
+fn hello(session: &Session) -> Value {
+    let attached = crate::events::attached_names(&session.runtime.home);
+    json!({
+        "banner": crate::banner::ART,
+        "frontier_ready": crate::llm::frontier_ready(&session.runtime.home),
+        "frontier_notice": crate::banner::frontier_notice(crate::llm::frontier_ready(&session.runtime.home)),
+        "attached": attached,
+        "hello": crate::banner::hello(crate::llm::frontier_ready(&session.runtime.home), &attached),
+    })
+}
+
+fn events(session: &Session, url: &str) -> Value {
+    let after = url
+        .split("after=")
+        .nth(1)
+        .and_then(|value| value.split('&').next())
+        .and_then(|value| value.parse::<u64>().ok())
+        .unwrap_or(0);
+    let events = crate::owner::events(&session.runtime, after).unwrap_or_default();
+    json!({ "events": events })
 }
 
 fn history(session: &Session) -> Value {

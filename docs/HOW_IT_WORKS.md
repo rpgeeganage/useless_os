@@ -12,7 +12,7 @@ Useless OS is a CLI appliance. The device exists to run one owning agent. Undern
 | Mind | The resident owning agent. Console, web, and `intend` are surfaces of that owner | Can request typed actions only |
 | Model | A verified local weights file, or a frontier endpoint when configured | Turns language into an intent or answers `mind.ask`. It cannot change policy or drivers |
 
-The operator can use the CLI console or the web console. The shipped test image is Debian 13 ARM64 in Docker, with `llama.cpp` and a Qwen3 4B GGUF. A bootable ARM64 ISO is also built.
+The operator can use the CLI console or the web console. The shipped test image is Debian 13 in Docker, with `llama.cpp` and a Qwen3 4B GGUF. The cut can also build an ARM64 ISO, an x86_64 ISO, and a Raspberry Pi image.
 
 Guest agents are natural-language programs owned by the body. Each guest has a name, a job, a folder, a reduced policy, and durable history.
 
@@ -33,6 +33,7 @@ Guest agents are natural-language programs owned by the body. Each guest has a n
 13. A frontier API key is captured by the body. The mind never receives the key.
 14. The signed driver is the local mind. Frontier setup does not replace it. The local mind may request `mind.enhance` for hard work.
 15. Linux facts such as time, memory, disk, network state, processes, services, connections, users, and logs enter through typed body actions. The mind does not run host tools for those jobs.
+15a. An attached Flipper Zero is a companion device. The body finds it over USB or Bluetooth and runs typed Flipper actions. The mind does not receive the Flipper CLI. The Flipper does not boot Debian or the local 4B mind.
 16. Package requests use the normal OS package manager. The body shows the trusted Debian source before install. Unknown download sites are refused.
 17. One owner process holds conversation history and runs one turn at a time.
 18. After boot, a previous vault is copied to `vault.prev`.
@@ -48,8 +49,8 @@ Guest agents are natural-language programs owned by the body. Each guest has a n
 | `trusted/models/stub.weights` | Tiny host-test weights |
 | `trusted/bundle.sig` | Hex Ed25519 signature written by `init` or `sign` |
 | `src/` | Rust body |
-| `image/` | Docker appliance files, ISO builder, and the cached GGUF |
-| `web/` | Owning-agent web console, including vendored wterm |
+| `image/` | Docker appliance files, ISO and Pi builders, and the cached GGUF |
+| `web/` | Owning-agent web console |
 | `var/` | Host device state created by `init` and `boot` |
 | `docs/` | This documentation |
 | `tests/runtime.rs` | Integration tests |
@@ -199,6 +200,18 @@ Allowed default actions:
 | `guest.tell` | guest name | message | Asks a running guest to do work and returns its reply |
 | `guest.list` | unused | unused | Returns guest records |
 | `guest.kill` | guest name | unused | Sends `SIGTERM` only if the stored pid is still that guest |
+| `flipper.list` | unused | unused | Lists USB and Bluetooth Flipper devices. Guests are denied |
+| `flipper.status` | unused | unused | Returns Flipper device, power, and Bluetooth facts. Guests are denied |
+| `flipper.storage` | optional `/ext` or `/int` path | unused | Lists Flipper storage. Guests are denied |
+| `flipper.gpio` | pin name | `read`, `in`, `out`, `set 0`, or `set 1` | Reads or sets one Flipper GPIO pin. Guests are denied |
+| `flipper.nfc.read` | unused | unused | Scans an NFC tag with the Flipper. Guests are denied |
+| `flipper.nfc.write` | Flipper `.nfc` path | `emulate` or `write` | Presents a `.nfc` file from the Flipper field. Live `write` and `emulate` both use that present path. Guests are denied |
+| `flipper.ir` | `rx` or `tx` | IR send text when target is `tx` | Receives or sends infrared. Guests are denied |
+| `flipper.subghz` | `rx` or `tx` | frequency for `rx`, Flipper file path for `tx` | Receives or sends Sub-GHz from a saved Flipper file. Guests are denied |
+| `flipper.hid` | unused | text to type | Accepts a short string for Flipper USB HID. The stub types it. A live Flipper with USB CLI open returns `sent: false` and asks to switch to USB HID. Guests are denied |
+| `flipper.console` | `show`, `press`, or `read` | prompt or button | Stores the remote prompt in `mind/flipper-console.json`. A live show also dumps Flipper buttons. Guests are denied |
+| `usb.list` | unused | unused | Lists USB and Flipper devices. Guests are denied |
+| `event.list` | unused | unused | Lists recorded attach, detach, and network notices. Guests are denied |
 
 Any other action name is denied, including `network.connect`. If the denied name is a skill in the vault, the body says it is a skill and asks for `skill.read`.
 
@@ -210,7 +223,7 @@ Console, web, and `intend` attach to the owner. If the owner is not running, tho
 
 ### Agent console
 
-`useless console` is the device terminal. Each line except `quit` or `exit` is the user prompt for the owning agent.
+`useless console` is the device terminal. It prints the Useless OS ASCII banner, says whether a bigger LLM is connected, and asks about any device that is already attached. Each line except `quit` or `exit` is the user prompt for the owning agent. The owner watches USB, removable disks, network links, and Flipper attach or detach. A new USB, disk, or Flipper prints `There is a connected device: <name>. Do you want me to show them?` on the open console. The body does not parse the user's answer. The next line still goes to the owning mind.
 
 `useless intend "<prompt>"` sends one user prompt to the owner and uses the owner's history.
 
@@ -228,9 +241,9 @@ Home is the workspace root. File and directory targets are resolved from the ses
 
 The mind never receives a raw shell.
 
-`useless web` serves the same agent loop in a browser. The Console view is the main surface. It uses wterm as a terminal renderer, with a `>` prompt and Markdown replies drawn as terminal text. The Talk view is a secondary conversation. Both send each line to the owning agent. The body still does not parse that language and does not start a shell. `quit` and `exit` do not close the web console.
+`useless web` serves the same agent loop in a browser. The page is a Codex-style terminal: a left sidebar of device, guest, and session threads, the same ASCII banner as the CLI, a monospace transcript, a status line, and a bottom `>` prompt. The page shows the bigger-LLM notice and connected-device notices. User lines appear as `> text`. Agent replies appear as plain terminal text. Device events are polled and drawn in the transcript while the user keeps chatting. The page sends each line to the owning agent. The body still does not parse that language and does not start a shell. `quit` and `exit` do not close the web console.
 
-Web library choice: ttyd, gotty, wetty, and just-bash expose or emulate a shell. wterm is used only to draw the console. The backend remains the agent turn API.
+Web library choice: ttyd, gotty, wetty, and just-bash expose or emulate a shell. This cut draws the Codex-style console in the page itself. The backend remains the agent turn API.
 
 ### Package rules
 
@@ -259,7 +272,7 @@ The host default driver is `stub`. The Docker image driver is `llama.cpp`. When 
 
 A guest name is required. The name cannot be empty and cannot contain `/` or `..`.
 
-`guest.build` writes the guest prompt and reduced policy, creates `workspace/agents/<name>/`, and starts `useless guest-serve <name>`. `guest.tell` runs one guest turn in that guest's folder and appends the guest history. A guest cannot build agents, tell agents, store secrets, search or install packages, read the device log, read the machine log, list users, or kill guests. One model runs at a time. After an owner start, guests that were not stopped are revived.
+`guest.build` writes the guest prompt and reduced policy, creates `workspace/agents/<name>/`, and starts `useless guest-serve <name>`. `guest.tell` runs one guest turn in that guest's folder and appends the guest history. A guest cannot build agents, tell agents, store secrets, search or install packages, read the device log, read the machine log, list users, control a Flipper, or kill guests. One model runs at a time. After an owner start, guests that were not stopped are revived.
 
 ## 7. Drivers
 
@@ -333,6 +346,9 @@ A successful command exits `0`. A runtime error exits `1`. A CLI parse error exi
 | `src/agent.rs` | Agent turn loop on the local mind |
 | `src/skills.rs` | skill pack load, catalog, and vault install |
 | `src/observe.rs` | time, health, disk, network, process, service, user, log, and file facts |
+| `src/flipper.rs` | Flipper USB/Bluetooth discovery and typed companion actions |
+| `src/events.rs` | USB, disk, network, and Flipper watch, plus event notices |
+| `src/banner.rs` | Console ASCII art and the bigger-LLM notice |
 | `src/archive.rs` | workspace pack and unpack |
 | `src/pkg.rs` | Debian package search, source preview, and install |
 | `src/guest.rs` | guest-serve loop |
@@ -342,7 +358,7 @@ A successful command exits `0`. A runtime error exits `1`. A CLI parse error exi
 
 ## 12. Tests
 
-`cargo test` runs unit tests in `src/llm.rs`, `src/mind.rs`, `src/observe.rs`, and `src/pkg.rs`, plus `tests/runtime.rs` and `tests/web.rs` with the stub driver. The tests cover llama reply extraction, history trim, observation cap, UTC formatting, package-name rejection, signature failure, workspace confinement, symlink and hard-link escape, network deny, guest build/tell/kill, guest history, guest package denial, Agent Skills load and read, missing frontmatter, skill name mismatch, a skill name used as a body action, tampered skill signature, everyday file actions, Linux health jobs, the Linux capability slice, archive escape rejection, package search on the host or Debian, secret status, bad model hash, model symlink escape, `mind.ask`, signed LLM update, update refusal after a prompt change, policy denial of a driver, gated home and list actions, agent turns that do not parse the user prompt, owner history across turns, fetch deny, frontier deny without a key, non-http fetch rejection, and a web console stub turn.
+`cargo test` runs unit tests in `src/llm.rs`, `src/mind.rs`, `src/observe.rs`, `src/pkg.rs`, `src/events.rs`, and `src/flipper.rs`, plus `tests/runtime.rs` and `tests/web.rs` with the stub driver. The tests cover llama reply extraction, history trim, observation cap, UTC formatting, package-name rejection, signature failure, workspace confinement, symlink and hard-link escape, network deny, guest build/tell/kill, guest history, guest package denial, Agent Skills load and read, missing frontmatter, skill name mismatch, a skill name used as a body action, tampered skill signature, everyday file actions, Linux health jobs, the Linux capability slice, Flipper stub actions, guest Flipper denial, Flipper path and pin rejection, stub USB attach notices, guest device-list denial, archive escape rejection, package search on the host or Debian, secret status, bad model hash, model symlink escape, `mind.ask`, signed LLM update, update refusal after a prompt change, policy denial of a driver, gated home and list actions, agent turns that do not parse the user prompt, owner history across turns, fetch deny, frontier deny without a key, non-http fetch rejection, and a web console stub turn.
 
 ## 13. Docker appliance
 

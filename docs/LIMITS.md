@@ -12,6 +12,7 @@ This cut is an experiment. These statements are true of the current code.
 - Driver registry with `stub`, `llama.cpp`, and `openai`
 - Agent console where the terminal line is the user prompt
 - Signed Agent Skills pack for every user-facing job
+- Console and web ASCII banner, bigger-LLM notice, and live USB or device-connect notices
 - Directory navigation, everyday file actions, pack and unpack, and policy-gated URL fetch
 - Read-only time, health, disk, network, process, and audit-log actions
 - Debian package search and install from the configured archive, with the download source shown first
@@ -25,13 +26,16 @@ This cut is an experiment. These statements are true of the current code.
 - Guest build, tell, list, and kill
 - CLI console
 - Resident owning agent with durable history
-- Web console for the owning agent, with Talk and wterm Console views
+- Web console for the owning agent, with a Codex-style terminal layout
 - Linux process, service, connection, user, and machine-log actions
+- Flipper Zero companion actions over USB, with Bluetooth discovery. Guests cannot use those actions
 - Guest history and revive after owner start
 - Previous vault copy on boot
 - Debian ARM64 Docker image
 - Bootable ARM64 ISO and VM disk build
-- Release-tag workflow that builds those images and writes the changelog
+- x86_64 ISO and VM disk build
+- Raspberry Pi ARM64 disk image build
+- Release-tag workflow that builds those images on split runners and writes the changelog
 - Local test checklist and Docker publish steps
 - Audit log
 - Integration tests for the main allow and deny paths
@@ -42,6 +46,12 @@ This cut is an experiment. These statements are true of the current code.
 - Kernel confinement of the resident mind process
 - Guest agents that load a second copy of the local model
 - A graphical desktop for the agent civilization
+- Booting Debian or the 4B mind on a Flipper Zero
+- A live Flipper hardware check when no Flipper is attached
+- A live Raspberry Pi or x86_64 ISO boot check
+- Booting Useless OS on a Flipper Zero
+- Live Flipper USB HID typing while the Flipper USB CLI is open
+- A distinct live NFC card-write command beyond presenting a `.nfc` file
 - Remote or phone-based trusted source
 - A/B vault slots
 - Owner recovery hardware
