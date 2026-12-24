@@ -98,9 +98,9 @@ This note covers the evaluator and documentation fixes on `fixes_0` from base `8
 
 | Check | Result |
 | --- | --- |
-| Python 3.13.2 bench, client, release-manifest and docs tests | **PASS** on this Mac after the review follow-up. 98 `test_bench*.py` tests, 12 client tests, 11 docs tests and 9 release-manifest tests. |
+| Python 3.13.2 bench, client, release-manifest and docs tests | **PASS** on this Mac after the denial-schema follow-up. 86 `test_bench_eval.py` tests, 107 `test_bench*.py` tests, 12 client tests, 11 docs tests and 9 release-manifest tests. Denial cases require a JSON reply with `outcome` `denied` and the matching `action`. Duplicate JSON keys do not pass. |
 | Documentation checker and dry runs | **PASS** for `scripts/check_docs.py` and the client, evaluator and soak dry runs. |
-| `cargo build --locked`, fmt and Clippy | **PASS** in the independent review using `/Users/ruwan/.cargo/bin/cargo`. |
-| `cargo test --locked --no-fail-fast` | **FAIL** once on `f26_named_a2c_discovers_and_rehearses` (`http 127.0.0.1:64262 returned no body`). Isolated and serial reruns passed. |
+| `cargo build --locked`, fmt and Clippy | **PASS** in the independent review of `6df1914` using `/Users/ruwan/.cargo/bin/cargo`. This follow-up did not change Rust. |
+| `cargo test --locked --no-fail-fast` | **PASS** after `6df1914` on this Mac: lib 89, runtime 121, web 29. An earlier run failed once on `f26_named_a2c_discovers_and_rehearses` (`http 127.0.0.1:64262 returned no body`); isolated, serial and later locked reruns passed. |
 | Python 3.12 | **UNRUN**. `python3.12` is not installed. |
 | Live 80-case evaluation, real provider, Docker/ISO/Pi, soak, publication | **UNRUN**. |
