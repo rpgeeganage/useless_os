@@ -26,6 +26,7 @@ useless [--home DIR] do ACTION [TARGET] [--text TEXT]
 | `sign` | Review first. This replaces the signature on the pinned inputs and prints `signed <hash>`. |
 | `boot` | Verify and install a generation. Look for `booted` or `recovered` and check the hash. A failure may stop boot. |
 | `status` | Show the installed bundle hash. Inspect `mind/recovery.json` for the boot decision. |
+| `eval COMMAND` | [Local evaluation](ONLINE_EVAL.md) of real work. Use `eval enable` to opt in, `eval report --since 7d` to inspect outcomes and `eval disable` to stop collection. |
 | `self-model` | Same as `do self.read`, subject to policy. |
 | `llm-status` | Show the installed driver, model and hashes. See [readiness](LLM.md#readiness) for the live process. |
 | `llm-update` | Stage a newly signed model pack, health-check it, run a disposable `self.read`, then activate. A failed candidate leaves the previous generation. Changes to prompt, policy or skills require `boot`. |

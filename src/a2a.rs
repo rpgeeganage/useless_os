@@ -167,6 +167,7 @@ fn send_message(runtime: &Runtime, id: Value, params: &Value) -> Value {
     if let Err(err) = caller::save_task(&runtime.home, &working) {
         return caller::jsonrpc_err(id, -32011, &format!("task was not accepted: {err}"));
     }
+    let observation = crate::eval::Observation::task(runtime, &task_id);
     match crate::caller::with_channel(Some("a2a".into()), || {
         crate::owner::turn_remote_ids(
             runtime,
@@ -199,7 +200,13 @@ fn send_message(runtime: &Runtime, id: Value, params: &Value) -> Value {
                 "job": job
             });
             if let Err(err) = caller::save_task(&runtime.home, &task) {
+                if let Some(observation) = observation {
+                    observation.finish_task(&job, None);
+                }
                 return caller::jsonrpc_err(id, -32011, &format!("task outcome unknown: {err}"));
+            }
+            if let Some(observation) = observation {
+                observation.finish_task(&job, Some(true));
             }
             let result = json!({ "task": task });
             crate::agentjob::store_op(
@@ -225,11 +232,17 @@ fn send_message(runtime: &Runtime, id: Value, params: &Value) -> Value {
                 "job": job
             });
             if let Err(save_err) = caller::save_task(&runtime.home, &task) {
+                if let Some(observation) = observation {
+                    observation.finish_task(&job, None);
+                }
                 return caller::jsonrpc_err(
                     id,
                     -32011,
                     &format!("task outcome unknown: {save_err}"),
                 );
+            }
+            if let Some(observation) = observation {
+                observation.finish_task(&job, Some(false));
             }
             let result = json!({ "task": task });
             crate::agentjob::store_op(

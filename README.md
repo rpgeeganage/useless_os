@@ -137,6 +137,8 @@ These are the [run 27](examples/bench/expected/report-27.txt) and [run 28](examp
 
 Useless OS is experimental. [Try a single case or compare two builds](docs/EVALUATION.md) at your own pace. Check [recorded results](docs/RELEASE_READINESS.md) for the revision you're using.
 
+**Did the agent finish the job or just finish talking?** [Turn on local evaluation](docs/ONLINE_EVAL.md) to see which completed A2A tasks failed their file checks. Review a failure, keep a synthetic regression case or export a JSONL sample. Collection starts off and nothing uploads automatically.
+
 A useful first contribution is a small, anonymized log where the obvious diagnosis is wrong. Include the expected answer and the lines that support it. For a bug report, include the commit, profile, steps and observed result. Leave out tokens, passphrases and private logs.
 
 [Operator guide](docs/GUIDE.md) · [Commands](docs/CLI.md) · [Architecture](docs/architecture.md) · [Tests](docs/TEST.md) · [Open work](docs/DEVELOPMENT_PLAN.md)

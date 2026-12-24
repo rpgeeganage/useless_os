@@ -27,6 +27,8 @@ The work can stay next to the equipment and data. A client can disconnect and la
 
 [Start offline](EVALUATION.md#1-check-the-examples-offline) to validate the fixtures. When a model is available, [prepare a test device](EVALUATION.md#2-prepare-a-disposable-device), run one case and read back the actual file. The guide also covers comparing two builds. For an optional human trial, use [fresh, unseen cases](PILOT.md).
 
+To see what happens during everyday use, [collect local evaluation data](ONLINE_EVAL.md). Inspect failed deliverables, export a sample and replay an approved synthetic check. Collection is off by default.
+
 | I need to… | Read |
 | --- | --- |
 | Set up a device and authenticate | [First boot and credentials](LEARN.md) · [Operator guide](GUIDE.md) |

@@ -99,6 +99,15 @@ impl Runtime {
     }
 
     pub fn boot(&self) -> Result<String, RuntimeError> {
+        let observation = crate::eval::Observation::boot(self);
+        let result = self.boot_inner();
+        if let Some(observation) = observation {
+            observation.finish_boot(self, &result);
+        }
+        result
+    }
+
+    fn boot_inner(&self) -> Result<String, RuntimeError> {
         self.home.ensure_layout()?;
         let config = self.home.load_config()?;
         let verifying_key = parse_verifying_key(&config.owner_pub)?;
@@ -235,9 +244,14 @@ impl Runtime {
                 crate::context::Origin::OwnerChat,
                 self.context.actor.clone(),
             ));
-            return crate::agent::turn(&scoped, utterance, history);
+            return scoped.turn(utterance, history);
         }
-        crate::agent::turn(self, utterance, history)
+        let observation = crate::eval::Observation::turn(self);
+        let result = crate::agent::turn(self, utterance, history);
+        if let Some(observation) = observation {
+            observation.finish_turn(&result);
+        }
+        result
     }
 
     pub fn execute(
@@ -249,14 +263,17 @@ impl Runtime {
         let bundle = self.current_bundle()?;
         let mut context = self.context.clone();
         context.request_id = format!("req-{}", hex::encode(rand::random::<[u8; 8]>()));
+        let observation =
+            crate::eval::Observation::action(self, &bundle, action, &context.request_id);
         let workspace = crate::caller::current_caller().or_else(|| match &context.actor {
             crate::context::Actor::Named(id) => Some(id.clone()),
             _ => None,
         });
-        crate::caller::with_workspace(workspace, || {
+        let mut decision = None;
+        let result = crate::caller::with_workspace(workspace, || {
             crate::caller::with_request(Some(context.request_id.clone()), || {
                 crate::caller::with_origin(context.origin, || {
-                    gate::execute(
+                    gate::execute_with_decision(
                         &self.home,
                         &bundle,
                         Request {
@@ -265,11 +282,15 @@ impl Runtime {
                             text,
                         },
                         &context,
+                        &mut decision,
                     )
                 })
             })
-        })
-        .map_err(RuntimeError::from)
+        });
+        if let Some(observation) = observation {
+            observation.finish_action(&result, decision);
+        }
+        result.map_err(RuntimeError::from)
     }
 
     pub fn current_bundle(&self) -> Result<Bundle, RuntimeError> {
