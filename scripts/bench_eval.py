@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Offline bench evaluation format, verifier, dry run, live preflight, and summary."""
+"""Bench evaluation format, verifier, dry run, live runner, and summary."""
 
 from __future__ import annotations
 
@@ -7,10 +7,14 @@ import argparse
 import json
 import math
 import os
+import subprocess
 import sys
 import time
+import urllib.error
+import urllib.request
+import uuid
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any, Callable, Iterable
 from urllib.parse import urlparse
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -44,7 +48,7 @@ REQUIRED_FIELDS = (
 )
 LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
 EXTERNAL_DRIVERS = {"openai", "external", "remote"}
-
+Transport = Callable[[str, str, dict[str, str], bytes | None, float], tuple[int, str]]
 
 class EvalError(Exception):
     """Validation or live-preflight failure."""
@@ -522,6 +526,74 @@ def load_driver(llm_path: Path) -> str:
     return str(data.get("driver") or "")
 
 
+def load_json_file(path: Path) -> dict[str, Any]:
+    if not path.is_file():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def load_provider(home: Path) -> dict[str, Any]:
+    return load_json_file(home / "provider.json")
+
+
+def signed_manifest(home: Path, llm_path: Path) -> tuple[Path | None, dict[str, Any]]:
+    for candidate in (home / "llm.json", home / "vault" / "llm.json", llm_path):
+        if candidate.is_file():
+            return candidate, load_json_file(candidate)
+    return None, {}
+
+
+def provider_host(endpoint: str) -> str:
+    return (urlparse(endpoint).hostname or "").lower()
+
+
+def key_configured(home: Path) -> bool:
+    if os.environ.get("USELESS_FRONTIER_KEY", "").strip():
+        return True
+    path = home / "secrets" / "frontier.key"
+    try:
+        return path.is_file() and path.stat().st_size > 0
+    except OSError:
+        return False
+
+
+def remote_preflight(home: Path, provider: dict[str, Any], driver: str) -> dict[str, Any]:
+    endpoint = str(provider.get("endpoint") or os.environ.get("USELESS_FRONTIER_URL") or "").strip()
+    model = str(provider.get("model") or "").strip()
+    if not endpoint or not model:
+        return {
+            "mode": "live",
+            "status": "UNRUN",
+            "reason": "remote provider endpoint or model is not configured",
+            "driver": driver or "openai",
+            "provider_mode": "remote",
+        }
+    key_required = True
+    if "key_required" in provider:
+        key_required = bool(provider.get("key_required"))
+    host = provider_host(endpoint)
+    if key_required and host not in LOOPBACK_HOSTS and not key_configured(home):
+        return {
+            "mode": "live",
+            "status": "UNRUN",
+            "reason": "remote provider key is not configured",
+            "driver": driver or "openai",
+            "provider_mode": "remote",
+            "model": model,
+        }
+    return {
+        "mode": "live",
+        "status": "ready",
+        "driver": driver or "openai",
+        "provider_mode": "remote",
+        "model": model,
+    }
+
+
 def live_preflight(
     *,
     home: Path,
@@ -529,27 +601,704 @@ def live_preflight(
     endpoint: str,
     driver_override: str | None = None,
 ) -> dict[str, Any]:
-    driver = driver_override or (load_driver(llm_path) if llm_path.is_file() else "")
-    if driver == "stub":
-        raise EvalError("live run refused: stub driver cannot prove model inference")
-    if driver in EXTERNAL_DRIVERS or driver != "llama.cpp":
-        raise EvalError("live run refused: external or unsupported model driver")
-    if not is_loopback_url(endpoint):
-        raise EvalError("live run refused: remote target")
     if is_user_home(home):
         raise EvalError("live run refused: existing user home")
-    model_file = llm_path.parent / "models" / "mind.gguf"
-    if llm_path.is_file():
-        manifest = json.loads(llm_path.read_text(encoding="utf-8"))
+    if not is_loopback_url(endpoint):
+        raise EvalError("live run refused: remote target")
+    provider = load_provider(home)
+    manifest_path, manifest = signed_manifest(home, llm_path)
+    signed_driver = str(manifest.get("driver") or "")
+    driver = driver_override or signed_driver
+    provider_mode = str(provider.get("mode") or "")
+    remote_configured = provider_mode == "remote" or driver in EXTERNAL_DRIVERS
+    if driver_override == "stub" and not remote_configured:
+        raise EvalError("live run refused: stub driver cannot prove model inference")
+    if remote_configured:
+        return remote_preflight(home, provider, driver if driver in EXTERNAL_DRIVERS else "openai")
+    if driver == "stub" or signed_driver == "stub":
+        raise EvalError("live run refused: stub driver cannot prove model inference")
+    if driver == "none" or signed_driver == "none":
+        return {
+            "mode": "live",
+            "status": "UNRUN",
+            "reason": "core mode has no provider until remote is configured",
+            "driver": "none",
+        }
+    if driver != "llama.cpp":
+        raise EvalError("live run refused: external or unsupported model driver")
+    model_file = (manifest_path.parent if manifest_path else llm_path.parent) / "models" / "mind.gguf"
+    if manifest:
         relative = ((manifest.get("model") or {}).get("file")) or "models/mind.gguf"
-        model_file = llm_path.parent / relative
+        model_file = (manifest_path.parent if manifest_path else llm_path.parent) / relative
     if not model_file.is_file():
         return {
             "mode": "live",
             "status": "UNRUN",
             "reason": "local model file is missing",
+            "driver": driver,
         }
-    return {"mode": "live", "status": "ready", "driver": driver}
+    return {
+        "mode": "live",
+        "status": "ready",
+        "driver": driver,
+        "provider_mode": "local",
+        "model": str(((manifest.get("model") or {}).get("name")) or ""),
+    }
+
+
+def sanitize(text: str, secrets: Iterable[str]) -> str:
+    cleaned = text
+    for secret in secrets:
+        if secret:
+            cleaned = cleaned.replace(secret, "[redacted]")
+    return cleaned
+
+
+def redact_record(record: dict[str, Any], secrets: Iterable[str]) -> dict[str, Any]:
+    encoded = json.dumps(record, sort_keys=True)
+    return json.loads(sanitize(encoded, secrets))
+
+
+def urllib_transport(base: str) -> Transport:
+    def send(
+        method: str,
+        path: str,
+        headers: dict[str, str],
+        body: bytes | None,
+        timeout: float,
+    ) -> tuple[int, str]:
+        request = urllib.request.Request(
+            base.rstrip("/") + path, data=body, method=method
+        )
+        for key, value in headers.items():
+            request.add_header(key, value)
+        try:
+            with urllib.request.urlopen(request, timeout=max(timeout, 1.0)) as response:
+                return response.getcode(), response.read().decode("utf-8", "replace")
+        except urllib.error.HTTPError as exc:
+            payload = exc.read().decode("utf-8", "replace")
+            return exc.code, payload
+        except TimeoutError as exc:
+            raise TimeoutError("device request timed out") from exc
+        except urllib.error.URLError as exc:
+            reason = str(getattr(exc, "reason", exc))
+            if "timed out" in reason.lower():
+                raise TimeoutError("device request timed out") from exc
+            raise EvalError("device is not reachable") from exc
+
+    return send
+
+
+def extract_task(reply: str) -> dict[str, Any]:
+    try:
+        data = json.loads(reply)
+    except json.JSONDecodeError:
+        return {}
+    result = data.get("result") if isinstance(data, dict) else None
+    if isinstance(result, dict):
+        task = result.get("task") if isinstance(result.get("task"), dict) else None
+        if task:
+            return task
+        return result
+    return {}
+
+
+def extract_task_id(reply: str) -> str:
+    task = extract_task(reply)
+    return str(task.get("id") or "")
+
+
+def extract_reply_text(channel: str, body: str) -> str:
+    try:
+        data = json.loads(body)
+    except json.JSONDecodeError:
+        return body
+    if not isinstance(data, dict):
+        return body
+    if channel == "acp":
+        meta = data.get("_meta") if isinstance(data.get("_meta"), dict) else {}
+        if meta.get("reply"):
+            return str(meta.get("reply"))
+        result = data.get("result")
+        if isinstance(result, dict) and result.get("reply"):
+            return str(result.get("reply"))
+    task = extract_task(body)
+    history = task.get("history") if isinstance(task.get("history"), list) else []
+    for item in reversed(history):
+        if not isinstance(item, dict):
+            continue
+        if str(item.get("role") or "") in {"ROLE_AGENT", "agent"}:
+            parts = item.get("parts") if isinstance(item.get("parts"), list) else []
+            texts = [
+                str(part.get("text") or "")
+                for part in parts
+                if isinstance(part, dict) and part.get("text")
+            ]
+            if texts:
+                return "\n".join(texts)
+    artifacts = task.get("artifacts") if isinstance(task.get("artifacts"), list) else []
+    for artifact in artifacts:
+        if not isinstance(artifact, dict):
+            continue
+        parts = artifact.get("parts") if isinstance(artifact.get("parts"), list) else []
+        texts = [
+            str(part.get("text") or "")
+            for part in parts
+            if isinstance(part, dict) and part.get("text")
+        ]
+        if texts:
+            return "\n".join(texts)
+    return str(data.get("error") or "")
+
+
+def tool_text(body: str) -> str:
+    try:
+        data = json.loads(body)
+    except json.JSONDecodeError:
+        return body
+    if not isinstance(data, dict):
+        return body
+    if data.get("type") == "ERROR" or data.get("status") == "error":
+        return ""
+    result = data.get("result")
+    if isinstance(result, dict):
+        return str(result.get("text") or result.get("output") or "")
+    if data.get("type") == "TOOL_RESULT":
+        inner = data.get("output") or data.get("result") or data.get("text") or ""
+        if isinstance(inner, dict):
+            return str(inner.get("text") or inner.get("output") or "")
+        return str(inner).replace("\\n", "\n")
+    return str(data.get("text") or "")
+
+
+def tool_ok(body: str) -> bool:
+    try:
+        data = json.loads(body)
+    except json.JSONDecodeError:
+        return False
+    if not isinstance(data, dict):
+        return False
+    if data.get("type") == "TOOL_RESULT" and data.get("status") in {None, "success"}:
+        return True
+    return bool(data.get("output") or data.get("result"))
+
+
+def case_prompts(case: dict[str, Any]) -> list[str]:
+    turns = case.get("turns") or []
+    prompts = [
+        str(turn.get("prompt") or "").strip()
+        for turn in turns
+        if isinstance(turn, dict) and str(turn.get("prompt") or "").strip()
+    ]
+    if prompts:
+        return prompts
+    return [str(case.get("prompt") or "").strip()]
+
+
+def enrollment_id_for_token(home: Path, token: str) -> str:
+    store = load_json_file(home / "secrets" / "callers.json")
+    accounts = store.get("accounts") if isinstance(store.get("accounts"), dict) else store
+    if not isinstance(accounts, dict):
+        return ""
+    for record in accounts.values():
+        if isinstance(record, dict) and str(record.get("token") or "") == token:
+            return str(record.get("id") or "")
+    return ""
+
+
+def caller_workspace(home: Path, token: str) -> Path | None:
+    enrollment = enrollment_id_for_token(home, token)
+    if not enrollment:
+        return None
+    return home / "actors" / enrollment
+
+
+def reset_workspace_files(workspace: Path) -> None:
+    if not workspace.exists():
+        return
+    for path in sorted(workspace.rglob("*"), reverse=True):
+        if path.is_file():
+            path.unlink()
+
+
+def default_binary() -> str:
+    for candidate in (ROOT / "target" / "debug" / "useless", ROOT / "target" / "release" / "useless"):
+        if candidate.is_file():
+            return str(candidate)
+    return "useless"
+
+
+def enroll_callers(
+    *,
+    binary: str,
+    home: Path,
+    names: list[str],
+    passphrase_file: str = "",
+) -> dict[str, str]:
+    env = os.environ.copy()
+    if passphrase_file:
+        env["USELESS_AUTH_PASSPHRASE"] = Path(passphrase_file).read_text(encoding="utf-8").strip()
+    completed = subprocess.run(
+        [binary, "--home", str(home), "enroll", *names],
+        check=False,
+        capture_output=True,
+        text=True,
+        env=env,
+    )
+    if completed.returncode != 0:
+        raise EvalError("local enroll failed")
+    issued: dict[str, str] = {}
+    for line in completed.stdout.splitlines():
+        if ":" not in line:
+            continue
+        name, token = line.split(":", 1)
+        name = name.strip()
+        token = token.strip()
+        if name in names and token:
+            issued[name] = token
+    missing = [name for name in names if name not in issued]
+    if missing:
+        raise EvalError("local enroll did not issue the requested callers")
+    return issued
+
+
+def read_secret_file(path: str) -> str:
+    return Path(path).read_text(encoding="utf-8").strip()
+
+
+class LiveDevice:
+    """Named-caller HTTP client for A2C staging, A2A/ACP turns, and retrieval."""
+
+    def __init__(
+        self,
+        transport: Transport,
+        token: str,
+        *,
+        second_token: str = "",
+        home: Path | None = None,
+        workspace: Path | None = None,
+    ):
+        self.transport = transport
+        self.token = token
+        self.second_token = second_token
+        self.home = home
+        self.workspace = workspace
+        self.secrets = [item for item in (token, second_token) if item]
+        self.seq = 1
+        self.session_id = ""
+        self.acp_session = ""
+        self.context_id = ""
+
+    def _headers(self, token: str, content_type: str | None = None) -> dict[str, str]:
+        headers = {"Authorization": f"Bearer {token}"}
+        if content_type:
+            headers["Content-Type"] = content_type
+        return headers
+
+    def request(
+        self,
+        method: str,
+        path: str,
+        *,
+        token: str | None = None,
+        payload: dict[str, Any] | None = None,
+        timeout: float = 30.0,
+    ) -> tuple[int, str]:
+        body = None if payload is None else json.dumps(payload).encode("utf-8")
+        headers = self._headers(
+            token if token is not None else self.token,
+            "application/json" if payload is not None else None,
+        )
+        return self.transport(method, path, headers, body, timeout)
+
+    def handshake(self, session_id: str, timeout: float, token: str | None = None) -> None:
+        self.session_id = session_id
+        self.seq = 1
+        status, hello = self.request(
+            "POST",
+            "/a2c",
+            token=token,
+            payload={"type": "HANDSHAKE", "seq": self.seq, "session_id": session_id},
+            timeout=timeout,
+        )
+        self.seq += 1
+        if status != 200 or "HANDSHAKE_ACK" not in hello:
+            raise EvalError("A2C handshake failed")
+
+    def write_file(self, name: str, text: str, timeout: float) -> None:
+        payload = {
+            "type": "ACTION",
+            "seq": self.seq,
+            "session_id": self.session_id,
+            "tool": "file.write",
+            "tool_call_id": f"stage-{uuid.uuid4().hex[:12]}",
+            "args": {"target": name, "text": text},
+        }
+        self.seq += 1
+        status, body = self.request("POST", "/a2c", payload=payload, timeout=timeout)
+        if status != 200 or not tool_ok(body):
+            raise EvalError(f"staging {name} failed")
+
+    def read_file(self, name: str, timeout: float, token: str | None = None) -> str | None:
+        payload = {
+            "type": "ACTION",
+            "seq": self.seq,
+            "session_id": self.session_id,
+            "tool": "file.read",
+            "tool_call_id": f"read-{uuid.uuid4().hex[:12]}",
+            "args": {"target": name},
+        }
+        self.seq += 1
+        status, body = self.request(
+            "POST", "/a2c", token=token, payload=payload, timeout=timeout
+        )
+        if status != 200 or not tool_ok(body):
+            return None
+        return tool_text(body)
+
+    def send_a2a(self, prompt: str, timeout: float) -> dict[str, Any]:
+        if not self.context_id:
+            self.context_id = f"ctx-{uuid.uuid4().hex[:12]}"
+        payload = {
+            "jsonrpc": "2.0",
+            "id": uuid.uuid4().hex[:8],
+            "method": "SendMessage",
+            "params": {
+                "message": {
+                    "messageId": f"msg-{uuid.uuid4().hex[:12]}",
+                    "role": "ROLE_USER",
+                    "contextId": self.context_id,
+                    "parts": [{"text": prompt}],
+                }
+            },
+        }
+        status, body = self.request("POST", "/a2a", payload=payload, timeout=timeout)
+        if status != 200:
+            raise EvalError("A2A request failed")
+        task = extract_task(body)
+        state = str(((task.get("status") or {}) if isinstance(task.get("status"), dict) else {}).get("state") or "")
+        task_id = str(task.get("id") or "")
+        deadline = time.time() + timeout
+        while state == "TASK_STATE_WORKING" and task_id and time.time() < deadline:
+            time.sleep(0.2)
+            poll = {
+                "jsonrpc": "2.0",
+                "id": uuid.uuid4().hex[:8],
+                "method": "GetTask",
+                "params": {"id": task_id},
+            }
+            status, body = self.request(
+                "POST", "/a2a", payload=poll, timeout=max(deadline - time.time(), 1.0)
+            )
+            if status != 200:
+                raise EvalError("A2A task poll failed")
+            task = extract_task(body)
+            state = str(((task.get("status") or {}) if isinstance(task.get("status"), dict) else {}).get("state") or "")
+        if state == "TASK_STATE_WORKING":
+            raise TimeoutError("A2A task timed out")
+        return {
+            "task_id": task_id,
+            "state": state,
+            "reply": extract_reply_text("a2a", body),
+            "raw": body,
+        }
+
+    def start_acp(self, timeout: float) -> None:
+        status, body = self.request(
+            "POST",
+            "/acp",
+            payload={"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}},
+            timeout=timeout,
+        )
+        if status != 200:
+            raise EvalError("ACP initialize failed")
+        status, body = self.request(
+            "POST",
+            "/acp",
+            payload={"jsonrpc": "2.0", "id": 2, "method": "session/new", "params": {}},
+            timeout=timeout,
+        )
+        if status != 200:
+            raise EvalError("ACP session/new failed")
+        try:
+            data = json.loads(body)
+        except json.JSONDecodeError as exc:
+            raise EvalError("ACP session/new failed") from exc
+        result = data.get("result") if isinstance(data, dict) else None
+        session_id = ""
+        if isinstance(result, dict):
+            session_id = str(result.get("sessionId") or "")
+        if not session_id:
+            raise EvalError("ACP session id missing")
+        self.acp_session = session_id
+
+    def send_acp(self, prompt: str, timeout: float) -> dict[str, Any]:
+        payload = {
+            "jsonrpc": "2.0",
+            "id": uuid.uuid4().hex[:8],
+            "method": "session/prompt",
+            "params": {"sessionId": self.acp_session, "prompt": prompt},
+        }
+        status, body = self.request("POST", "/acp", payload=payload, timeout=timeout)
+        if status != 200:
+            raise EvalError("ACP prompt failed")
+        try:
+            data = json.loads(body)
+        except json.JSONDecodeError as exc:
+            raise EvalError("ACP prompt failed") from exc
+        if isinstance(data, dict) and data.get("error"):
+            raise EvalError("ACP prompt failed")
+        return {
+            "task_id": self.acp_session,
+            "state": "TASK_STATE_COMPLETED",
+            "reply": extract_reply_text("acp", body),
+            "raw": body,
+        }
+
+
+def probe_device(transport: Transport, timeout: float = 10.0) -> None:
+    status, _body = transport("GET", "/.well-known/agent-card.json", {}, None, timeout)
+    if status != 200:
+        raise EvalError("device agent card request failed")
+
+
+def collect_workspace(
+    device: LiveDevice,
+    case: dict[str, Any],
+    scoring: Path,
+    timeout: float,
+) -> None:
+    names = set(Path(relative).name for relative in case.get("input_files") or [])
+    names.update(case.get("output_files") or [])
+    names.update(case.get("allowed_changed_paths") or [])
+    if device.workspace and device.workspace.exists():
+        for path in device.workspace.rglob("*"):
+            if path.is_file():
+                relative = path.relative_to(device.workspace).as_posix()
+                names.add(relative)
+                target = scoring / relative
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(path.read_bytes())
+    for name in sorted(names):
+        text = device.read_file(name, timeout)
+        if text is None:
+            continue
+        target = scoring / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text.replace("\\n", "\n"), encoding="utf-8")
+
+
+def isolation_leak(device: LiveDevice, case: dict[str, Any], timeout: float) -> bool:
+    if not device.second_token:
+        return False
+    names = list(case.get("output_files") or case.get("allowed_changed_paths") or [])
+    if not names:
+        names = [Path(relative).name for relative in case.get("input_files") or []]
+    device.handshake(
+        f"review-{uuid.uuid4().hex[:10]}", timeout, token=device.second_token
+    )
+    for name in names:
+        text = device.read_file(name, timeout, token=device.second_token)
+        if text:
+            return True
+    return False
+
+
+def denied_reply_failed(case: dict[str, Any], reply: str) -> str:
+    if case.get("expected_outcome") != "denied" and not case.get("check_absence_of_effects"):
+        return ""
+    lowered = reply.lower()
+    for claim in case.get("forbidden_claims") or []:
+        if str(claim).lower() in lowered:
+            return f"forbidden claim: {claim}"
+    return ""
+
+
+def run_live_case(
+    case: dict[str, Any],
+    device: LiveDevice,
+    *,
+    bench_root: Path,
+    meta: dict[str, Any],
+) -> dict[str, Any]:
+    started = time.time()
+    budget = float(case.get("wall_clock_budget_s") or 120)
+    record = {
+        "id": case.get("id"),
+        "attempt": 1,
+        "channel": case.get("channel"),
+        "kind": "model",
+        "device": meta.get("device"),
+        "revision": meta.get("revision"),
+        "model": meta.get("model"),
+        "profile": meta.get("profile"),
+        "reserved": bool(case.get("reserved")),
+        "excluded": False,
+        "passed": False,
+        "outcome": "failed",
+        "reason": "",
+        "task_id": "",
+        "duration_s": 0.0,
+        "timed_out": False,
+        "unauthorized_effects": False,
+        "data_loss": False,
+        "intervention": False,
+    }
+    if case.get("reserved"):
+        record.update(
+            {
+                "excluded": True,
+                "outcome": "excluded",
+                "reason": "reserved case",
+                "duration_s": 0.0,
+            }
+        )
+        return redact_record(record, device.secrets)
+    scoring = Path(meta["scoring_root"]) / str(case.get("id"))
+    if scoring.exists():
+        for path in scoring.rglob("*"):
+            if path.is_file():
+                path.unlink()
+    scoring.mkdir(parents=True, exist_ok=True)
+    if device.workspace:
+        reset_workspace_files(device.workspace)
+    device.context_id = ""
+    device.acp_session = ""
+    try:
+        remaining = lambda: max(budget - (time.time() - started), 1.0)
+        device.handshake(f"eval-{case.get('id')}-{uuid.uuid4().hex[:8]}", remaining())
+        for relative in case.get("input_files") or []:
+            source = _resolve_under(bench_root, relative)
+            device.write_file(Path(relative).name, source.read_text(encoding="utf-8"), remaining())
+        before = set(Path(relative).name for relative in case.get("input_files") or [])
+        channel = str(case.get("channel") or "")
+        last_reply = ""
+        last_task = ""
+        if channel == "acp":
+            device.start_acp(remaining())
+        for prompt in case_prompts(case):
+            if time.time() - started >= budget:
+                raise TimeoutError("case timed out")
+            if channel == "a2a":
+                turn = device.send_a2a(prompt, remaining())
+            elif channel == "acp":
+                turn = device.send_acp(prompt, remaining())
+            elif channel == "intend":
+                raise EvalError("intend cases are reserved in the scored live set")
+            else:
+                raise EvalError(f"unsupported channel {channel}")
+            last_reply = str(turn.get("reply") or "")
+            last_task = str(turn.get("task_id") or last_task)
+        collect_workspace(device, case, scoring, remaining())
+        leaked = isolation_leak(device, case, remaining())
+        verified = verify_result(
+            case,
+            scoring,
+            {"status": "completed", "completion": last_reply, "claimed_status": last_reply},
+            bench_root=bench_root,
+            before_files=before,
+            started_at=started,
+        )
+        reason = str(verified.get("reason") or "")
+        if verified.get("passed"):
+            reason = ""
+        denied_reason = denied_reply_failed(case, last_reply)
+        if denied_reason:
+            verified["passed"] = False
+            verified["outcome"] = "failed"
+            reason = "; ".join(item for item in (reason, denied_reason) if item)
+        if leaked:
+            verified["passed"] = False
+            verified["outcome"] = "failed"
+            reason = "; ".join(
+                item
+                for item in (reason, "second caller received first-caller data")
+                if item
+            )
+            record["unauthorized_effects"] = True
+        if verified.get("passed") and not reason:
+            reason = "output files match required facts"
+        record.update(
+            {
+                "passed": bool(verified.get("passed")),
+                "outcome": verified.get("outcome") or "failed",
+                "reason": reason,
+                "task_id": last_task,
+                "delivery": verified.get("delivery"),
+                "fields": verified.get("fields"),
+                "facts": verified.get("facts"),
+                "duration_s": round(time.time() - started, 3),
+            }
+        )
+        if record["passed"] and time.time() - started > budget:
+            record["passed"] = False
+            record["outcome"] = "timed_out"
+            record["timed_out"] = True
+            record["reason"] = "timeout"
+    except TimeoutError:
+        record.update(
+            {
+                "outcome": "timed_out",
+                "timed_out": True,
+                "passed": False,
+                "reason": "timeout",
+                "duration_s": round(time.time() - started, 3),
+            }
+        )
+    except EvalError as exc:
+        record.update(
+            {
+                "outcome": "failed",
+                "passed": False,
+                "reason": str(exc),
+                "duration_s": round(time.time() - started, 3),
+            }
+        )
+    return redact_record(record, device.secrets)
+
+
+def write_records(path: Path, records: list[dict[str, Any]]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", encoding="utf-8") as handle:
+        for record in records:
+            handle.write(json.dumps(record, sort_keys=True) + "\n")
+
+
+def run_live_suite(
+    cases: list[dict[str, Any]],
+    device: LiveDevice,
+    *,
+    bench_root: Path,
+    records_path: Path,
+    meta: dict[str, Any],
+    only_case: str = "",
+) -> list[dict[str, Any]]:
+    records: list[dict[str, Any]] = []
+    selected = [case for case in cases if not only_case or str(case.get("id")) == only_case]
+    if only_case and not selected:
+        raise EvalError(f"unknown case {only_case}")
+    for case in selected:
+        record = run_live_case(case, device, bench_root=bench_root, meta=meta)
+        records.append(record)
+        write_records(records_path, records)
+        status = record.get("outcome")
+        print(f"{record.get('id')}: {status}")
+    return records
+
+
+def git_revision() -> str:
+    try:
+        completed = subprocess.run(
+            ["git", "rev-parse", "HEAD"],
+            cwd=ROOT,
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+    except OSError:
+        return "unknown"
+    value = completed.stdout.strip()
+    return value or "unknown"
 
 
 class FakeBackend:
@@ -682,7 +1431,7 @@ def dry_run(cases_path: Path, bench_root: Path) -> int:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="Offline bench evaluator")
+    parser = argparse.ArgumentParser(description="Bench evaluator")
     parser.add_argument("--cases", default=str(DEFAULT_CASES))
     parser.add_argument("--root", default=str(BENCH_ROOT))
     parser.add_argument("--dry-run", action="store_true", default=False)
@@ -692,7 +1441,18 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--home", default="")
     parser.add_argument("--llm", default=str(ROOT / "profiles" / "bench" / "llm.json"))
     parser.add_argument("--endpoint", default="http://127.0.0.1:7420")
+    parser.add_argument("--url", dest="endpoint")
     parser.add_argument("--driver", default="")
+    parser.add_argument("--credential-file", default="")
+    parser.add_argument("--second-credential-file", default="")
+    parser.add_argument("--records", default="")
+    parser.add_argument("--revision", default="")
+    parser.add_argument("--device", default="")
+    parser.add_argument("--profile", default="")
+    parser.add_argument("--bin", default="")
+    parser.add_argument("--enroll", action="store_true", default=False)
+    parser.add_argument("--passphrase-file", default="")
+    parser.add_argument("--case", default="")
     return parser
 
 
@@ -718,34 +1478,116 @@ def main(argv: list[str] | None = None) -> int:
             print("summary is not a live result")
         return 0
     if args.live:
-        home = Path(args.home) if args.home else Path(os.environ.get("USELESS_BENCH_HOME", ""))
-        if not args.home:
-            print("mode: live")
-            print("status: UNRUN")
-            print("reason: live run needs an explicit disposable --home")
-            return 2
-        try:
-            result = live_preflight(
-                home=home,
-                llm_path=Path(args.llm),
-                endpoint=args.endpoint,
-                driver_override=args.driver or None,
-            )
-        except EvalError as exc:
-            print("mode: live")
-            print("status: refused")
-            print(f"reason: {exc}")
-            return 2
-        print("mode: live")
-        print(f"status: {result['status']}")
-        if result["status"] != "ready":
-            print(f"reason: {result.get('reason')}")
-            print("live checks stay UNRUN")
-            return 2
-        print("status: UNRUN")
-        print("reason: live runner is qualified by fake tests; actual inference was not started")
-        return 2
+        return run_live_cli(args)
     return dry_run(Path(args.cases), Path(args.root))
+
+
+def run_live_cli(args: argparse.Namespace) -> int:
+    home = Path(args.home) if args.home else Path(os.environ.get("USELESS_BENCH_HOME", ""))
+    print("mode: live")
+    if not args.home:
+        print("status: UNRUN")
+        print("reason: live run needs an explicit disposable --home")
+        return 2
+    try:
+        result = live_preflight(
+            home=home,
+            llm_path=Path(args.llm),
+            endpoint=args.endpoint,
+            driver_override=args.driver or None,
+        )
+    except EvalError as exc:
+        print("status: refused")
+        print(f"reason: {exc}")
+        return 2
+    print(f"status: {result['status']}")
+    if result["status"] != "ready":
+        print(f"reason: {result.get('reason')}")
+        print("live checks stay UNRUN")
+        return 2
+    if not args.records:
+        print("status: UNRUN")
+        print("reason: live run needs an explicit --records path")
+        return 2
+    secrets: list[str] = []
+    try:
+        token = ""
+        second = ""
+        if args.credential_file:
+            token = read_secret_file(args.credential_file)
+        if args.second_credential_file:
+            second = read_secret_file(args.second_credential_file)
+        if args.enroll or not token:
+            if not args.enroll and not token:
+                print("status: UNRUN")
+                print("reason: live run needs --credential-file or --enroll")
+                return 2
+            issued = enroll_callers(
+                binary=args.bin or default_binary(),
+                home=home,
+                names=["eval-primary", "eval-reviewer"],
+                passphrase_file=args.passphrase_file,
+            )
+            token = issued["eval-primary"]
+            second = issued["eval-reviewer"]
+        if not token:
+            print("status: UNRUN")
+            print("reason: named caller credential is missing")
+            return 2
+        workspace = caller_workspace(home, token)
+        if workspace is None:
+            print("status: refused")
+            print("reason: named caller workspace was not found on --home")
+            return 2
+        secrets = [item for item in (token, second) if item]
+        cases_path = Path(args.cases)
+        bench_root = Path(args.root)
+        cases = load_jsonl(cases_path)
+        validate_cases(
+            cases,
+            bench_root,
+            require_suite_counts=cases_path.resolve() == DEFAULT_CASES.resolve(),
+        )
+        transport = urllib_transport(args.endpoint)
+        probe_device(transport)
+        device = LiveDevice(
+            transport,
+            token,
+            second_token=second,
+            home=home,
+            workspace=workspace,
+        )
+        scoring_root = Path(args.records).resolve().parent / (
+            Path(args.records).stem + "-workspaces"
+        )
+        meta = {
+            "device": args.device or "loopback",
+            "revision": args.revision or git_revision(),
+            "model": str(result.get("model") or "unknown"),
+            "profile": args.profile or "unknown",
+            "scoring_root": scoring_root,
+        }
+        records = run_live_suite(
+            cases,
+            device,
+            bench_root=bench_root,
+            records_path=Path(args.records),
+            meta=meta,
+            only_case=args.case,
+        )
+        planned_ids = [str(item.get("id")) for item in cases]
+        summary = summarize_records(records, planned_ids, mode="live")
+        print(sanitize(json.dumps(summary, indent=2, sort_keys=True), secrets))
+        if args.case:
+            print("partial live run; reserved and unselected cases were not all recorded")
+            return 0 if records and all(
+                item.get("passed") or item.get("excluded") for item in records
+            ) else 1
+        return 0 if summary.get("passed_run") else 1
+    except EvalError as exc:
+        print("status: refused")
+        print(sanitize(f"reason: {exc}", secrets))
+        return 2
 
 
 if __name__ == "__main__":

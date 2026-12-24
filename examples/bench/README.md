@@ -93,7 +93,29 @@ The reference client's secondary check looks for the phrase `disk full`. Inspect
 [The case list](cases.jsonl) covers ten families. Its 100 cases include 50 A2A, 30 ACP and 20 `intend` cases. Twenty are reserved. Summarize existing sanitized records offline with the following command.
 
 ```sh
-python3 scripts/bench_eval.py --summary path/to/records.jsonl --planned examples/bench/cases.jsonl
+python3 scripts/bench_eval.py --summary path/to/records.jsonl --planned examples/bench/cases.jsonl --live
 ```
 
-The evaluator's `--live` path performs preflight checks only. The soak script's `--live` path prints a plan. Both exit with status 2 without performing the field run. See [test coverage](../../docs/TEST.md) and the [release evidence](../../docs/RELEASE_READINESS.md).
+`--live` on `--summary` labels the records as a live summary. A dry-run summary is not a live result.
+
+## Live evaluation runner
+
+The evaluator can run the scored cases against a loopback device. Use a disposable [development home](../../docs/LEARN.md#1-what-this-os-is) with a configured remote provider. Bench stays on local inference and forbids remote providers. Keep the device URL on loopback. Keep keys, tokens and passphrases out of the records.
+
+The scored live set is the 80 non-reserved A2A and ACP cases. Reserved `intend` cases are written as excluded. Follow-up cases send every turn. Denied cases fail if extra files appear.
+
+Start the listener, then run:
+
+```sh
+python3 scripts/bench_eval.py --live \
+  --home "$DEMO/home" \
+  --url http://127.0.0.1:8787 \
+  --enroll \
+  --records "$DEMO/live-records.jsonl" \
+  --profile development \
+  --device loopback
+```
+
+Pass `--credential-file` and `--second-credential-file` instead of `--enroll` when the callers already exist. If authentication is off, `--enroll` also needs `--passphrase-file` or `USELESS_AUTH_PASSPHRASE`. The runner stages inputs through A2C, sends the case prompt, retrieves the output files, and checks caller isolation when a second credential is present.
+
+A completed live summary still needs a real provider. Fake-transport tests only qualify the runner. The soak script's `--live` path still prints a plan and exits with status 2. See [test coverage](../../docs/TEST.md) and the [release evidence](../../docs/RELEASE_READINESS.md).

@@ -150,7 +150,7 @@ On Core, start by checking that direct actions work before connecting a provider
 3. Verify the second enrollment is valid and cannot read the report. Check the report against the log by hand. Repeat with the missing-evidence case in another clean workspace.
 4. Restart the same container. Verify the previous enrollment still works, a revoked token fails and the first report is unchanged.
 
-[The 100-case evaluator](../scripts/bench_eval.py) can check fixtures and summarize records. Its `--live` path stops at preflight. A complete live evaluation still needs a runner and the resulting per-case evidence.
+[The 100-case evaluator](../scripts/bench_eval.py) can check fixtures, summarize records, and run the scored live cases against a loopback device. Use a disposable development home with a configured provider. The scored set is 80 non-reserved A2A and ACP cases. Reserved cases are recorded as excluded. A runner that has not produced attributable per-case records does not complete live evaluation.
 
 ## Soak monitor
 

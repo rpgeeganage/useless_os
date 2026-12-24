@@ -44,7 +44,7 @@ Use these checks when a build changes. Some have already passed for particular r
 | **Reproducible images** | Match the revision, profile, target, binary and model to every assembled image. Verify manifests and parts on both publication paths and boot each claimed target. |
 | **Independent use** | An independent reviewer inspects a normal job, refusal and interruption. Five developers compare their existing method with the appliance and record repeat use. |
 
-Local `enroll` can authenticate a fresh bench home without opening the listener. The [client](../examples/bench/client.py) already has a live mode. The [evaluation](../scripts/bench_eval.py) and [soak](../scripts/bench_soak.py) commands still need live execution paths.
+Local `enroll` can authenticate a fresh bench home without opening the listener. The [client](../examples/bench/client.py) already has a live mode. The [evaluation](../scripts/bench_eval.py) command can run the scored live cases. The [soak](../scripts/bench_soak.py) command still needs a live execution path.
 
 ## Status
 
@@ -78,4 +78,4 @@ These notes preserve earlier development experiments. Use them to choose regress
 
 ## Next concrete step
 
-Keep HOLD until full live evaluation has a live runner and attributable per-case evidence. Named bench `015c90d` `enroll --revoke` passed. A stub OpenClaw peer trial passed on a disposable Development home. After the serial-login repair, rebuilt Core images passed serial login, independent ISO callers, disk persistence without GRUB intervention, and x86-64 EFI under QEMU TCG. Named Docker images remain `015c90d` because that repair did not change the appliance binary. Physical Pi boot, a named hardware target, seven-day soak, independent review and the five-developer pilot are later. Local Qwen is optional Local-mode evidence.
+Keep HOLD until full live evaluation has attributable per-case evidence from a scored live run. The live runner can attempt that run. Named bench `015c90d` `enroll --revoke` passed. A stub OpenClaw peer trial passed on a disposable Development home. After the serial-login repair, rebuilt Core images passed serial login, independent ISO callers, disk persistence without GRUB intervention, and x86-64 EFI under QEMU TCG. Named Docker images remain `015c90d` because that repair did not change the appliance binary. Physical Pi boot, a named hardware target, seven-day soak, independent review and the five-developer pilot are later. Local Qwen is optional Local-mode evidence.
