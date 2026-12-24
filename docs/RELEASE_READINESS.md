@@ -10,7 +10,7 @@
 | Field | Reviewed value |
 | --- | --- |
 | Review date | 2026-12-24 |
-| Source | [`v0.1.0` branch](https://github.com/rpgeeganage/useless_os/tree/v0.1.0) at [`75866d2`](https://github.com/rpgeeganage/useless_os/commit/75866d2cfff48aa7a7912a4b62dd210cd626493b), plus the later client fact-check fix. Named images below identify `75866d2`. The previous review commit was [`75d17d1`](https://github.com/rpgeeganage/useless_os/commit/75d17d11e0cf10da5454959bb664d65c07befbdb). |
+| Source | [`v0.1.0` branch](https://github.com/rpgeeganage/useless_os/tree/v0.1.0) at [`83c48cc`](https://github.com/rpgeeganage/useless_os/commit/83c48ccd319d277f1f2281f1b524b64b622b7ad1), plus Core Talk JSON routing, live provider status, and the ISO/Pi console running as `useless`. Named Docker images below still identify `75866d2`. The previous review commit was [`75d17d1`](https://github.com/rpgeeganage/useless_os/commit/75d17d11e0cf10da5454959bb664d65c07befbdb). |
 | Package | [`Cargo.toml`](../Cargo.toml) declares `0.0.3`. The [`v0.0.3` release tag](https://github.com/rpgeeganage/useless_os/tree/v0.0.3) points to an earlier commit. |
 | Local environment | macOS, development inputs, stub driver, disposable home for CLI checks |
 | Supported profile and hardware | None claimed |
@@ -30,8 +30,8 @@
 | [Python suites](TEST.md#1-host-checks) | **PASS** for 37 bench tests and 6 release manifest tests |
 | [Client and evaluator](../examples/bench/README.md#try-it-offline) | **PASS** for the dry-run request plan and 100 case definitions |
 | [Soak](TEST.md#soak-monitor) | **PASS** for a dry-run schedule of 10,080 slots |
-| Clippy and full locked test suite | **PASS** on this Mac for `cargo fmt`, Clippy `-D warnings`, lib 87, runtime 118 and web 29. Ubuntu `75866d2` failed `llm_update_swaps_a_resigned_model` because a same-length model rewrite reused a one-second hash cache. |
-| Hosted [Linux and macOS checks](../.github/workflows/check.yml) | **PASS** for [`7e5c257`](https://github.com/rpgeeganage/useless_os/actions/runs/51477192439). Hosted checks for [`75866d2`](https://github.com/rpgeeganage/useless_os/commit/75866d2cfff48aa7a7912a4b62dd210cd626493b) and later commits remain **UNRUN** until those runs finish. |
+| Clippy and full locked test suite | **PASS** on this Mac for `cargo fmt`, Clippy `-D warnings`, lib 87 and runtime 119. The first full web run failed `t08_owner_receives_identity_origin_and_ids` with an empty HTTP body. An isolated rerun and a serial web rerun both passed 29. Ubuntu `75866d2` failed `llm_update_swaps_a_resigned_model` because a same-length model rewrite reused a one-second hash cache. |
+| Hosted [Linux and macOS checks](../.github/workflows/check.yml) | **PASS** for [`7e5c257`](https://github.com/rpgeeganage/useless_os/actions/runs/51477192439) and [`83c48cc`](https://github.com/rpgeeganage/useless_os/actions/runs/51504446157). [`75866d2`](https://github.com/rpgeeganage/useless_os/actions/runs/51502154294) passed on macOS and failed on Ubuntu. Hosted checks for later commits remain **UNRUN** until those runs finish. |
 
 <details>
 <summary>Why older test counts differ</summary>
@@ -62,8 +62,8 @@ See [the development history](DEVELOPMENT_PLAN.md#earlier-observations) for olde
 
 | Evidence needed | Status and owner |
 | --- | --- |
-| Rebuilt [Docker image](DOCKER.md) and [bootable images](IMAGE.md) | **PASS** for named ARM64 Core `75866d2` (`sha256:6af75722d5274571caca2706455b59c3f4f37b974afade86a4d0f90af2c97ad8`): `driver: none`, no `llama-cli`, enrolled A2C `disk.read` worked, language returned `inference_unavailable`. Named bench `75866d2` booted. ISO and Pi artifacts remain **UNRUN**. |
-| ARM64 and x86-64 EFI, persistent VM and Pi | **UNRUN** · The builder should boot each claimed target, check login and test persistent storage where applicable. |
+| Rebuilt [Docker image](DOCKER.md) and [bootable images](IMAGE.md) | **PASS** for named ARM64 Core `75866d2` (`sha256:6af75722d5274571caca2706455b59c3f4f37b974afade86a4d0f90af2c97ad8`): `driver: none`, no `llama-cli`, enrolled A2C `disk.read` worked, language returned `inference_unavailable`. Named bench `75866d2` booted. A Core ARM64 ISO built from that image first reached systemd and then reset HTTP because the tty1 console ran as root and left `model.state` unreadable to the web service. After the console unit ran as `useless`, the rebuilt ISO `sha256:2f0ac82cc5cc6e9af2c62b1ff197a3ab100e7f084c8898d7bb1a7ad2b353caf1` and a copy of the matching VM disk both returned hello 200, the agent card 200 and unauthenticated `/api/status` 401 under QEMU. Pi artifacts remain **UNRUN**. |
+| ARM64 and x86-64 EFI, persistent VM and Pi | **PASS** for ARM64 Core ISO and VM-disk QEMU boot with public discovery and unauthenticated refusal. Serial login, enrolled ISO callers, a file kept across disk restart, x86-64 EFI and Pi remain **UNRUN**. |
 | Private bind, TLS forwarding and restart | **PASS** for the named bench container on `127.0.0.1:64229`: unauthenticated refusal, restart, caller A still reading `report-27.txt`, and `enroll --revoke caller-b` then 401 for B. TLS forwarding remains **UNRUN**. |
 | Seven days on one device | **BLOCKED** · The soak command produces a plan. The operator needs real samples, gaps, maintenance and restart records. |
 

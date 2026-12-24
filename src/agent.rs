@@ -188,6 +188,10 @@ fn core_direct(runtime: &Runtime, utterance: &str) -> Result<Option<String>, Run
     if !bundle.policy.allows(action) {
         return Ok(None);
     }
+    let remainder = text[action.len()..].trim();
+    if remainder.starts_with('{') || remainder.starts_with('[') {
+        return Ok(Some(runtime.execute(action, None, Some(remainder))?));
+    }
     let target = words.next();
     let rest = words.next();
     Ok(Some(runtime.execute(action, target, rest)?))

@@ -4548,6 +4548,28 @@ fn p3_configured_core_keeps_direct_actions_and_refuses_language() {
 }
 
 #[test]
+fn p5_core_talk_llm_configure_uses_json_text() {
+    let root = temp_root();
+    write_core_manifest(&root);
+    allow_any_host(&root);
+    let runtime = boot(&root);
+    let saved = runtime
+        .turn(
+            r#"llm.configure {"mode":"remote","endpoint":"http://127.0.0.1:9/v1","model":"core-talk-model","key_required":false}"#,
+            &[],
+        )
+        .unwrap();
+    assert!(saved.contains("remote"), "{saved}");
+    assert!(saved.contains("core-talk-model"), "{saved}");
+    let status = runtime.execute("llm.read", None, None).unwrap();
+    assert!(status.contains("core-talk-model"), "{status}");
+    assert!(
+        status.contains("\"mode\": \"remote\"") || status.contains("\"mode\":\"remote\""),
+        "{status}"
+    );
+}
+
+#[test]
 fn p1_empty_handover_has_no_verified_steps() {
     let root = temp_root();
     let runtime = boot(&root);

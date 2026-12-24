@@ -71,7 +71,7 @@ Each ISO build rewrites `image/cache/SHA256SUMS`. Keep that file with the matchi
 - **Live ISO** · EFI loads GRUB and the live kernel. Expect a fresh live session after reboot.
 - **VM disk** · Attach the raw `.img` as a writable virtio disk. The [generated boot configuration](../image/iso/make-iso.sh) expects `/dev/vda2` for the root partition. Use a copy for persistence tests.
 
-The owner service initializes a fresh device and boots it. The web service and tty1 console depend on the owner. Service startup allows 900 seconds. The listener uses `0.0.0.0:8787` and protected routes require authentication. Check [the QEMU walkthrough](TEST.md#iso-boot) for public discovery, login and persistence tests.
+The owner, web and tty1 console services run as `useless`. The owner initializes a fresh device and boots it. The web service and tty1 console depend on the owner. Service startup allows 900 seconds. The listener uses `0.0.0.0:8787` and protected routes require authentication. Check [the QEMU walkthrough](TEST.md#iso-boot) for public discovery, login and persistence tests.
 
 ## 4. Build the Raspberry Pi image
 

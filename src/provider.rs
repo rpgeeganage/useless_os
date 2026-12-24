@@ -127,8 +127,7 @@ pub fn signed_mode(driver: &str) -> &'static str {
     }
 }
 
-pub fn active_mode(home: &Home, bundle: &Bundle) -> String {
-    let config = inference_config(home);
+fn mode_from(config: &ProviderConfig, bundle: &Bundle) -> String {
     match config.mode.as_str() {
         "remote" if bundle.policy.allows_driver("openai") => "remote".into(),
         "core" => "core".into(),
@@ -138,8 +137,11 @@ pub fn active_mode(home: &Home, bundle: &Bundle) -> String {
     }
 }
 
-pub fn endpoint(home: &Home, _bundle: &Bundle) -> String {
-    let config = inference_config(home);
+pub fn active_mode(home: &Home, bundle: &Bundle) -> String {
+    mode_from(&inference_config(home), bundle)
+}
+
+fn live_endpoint(config: &ProviderConfig) -> String {
     if !config.endpoint.trim().is_empty() {
         return config.endpoint.trim().trim_end_matches('/').to_string();
     }
@@ -149,6 +151,20 @@ pub fn endpoint(home: &Home, _bundle: &Bundle) -> String {
         }
     }
     String::new()
+}
+
+fn live_model(config: &ProviderConfig, bundle: &Bundle) -> String {
+    if !config.model.trim().is_empty() {
+        return config.model.trim().to_string();
+    }
+    if bundle.llm.driver == "openai" && !bundle.llm.model.name.trim().is_empty() {
+        return bundle.llm.model.name.clone();
+    }
+    std::env::var("USELESS_FRONTIER_MODEL").unwrap_or_default()
+}
+
+pub fn endpoint(home: &Home, _bundle: &Bundle) -> String {
+    live_endpoint(&inference_config(home))
 }
 
 pub fn model_name(home: &Home, bundle: &Bundle) -> String {
@@ -290,10 +306,11 @@ pub fn record_remote_call(home: &Home) -> Result<(), String> {
 }
 
 pub fn status(home: &Home, bundle: &Bundle) -> Value {
-    let mode = active_mode(home, bundle);
-    let endpoint = endpoint(home, bundle);
+    let config = load(home);
+    let mode = mode_from(&config, bundle);
+    let endpoint = live_endpoint(&config);
     let model = if mode == "remote" {
-        model_name(home, bundle)
+        live_model(&config, bundle)
     } else if mode == "core" {
         "none".into()
     } else {
@@ -301,13 +318,17 @@ pub fn status(home: &Home, bundle: &Bundle) -> Value {
     };
     let reasoning = match mode.as_str() {
         "core" => json!({"available": false, "reason": "inference_unavailable"}),
-        "remote" => match remote_ready(home, bundle) {
+        "remote" => match live_remote_ready(home, bundle, &config) {
             Ok(()) => json!({"available": true, "reason": "configured"}),
             Err(reason) => json!({"available": false, "reason": reason}),
         },
         "stub" => json!({"available": true, "reason": "stub"}),
         _ => json!({"available": crate::model::usable(home), "reason": crate::model::reason(home)}),
     };
+    let mut timeout = config.timeout_s.max(1);
+    if let Some(limit) = bundle.policy.llm.timeout_s {
+        timeout = timeout.min(limit.max(1));
+    }
     json!({
         "schema": 1,
         "mode": mode,
@@ -315,12 +336,45 @@ pub fn status(home: &Home, bundle: &Bundle) -> Value {
         "endpoint": endpoint,
         "model": model,
         "key_configured": key_present(home),
-        "key_required": key_required(home),
-        "timeout_s": timeout_s(home),
+        "key_required": if path(home).exists() { config.key_required } else { true },
+        "timeout_s": timeout,
         "reasoning": reasoning,
         "direct_actions": bundle.policy.actions,
         "device": "ready"
     })
+}
+
+fn live_remote_ready(home: &Home, bundle: &Bundle, config: &ProviderConfig) -> Result<(), String> {
+    if !bundle.policy.allows_driver("openai") {
+        return Err("remote inference is not allowed by policy".into());
+    }
+    let endpoint = live_endpoint(config);
+    if endpoint.is_empty() {
+        return Err("provider endpoint is not configured".into());
+    }
+    let model = live_model(config, bundle);
+    if model.is_empty() {
+        return Err("provider model is not configured".into());
+    }
+    if !network_allows(&bundle.policy, &endpoint) {
+        return Err("provider endpoint is denied by network policy".into());
+    }
+    policy_allows_remote(home, bundle, &endpoint, &model)?;
+    if let Some(budget) = bundle.policy.llm.cost_budget {
+        if remote_calls(home) >= budget {
+            return Err("provider cost budget is exhausted".into());
+        }
+    }
+    let host = host_of(&endpoint).unwrap_or_default();
+    let required = if path(home).exists() {
+        config.key_required
+    } else {
+        true
+    };
+    if required && !key_present(home) && !is_loopback(&host) {
+        return Err("provider key is not configured".into());
+    }
+    Ok(())
 }
 
 pub fn configure(home: &Home, bundle: &Bundle, text: Option<&str>) -> Result<String, String> {

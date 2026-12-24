@@ -114,6 +114,8 @@ Requires=useless-owner.service
 Conflicts=getty@tty1.service
 
 [Service]
+User=useless
+Group=useless
 ExecStart=/usr/local/bin/useless-session
 StandardInput=tty
 StandardOutput=tty

@@ -35,7 +35,7 @@ Bench stays on `llama.cpp` and forbids remote inference. Selecting Remote cannot
 - **`llama.cpp`** uses a local model. Boot checks for `llama-cli`. The resident owner starts `llama-server` with `--jinja` and checks its health. Direct completion can use the CLI when there is no resident server.
 - **`openai`** is the OpenAI-compatible remote driver. Development policy may use it as the signed primary driver. Bench excludes it.
 
-Configure Remote from the Device tab, from `do llm.configure`, or through the resident agent's `configure-llm` skill. Named remote callers cannot configure the provider. Supply the endpoint and model name. Store the key with `secret.ask frontier` or the Device password field. The key stays in `secrets/frontier.key`. Status, history, and receipts never return it.
+Configure Remote from the Device tab, from `do llm.configure`, from a Core Talk line such as `llm.configure {"mode":"remote",...}`, or through the resident agent's `configure-llm` skill. Named remote callers cannot configure the provider. Supply the endpoint and model name. Store the key with `secret.ask frontier` or the Device password field. The key stays in `secrets/frontier.key`. Status, history, and receipts never return it.
 
 Development policy may pin `llm.remote_endpoint`, `llm.remote_model`, `llm.input_classes`, `llm.timeout_s` and `llm.cost_budget`. A mismatch, a disallowed input class, or an exhausted budget fails closed.
 

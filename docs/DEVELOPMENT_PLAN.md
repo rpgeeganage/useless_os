@@ -75,4 +75,4 @@ These notes preserve earlier development experiments. Use them to choose regress
 
 ## Next concrete step
 
-Keep HOLD until a live report names the recovered camera and the remaining disk cause, hosted checks match the candidate, and the remaining device rows have attributable evidence. The named-image `7e5c257` report named the disk fault and left the recovered camera as `None`. Groq remains a manual operator check.
+Keep HOLD until a live report names the recovered camera and the remaining disk cause, hosted checks match the candidate, and the remaining device rows have attributable evidence. The named-image `75866d2` report named the disk fault and left the recovered camera as `None`. Groq remains a manual operator check.
