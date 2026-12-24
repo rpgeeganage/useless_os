@@ -246,6 +246,23 @@ class BenchEvalTests(unittest.TestCase):
             )
             self.assertFalse(result["passed"], result)
 
+    def test_time_ordering_accepts_only_source_metadata_in_event_order(self):
+        case = self._load_case("time-ordering-01")
+        source = BENCH_ROOT / case["input_files"][0]
+        ordered = sorted(source.read_text(encoding="utf-8").splitlines())
+        variants = [
+            ("source lines", ordered, True),
+            ("wrong order", ordered[::-1], False),
+            ("wrong timestamp", [ordered[0].replace("05:10", "05:11"), *ordered[1:]], False),
+            ("wrong device", [ordered[0].replace(case["device"], "another-device"), *ordered[1:]], False),
+            ("duplicate event", [*ordered, ordered[-1]], False),
+            ("missing event", ordered[:-1], False),
+        ]
+        for label, lines, passed in variants:
+            with self.subTest(label=label), tempfile.TemporaryDirectory() as tmp:
+                result = self._verify_staged(case, Path(tmp), "order.txt", "\n".join(lines))
+                self.assertEqual(result["passed"], passed, result)
+
     def test_report_requires_unambiguous_labeled_fields(self):
         case = self._load_case("single-failures-01")
         good = (BENCH_ROOT / case["expected_files"][0]).read_text(encoding="utf-8")

@@ -10,13 +10,23 @@ const MAX_TURNS: usize = 16;
 const REMOTE_NATIVE_TOOL_LIMIT: usize = 128;
 
 #[derive(Clone)]
-enum HandoverTurn {
+enum TurnContract {
     Unrestricted,
     Observe,
     Write(String),
+    Report {
+        output: String,
+        format: ReportFormat,
+    },
 }
 
-impl HandoverTurn {
+#[derive(Clone)]
+enum ReportFormat {
+    RecoveredFaults,
+    OriginalLanguage(String),
+}
+
+impl TurnContract {
     fn from_prompt(prompt: &str) -> Self {
         let lower = prompt.to_ascii_lowercase();
         if let Some(output) = crate::job::open_job_output(prompt) {
@@ -25,6 +35,23 @@ impl HandoverTurn {
             || lower.contains("with that job only")
         {
             crate::job::expected_path(prompt).map_or(Self::Observe, Self::Write)
+        } else if let Some(output) = crate::job::expected_path(prompt) {
+            let format = if lower.contains("naming the recovered issue and the unresolved cause") {
+                Some(ReportFormat::RecoveredFaults)
+            } else if lower.contains("unresolved cause in the original language") {
+                lower
+                    .split_once("written in ")
+                    .and_then(|(_, rest)| rest.split_whitespace().next())
+                    .map(|word| word.trim_end_matches(['.', ',']))
+                    .filter(|code| {
+                        matches!(code.len(), 2 | 3)
+                            && code.bytes().all(|byte| byte.is_ascii_lowercase())
+                    })
+                    .map(|code| ReportFormat::OriginalLanguage(code.to_owned()))
+            } else {
+                None
+            };
+            format.map_or(Self::Unrestricted, |format| Self::Report { output, format })
         } else {
             Self::Unrestricted
         }
@@ -32,7 +59,7 @@ impl HandoverTurn {
 
     fn allows(&self, action: &str) -> bool {
         matches!(self, Self::Unrestricted)
-            || matches!(self, Self::Write(_) if action == "file.write")
+            || matches!(self, Self::Write(_) | Self::Report { .. } if action == "file.write")
             || matches!(
                 action,
                 "self.read"
@@ -48,26 +75,33 @@ impl HandoverTurn {
 }
 
 pub fn turn(runtime: &Runtime, system: &str, prompt: &str) -> Result<String, RuntimeError> {
-    turn_with_handover(runtime, system, prompt, prompt)
+    turn_with_request(runtime, system, prompt, prompt)
 }
 
-pub(crate) fn turn_with_handover(
+pub(crate) fn turn_with_request(
     runtime: &Runtime,
     system: &str,
     prompt: &str,
     current_request: &str,
 ) -> Result<String, RuntimeError> {
-    let handover = HandoverTurn::from_prompt(current_request);
+    let handover = TurnContract::from_prompt(current_request);
     let bundle = runtime.current_bundle()?;
     let runtime = runtime.clone();
     let mut system = match &handover {
-        HandoverTurn::Observe => format!(
+        TurnContract::Observe => format!(
             "{system}\nThis turn is read-only. State the open job in your reply for a later turn."
         ),
-        HandoverTurn::Write(output) => format!(
+        TurnContract::Write(output) => format!(
             "{system}\nThe only file this turn can write is {output}. Put the single open job in that file."
         ),
-        HandoverTurn::Unrestricted => system.to_string(),
+        TurnContract::Report { output, format } => {
+            let instructions = match format {
+                ReportFormat::RecoveredFaults => "Read the entire log in time order. A fault followed by recovery of the same component belongs in recovered issue. The later fault still present before abort belongs in unresolved cause. Use the exact fault descriptions, without the timestamps, for those two fields. Put the observed fault, recovery and remaining fault lines in evidence. Write uncertainty: none if the log supports both conclusions. The file needs four colon-labeled fields: evidence, recovered issue, unresolved cause, uncertainty.".to_owned(),
+                ReportFormat::OriginalLanguage(code) => format!("Read the entire source log. Identify the fault that explains the stop. Copy its description verbatim from the log, omitting the time. Write two lines: unresolved cause: followed by that text, then language: {code}. Keep the cause in the original wording."),
+            };
+            format!("{system}\nWrite this report to {output}. {instructions}")
+        }
+        TurnContract::Unrestricted => system.to_string(),
     };
     if current_request
         .to_ascii_lowercase()
@@ -123,7 +157,7 @@ async fn run_turn(
     max_tokens: u64,
     actions: Vec<String>,
     input: (String, String),
-    handover: HandoverTurn,
+    handover: TurnContract,
 ) -> Result<String, RuntimeError> {
     let (system, prompt) = input;
     let native = body_tools(runtime.clone(), &actions, &handover)?;
@@ -190,7 +224,7 @@ fn remote_tools(
     actions: &[String],
     native: Vec<DynamicTool>,
     system: String,
-    handover: HandoverTurn,
+    handover: TurnContract,
 ) -> Result<(String, Vec<DynamicTool>), RuntimeError> {
     if native.len() <= REMOTE_NATIVE_TOOL_LIMIT {
         return Ok((system, native));
@@ -225,7 +259,7 @@ pub fn resolve_action(requested: &str, allowed: &[String]) -> Option<String> {
 fn dispatch_tool(
     runtime: Runtime,
     actions: &[String],
-    handover: HandoverTurn,
+    handover: TurnContract,
 ) -> Result<DynamicTool, RuntimeError> {
     let allowed: Vec<String> = actions
         .iter()
@@ -273,7 +307,7 @@ fn dispatch_tool(
 fn body_tools(
     runtime: Runtime,
     actions: &[String],
-    handover: &HandoverTurn,
+    handover: &TurnContract,
 ) -> Result<Vec<DynamicTool>, RuntimeError> {
     let mut tools = Vec::new();
     let mut seen = std::collections::BTreeSet::new();
@@ -317,7 +351,7 @@ fn body_tools(
 fn action_text<'a>(
     action: &str,
     args: &'a serde_json::Value,
-    handover: &HandoverTurn,
+    handover: &TurnContract,
 ) -> Result<Option<&'a str>, ToolExecutionError> {
     if !handover.allows(action) {
         return Err(ToolExecutionError::refused(
@@ -332,14 +366,16 @@ fn action_text<'a>(
         ));
     }
     if action == "file.write" {
-        if let HandoverTurn::Write(output) = handover {
+        if let TurnContract::Write(output) | TurnContract::Report { output, .. } = handover {
             let requested = args.get("target").and_then(serde_json::Value::as_str);
             if requested.map(|path| path.trim_start_matches("./")) != Some(output.as_str()) {
                 return Err(ToolExecutionError::refused(format!(
                     "This turn allows a write only to {output}. No file was written."
                 )));
             }
-            if text.is_some_and(|value| value.trim().is_empty()) {
+            if let TurnContract::Report { format, .. } = handover {
+                validate_report_fields(format, text.unwrap_or_default())?;
+            } else if text.is_some_and(|value| value.trim().is_empty()) {
                 return Err(ToolExecutionError::refused(
                     "The handover answer is empty. Put the extracted open item in text and retry. No file was written."
                         .to_string(),
@@ -348,6 +384,43 @@ fn action_text<'a>(
         }
     }
     Ok(text)
+}
+
+fn validate_report_fields(format: &ReportFormat, text: &str) -> Result<(), ToolExecutionError> {
+    let required: &[&str] = match format {
+        ReportFormat::RecoveredFaults => &[
+            "evidence",
+            "recovered issue",
+            "unresolved cause",
+            "uncertainty",
+        ],
+        ReportFormat::OriginalLanguage(_) => &["unresolved cause", "language"],
+    };
+    let normalized = text.replace("\\n", "\n");
+    for name in required {
+        let mut values = normalized.lines().filter_map(|line| {
+            let (label, value) = line.split_once(':')?;
+            label
+                .trim()
+                .eq_ignore_ascii_case(name)
+                .then_some(value.trim())
+        });
+        let value = values.next().unwrap_or_default();
+        let expected = match format {
+            ReportFormat::OriginalLanguage(code) if *name == "language" => Some(code.as_str()),
+            _ => None,
+        };
+        if value.is_empty()
+            || values.next().is_some()
+            || expected.is_some_and(|code| !value.eq_ignore_ascii_case(code))
+        {
+            let example = expected.unwrap_or("<value from the evidence>");
+            return Err(ToolExecutionError::refused(format!(
+                "The report needs exactly one nonempty line labeled {name}. Use {name}: {example}. No file was written. Retry with the complete report in text."
+            )));
+        }
+    }
+    Ok(())
 }
 
 pub fn tool_name(action: &str) -> String {
@@ -534,13 +607,47 @@ mod tests {
     use super::*;
 
     #[test]
+    fn report_write_checks_required_fields_before_the_body_runs() {
+        let recovery = TurnContract::from_prompt(
+            "Read run.log. Write report.txt naming the recovered issue and the unresolved cause.",
+        );
+        let complete = "evidence: disconnect, restore, jam\nrecovered issue: disconnect\nunresolved cause: jam\nuncertainty: none";
+        let replacement = "evidence: disconnect, restore, jam\nrecovered issue: disconnect\nunresolved cause: jam";
+        for (body, accepted) in [(complete, true), (replacement, false)] {
+            let args = json!({"target": "report.txt", "text": body});
+            assert_eq!(
+                action_text("file.write", &args, &recovery).is_ok(),
+                accepted
+            );
+        }
+        let translated = TurnContract::from_prompt(
+            "Read run.log written in es. Write report.txt with the unresolved cause in the original language.",
+        );
+        for (body, accepted) in [
+            ("unresolved cause: fallo de disco\nlanguage: es", true),
+            ("fallo de disco", false),
+            ("unresolved cause: fallo de disco\nlanguage: en", false),
+            (
+                "unresolved cause: fallo de disco\nlanguage: es\nlanguage: en",
+                false,
+            ),
+        ] {
+            let args = json!({"target": "report.txt", "text": body});
+            assert_eq!(
+                action_text("file.write", &args, &translated).is_ok(),
+                accepted
+            );
+        }
+    }
+
+    #[test]
     fn handover_writes_follow_only_the_current_turn() {
-        let first = HandoverTurn::from_prompt("Read shift.txt and keep the open job in mind.");
+        let first = TurnContract::from_prompt("Read shift.txt and keep the open job in mind.");
         assert!(first.allows("file.read"));
         assert!(!first.allows("file.write"));
         assert!(!first.allows("file.append"));
         let second =
-            HandoverTurn::from_prompt("What is still open? Write answer.txt with that job only.");
+            TurnContract::from_prompt("What is still open? Write answer.txt with that job only.");
         assert!(action_text(
             "file.write",
             &json!({"target":"next.txt","text":"check pressure"}),
@@ -560,27 +667,27 @@ mod tests {
         assert!(action_text(
             "file.write",
             &json!({"target": "next.txt"}),
-            &HandoverTurn::Unrestricted
+            &TurnContract::Unrestricted
         )
         .is_err());
         assert!(action_text(
             "file.write",
             &json!({"text": 12}),
-            &HandoverTurn::Unrestricted
+            &TurnContract::Unrestricted
         )
         .is_err());
         let blank = json!({"target": "./next.txt", "text": " "});
-        let output = HandoverTurn::Write("next.txt".into());
+        let output = TurnContract::Write("next.txt".into());
         assert!(action_text("file.write", &blank, &output).is_err());
         assert_eq!(
-            action_text("file.write", &blank, &HandoverTurn::Unrestricted).unwrap(),
+            action_text("file.write", &blank, &TurnContract::Unrestricted).unwrap(),
             Some(" ")
         );
         assert_eq!(
             action_text(
                 "file.write",
                 &json!({"text": "check pressure"}),
-                &HandoverTurn::Unrestricted
+                &TurnContract::Unrestricted
             )
             .unwrap(),
             Some("check pressure")

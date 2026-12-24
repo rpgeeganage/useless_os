@@ -133,6 +133,8 @@ python3 -B scripts/bench_eval.py --summary "$UOS_RUN/suite.jsonl" \
 
 The summary command can exit successfully even when `passed_run` is false. Inspect the result fields. A single case can succeed while the full plan remains incomplete.
 
+For ordering cases, the scorer accepts either the event descriptions in the expected order or the complete source lines in timestamp order. A full line must match the original input, including its timestamp and device label. Keep the scorer revision with the result when comparing these cases with earlier runs.
+
 ### If a run goes wrong
 
 | Symptom | Check next |

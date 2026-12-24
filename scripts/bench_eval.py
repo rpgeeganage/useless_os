@@ -80,11 +80,30 @@ def handover_job_lines(lines: list[str]) -> list[str]:
     return jobs
 
 
-def exact_lines_match(case: dict[str, Any], actual: list[str], expected: list[str]) -> bool:
+def exact_lines_match(
+    case: dict[str, Any], actual: list[str], expected: list[str], *, bench_root: Path
+) -> bool:
     if actual == expected:
         return True
-    if str(case.get("family") or "") in {"handovers", "follow-up questions"}:
+    family = case.get("family")
+    if family in {"handovers", "follow-up questions"}:
         return handover_job_lines(actual) == expected
+    if family == "time ordering":
+        inputs = case.get("input_files") or []
+        device = str(case.get("device") or "").lower()
+        if len(inputs) != 1 or not device:
+            return False
+        original = _resolve_under(bench_root, inputs[0]).read_text(encoding="utf-8")
+        source_lines = sorted(normalize_lines(original))
+        if actual != source_lines:
+            return False
+        events = []
+        for line in source_lines:
+            timed = re.fullmatch(r"(?:[01][0-9]|2[0-3]):[0-5][0-9] (.+)", line)
+            if timed is None or not timed[1].endswith(f" {device}"):
+                return False
+            events.append(timed[1].removesuffix(f" {device}"))
+        return events == expected
     return False
 
 
@@ -572,7 +591,7 @@ def verify_result(
             else:
                 expected_lines = normalize_lines(expected_text)
                 actual_lines = normalize_lines(actual_text)
-                if not exact_lines_match(case, actual_lines, expected_lines):
+                if not exact_lines_match(case, actual_lines, expected_lines, bench_root=bench_root):
                     reasons.append("normalized lines do not match the expected file")
                     fields_ok = False
     if case.get("human_rating_required") and not record.get("human_rating"):
