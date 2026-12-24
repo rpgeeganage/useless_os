@@ -144,7 +144,7 @@ pub fn check(home: &Home, task_id: &str, workspace: &Path, prompt: &str) -> Valu
 
 fn fact_check(prompt: &str, text: &str, workspace: &Path) -> Value {
     let prompt_l = prompt.to_ascii_lowercase();
-    let text_l = text.to_ascii_lowercase();
+    let text_l = normalize_report(text).to_ascii_lowercase();
     let wants_unknown = prompt_l.contains("unknown") || prompt_l.contains("no recorded cause");
     let wants_cause = prompt_l.contains("unresolved cause") || prompt_l.contains("cause");
     let fields = if wants_unknown {
@@ -266,15 +266,28 @@ fn is_fault(line: &str) -> bool {
     .any(|word| line.contains(word))
 }
 
+fn normalize_report(text: &str) -> String {
+    text.replace("\\n", "\n")
+}
+
+fn significant_words(text: &str) -> Vec<&str> {
+    text.split_whitespace()
+        .filter(|word| word.len() > 2)
+        .collect()
+}
+
 fn cause_matches(cause: &str, fault: &str) -> bool {
     let fault = fault.to_ascii_lowercase();
-    fault.contains(cause) || cause.contains(&fault) || {
-        let cause_words: Vec<&str> = cause
-            .split_whitespace()
-            .filter(|word| word.len() > 2)
-            .collect();
-        !cause_words.is_empty() && cause_words.iter().all(|word| fault.contains(word))
-    }
+    fault.contains(cause)
+        || cause.contains(&fault)
+        || {
+            let cause_words = significant_words(cause);
+            !cause_words.is_empty() && cause_words.iter().all(|word| fault.contains(word))
+        }
+        || {
+            let fault_words = significant_words(&fault);
+            !fault_words.is_empty() && fault_words.iter().all(|word| cause.contains(word))
+        }
 }
 
 fn log_name(prompt: &str) -> Option<String> {
@@ -542,6 +555,16 @@ mod tests {
         let recovered_none = check(&home, "t-recovered-none", &workspace, prompt);
         assert_eq!(recovered_none["verified"], false, "{recovered_none}");
         assert_eq!(recovered_none["scores"]["facts"], false, "{recovered_none}");
+
+        fs::write(
+            workspace.join("report-27.txt"),
+            "evidence: \\n- 02:12 camera disconnected\\n- 02:13 camera restored\\n- 02:16 disk full while saving\\n\\nunresolved cause: Disk full while saving caused the test to abort.\\n\\nrecovered issue: The camera was disconnected at 02:12 and restored at 02:13.\\n\\nuncertainty: the saved file is unnamed.\\n",
+        )
+        .unwrap();
+        bind(&home, "t-escaped-live", prompt, SystemTime::now());
+        let escaped_live = check(&home, "t-escaped-live", &workspace, prompt);
+        assert_eq!(escaped_live["verified"], true, "{escaped_live}");
+        assert_eq!(escaped_live["scores"]["facts"], true, "{escaped_live}");
         let _ = fs::remove_dir_all(&home.root);
     }
 }

@@ -271,6 +271,10 @@ def _tool_text(body: str) -> str:
     return str(data.get("text") or "")
 
 
+def _normalize_report(text: str) -> str:
+    return text.replace("\\n", "\n")
+
+
 def _field(text: str, name: str) -> str:
     marker = f"{name}:"
     lowered = text.lower()
@@ -281,6 +285,7 @@ def _field(text: str, name: str) -> str:
 
 
 def _score_report(text: str, log_text: str = "") -> dict[str, bool]:
+    text = _normalize_report(text)
     delivery = bool(text.strip())
     lowered = text.lower()
     fields = delivery and all(name in lowered for name in REQUIRED_FIELDS)
