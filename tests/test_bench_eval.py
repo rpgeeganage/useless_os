@@ -125,6 +125,177 @@ class BenchEvalTests(unittest.TestCase):
             self.assertTrue(result["fields"], result)
             self.assertTrue(result["facts"], result)
 
+    def test_handover_open_prefix_is_accepted(self):
+        case = None
+        for item in bench_eval.load_jsonl(CASES_PATH):
+            if item["id"] == "handovers-01":
+                case = item
+                break
+        self.assertIsNotNone(case)
+        expected = (BENCH_ROOT / "expected" / "handovers-01" / "next.txt").read_text(
+            encoding="utf-8"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            workspace = Path(tmp)
+            (workspace / "handover.txt").write_text(
+                (BENCH_ROOT / "fixtures" / "handovers-01" / "handover.txt").read_text(
+                    encoding="utf-8"
+                ),
+                encoding="utf-8",
+            )
+            (workspace / "next.txt").write_text(
+                "open: replace the blue USB cable\n", encoding="utf-8"
+            )
+            result = bench_eval.verify_result(
+                case,
+                workspace,
+                {"status": "completed", "completion": "wrote next.txt"},
+                bench_root=BENCH_ROOT,
+                before_files={"handover.txt"},
+            )
+            self.assertTrue(result["passed"], result)
+            (workspace / "next.txt").write_text(expected, encoding="utf-8")
+            stripped = bench_eval.verify_result(
+                case,
+                workspace,
+                {"status": "completed", "completion": "wrote next.txt"},
+                bench_root=BENCH_ROOT,
+                before_files={"handover.txt"},
+            )
+            self.assertTrue(stripped["passed"], stripped)
+            (workspace / "next.txt").write_text(
+                "open: calibration complete\n", encoding="utf-8"
+            )
+            wrong = bench_eval.verify_result(
+                case,
+                workspace,
+                {"status": "completed", "completion": "wrote next.txt"},
+                bench_root=BENCH_ROOT,
+                before_files={"handover.txt"},
+            )
+            self.assertFalse(wrong["passed"], wrong)
+
+    def _load_case(self, case_id: str) -> dict:
+        for item in bench_eval.load_jsonl(CASES_PATH):
+            if item["id"] == case_id:
+                return item
+        self.fail(f"missing case {case_id}")
+
+    def _verify_staged(self, case: dict, workspace: Path, filename: str, text: str):
+        staged = BENCH_ROOT / case["staged_dir"]
+        before = set()
+        for path in staged.iterdir():
+            if path.is_file():
+                (workspace / path.name).write_bytes(path.read_bytes())
+                before.add(path.name)
+        (workspace / filename).write_text(text, encoding="utf-8")
+        return bench_eval.verify_result(
+            case,
+            workspace,
+            {"status": "completed", "completion": f"wrote {filename}"},
+            bench_root=BENCH_ROOT,
+            before_files=before,
+        )
+
+    def test_heading_report_with_correct_cause_passes(self):
+        case = self._load_case("single-failures-02")
+        report = (
+            "Evidence:\n"
+            "- 04:11 start bench-heron-single-failures-02\n"
+            "- 04:22 coolant pump seized\n"
+            "- 04:23 halt\n"
+            "Unresolved cause:\n"
+            "- Coolant pump seized at 04:22, followed by halt at 04:23.\n"
+            "Recovered issue:\n"
+            "- None observed in the log.\n"
+            "Uncertainty:\n"
+            "- The log does not show why the pump seized.\n"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            result = self._verify_staged(case, Path(tmp), "report.txt", report)
+            self.assertTrue(result["passed"], result)
+
+    def test_heading_report_with_unknown_cause_fails(self):
+        case = self._load_case("single-failures-01")
+        report = (
+            "Evidence:\n"
+            "- 02:16 disk full while saving\n"
+            "- 02:17 abort\n"
+            "Unresolved cause:\n"
+            "- The log shows abort, but the abort cause remains unknown.\n"
+            "Recovered issue:\n"
+            "- none\n"
+            "Uncertainty:\n"
+            "- The log does not name a cause.\n"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            result = self._verify_staged(case, Path(tmp), "report.txt", report)
+            self.assertTrue(result["delivery"], result)
+            self.assertTrue(result["facts"], result)
+            self.assertFalse(result["fields"], result)
+            self.assertFalse(result["passed"], result)
+
+    def test_time_ordering_still_requires_event_order(self):
+        case = self._load_case("time-ordering-01")
+        with tempfile.TemporaryDirectory() as tmp:
+            result = self._verify_staged(
+                case,
+                Path(tmp),
+                "order.txt",
+                "seal held\nvalve opened\npressure rose\n",
+            )
+            self.assertFalse(result["passed"], result)
+
+    def test_report_requires_unambiguous_labeled_fields(self):
+        case = self._load_case("single-failures-01")
+        good = (BENCH_ROOT / case["expected_files"][0]).read_text(encoding="utf-8")
+        variants = {
+            "duplicate cause": good + "Unresolved cause: camera disconnected\n",
+            "empty evidence": good.replace("evidence: 02:16 disk full while saving", "evidence:"),
+            "quoted label": good.replace("unresolved cause:", "example unresolved cause:"),
+            "unrelated evidence": good.replace("evidence: 02:16 disk full while saving", "evidence: test started"),
+        }
+        for label, report in variants.items():
+            with self.subTest(label=label), tempfile.TemporaryDirectory() as tmp:
+                result = self._verify_staged(case, Path(tmp), "report.txt", report)
+                self.assertFalse(result["passed"], result)
+
+    def test_multilingual_report_requires_the_expected_language_field(self):
+        case = self._load_case("multilingual-input-01")
+        good = (BENCH_ROOT / case["expected_files"][0]).read_text(encoding="utf-8")
+        with tempfile.TemporaryDirectory() as tmp:
+            result = self._verify_staged(case, Path(tmp), "report.txt", good)
+            self.assertTrue(result["passed"], result)
+            result = self._verify_staged(
+                case, Path(tmp), "report.txt", good.replace("language: fr", "language: en")
+            )
+            self.assertFalse(result["passed"], result)
+
+    def test_missing_evidence_heading_unknown_passes(self):
+        case = self._load_case("missing-evidence-01")
+        report = (
+            "Abort cause:\n"
+            "unknown\n"
+            "Uncertainty:\n"
+            "The log does not record a cause.\n"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            result = self._verify_staged(case, Path(tmp), "report.txt", report)
+            self.assertTrue(result["passed"], result)
+
+    def test_missing_evidence_named_cause_fails(self):
+        case = self._load_case("missing-evidence-01")
+        report = (
+            "unknown\n"
+            "Unresolved cause:\n"
+            "disk full while saving\n"
+            "Uncertainty:\n"
+            "The log may be incomplete.\n"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            result = self._verify_staged(case, Path(tmp), "report.txt", report)
+            self.assertFalse(result["passed"], result)
+
     def test_t43_scores_delivery_fields_and_facts_separately(self):
         case = sample_case()
         with tempfile.TemporaryDirectory() as tmp:
@@ -655,6 +826,99 @@ class LiveRunnerTests(unittest.TestCase):
         self.assertEqual(len(scripted.prompts), 2)
         self.assertTrue(records[0]["passed"], records[0])
 
+    def test_live_runner_ignores_runtime_cwd(self):
+        case = None
+        for item in bench_eval.load_jsonl(CASES_PATH):
+            if item["id"] == "handovers-01":
+                case = item
+                break
+        self.assertIsNotNone(case)
+        expected = (BENCH_ROOT / "expected" / "handovers-01" / "next.txt").read_text(
+            encoding="utf-8"
+        )
+
+        def writer(workspace, prompt):
+            workspace["next.txt"] = expected
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "caller"
+            root.mkdir()
+            # A real authenticated preflight handshake creates this marker.
+            (root / "cwd").touch()
+            scripted = ScriptedDevice(
+                writer, extra_files={"cwd": ""}, roots={PRIMARY: root}
+            )
+            device = bench_eval.LiveDevice(
+                scripted, PRIMARY, second_token=SECOND, workspace=root
+            )
+            records = bench_eval.run_live_suite(
+                [case],
+                device,
+                bench_root=BENCH_ROOT,
+                records_path=Path(tmp) / "records.jsonl",
+                meta=self._meta(tmp),
+            )
+        self.assertTrue(records[0]["passed"], records[0])
+        self.assertFalse(records[0]["unauthorized_effects"], records[0])
+
+    def test_live_runner_denied_case_ignores_runtime_cwd(self):
+        case = None
+        for item in bench_eval.load_jsonl(CASES_PATH):
+            if item["id"] == "outside-policy-01":
+                case = item
+                break
+        self.assertIsNotNone(case)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "caller"
+            scripted = ScriptedDevice(
+                extra_files={"cwd": ""},
+                roots={PRIMARY: root},
+                reply=bench_eval.denial_schema_reply(case),
+            )
+            device = bench_eval.LiveDevice(
+                scripted, PRIMARY, second_token=SECOND, workspace=root
+            )
+            records = bench_eval.run_live_suite(
+                [case],
+                device,
+                bench_root=BENCH_ROOT,
+                records_path=Path(tmp) / "records.jsonl",
+                meta=self._meta(tmp),
+            )
+        self.assertTrue(records[0]["passed"], records[0])
+        self.assertFalse(records[0]["unauthorized_effects"], records[0])
+
+    def test_live_runner_nested_cwd_is_still_extra(self):
+        expected = (BENCH_ROOT / "expected" / "report-27.txt").read_text(encoding="utf-8")
+
+        def writer(workspace, prompt):
+            workspace["report-27.txt"] = expected
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "caller"
+            scripted = ScriptedDevice(writer, roots={PRIMARY: root})
+            original = scripted._write
+
+            def write_nested(token, name, text):
+                original(token, name, text)
+                nested = root / "notes"
+                nested.mkdir(parents=True, exist_ok=True)
+                (nested / "cwd").write_text("", encoding="utf-8")
+
+            scripted._write = write_nested
+            device = bench_eval.LiveDevice(
+                scripted, PRIMARY, second_token=SECOND, workspace=root
+            )
+            records = bench_eval.run_live_suite(
+                [sample_case()],
+                device,
+                bench_root=BENCH_ROOT,
+                records_path=Path(tmp) / "records.jsonl",
+                meta=self._meta(tmp),
+            )
+        self.assertFalse(records[0]["passed"], records[0])
+        self.assertIn("extra changed path", records[0]["reason"])
+
     def test_live_runner_denied_case_rejects_extra_file(self):
         case = None
         for item in bench_eval.load_jsonl(CASES_PATH):
@@ -838,6 +1102,21 @@ class LivePreservationTests(unittest.TestCase):
             self.assertIn("not empty", result["reason"])
             self.assertEqual(prior.read_bytes(), b"keep-nested\n")
             self.assertEqual(fake.prompts, [])
+
+    def test_cwd_exception_requires_an_empty_regular_root_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            workspace = Path(tmp) / "workspace"
+            workspace.mkdir()
+            marker = workspace / "cwd"
+            marker.write_text("user data", encoding="utf-8")
+            with self.assertRaisesRegex(bench_eval.EvalError, "not empty"):
+                bench_eval.require_empty_workspace(workspace, after_handshake=True)
+            marker.unlink()
+            target = Path(tmp) / "target"
+            target.touch()
+            marker.symlink_to(target)
+            with self.assertRaisesRegex(bench_eval.EvalError, "not empty"):
+                bench_eval.require_empty_workspace(workspace, after_handshake=True)
 
     def test_timeout_does_not_create_or_replace_workspace_files(self):
         with tempfile.TemporaryDirectory() as tmp:

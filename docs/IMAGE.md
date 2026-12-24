@@ -104,6 +104,8 @@ Keep `SHA256SUMS.pi` with the Pi image. The [generated kernel arguments](../imag
 
 Local images with the Qwen pack stay a separate local build. The GitHub release path ships Core. Load a packed Docker archive with `docker load -i useless-os-core-arm64.tar` after assembling and checking its parts.
 
+Publish the experimental Core artifacts after the release workflow's build and artifact checks pass. Run the [live model evaluation](EVALUATION.md) separately and record its results when available.
+
 ### Verify what was packaged
 
 The packer writes a manifest per artifact when `USELESS_REQUIRE_MANIFEST=1` and `USELESS_REVISION`, `USELESS_PROFILE`, `USELESS_ARCH`, `USELESS_BINARY_SHA256` and `USELESS_MODEL_SHA256` are set. The packer computes the original file's digest if `USELESS_ARTIFACT_SHA256` is unset. The tag and manual publish workflows invoke `--release-set` before creating a draft. That check requires all seven Core artifacts, matching architecture, `profile=core`, `model_sha256=none` and one revision. `--require` still checks a single family download. The manual workflow also resolves the tag and the selected build run to the same commit before drafting.

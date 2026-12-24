@@ -4,6 +4,8 @@
 
 **Pick the question you want to answer.** You can stop after any step. Keep each run's results so you can see what changes when you switch builds, models or providers.
 
+Run this evaluation independently of the experimental Core release. You can run it before or after publication. When you have a new result, add it to the [verification record](RELEASE_READINESS.md#recording-another-run) under the exact build, profile, and model you tested. The Core release workflow verifies [the packaged artifacts](IMAGE.md#verify-what-was-packaged).
+
 | Question | Where to start | What you need |
 | --- | --- | --- |
 | Are the inputs and request plan valid? | [Offline checks](#1-check-the-examples-offline) | Python 3.12 and a checkout |
