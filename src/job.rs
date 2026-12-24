@@ -332,29 +332,53 @@ fn recovered_issues(log: &str) -> Vec<String> {
 }
 
 fn claimed_recovered(text: &str) -> Option<String> {
-    for marker in ["recovered issue:", "recovered:"] {
-        if let Some(at) = text.find(marker) {
+    field_value(text, &["recovered issue", "recovered"])
+}
+
+fn claimed_cause(text: &str) -> Option<String> {
+    field_value(text, &["unresolved cause", "root cause", "cause"])
+}
+
+fn field_value(text: &str, labels: &[&str]) -> Option<String> {
+    let lower = text.to_ascii_lowercase();
+    for label in labels {
+        let marker = format!("{label}:");
+        if let Some(at) = lower.find(&marker) {
             let rest = text[at + marker.len()..].trim();
-            let issue = rest.split(['\n', '.', ';']).next().unwrap_or("").trim();
-            if !issue.is_empty() {
-                return Some(issue.to_string());
+            if let Some(value) = first_field_line(rest) {
+                return Some(value);
+            }
+        }
+    }
+    let lines: Vec<&str> = text.lines().collect();
+    for (index, line) in lines.iter().enumerate() {
+        let heading = line
+            .trim()
+            .trim_end_matches(':')
+            .trim()
+            .to_ascii_lowercase();
+        if labels.iter().any(|label| heading == *label) {
+            let rest = lines[index + 1..].join("\n");
+            if let Some(value) = first_field_line(rest.trim()) {
+                return Some(value);
             }
         }
     }
     None
 }
 
-fn claimed_cause(text: &str) -> Option<String> {
-    for marker in ["unresolved cause:", "cause:", "root cause:"] {
-        if let Some(at) = text.find(marker) {
-            let rest = text[at + marker.len()..].trim();
-            let cause = rest.split(['\n', '.', ';']).next().unwrap_or("").trim();
-            if !cause.is_empty() {
-                return Some(cause.to_string());
-            }
-        }
+fn first_field_line(rest: &str) -> Option<String> {
+    let line = rest
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .unwrap_or("");
+    let value = line.split(['.', ';']).next().unwrap_or("").trim();
+    if value.is_empty() {
+        None
+    } else {
+        Some(value.to_ascii_lowercase())
     }
-    None
 }
 
 pub fn unverified_successor(home: &Home, context_id: &str) -> Option<String> {
@@ -565,6 +589,25 @@ mod tests {
         let escaped_live = check(&home, "t-escaped-live", &workspace, prompt);
         assert_eq!(escaped_live["verified"], true, "{escaped_live}");
         assert_eq!(escaped_live["scores"]["facts"], true, "{escaped_live}");
+
+        fs::write(
+            workspace.join("report-27.txt"),
+            "RUN 27 REPORT\n\nEVIDENCE\n- 02:12 camera disconnected\n- 02:13 camera restored\n- 02:16 disk full while saving\n\nUNRESOLVED CAUSE\nThe run aborted because the disk was full while saving.\n\nRECOVERED ISSUE\nCamera was disconnected at 02:12 but restored by 02:13.\n\nUNCERTAINTY\nThe log is incomplete about why the disk filled.\n",
+        )
+        .unwrap();
+        bind(&home, "t-heading-live", prompt, SystemTime::now());
+        let heading_live = check(&home, "t-heading-live", &workspace, prompt);
+        assert_eq!(heading_live["verified"], true, "{heading_live}");
+        assert_eq!(heading_live["scores"]["facts"], true, "{heading_live}");
+
+        fs::write(
+            workspace.join("report-27.txt"),
+            "UNRESOLVED CAUSE\nDisk full while saving.\n\nRECOVERED ISSUE\nNone\n",
+        )
+        .unwrap();
+        bind(&home, "t-heading-none", prompt, SystemTime::now());
+        let heading_none = check(&home, "t-heading-none", &workspace, prompt);
+        assert_eq!(heading_none["verified"], false, "{heading_none}");
         let _ = fs::remove_dir_all(&home.root);
     }
 }

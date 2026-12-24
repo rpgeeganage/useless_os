@@ -6,7 +6,7 @@ use rig::tool::{DynamicTool, ToolExecutionError, ToolOutput};
 use rig::AgentBuilder;
 use serde_json::json;
 
-const MAX_TURNS: usize = 10;
+const MAX_TURNS: usize = 16;
 const REMOTE_NATIVE_TOOL_LIMIT: usize = 128;
 
 pub fn turn(runtime: &Runtime, system: &str, prompt: &str) -> Result<String, RuntimeError> {
@@ -72,7 +72,14 @@ async fn run_turn(
         };
         let (system, tools) = remote_tools(runtime.clone(), &actions, native, system)?;
         let client: OpenAI = OpenAIConfig::new(key).with_base_url(base).client();
-        prompt_agent(client.chat(model), system, prompt, max_tokens, tools).await?
+        prompt_agent(
+            client.chat(model),
+            system,
+            prompt,
+            max_tokens.max(1024),
+            tools,
+        )
+        .await?
     } else {
         return Err(RuntimeError::Message(format!(
             "Rig cannot run the {driver} driver"

@@ -41,7 +41,7 @@ Development policy may pin `llm.remote_endpoint`, `llm.remote_model`, `llm.input
 
 A public endpoint without a stored key fails closed unless the operator marks the provider keyless. Loopback test endpoints may omit a key.
 
-A remote turn sends one native tool per allowed body action. If that list is longer than 128, the turn sends one `body` dispatcher instead. The dispatcher accepts an allowed action name, plus optional target and text. Bench stays under that limit and keeps one native tool per action. Policy still decides each call.
+A remote turn sends one native tool per allowed body action. If that list is longer than 128, the turn sends one `body` dispatcher instead. The dispatcher accepts an allowed action name, plus optional target and text. Bench stays under that limit and keeps one native tool per action. Policy still decides each call. A remote turn uses at least 1024 output tokens so a report write is not cut off by the signed 512-token pack limit. A mind turn may use up to 16 tool rounds.
 
 ## Readiness
 

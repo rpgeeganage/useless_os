@@ -214,12 +214,15 @@ fn send_message(runtime: &Runtime, id: Value, params: &Value) -> Value {
         }
         Err(err) => {
             caller::record_turn(&runtime.home, text.trim(), &err.to_string());
+            let workspace = runtime.home.workspace_dir();
+            let job = crate::job::check(&runtime.home, &task_id, &workspace, text.trim());
             let task = json!({
                 "id": task_id,
                 "contextId": context_id,
                 "status": { "state": "TASK_STATE_FAILED", "message": err.to_string() },
                 "history": [user],
-                "caller": caller::current_caller()
+                "caller": caller::current_caller(),
+                "job": job
             });
             if let Err(save_err) = caller::save_task(&runtime.home, &task) {
                 return caller::jsonrpc_err(

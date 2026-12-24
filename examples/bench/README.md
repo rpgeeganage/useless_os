@@ -78,7 +78,7 @@ python3 examples/bench/client.py --live --url http://127.0.0.1:8787 \
 
 Omit the first file option for a hidden prompt. Omitting the second skips the isolation probe. The client uses fixed file names and call IDs. Start with fresh identities for a repeat trial and investigate an uncertain result before retrying.
 
-The client scores delivery, required fields and facts separately. A raw log, a reversed diagnosis, or a report that marks the recovered camera as none fails. Read the full report yourself as well. A successful response alone cannot establish which model ran.
+The client scores delivery, required fields and facts separately. Field labels may use a colon or a heading with the value on the next line. A raw log, a reversed diagnosis, or a report that marks the recovered camera as none fails. Read the full report yourself as well. A successful response alone cannot establish which model ran.
 
 ## Evaluation
 

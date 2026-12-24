@@ -276,12 +276,24 @@ def _normalize_report(text: str) -> str:
 
 
 def _field(text: str, name: str) -> str:
-    marker = f"{name}:"
     lowered = text.lower()
-    if marker not in lowered:
+    marker = f"{name}:"
+    if marker in lowered:
+        rest = lowered.split(marker, 1)[1].strip()
+        for line in rest.splitlines():
+            value = line.strip(" .;")
+            if value:
+                return value
         return ""
-    rest = lowered.split(marker, 1)[1].strip()
-    return rest.splitlines()[0].strip(" .;")
+    lines = lowered.splitlines()
+    for index, line in enumerate(lines):
+        heading = line.strip().rstrip(":").strip()
+        if heading == name:
+            for follow in lines[index + 1 :]:
+                value = follow.strip(" .;")
+                if value:
+                    return value
+    return ""
 
 
 def _score_report(text: str, log_text: str = "") -> dict[str, bool]:
