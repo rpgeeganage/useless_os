@@ -10,7 +10,7 @@
 | Field | Reviewed value |
 | --- | --- |
 | Review date | 2026-12-24 |
-| Source | [`v0.1.0` branch](https://github.com/rpgeeganage/useless_os/tree/v0.1.0) at [`83c48cc`](https://github.com/rpgeeganage/useless_os/commit/83c48ccd319d277f1f2281f1b524b64b622b7ad1), plus Core Talk JSON routing, live provider status, and the ISO/Pi console running as `useless`. Named Docker images below still identify `75866d2`. The previous review commit was [`75d17d1`](https://github.com/rpgeeganage/useless_os/commit/75d17d11e0cf10da5454959bb664d65c07befbdb). |
+| Source | [`v0.1.0` branch](https://github.com/rpgeeganage/useless_os/tree/v0.1.0) at [`3a57f1d`](https://github.com/rpgeeganage/useless_os/commit/3a57f1d07e7d4904768b1267de11bde38bc70159). Named Docker images below still identify `75866d2`. The Core ISO rebuild used that Core image plus the `3a57f1d` console unit. The previous review commit was [`75d17d1`](https://github.com/rpgeeganage/useless_os/commit/75d17d11e0cf10da5454959bb664d65c07befbdb). |
 | Package | [`Cargo.toml`](../Cargo.toml) declares `0.0.3`. The [`v0.0.3` release tag](https://github.com/rpgeeganage/useless_os/tree/v0.0.3) points to an earlier commit. |
 | Local environment | macOS, development inputs, stub driver, disposable home for CLI checks |
 | Supported profile and hardware | None claimed |
@@ -31,7 +31,7 @@
 | [Client and evaluator](../examples/bench/README.md#try-it-offline) | **PASS** for the dry-run request plan and 100 case definitions |
 | [Soak](TEST.md#soak-monitor) | **PASS** for a dry-run schedule of 10,080 slots |
 | Clippy and full locked test suite | **PASS** on this Mac for `cargo fmt`, Clippy `-D warnings`, lib 87 and runtime 119. The first full web run failed `t08_owner_receives_identity_origin_and_ids` with an empty HTTP body. An isolated rerun and a serial web rerun both passed 29. Ubuntu `75866d2` failed `llm_update_swaps_a_resigned_model` because a same-length model rewrite reused a one-second hash cache. |
-| Hosted [Linux and macOS checks](../.github/workflows/check.yml) | **PASS** for [`7e5c257`](https://github.com/rpgeeganage/useless_os/actions/runs/51477192439) and [`83c48cc`](https://github.com/rpgeeganage/useless_os/actions/runs/51504446157). [`75866d2`](https://github.com/rpgeeganage/useless_os/actions/runs/51502154294) passed on macOS and failed on Ubuntu. Hosted checks for later commits remain **UNRUN** until those runs finish. |
+| Hosted [Linux and macOS checks](../.github/workflows/check.yml) | **PASS** for [`7e5c257`](https://github.com/rpgeeganage/useless_os/actions/runs/51477192439) and [`83c48cc`](https://github.com/rpgeeganage/useless_os/actions/runs/51504446157). [`75866d2`](https://github.com/rpgeeganage/useless_os/actions/runs/51502154294) passed on macOS and failed on Ubuntu. Hosted checks for [`3a57f1d`](https://github.com/rpgeeganage/useless_os/commit/3a57f1d07e7d4904768b1267de11bde38bc70159) remain **UNRUN** until that run finishes. |
 
 <details>
 <summary>Why older test counts differ</summary>
