@@ -2070,6 +2070,7 @@ pub fn install_llm(home: &Home, bundle: &Bundle, trusted_dir: &Path) -> Result<(
             fs::create_dir_all(parent)?;
         }
         fs::copy(&source, &dest)?;
+        llm::forget_hash_cache(&dest);
         let copied = llm::hash_file(&dest)?;
         if copied != bundle.model_hash {
             return Err(GateError::Denied(

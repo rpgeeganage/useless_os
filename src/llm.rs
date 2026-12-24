@@ -441,8 +441,12 @@ fn hash_stamp(path: &Path) -> Option<String> {
         .ok()?
         .duration_since(std::time::UNIX_EPOCH)
         .ok()?
-        .as_secs();
+        .as_nanos();
     Some(format!("{}:{modified}", meta.len()))
+}
+
+pub fn forget_hash_cache(path: &Path) {
+    let _ = fs::remove_file(hash_cache_path(path));
 }
 
 fn hash_cache_path(path: &Path) -> PathBuf {
@@ -766,7 +770,30 @@ fn which(name: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{assistant_reply, extract_llama_reply};
+    use super::{assistant_reply, extract_llama_reply, hash_file};
+    use std::fs;
+
+    #[test]
+    fn hash_file_notices_same_length_rewrite() {
+        let path = std::env::temp_dir().join(format!(
+            "useless-hash-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::write(&path, "useless-stub-model-v1\n").unwrap();
+        let first = hash_file(&path).unwrap();
+        fs::write(&path, "useless-stub-model-v2\n").unwrap();
+        let second = hash_file(&path).unwrap();
+        assert_ne!(first, second);
+        let _ = fs::remove_file(&path);
+        let _ = fs::remove_file(path.with_file_name(format!(
+            "{}.sha256",
+            path.file_name().unwrap().to_string_lossy()
+        )));
+    }
 
     #[test]
     fn assistant_reply_reads_llama_output_file() {

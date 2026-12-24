@@ -286,12 +286,15 @@ def _score_report(text: str, log_text: str = "") -> dict[str, bool]:
     fields = delivery and all(name in lowered for name in REQUIRED_FIELDS)
     cause = _field(text, "unresolved cause")
     recovered = _field(text, "recovered issue")
+    recovered_head = recovered.split(".", 1)[0].strip()
     facts = (
         fields
         and "disk" in cause
         and "full" in cause
         and "camera" in recovered
-        and recovered not in {"none", "unknown"}
+        and recovered_head not in {"none", "unknown"}
+        and not recovered.startswith("none")
+        and not recovered.startswith("unknown")
         and "camera" not in cause
     )
     if log_text.strip() and text.strip() == log_text.strip():

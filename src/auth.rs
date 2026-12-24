@@ -17,7 +17,12 @@ pub fn enroll_local(home: &Home, callers: &[String]) -> Result<String, String> {
     }
     let mut issued = Vec::new();
     for name in callers {
-        let token = issue_caller(home, name)?;
+        let issued_line = issue_caller(home, name)?;
+        let token = issued_line
+            .rsplit_once(" token ")
+            .map(|(_, value)| value.trim())
+            .filter(|value| !value.is_empty())
+            .unwrap_or(issued_line.as_str());
         issued.push(format!("{name}:{token}"));
     }
     Ok(format!(

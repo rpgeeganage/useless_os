@@ -10,7 +10,7 @@
 | Field | Reviewed value |
 | --- | --- |
 | Review date | 2026-12-24 |
-| Source | [`v0.1.0` branch](https://github.com/rpgeeganage/useless_os/tree/v0.1.0) working tree after [`7e5c257`](https://github.com/rpgeeganage/useless_os/commit/7e5c2576b528918ef3c0bda8e04a8547c6c5d85b). Named images below still identify `7e5c257` until rebuilt. The previous review commit was [`75d17d1`](https://github.com/rpgeeganage/useless_os/commit/75d17d11e0cf10da5454959bb664d65c07befbdb). |
+| Source | [`v0.1.0` branch](https://github.com/rpgeeganage/useless_os/tree/v0.1.0) at [`75866d2`](https://github.com/rpgeeganage/useless_os/commit/75866d2cfff48aa7a7912a4b62dd210cd626493b), plus the later client fact-check fix. Named images below identify `75866d2`. The previous review commit was [`75d17d1`](https://github.com/rpgeeganage/useless_os/commit/75d17d11e0cf10da5454959bb664d65c07befbdb). |
 | Package | [`Cargo.toml`](../Cargo.toml) declares `0.0.3`. The [`v0.0.3` release tag](https://github.com/rpgeeganage/useless_os/tree/v0.0.3) points to an earlier commit. |
 | Local environment | macOS, development inputs, stub driver, disposable home for CLI checks |
 | Supported profile and hardware | None claimed |
@@ -30,8 +30,8 @@
 | [Python suites](TEST.md#1-host-checks) | **PASS** for 37 bench tests and 6 release manifest tests |
 | [Client and evaluator](../examples/bench/README.md#try-it-offline) | **PASS** for the dry-run request plan and 100 case definitions |
 | [Soak](TEST.md#soak-monitor) | **PASS** for a dry-run schedule of 10,080 slots |
-| Clippy and full locked test suite | **PASS** on this Mac for `cargo fmt`, Clippy `-D warnings`, lib 86, runtime 118 and web 29. |
-| Hosted [Linux and macOS checks](../.github/workflows/check.yml) | **PASS** for [`7e5c257`](https://github.com/rpgeeganage/useless_os/actions/runs/51477192439): [macOS](https://github.com/rpgeeganage/useless_os/actions/runs/51477192439/job/159080661539) and [Ubuntu](https://github.com/rpgeeganage/useless_os/actions/runs/51477192439/job/159080661931). A later candidate needs its own hosted run. |
+| Clippy and full locked test suite | **PASS** on this Mac for `cargo fmt`, Clippy `-D warnings`, lib 87, runtime 118 and web 29. Ubuntu `75866d2` failed `llm_update_swaps_a_resigned_model` because a same-length model rewrite reused a one-second hash cache. |
+| Hosted [Linux and macOS checks](../.github/workflows/check.yml) | **PASS** for [`7e5c257`](https://github.com/rpgeeganage/useless_os/actions/runs/51477192439). Hosted checks for [`75866d2`](https://github.com/rpgeeganage/useless_os/commit/75866d2cfff48aa7a7912a4b62dd210cd626493b) and later commits remain **UNRUN** until those runs finish. |
 
 <details>
 <summary>Why older test counts differ</summary>
@@ -51,10 +51,10 @@ See [the development history](DEVELOPMENT_PLAN.md#earlier-observations) for olde
 
 | Evidence needed | Status and owner |
 | --- | --- |
-| Authenticated first boot of a signed bench image | **PASS** for named image `7e5c257` (`sha256:1cfe46010f7f19513073759496721f6d3b74d1d773a340da4e9bec716c490f62`). Local `enroll` issued two callers. Unauthenticated `/hello` and `/api/status` returned 401. |
+| Authenticated first boot of a signed bench image | **PASS** for named image `75866d2` (`sha256:cb6ed4c86cc1761cd54db6eb1ed84d566a0fbacb787b9528c7a2085d65b2055b`). Local `enroll` issued two callers. Unauthenticated `/hello` and `/api/status` returned 401. The earlier `7e5c257` boot remains recorded under that revision. |
 | Host bench enrollment and isolation | **PASS** · A disposable bench home enrolled two callers, rotated one name, and revoked the other with `enroll --revoke`. Caller A staged and read `run-27.log`. Caller B was denied. Bench `llm.configure` stayed refused. |
 | Development fake-provider investigation | **PASS** · A configured loopback provider wrote `report-27.txt`. The job checker verified the remaining disk fault. Caller B could not read the report. This is not a live Qwen or Groq result. |
-| Qwen investigation and isolation | **FAIL** for facts on named image `7e5c257`. Task `task-1c0742aca10d6e3b` retrieved `report-27.txt` in about 262 seconds. The report named `disk full while saving` and wrote `recovered issue: None` after the camera restoration. Caller B was denied. A missing-evidence report returned `unknown`. A later checker now fails that recovered-issue miss. The first live attempt **FAIL**ed when the Docker daemon died. |
+| Qwen investigation and isolation | **FAIL** for facts on named image `75866d2`. Task `task-4ff0aedb62b70643` retrieved `report-27.txt` in 305.277 seconds. Delivery and fields passed. The report named `disk full while saving` and wrote `recovered issue: None` after the camera restoration. The device job checker left `verified: false`. Caller B was denied. A missing-evidence report on caller B returned `unknown` and verified. The same recovered-issue miss occurred on `7e5c257` task `task-1c0742aca10d6e3b`. The first `7e5c257` live attempt **FAIL**ed when the Docker daemon died. |
 | Groq manual check | **UNRUN** · The operator should set a Groq endpoint and model, store the key in the hidden prompt, probe, and confirm the key is absent from status, history and receipts. |
 | Full live evaluation | **BLOCKED** · The evaluator maintainer needs a live runner. The [reference client](../examples/bench/README.md#live-reference-client) covers one workflow. The evaluator stops at preflight. |
 
@@ -62,9 +62,9 @@ See [the development history](DEVELOPMENT_PLAN.md#earlier-observations) for olde
 
 | Evidence needed | Status and owner |
 | --- | --- |
-| Rebuilt [Docker image](DOCKER.md) and [bootable images](IMAGE.md) | **PASS** for named ARM64 Core `7e5c257` (`sha256:a1f1500854ae27e9e858e0283d6028dfb6fd4905248780f318f02d08f1b7d8ac`): `driver: none`, no `llama-cli`, `disk.read` worked, language returned `inference_unavailable`. Named bench `7e5c257` booted and kept caller files across restart. ISO and Pi artifacts remain **UNRUN**. Current working-tree images are **UNRUN** until rebuilt. |
+| Rebuilt [Docker image](DOCKER.md) and [bootable images](IMAGE.md) | **PASS** for named ARM64 Core `75866d2` (`sha256:6af75722d5274571caca2706455b59c3f4f37b974afade86a4d0f90af2c97ad8`): `driver: none`, no `llama-cli`, enrolled A2C `disk.read` worked, language returned `inference_unavailable`. Named bench `75866d2` booted. ISO and Pi artifacts remain **UNRUN**. |
 | ARM64 and x86-64 EFI, persistent VM and Pi | **UNRUN** · The builder should boot each claimed target, check login and test persistent storage where applicable. |
-| Private bind, TLS forwarding and restart | **PASS** for the named bench container on `127.0.0.1:64227`: unauthenticated refusal, restart, and caller A still reading `report-27.txt`. TLS forwarding remains **UNRUN**. Named-image `enroll --revoke` is **UNRUN** on `7e5c257`, which lacks that command. |
+| Private bind, TLS forwarding and restart | **PASS** for the named bench container on `127.0.0.1:64229`: unauthenticated refusal, restart, caller A still reading `report-27.txt`, and `enroll --revoke caller-b` then 401 for B. TLS forwarding remains **UNRUN**. |
 | Seven days on one device | **BLOCKED** · The soak command produces a plan. The operator needs real samples, gaps, maintenance and restart records. |
 
 The [packaging workflows](IMAGE.md#verify-what-was-packaged) have different manifest requirements. A passing manifest unit test cannot establish that a workflow produced the files required by the publishing step.

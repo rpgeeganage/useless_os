@@ -4783,6 +4783,14 @@ fn p6_local_enroll_issues_callers_without_bench_policy_change() {
         useless_os::auth::enroll_local(&runtime.home, &["caller-a".into(), "caller-b".into()])
             .unwrap();
     assert!(issued.contains("caller-a:"), "{issued}");
+    assert!(
+        issued.lines().any(|line| {
+            line.strip_prefix("caller-a:")
+                .map(|token| token.chars().all(|ch| ch.is_ascii_hexdigit()) && token.len() == 32)
+                .unwrap_or(false)
+        }),
+        "{issued}"
+    );
     assert!(useless_os::auth::enabled(&runtime.home));
     let policy = fs::read_to_string(root.join("trusted/policy.json")).unwrap();
     assert!(!policy.contains("caller.add"), "{policy}");

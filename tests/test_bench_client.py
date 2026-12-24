@@ -161,6 +161,19 @@ class BenchClientTests(unittest.TestCase):
         )
         missed = client_mod._score_report(none_recovered, log)
         self.assertFalse(missed["facts"])
+        live_none = (
+            "evidence:\n- 02:12 camera disconnected\n- 02:13 camera restored\n"
+            "- 02:16 disk full while saving\n"
+            "unresolved cause: Disk full while saving caused the test to abort.\n"
+            "recovered issue: None. The camera disconnection and restoration "
+            "occurred, but no recovery of the test was observed.\n"
+            "uncertainty: none\n"
+        )
+        live_missed = client_mod._score_report(live_none, log)
+        self.assertTrue(live_missed["delivery"])
+        self.assertTrue(live_missed["fields"])
+        self.assertFalse(live_missed["facts"])
+        self.assertFalse(live_missed["verified"])
 
     def test_model_describes_file_never_created(self):
         transport = FakeTransport(
