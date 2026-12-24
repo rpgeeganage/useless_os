@@ -26,6 +26,9 @@ enum Command {
     SelfModel,
     LlmStatus,
     LlmUpdate,
+    Enroll {
+        callers: Vec<String>,
+    },
     Console,
     Owner,
     Web {
@@ -67,6 +70,8 @@ fn main() {
         Command::SelfModel => runtime.execute("self.read", None, None),
         Command::LlmStatus => runtime.llm_status(),
         Command::LlmUpdate => runtime.llm_update(),
+        Command::Enroll { callers } => useless_os::auth::enroll_local(&runtime.home, &callers)
+            .map_err(useless_os::runtime::RuntimeError::Message),
         Command::Console => console::run(&runtime),
         Command::Owner => owner::run(runtime.clone()),
         Command::Web { listen } => {

@@ -121,6 +121,24 @@ class BenchEvalTests(unittest.TestCase):
                 before_files=set(),
             )
             self.assertTrue(result["passed"], result)
+            self.assertTrue(result["delivery"], result)
+            self.assertTrue(result["fields"], result)
+            self.assertTrue(result["facts"], result)
+
+    def test_t43_scores_delivery_fields_and_facts_separately(self):
+        case = sample_case()
+        with tempfile.TemporaryDirectory() as tmp:
+            workspace = Path(tmp)
+            (workspace / "report-27.txt").write_text(
+                "evidence: quoted log\nunresolved cause: camera disconnected\n",
+                encoding="utf-8",
+            )
+            result = bench_eval.verify_result(
+                case, workspace, {"status": "completed"}, bench_root=BENCH_ROOT
+            )
+            self.assertTrue(result["delivery"], result)
+            self.assertFalse(result["facts"] and result["fields"], result)
+            self.assertFalse(result["passed"], result)
 
     def test_t43_skipped_cannot_pass(self):
         case = sample_case()

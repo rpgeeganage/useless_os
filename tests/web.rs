@@ -1294,6 +1294,10 @@ fn f26_named_a2c_discovers_and_rehearses() {
         r#"{"type":"HANDSHAKE","seq":1,"session_id":"bench-1"}"#,
     );
     assert!(handshake.contains("HANDSHAKE_ACK"), "{handshake}");
+    assert!(
+        handshake.contains("\"mode\":\"daemon\"") || handshake.contains("\"mode\": \"daemon\""),
+        "{handshake}"
+    );
     assert!(handshake.contains("watch.rehearse"), "{handshake}");
     let action = post_json(
         &addr,

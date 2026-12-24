@@ -18,8 +18,13 @@ pub fn run(runtime: &Runtime) -> Result<String, crate::runtime::RuntimeError> {
             ));
         }
     }
+    let mode = runtime
+        .current_bundle()
+        .ok()
+        .map(|item| crate::provider::active_mode(&runtime.home, &item))
+        .unwrap_or_default();
     let hello = crate::banner::hello_with_capacity(
-        crate::llm::frontier_ready(&runtime.home),
+        crate::banner::mode_notice(&mode, crate::llm::frontier_ready(&runtime.home)),
         &attached,
         &crate::capacity::notice(&runtime.home),
     );

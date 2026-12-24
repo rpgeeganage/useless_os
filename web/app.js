@@ -294,10 +294,14 @@ async function refreshStatus() {
       return;
     }
     const data = await res.json();
-    modelLabel = shortModel(data.model) || "mind";
+    const provider = data.provider || {};
+    const reasoning = provider.reasoning || {};
+    modelLabel = shortModel(provider.model || data.model) || "mind";
     const modelState = String(data.model_state || "Starting");
-    const ready = /ready|stub/i.test(modelState);
-    const inference = `${data.driver === "stub" ? "Stub" : "Local"} / ${data.busy ? "Busy" : ready ? "Ready" : modelState}`;
+    const modeLabel = data.mode === "core" ? "Core" : data.mode === "remote" ? "Remote" : data.mode === "stub" || data.driver === "stub" ? "Stub" : "Local";
+    const ready = reasoning.available === true || (reasoning.available == null && /ready|stub/i.test(modelState));
+    const inference = `${modeLabel} / ${data.busy ? "Busy" : ready ? "Ready" : (reasoning.reason || modelState)}`;
+    fillProvider(provider);
     const profile = data.bench ? "Bench" : "Development";
     const host = data.health && data.health.hostname ? data.health.hostname : "this device";
     const deviceName = document.getElementById("device-name");
@@ -461,6 +465,92 @@ secretForm.addEventListener("submit", async (event) => {
     addLine("agent", "the body could not store that secret", true);
   }
 });
+
+let providerDirty = false;
+let providerProbeHold = false;
+
+function fillProvider(provider) {
+  const status = document.getElementById("provider-status");
+  const mode = document.getElementById("provider-mode");
+  const endpoint = document.getElementById("provider-endpoint");
+  const model = document.getElementById("provider-model");
+  if (!providerDirty) {
+    if (mode && provider.mode) mode.value = provider.mode;
+    if (endpoint && document.activeElement !== endpoint) endpoint.value = provider.endpoint || "";
+    if (model && document.activeElement !== model) model.value = provider.model || "";
+  }
+  if (status && !providerProbeHold) {
+    const key = provider.key_configured ? "Key configured" : "Key not configured";
+    const reason = provider.reasoning && provider.reasoning.reason ? provider.reasoning.reason : "";
+    status.textContent = reason ? `${key} · ${reason}` : key;
+  }
+}
+
+const providerForm = document.getElementById("provider-form");
+if (providerForm) {
+  providerForm.addEventListener("input", () => {
+    providerDirty = true;
+  });
+  providerForm.addEventListener("change", () => {
+    providerDirty = true;
+  });
+  providerForm.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const key = document.getElementById("provider-key");
+    const mode = document.getElementById("provider-mode").value;
+    const endpoint = document.getElementById("provider-endpoint").value.trim();
+    const model = document.getElementById("provider-model").value.trim();
+    const body = { mode };
+    if (endpoint) body.endpoint = endpoint;
+    if (model) body.model = model;
+    try {
+      const res = await apiFetch("/api/llm", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      if (res.status === 401) {
+        showLogin("caller authentication is required");
+        return;
+      }
+      const data = await res.json();
+      if (!res.ok) {
+        setStatus("error", data.error || "provider was not saved");
+        return;
+      }
+      if (key && key.value.trim()) {
+        await apiFetch("/api/secret", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ target: "frontier", value: key.value }),
+        });
+        key.value = "";
+      }
+      providerDirty = false;
+      providerProbeHold = false;
+      fillProvider(data);
+      refreshStatus();
+    } catch (err) {
+      setStatus("error", "provider was not saved");
+    }
+  });
+}
+const providerProbe = document.getElementById("provider-probe");
+if (providerProbe) {
+  providerProbe.addEventListener("click", async () => {
+    try {
+      const res = await apiFetch("/api/llm/probe", { method: "POST" });
+      const data = await res.json();
+      const status = document.getElementById("provider-status");
+      providerProbeHold = true;
+      if (status) status.textContent = data.ok ? "Probe ready" : data.error || "Probe failed";
+    } catch (err) {
+      const status = document.getElementById("provider-status");
+      providerProbeHold = true;
+      if (status) status.textContent = "Probe failed";
+    }
+  });
+}
 
 function wideLayout() {
   return window.matchMedia("(min-width: 901px)").matches;

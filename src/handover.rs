@@ -38,8 +38,8 @@ pub fn create_bound(
         handover_id: handover_id.into(),
         from_actor: from_actor.into(),
         to_actor: to_actor.into(),
-        verified: vec!["copy".into()],
-        blocked_repeats: vec!["copy".into()],
+        verified: Vec::new(),
+        blocked_repeats: Vec::new(),
         next: "receipt.check".into(),
         revoked: false,
         accepted_by: None,
@@ -94,7 +94,8 @@ mod tests {
             accept(&mut handover, "next-agent").unwrap(),
             "receipt.check"
         );
-        assert!(!can_repeat_copy(&handover));
+        assert!(can_repeat_copy(&handover));
+        assert!(handover.verified.is_empty());
         assert!(!can_read_unrelated(&handover, "next-agent"));
         assert!(accept(&mut handover, "other").is_err());
         let dir = std::env::temp_dir().join(format!("useless-f30-{}", std::process::id()));

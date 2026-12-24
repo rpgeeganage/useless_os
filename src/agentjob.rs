@@ -451,7 +451,9 @@ fn mind_audition(text: Option<&str>) -> Result<String, String> {
     Ok(json!({
         "rows": rows,
         "clean_improvement": crate::audition::clean_improvement(&current, &candidate),
-        "active_unchanged": true
+        "active_unchanged": true,
+        "simulation": true,
+        "live": false
     })
     .to_string())
 }
@@ -469,6 +471,7 @@ fn watch_status(home: &Home) -> Result<String, String> {
         crate::model::Status::Degraded => crate::watchkeep::DriverState::Degraded,
         crate::model::Status::Starting => crate::watchkeep::DriverState::Starting,
         crate::model::Status::Stub => crate::watchkeep::DriverState::Stub,
+        crate::model::Status::Unavailable => crate::watchkeep::DriverState::Degraded,
     };
     serde_json::to_string(&crate::watchkeep::status(&root, driver, now()))
         .map_err(|err| err.to_string())
@@ -661,7 +664,7 @@ fn value_report(home: &Home, text: Option<&str>) -> Result<String, String> {
         .get("verified")
         .and_then(|v| v.as_u64())
         .map(|v| v as u32)
-        .unwrap_or_else(|| count_verified_receipts(home));
+        .unwrap_or_else(|| crate::job::verified_count(home));
     let report = crate::value::measure_jobs(crate::value::Jobs {
         verified,
         baseline_minutes: spec
@@ -802,7 +805,11 @@ fn statement_poll(home: &Home, target: Option<&str>, text: Option<&str>) -> Resu
 fn handover_offer(home: &Home, target: Option<&str>) -> Result<String, String> {
     let recipient = target.ok_or_else(|| "recipient is required".to_string())?;
     let handover_id = format!("h-{}", hex::encode(rand::random::<[u8; 8]>()));
-    let handover = crate::handover::create_bound(&actor(), recipient, true, &handover_id)?;
+    let mut handover = crate::handover::create_bound(&actor(), recipient, true, &handover_id)?;
+    if copy_was_verified(home) {
+        handover.verified = vec!["copy".into()];
+        handover.blocked_repeats = vec!["copy".into()];
+    }
     crate::handover::save(&home.mind_dir().join("handovers"), &handover)?;
     serde_json::to_string(&handover).map_err(|err| err.to_string())
 }
@@ -967,14 +974,15 @@ fn collect_change_refs(home: &Home) -> Vec<(u64, String)> {
     out
 }
 
-fn count_verified_receipts(home: &Home) -> u32 {
+fn copy_was_verified(home: &Home) -> bool {
     fs::read_to_string(crate::receipt::receipts_path(home))
         .unwrap_or_default()
         .lines()
-        .filter(|line| {
-            line.contains("\"status\":\"verified\"") || line.contains("\"status\":\"applied\"")
+        .any(|line| {
+            line.contains("\"action\":\"file.copy\"")
+                && (line.contains("\"status\":\"applied\"")
+                    || line.contains("\"status\":\"verified\""))
         })
-        .count() as u32
 }
 
 fn load_structured_gaps(home: &Home) -> Vec<crate::upgrade::JobGap> {
@@ -1002,12 +1010,50 @@ pub fn remember_structured_gap(home: &Home, job_id: &str, missing: Vec<String>, 
     );
 }
 
-pub fn recall_a2c(home: &Home, caller: &str, tool_call_id: &str, payload: &str) -> Option<String> {
-    recall_op(home, caller, "a2c", tool_call_id, payload)
+pub fn a2c_op_id(session_id: &str, tool_call_id: &str, durable_id: Option<&str>) -> String {
+    if let Some(durable) = durable_id.map(str::trim).filter(|value| !value.is_empty()) {
+        format!("durable:{durable}")
+    } else if session_id.trim().is_empty() {
+        tool_call_id.to_string()
+    } else {
+        format!("{}:{tool_call_id}", session_id.trim())
+    }
 }
 
-pub fn store_a2c(home: &Home, caller: &str, tool_call_id: &str, payload: &str, output: &str) {
-    store_op(home, caller, "a2c", tool_call_id, payload, output);
+pub fn recall_a2c(
+    home: &Home,
+    caller: &str,
+    session_id: &str,
+    tool_call_id: &str,
+    durable_id: Option<&str>,
+    payload: &str,
+) -> Option<String> {
+    recall_op(
+        home,
+        caller,
+        "a2c",
+        &a2c_op_id(session_id, tool_call_id, durable_id),
+        payload,
+    )
+}
+
+pub fn store_a2c(
+    home: &Home,
+    caller: &str,
+    session_id: &str,
+    tool_call_id: &str,
+    durable_id: Option<&str>,
+    payload: &str,
+    output: &str,
+) {
+    store_op(
+        home,
+        caller,
+        "a2c",
+        &a2c_op_id(session_id, tool_call_id, durable_id),
+        payload,
+        output,
+    );
 }
 
 pub fn recall_op(
@@ -1159,11 +1205,9 @@ fn batch_ask(home: &Home, target: Option<&str>, text: Option<&str>) -> Result<St
         expiry,
         complete,
     );
-    let local_verified = list_runs(home).ok().into_iter().flatten().any(|run_id| {
-        crate::journal::samples_for_run(home, &run_id, "owner")
-            .ok()
-            .is_some_and(|samples| samples.iter().any(|item| item.kind == Kind::CopyVerified))
-    });
+    let local_verified = crate::journal::samples_for_run(home, batch_ref, "owner")
+        .ok()
+        .is_some_and(|samples| samples.iter().any(|item| item.kind == Kind::CopyVerified));
     let combined = crate::borrow::combine(local_verified, &receipt);
     let blob = serde_json::to_string(&receipt).map_err(|err| err.to_string())?;
     if blob.contains('/') || blob.contains("SECRET") {
@@ -1173,7 +1217,10 @@ fn batch_ask(home: &Home, target: Option<&str>, text: Option<&str>) -> Result<St
         "receipt": receipt,
         "local": combined.0,
         "remote": combined.1,
-        "dispute": combined.2
+        "dispute": combined.2,
+        "simulation": true,
+        "live": false,
+        "batch_ref": batch_ref
     })
     .to_string())
 }

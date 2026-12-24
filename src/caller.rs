@@ -48,6 +48,7 @@ const REMOTE_CONFIG: &[&str] = &[
     "secret.store",
     "secret.status",
     "watch.rehearse",
+    "llm.read",
 ];
 
 pub fn with_caller<T>(name: Option<String>, work: impl FnOnce() -> T) -> T {

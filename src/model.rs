@@ -22,6 +22,7 @@ pub enum Status {
     Ready,
     Degraded,
     Stub,
+    Unavailable,
 }
 
 impl Status {
@@ -31,6 +32,7 @@ impl Status {
             Status::Ready => "Ready",
             Status::Degraded => "Degraded",
             Status::Stub => "Stub",
+            Status::Unavailable => "Unavailable",
         }
     }
 
@@ -39,6 +41,7 @@ impl Status {
             "Ready" => Status::Ready,
             "Degraded" => Status::Degraded,
             "Stub" => Status::Stub,
+            "Unavailable" => Status::Unavailable,
             _ => Status::Starting,
         }
     }
@@ -123,6 +126,7 @@ pub fn usable(home: &Home) -> bool {
     match read_status(home) {
         Status::Stub => true,
         Status::Ready => probe_ok(home),
+        Status::Unavailable => false,
         _ => false,
     }
 }
@@ -131,6 +135,8 @@ pub fn mark_start(home: &Home, driver: &str) {
     let _guard = lock_status(home);
     if driver == "stub" {
         write_status_unlocked(home, Status::Stub, "stub driver");
+    } else if driver == "none" {
+        write_status_unlocked(home, Status::Unavailable, "inference_unavailable");
     } else {
         write_status_unlocked(home, Status::Starting, "");
     }
@@ -144,6 +150,20 @@ pub fn after_start(home: &Home, driver: &str, result: Result<(), String>) {
                 write_status_unlocked(home, Status::Stub, "stub driver");
             }
         }
+        ("none", _) => {
+            if crate::provider::load(home).mode == "remote" {
+                match remote_ready(home) {
+                    Ok(()) => write_status_unlocked(home, Status::Ready, "remote provider"),
+                    Err(reason) => write_status_unlocked(home, Status::Unavailable, &reason),
+                }
+            } else {
+                write_status_unlocked(home, Status::Unavailable, "inference_unavailable");
+            }
+        }
+        ("openai", Ok(())) => match remote_ready(home) {
+            Ok(()) => write_status_unlocked(home, Status::Ready, "remote provider"),
+            Err(reason) => write_status_unlocked(home, Status::Degraded, &reason),
+        },
         (_, Ok(())) if probe_ok(home) => write_status_unlocked(home, Status::Ready, ""),
         (_, Ok(())) => write_status_unlocked(home, Status::Degraded, "model health check failed"),
         (_, Err(err)) => write_status_unlocked(home, Status::Degraded, &err),
@@ -160,10 +180,18 @@ pub fn probe_ok(home: &Home) -> bool {
     if read_status_unlocked(home) == Status::Stub {
         return true;
     }
+    if remote_ready(home).is_ok() {
+        return true;
+    }
     let Ok(url) = fs::read_to_string(home.llama_url_path()) else {
         return false;
     };
     crate::llm::llama_health(url.trim())
+}
+
+fn remote_ready(home: &Home) -> Result<(), String> {
+    let bundle = crate::bundle::load_unsigned(&home.vault_dir()).map_err(|err| err.to_string())?;
+    crate::provider::remote_ready(home, &bundle)
 }
 
 pub fn wait_ready(home: &Home, timeout: Duration) -> Result<Status, String> {
@@ -172,6 +200,7 @@ pub fn wait_ready(home: &Home, timeout: Duration) -> Result<Status, String> {
         let status = read_status(home);
         match status {
             Status::Stub => return Ok(status),
+            Status::Unavailable => return Ok(status),
             Status::Ready => {
                 if probe_ok(home) {
                     return Ok(status);

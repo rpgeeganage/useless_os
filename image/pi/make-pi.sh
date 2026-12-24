@@ -2,7 +2,11 @@
 set -euo pipefail
 
 ROOTFS=/work/rootfs
-OUT_IMG=/out/useless-os-pi-arm64.img
+if [ "${USELESS_CORE:-0}" = 1 ]; then
+  OUT_IMG=/out/useless-os-core-pi-arm64.img
+else
+  OUT_IMG=/out/useless-os-pi-arm64.img
+fi
 MODEL_HASH=3605803b982cb64aead44f6c1b2ae36e3acdb41d8e46c8a94c6533bc4c67e597
 
 export DEBIAN_FRONTEND=noninteractive
@@ -43,16 +47,20 @@ install -d "$ROOTFS/usr/lib/useless/bin" \
   "$ROOTFS/boot/firmware"
 
 install -m 0755 /payload/useless "$ROOTFS/usr/local/bin/useless"
-install -m 0755 /payload/llama-cli "$ROOTFS/usr/lib/useless/bin/llama-cli"
-install -m 0755 /payload/llama-server "$ROOTFS/usr/lib/useless/bin/llama-server"
-ln -sf /usr/lib/useless/bin/llama-cli "$ROOTFS/usr/local/bin/llama-cli"
-ln -sf /usr/lib/useless/bin/llama-server "$ROOTFS/usr/local/bin/llama-server"
+if [ "${USELESS_CORE:-0}" != 1 ]; then
+  install -m 0755 /payload/llama-cli "$ROOTFS/usr/lib/useless/bin/llama-cli"
+  install -m 0755 /payload/llama-server "$ROOTFS/usr/lib/useless/bin/llama-server"
+  ln -sf /usr/lib/useless/bin/llama-cli "$ROOTFS/usr/local/bin/llama-cli"
+  ln -sf /usr/lib/useless/bin/llama-server "$ROOTFS/usr/local/bin/llama-server"
+fi
 cp /payload/prompt.md "$ROOTFS/usr/lib/useless/trusted/prompt.md"
 cp /payload/policy.json "$ROOTFS/usr/lib/useless/trusted/policy.json"
 cp /payload/llm.json "$ROOTFS/usr/lib/useless/trusted/llm.json"
 cp -a /payload/skills/. "$ROOTFS/usr/lib/useless/trusted/skills/"
-cp /payload/mind.gguf "$ROOTFS/usr/lib/useless/trusted/models/mind.gguf"
-echo "$MODEL_HASH  $ROOTFS/usr/lib/useless/trusted/models/mind.gguf" | sha256sum -c
+if [ "${USELESS_CORE:-0}" != 1 ]; then
+  cp /payload/mind.gguf "$ROOTFS/usr/lib/useless/trusted/models/mind.gguf"
+  echo "$MODEL_HASH  $ROOTFS/usr/lib/useless/trusted/models/mind.gguf" | sha256sum -c
+fi
 chroot "$ROOTFS" useradd --system --home-dir /var/lib/useless --shell /usr/sbin/nologin --no-create-home useless || true
 chroot "$ROOTFS" chown -R useless:useless /var/lib/useless /usr/lib/useless/trusted
 
@@ -61,8 +69,10 @@ cat > "$ROOTFS/usr/local/bin/useless-session" <<'EOF'
 set -eu
 export USELESS_HOME=/var/lib/useless
 export USELESS_TRUSTED=/usr/lib/useless/trusted
-export USELESS_LLAMA_BIN=/usr/lib/useless/bin/llama-cli
-export USELESS_LLAMA_SERVER=/usr/lib/useless/bin/llama-server
+if [ -x /usr/lib/useless/bin/llama-cli ]; then
+  export USELESS_LLAMA_BIN=/usr/lib/useless/bin/llama-cli
+  export USELESS_LLAMA_SERVER=/usr/lib/useless/bin/llama-server
+fi
 until [ -f "$USELESS_HOME/owner.port" ]; do
   sleep 1
 done
@@ -102,8 +112,6 @@ Wants=network-online.target
 [Service]
 Environment=USELESS_HOME=/var/lib/useless
 Environment=USELESS_TRUSTED=/usr/lib/useless/trusted
-Environment=USELESS_LLAMA_BIN=/usr/lib/useless/bin/llama-cli
-Environment=USELESS_LLAMA_SERVER=/usr/lib/useless/bin/llama-server
 Environment=USELESS_WEB_LISTEN=0.0.0.0:8787
 User=useless
 Group=useless
@@ -125,8 +133,6 @@ After=local-fs.target
 [Service]
 Environment=USELESS_HOME=/var/lib/useless
 Environment=USELESS_TRUSTED=/usr/lib/useless/trusted
-Environment=USELESS_LLAMA_BIN=/usr/lib/useless/bin/llama-cli
-Environment=USELESS_LLAMA_SERVER=/usr/lib/useless/bin/llama-server
 User=useless
 Group=useless
 ExecStartPre=/bin/sh -c 'mkdir -p /var/lib/useless; if [ ! -f /var/lib/useless/config.json ]; then useless --home /var/lib/useless --trusted /usr/lib/useless/trusted init; fi; useless --home /var/lib/useless boot'

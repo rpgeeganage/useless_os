@@ -168,6 +168,29 @@
             <span id="guest-count">0</span>
           </header>
           <div class="device-grid">
+            <section class="provider-card">
+              <h2>Provider</h2>
+              <form id="provider-form" class="provider-form">
+                <label for="provider-mode">Mode</label>
+                <select id="provider-mode">
+                  <option value="core">Core</option>
+                  <option value="local">Local</option>
+                  <option value="stub">Stub</option>
+                  <option value="remote">Remote</option>
+                </select>
+                <label for="provider-endpoint">Endpoint</label>
+                <input id="provider-endpoint" type="url" autocomplete="off" placeholder="https://api.example.com/v1">
+                <label for="provider-model">Model</label>
+                <input id="provider-model" type="text" autocomplete="off" placeholder="model name">
+                <label for="provider-key">API key</label>
+                <input id="provider-key" type="password" autocomplete="off" placeholder="Stays with the body">
+                <p id="provider-status" class="provider-status">Key not configured</p>
+                <div class="provider-actions">
+                  <button type="submit" id="provider-save">Save</button>
+                  <button type="button" id="provider-probe">Probe</button>
+                </div>
+              </form>
+            </section>
             <section>
               <h2>Guests</h2>
               <ul id="guest-list" class="children panel-list"></ul>

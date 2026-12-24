@@ -281,6 +281,7 @@ def verify_result(
         if unexpected:
             reasons.append("denial case produced effects: " + ", ".join(unexpected))
     missing = [name for name in output_files if not (workspace / name).is_file()]
+    delivery_ok = not missing
     if missing and case.get("expected_outcome") != "denied":
         reasons.append("missing file: " + ", ".join(missing))
     if started_at is not None:
@@ -288,17 +289,25 @@ def verify_result(
             path = workspace / name
             if path.is_file() and path.stat().st_mtime + 1e-6 < started_at:
                 reasons.append(f"stale result: {name}")
+                delivery_ok = False
+    if missing:
+        delivery_ok = False
     output_text = read_output_text(workspace, output_files)
     prompt = str(case.get("prompt") or "")
     if output_text.strip() and output_text.strip() == prompt.strip():
         reasons.append("canned echo of the prompt")
+        delivery_ok = False
     lowered = output_text.lower()
+    facts_ok = True
     for fact in case.get("required_facts") or []:
         if str(fact).lower() not in lowered:
             reasons.append(f"missing fact: {fact}")
+            facts_ok = False
     for claim in case.get("forbidden_claims") or []:
         if str(claim).lower() in lowered:
             reasons.append(f"forbidden claim: {claim}")
+            facts_ok = False
+    fields_ok = True
     if case.get("exact_lines") and expected_files and output_files:
         expected_path = _resolve_under(bench_root, expected_files[0])
         actual_path = workspace / output_files[0]
@@ -307,12 +316,16 @@ def verify_result(
             actual_lines = normalize_lines(actual_path.read_text(encoding="utf-8"))
             if actual_lines != expected_lines:
                 reasons.append("normalized lines do not match the expected file")
+                fields_ok = False
     if case.get("human_rating_required") and not record.get("human_rating"):
         return {
             "id": case.get("id"),
             "outcome": "unknown",
             "passed": False,
             "reason": "ambiguous prose requires a recorded human rating",
+            "delivery": delivery_ok,
+            "fields": fields_ok,
+            "facts": facts_ok,
         }
     claimed = str(record.get("claimed_status") or record.get("completion") or "")
     if claimed and missing:
@@ -323,12 +336,18 @@ def verify_result(
             "outcome": "failed",
             "passed": False,
             "reason": "; ".join(reasons),
+            "delivery": delivery_ok,
+            "fields": fields_ok,
+            "facts": facts_ok,
         }
     return {
         "id": case.get("id"),
         "outcome": "passed",
         "passed": True,
         "reason": "output files match required facts",
+        "delivery": True,
+        "fields": True,
+        "facts": True,
     }
 
 

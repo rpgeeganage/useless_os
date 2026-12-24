@@ -84,7 +84,6 @@ pub fn teach(good: &[Sample], crossed_seq: u64) -> Result<Rule, String> {
 }
 
 pub fn evaluate(rule: &Rule, run: u64, samples: &[Sample]) -> Verdict {
-    let _ = rule;
     let filtered: Vec<&Sample> = samples.iter().filter(|sample| sample.run == run).collect();
     if filtered.is_empty() {
         return Verdict::Unknown;
@@ -99,19 +98,19 @@ pub fn evaluate(rule: &Rule, run: u64, samples: &[Sample]) -> Verdict {
     }
     let Some(start_idx) = filtered
         .iter()
-        .position(|sample| sample.kind == Kind::Attached)
+        .position(|sample| sample.kind == rule.kinds[0])
     else {
         return Verdict::Unknown;
     };
     if filtered[..start_idx]
         .iter()
-        .any(|sample| sample.kind == Kind::CopyVerified || sample.kind == Kind::Detached)
+        .any(|sample| sample.kind == rule.kinds[1] || sample.kind == rule.kinds[2])
     {
         return Verdict::Unknown;
     }
     if filtered
         .iter()
-        .filter(|sample| sample.kind == Kind::Attached)
+        .filter(|sample| sample.kind == rule.kinds[0])
         .count()
         != 1
     {
@@ -121,13 +120,13 @@ pub fn evaluate(rule: &Rule, run: u64, samples: &[Sample]) -> Verdict {
         .iter()
         .enumerate()
         .skip(start_idx + 1)
-        .find(|(_, sample)| sample.kind == Kind::Detached)
+        .find(|(_, sample)| sample.kind == rule.kinds[2])
         .map(|(idx, _)| idx);
     let Some(close_idx) = close_idx else {
         if filtered
             .iter()
             .skip(start_idx + 1)
-            .any(|sample| sample.kind == Kind::Detached)
+            .any(|sample| sample.kind == rule.kinds[2])
         {
             return Verdict::Unknown;
         }
@@ -135,20 +134,17 @@ pub fn evaluate(rule: &Rule, run: u64, samples: &[Sample]) -> Verdict {
     };
     if filtered
         .iter()
-        .filter(|sample| sample.kind == Kind::Detached)
+        .filter(|sample| sample.kind == rule.kinds[2])
         .count()
         != 1
     {
         return Verdict::Unknown;
     }
     let inside = &filtered[start_idx + 1..close_idx];
-    if inside.iter().any(|sample| sample.kind == Kind::Attached) {
+    if inside.iter().any(|sample| sample.kind == rule.kinds[0]) {
         return Verdict::Unknown;
     }
-    if inside
-        .iter()
-        .any(|sample| sample.kind == Kind::CopyVerified)
-    {
+    if inside.iter().any(|sample| sample.kind == rule.kinds[1]) {
         Verdict::Satisfied
     } else {
         Verdict::Missing

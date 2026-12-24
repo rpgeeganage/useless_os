@@ -53,7 +53,7 @@ fn handle_line(runtime: &Runtime, line: &str) -> Vec<Value> {
     }
     let id = id.unwrap_or(Value::Null);
     match method {
-        "initialize" => vec![caller::jsonrpc_ok(id, initialize())],
+        "initialize" => vec![caller::jsonrpc_ok(id, initialize(runtime))],
         "authenticate" => vec![caller::jsonrpc_ok(id, json!({}))],
         "session/new" => vec![caller::jsonrpc_ok(id, new_session(runtime))],
         "session/prompt" => prompt(runtime, id, &params),
@@ -64,7 +64,8 @@ fn handle_line(runtime: &Runtime, line: &str) -> Vec<Value> {
     }
 }
 
-fn initialize() -> Value {
+fn initialize(runtime: &Runtime) -> Value {
+    let bundle = runtime.current_bundle().ok();
     json!({
         "protocolVersion": 1,
         "agentCapabilities": {
@@ -84,7 +85,12 @@ fn initialize() -> Value {
             "title": "Useless OS",
             "version": env!("CARGO_PKG_VERSION")
         },
-        "authMethods": []
+        "authMethods": [],
+        "useless": {
+            "mode": bundle.as_ref().map(|item| crate::provider::active_mode(&runtime.home, item)),
+            "reasoning": bundle.as_ref().map(|item| crate::provider::status(&runtime.home, item)["reasoning"].clone()),
+            "direct_actions": bundle.as_ref().map(|item| item.policy.actions.clone())
+        }
     })
 }
 

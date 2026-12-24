@@ -20,13 +20,11 @@ pub fn tools(runtime: &Runtime) -> Value {
         json!({
             "name": name,
             "description": tool_help(&name),
-            "args_schema": {
-                "type": "object",
-                "properties": {
-                    "target": { "type": "string" },
-                    "text": { "type": "string" }
-                }
-            }
+            "args_schema": crate::harness::tool_schema(&name),
+            "output": "string",
+            "effect": effect_of(&name),
+            "retry": retry_of(&name),
+            "reason_codes": ["TOOL_NOT_FOUND", "PERMISSION_DENIED"]
         })
     })
     .collect::<Vec<_>>();
@@ -88,7 +86,12 @@ fn handshake(runtime: &Runtime, parsed: &Value, seq: u64) -> Value {
             "streaming": false,
             "cancellation": false,
             "multi_tool": false
-        }
+        },
+        "deployment": runtime.current_bundle().ok().map(|item| crate::provider::active_mode(&runtime.home, &item)),
+        "reasoning": runtime.current_bundle().ok().map(|item| crate::provider::status(&runtime.home, &item)["reasoning"].clone()),
+        "direct_actions": advertised.get("tools").and_then(|value| value.as_array()).map(|tools| {
+            tools.iter().filter_map(|tool| tool.get("name").cloned()).collect::<Vec<_>>()
+        })
     })
 }
 
@@ -121,6 +124,11 @@ fn action(runtime: &Runtime, parsed: &Value, seq: u64) -> Value {
         .and_then(|value| value.as_str())
         .or_else(|| args.get("command").and_then(|value| value.as_str()));
     let caller_id = caller::current_caller().unwrap_or_else(|| "owner".into());
+    let durable_id = parsed
+        .get("durable_id")
+        .and_then(|value| value.as_str())
+        .or_else(|| args.get("durable_id").and_then(|value| value.as_str()));
+    let op_id = crate::agentjob::a2c_op_id(session_id, tool_call_id, durable_id);
     let payload = if tool == "secret.store" || tool == "secret.ask" {
         format!("{tool}|{}", target.unwrap_or(""))
     } else {
@@ -138,9 +146,14 @@ fn action(runtime: &Runtime, parsed: &Value, seq: u64) -> Value {
             );
         }
     }
-    if let Some(stored) =
-        crate::agentjob::recall_a2c(&runtime.home, &caller_id, tool_call_id, &payload)
-    {
+    if let Some(stored) = crate::agentjob::recall_a2c(
+        &runtime.home,
+        &caller_id,
+        session_id,
+        tool_call_id,
+        durable_id,
+        &payload,
+    ) {
         if stored.contains("\"state\":\"conflict\"") {
             return tool_error(
                 seq + 1,
@@ -168,11 +181,15 @@ fn action(runtime: &Runtime, parsed: &Value, seq: u64) -> Value {
             "output": stored
         });
     }
-    if crate::agentjob::claim_op(&runtime.home, &caller_id, "a2c", tool_call_id, &payload).is_err()
-    {
-        if let Some(stored) =
-            crate::agentjob::recall_a2c(&runtime.home, &caller_id, tool_call_id, &payload)
-        {
+    if crate::agentjob::claim_op(&runtime.home, &caller_id, "a2c", &op_id, &payload).is_err() {
+        if let Some(stored) = crate::agentjob::recall_a2c(
+            &runtime.home,
+            &caller_id,
+            session_id,
+            tool_call_id,
+            durable_id,
+            &payload,
+        ) {
             if stored.contains("\"state\":\"conflict\"") {
                 return tool_error(
                     seq + 1,
@@ -210,7 +227,15 @@ fn action(runtime: &Runtime, parsed: &Value, seq: u64) -> Value {
     }
     match caller::execute(runtime, tool, target, text) {
         Ok(output) => {
-            crate::agentjob::store_a2c(&runtime.home, &caller_id, tool_call_id, &payload, &output);
+            crate::agentjob::store_a2c(
+                &runtime.home,
+                &caller_id,
+                session_id,
+                tool_call_id,
+                durable_id,
+                &payload,
+                &output,
+            );
             json!({
                 "type": "TOOL_RESULT",
                 "seq": seq + 1,
@@ -231,6 +256,27 @@ fn action(runtime: &Runtime, parsed: &Value, seq: u64) -> Value {
     }
 }
 
+fn effect_of(name: &str) -> &'static str {
+    if name.starts_with("file.write")
+        || name.starts_with("file.append")
+        || name.starts_with("file.delete")
+        || name.contains("join")
+        || name.contains("store")
+    {
+        "write"
+    } else {
+        "read"
+    }
+}
+
+fn retry_of(name: &str) -> &'static str {
+    if effect_of(name) == "write" {
+        "do not retry without a durable id after an unknown outcome"
+    } else {
+        "safe to retry with the same session and call id"
+    }
+}
+
 fn tool_help(name: &str) -> String {
     match name {
         "wifi.list" => "List Wi-Fi networks. There is no shell.".into(),
@@ -241,6 +287,12 @@ fn tool_help(name: &str) -> String {
         "secret.store" => "Store a wifi or smtp secret from a remote agent. The value is never returned.".into(),
         "secret.status" => "Report which secrets are stored. Values are never returned.".into(),
         "watch.rehearse" => "Rehearse the import.v1 watch with target import.v1. Returns simulated JSON. There is no live watch.".into(),
+        "disk.read" => "Read filesystem free space. Optional target is a folder. There is no shell.".into(),
+        "file.write" => "Write target with the exact text. A named caller writes only its workspace.".into(),
+        "file.read" => "Read a workspace file named in target.".into(),
+        "llm.read" => "Read redacted provider status. The key is never returned.".into(),
+        "llm.configure" => "Set mode, endpoint, and model in text JSON. Named callers are refused.".into(),
+        "llm.probe" => "Probe the configured provider. Readiness is not job success.".into(),
         other => format!("Typed Useless OS body action {other}. There is no shell."),
     }
 }

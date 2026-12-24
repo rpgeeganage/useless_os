@@ -13,8 +13,12 @@ pub fn turn(runtime: &Runtime, system: &str, prompt: &str) -> Result<String, Run
     let runtime = runtime.clone();
     let system = system.to_string();
     let prompt = prompt.to_string();
-    let driver = bundle.llm.driver.clone();
-    let model_name = bundle.llm.model.name.clone();
+    let driver = if crate::provider::active_mode(&runtime.home, &bundle) == "remote" {
+        "openai".into()
+    } else {
+        bundle.llm.driver.clone()
+    };
+    let model_name = crate::provider::model_name(&runtime.home, &bundle);
     let max_tokens = bundle.llm.runtime.max_tokens as u64;
     let actor = crate::rights::actor_for(
         &runtime.home,
@@ -54,16 +58,12 @@ async fn run_turn(
             .client();
         prompt_agent(client.chat("local"), system, prompt, max_tokens, tools).await?
     } else if driver == "openai" {
-        let key = crate::llm::frontier_key(Some(&runtime.home)).unwrap_or_default();
-        if key.trim().is_empty() {
-            return Err(RuntimeError::Message(
-                "frontier driver key is not configured".into(),
-            ));
-        }
-        let base = std::env::var("USELESS_FRONTIER_URL")
-            .unwrap_or_else(|_| "https://api.openai.com/v1".into());
+        let bundle = runtime.current_bundle()?;
+        crate::provider::remote_ready(&runtime.home, &bundle).map_err(RuntimeError::Message)?;
+        let key = crate::llm::frontier_key(Some(&runtime.home)).unwrap_or_else(|| "local".into());
+        let base = crate::provider::endpoint(&runtime.home, &bundle);
         let model = if model_name.trim().is_empty() {
-            std::env::var("USELESS_FRONTIER_MODEL").unwrap_or_else(|_| "gpt-4.1-mini".into())
+            crate::provider::model_name(&runtime.home, &bundle)
         } else {
             model_name
         };
@@ -145,23 +145,53 @@ pub fn tool_name(action: &str) -> String {
 
 pub fn tool_schema(action: &str) -> serde_json::Value {
     match action {
-        "file.read" | "file.stat" | "skill.read" | "dir.list" | "dir.pwd" => json!({
-            "type": "object",
-            "properties": {
-                "target": { "type": "string", "description": "Relative path or catalog name required by this action" }
-            },
-            "required": if action == "dir.pwd" { json!([]) } else { json!(["target"]) }
-        }),
-        "file.write" => json!({
-            "type": "object",
-            "properties": {
-                "target": { "type": "string", "description": "Relative workspace path for a new report" },
-                "text": { "type": "string", "description": "Exact file contents to write" }
-            },
-            "required": ["target", "text"]
-        }),
-        "observe.read" | "observe.eval" | "job.replay" | "receipt.read" | "question.read"
-        | "question.cancel" | "handover.accept" | "statement.poll" => json!({
+        "self.read" | "prompt.read" | "llm.read" | "llm.probe" | "skill.list" | "dir.pwd"
+        | "health.read" | "time.read" | "capacity.read" | "net.status" | "net.conn"
+        | "svc.list" | "user.list" | "proc.list" | "secret.status" | "guest.list"
+        | "flipper.list" | "flipper.status" | "flipper.nfc.read" | "usb.list" | "event.list"
+        | "cam.list" | "screen.snap" | "audio.list" | "clip.read" | "world.backup"
+        | "remind.list" | "patrol.read" | "media.list" | "watch.read" | "calendar.list"
+        | "mail.status" | "mail.list" | "wifi.list" | "wifi.status" | "crypt.enable"
+        | "crypt.status" | "crypt.unlock" | "auth.enable" | "auth.status" | "caller.list"
+        | "peer.list" | "peer.scan" | "observe.read" | "value.report" => schema_none(),
+        "llm.configure" => schema_text(
+            true,
+            "JSON with mode, endpoint, and model. Never include a key.",
+        ),
+        "mind.ask" | "mind.enhance" | "speech.speak" | "speech.listen" | "clip.write" => {
+            schema_text(true, "Text for this action")
+        }
+        "file.read" | "file.stat" | "file.delete" | "skill.read" | "dir.chdir" | "dir.make"
+        | "dir.delete" | "file.find" | "pkg.search" | "pkg.install" | "svc.status"
+        | "guest.kill" | "media.show" | "audio.play" | "world.find" | "world.forget"
+        | "remind.cancel" | "memory.find" | "memory.forget" | "calendar.cancel" | "mail.read"
+        | "mail.delete" | "wifi.join" | "caller.add" | "caller.revoke" | "peer.ping"
+        | "peer.status" => schema_target(true, "Required path, name, or identifier"),
+        "dir.list" | "disk.read" | "sys.log" | "log.read" | "flipper.storage" | "cam.snap"
+        | "world.read" | "memory.read" => schema_target(false, "Optional path, name, or count"),
+        "file.write" => schema_target_text(
+            true,
+            true,
+            "Relative workspace path for a new report",
+            "Exact file contents to write",
+        ),
+        "file.append" | "guest.spawn" | "guest.build" | "guest.tell" | "world.write"
+        | "memory.write" | "gap.record" | "file.copy" | "file.move" | "dir.copy" | "file.pack"
+        | "peer.add" | "peer.login" | "peer.tell" => schema_target_text(
+            true,
+            true,
+            "Required target for this action",
+            "Required text for this action",
+        ),
+        "file.download" | "file.unpack" | "net.fetch" | "browse.open" | "secret.ask"
+        | "remind.set" | "calendar.add" | "mail.send" | "code.run" => schema_target_text(
+            true,
+            false,
+            "Required target for this action",
+            "Optional text for this action",
+        ),
+        "observe.eval" | "job.replay" | "receipt.read" | "question.read" | "question.cancel"
+        | "handover.accept" | "statement.poll" => json!({
             "type": "object",
             "properties": {
                 "target": { "type": "string", "description": "Scoped run, question, receipt, handover, or statement id" },
@@ -179,14 +209,63 @@ pub fn tool_schema(action: &str) -> serde_json::Value {
                 "required": ["target"]
             })
         }
-        _ => json!({
-            "type": "object",
-            "properties": {
-                "target": { "type": "string", "description": "Action target, such as a path, URL, or name" },
-                "text": { "type": "string", "description": "Action text, such as file contents or a destination" }
-            }
-        }),
+        _ => schema_target_text(
+            false,
+            false,
+            "Action target, such as a path, URL, or name",
+            "Action text, such as file contents or a destination",
+        ),
     }
+}
+
+fn schema_none() -> serde_json::Value {
+    json!({
+        "type": "object",
+        "properties": {}
+    })
+}
+
+fn schema_text(required: bool, description: &str) -> serde_json::Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "text": { "type": "string", "description": description }
+        },
+        "required": if required { json!(["text"]) } else { json!([]) }
+    })
+}
+
+fn schema_target(required: bool, description: &str) -> serde_json::Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "target": { "type": "string", "description": description }
+        },
+        "required": if required { json!(["target"]) } else { json!([]) }
+    })
+}
+
+fn schema_target_text(
+    target_required: bool,
+    text_required: bool,
+    target_description: &str,
+    text_description: &str,
+) -> serde_json::Value {
+    let mut required = Vec::new();
+    if target_required {
+        required.push("target");
+    }
+    if text_required {
+        required.push("text");
+    }
+    json!({
+        "type": "object",
+        "properties": {
+            "target": { "type": "string", "description": target_description },
+            "text": { "type": "string", "description": text_description }
+        },
+        "required": required
+    })
 }
 
 fn llama_base(runtime: &Runtime) -> Result<String, RuntimeError> {

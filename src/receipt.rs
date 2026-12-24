@@ -33,6 +33,26 @@ pub fn start(
     action: &str,
     policy_version: u32,
 ) -> Result<(), String> {
+    start_with_task(
+        home,
+        request_id,
+        actor_id,
+        origin,
+        action,
+        policy_version,
+        None,
+    )
+}
+
+pub fn start_with_task(
+    home: &Home,
+    request_id: &str,
+    actor_id: &str,
+    origin: &str,
+    action: &str,
+    policy_version: u32,
+    task_id: Option<String>,
+) -> Result<(), String> {
     write(
         home,
         Receipt {
@@ -41,7 +61,7 @@ pub fn start(
             request_id: request_id.into(),
             actor_id: actor_id.into(),
             origin: origin.into(),
-            task_id: None,
+            task_id,
             duration_ms: 0,
             action: action.into(),
             policy_version,
@@ -64,6 +84,7 @@ pub struct Finish<'a> {
     pub reason: &'a str,
     pub output_ref: Option<String>,
     pub duration_ms: u64,
+    pub task_id: Option<String>,
 }
 
 pub fn finish(req: Finish<'_>) -> Result<(), String> {
@@ -78,6 +99,7 @@ pub fn finish(req: Finish<'_>) -> Result<(), String> {
         reason,
         output_ref,
         duration_ms,
+        task_id,
     } = req;
     write(
         home,
@@ -87,7 +109,7 @@ pub fn finish(req: Finish<'_>) -> Result<(), String> {
             request_id: request_id.into(),
             actor_id: actor_id.into(),
             origin: origin.into(),
-            task_id: None,
+            task_id,
             duration_ms,
             action: action.into(),
             policy_version,
@@ -187,6 +209,7 @@ mod tests {
             reason: "",
             output_ref: Some("workspace/note.txt".into()),
             duration_ms: 3,
+            task_id: None,
         })
         .unwrap();
         start(&home, "req-2", "actor-a", "owner", "file.read", 1).unwrap();
@@ -202,6 +225,7 @@ mod tests {
             reason: "",
             output_ref: Some("workspace/note.txt".into()),
             duration_ms: 2,
+            task_id: None,
         })
         .unwrap();
         assert_eq!(text, "hello");
@@ -234,6 +258,7 @@ mod tests {
             reason: marker,
             output_ref: None,
             duration_ms: 1,
+            task_id: None,
         })
         .unwrap();
         let blob = serialized(&home);
@@ -260,6 +285,7 @@ mod tests {
             reason: "",
             output_ref: Some("workspace/out.txt".into()),
             duration_ms: 4,
+            task_id: None,
         });
         assert!(failed.is_err());
         fs::remove_file(home.mind_dir().join("fail.finish")).unwrap();
@@ -274,6 +300,7 @@ mod tests {
             reason: "result write failed",
             output_ref: None,
             duration_ms: 4,
+            task_id: None,
         })
         .unwrap();
         let rows = load(&home, "req-u", "actor-a").unwrap();

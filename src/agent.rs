@@ -29,7 +29,14 @@ pub fn turn(
     let system = agent_system(runtime, &bundle)?;
     let history = crate::mind::working_set(history);
     let prompt = render_prompt(&history, utterance);
-    if bundle.llm.driver != "stub" {
+    let mode = crate::provider::active_mode(&runtime.home, &bundle);
+    if mode == "core" {
+        if let Some(reply) = core_direct(runtime, utterance)? {
+            return Ok(reply);
+        }
+        return Err(RuntimeError::Message("inference_unavailable".into()));
+    }
+    if bundle.llm.driver != "stub" || mode == "remote" {
         return crate::harness::turn(runtime, &system, &prompt);
     }
     let mut prompt = prompt;
@@ -165,6 +172,24 @@ fn render_prompt(history: &[String], utterance: &str) -> String {
         "Previous turns:\n{}\n\nCurrent user prompt:\n{utterance}",
         history.join("\n")
     )
+}
+
+fn core_direct(runtime: &Runtime, utterance: &str) -> Result<Option<String>, RuntimeError> {
+    let text = utterance.strip_prefix("do ").unwrap_or(utterance).trim();
+    let mut words = text.splitn(3, char::is_whitespace);
+    let Some(action) = words.next() else {
+        return Ok(None);
+    };
+    if !action.contains('.') {
+        return Ok(None);
+    }
+    let bundle = runtime.current_bundle()?;
+    if !bundle.policy.allows(action) {
+        return Ok(None);
+    }
+    let target = words.next();
+    let rest = words.next();
+    Ok(Some(runtime.execute(action, target, rest)?))
 }
 
 fn parse_model_action(raw: &str) -> Option<Intent> {

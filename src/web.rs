@@ -148,6 +148,12 @@ fn handle(session: Arc<Session>, mut request: Request) {
         (Method::Get, "/vendor/wterm.css") => asset("text/css; charset=utf-8", WTERM_CSS),
         (Method::Get, "/api/pending") => pending_preview(&session, &identity),
         (Method::Get, "/api/status") => json_ok(status(&session)),
+        (Method::Get, "/api/llm") => llm_status_http(&session),
+        (Method::Post, "/api/llm") => match read_body(&mut request) {
+            Ok(body) => llm_configure_http(&session, &body),
+            Err(err) => body_err(&err),
+        },
+        (Method::Post, "/api/llm/probe") => llm_probe_http(&session),
         (Method::Get, "/api/secret") => json_ok(secret_pending(&session)),
         (Method::Post, "/api/secret") => match read_body(&mut request) {
             Ok(body) => provide_secret(&session, &body),
@@ -510,10 +516,44 @@ fn status(session: &Session) -> Value {
         "guests": fact(session, "guest.list"),
         "self": fact(session, "self.read"),
         "frontier_ready": crate::llm::frontier_ready(&session.runtime.home),
-        "frontier_notice": crate::banner::frontier_notice(crate::llm::frontier_ready(&session.runtime.home)),
+        "frontier_notice": crate::banner::mode_notice(
+            bundle
+                .as_ref()
+                .map(|item| crate::provider::active_mode(&session.runtime.home, item))
+                .as_deref()
+                .unwrap_or(""),
+            crate::llm::frontier_ready(&session.runtime.home),
+        ),
         "capacity_notice": crate::capacity::notice(&session.runtime.home),
         "banner": crate::banner::ART,
+        "provider": bundle
+            .as_ref()
+            .map(|item| crate::provider::status(&session.runtime.home, item)),
+        "mode": bundle
+            .as_ref()
+            .map(|item| crate::provider::active_mode(&session.runtime.home, item)),
     })
+}
+
+fn llm_status_http(session: &Session) -> Response<std::io::Cursor<Vec<u8>>> {
+    match session.runtime.current_bundle() {
+        Ok(bundle) => json_ok(crate::provider::status(&session.runtime.home, &bundle)),
+        Err(err) => json_err(500, &err.to_string()),
+    }
+}
+
+fn llm_configure_http(session: &Session, body: &str) -> Response<std::io::Cursor<Vec<u8>>> {
+    match session.runtime.execute("llm.configure", None, Some(body)) {
+        Ok(output) => json_ok(serde_json::from_str(&output).unwrap_or(json!({ "output": output }))),
+        Err(err) => json_err(400, &err.to_string()),
+    }
+}
+
+fn llm_probe_http(session: &Session) -> Response<std::io::Cursor<Vec<u8>>> {
+    match session.runtime.execute("llm.probe", None, None) {
+        Ok(output) => json_ok(serde_json::from_str(&output).unwrap_or(json!({ "output": output }))),
+        Err(err) => json_err(400, &err.to_string()),
+    }
 }
 
 fn world_map(session: &Session) -> Value {
@@ -612,15 +652,41 @@ fn hello(session: &Session) -> Value {
     json!({
         "banner": crate::banner::ART,
         "frontier_ready": crate::llm::frontier_ready(&session.runtime.home),
-        "frontier_notice": crate::banner::frontier_notice(crate::llm::frontier_ready(&session.runtime.home)),
+        "frontier_notice": crate::banner::mode_notice(
+            session
+                .runtime
+                .current_bundle()
+                .ok()
+                .map(|item| crate::provider::active_mode(&session.runtime.home, &item))
+                .as_deref()
+                .unwrap_or(""),
+            crate::llm::frontier_ready(&session.runtime.home),
+        ),
         "attached": attached,
         "capacity_notice": crate::capacity::notice(&session.runtime.home),
         "auth_required": auth_required(session),
         "hello": crate::banner::hello_with_capacity(
-            crate::llm::frontier_ready(&session.runtime.home),
+            crate::banner::mode_notice(
+                session
+                    .runtime
+                    .current_bundle()
+                    .ok()
+                    .map(|item| crate::provider::active_mode(&session.runtime.home, &item))
+                    .as_deref()
+                    .unwrap_or(""),
+                crate::llm::frontier_ready(&session.runtime.home),
+            ),
             &attached,
             &crate::capacity::notice(&session.runtime.home),
         ),
+        "mode": session
+            .runtime
+            .current_bundle()
+            .ok()
+            .map(|item| crate::provider::active_mode(&session.runtime.home, &item)),
+        "reasoning": session.runtime.current_bundle().ok().map(|item| {
+            crate::provider::status(&session.runtime.home, &item)["reasoning"].clone()
+        }),
     })
 }
 
@@ -867,6 +933,23 @@ fn provide_secret(session: &Session, body: &str) -> Response<std::io::Cursor<Vec
         .and_then(|item| item.as_str())
         .unwrap_or("");
     let id = parsed.get("id").and_then(|item| item.as_str());
+    if crate::secret::pending(&session.runtime.home).is_none() {
+        let target = parsed
+            .get("target")
+            .and_then(|item| item.as_str())
+            .unwrap_or("");
+        if target == "frontier" {
+            if value.trim().is_empty() {
+                return json_err(400, "secret is required");
+            }
+            if let Err(err) =
+                crate::state::write_private(&session.runtime.home.frontier_key_path(), value.trim())
+            {
+                return json_err(500, &err.to_string());
+            }
+            return json_ok(json!({ "ok": true, "message": "frontier key stored" }));
+        }
+    }
     match crate::secret::provide_with_id(&session.runtime.home, value, id) {
         Ok(message) => json_ok(json!({ "ok": true, "message": message })),
         Err(err) => json_err(400, &err),

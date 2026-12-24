@@ -151,13 +151,14 @@ pub fn execute(
             0,
         )?;
     }
-    crate::receipt::start(
+    crate::receipt::start_with_task(
         home,
         &request_id,
         &actor_id,
         &crate::caller::current_channel(),
         request.action,
         bundle.policy.version,
+        context.task_id.clone(),
     )
     .map_err(|err| GateError::Denied(format!("audit start failed: {err}")))?;
 
@@ -182,6 +183,8 @@ pub fn execute(
         "self.read" => read_self(home, bundle, context),
         "prompt.read" => read_prompt(home, &bundle.policy),
         "llm.read" => read_llm(home, bundle),
+        "llm.configure" => configure_llm(home, bundle, context, request.text),
+        "llm.probe" => probe_llm(home, bundle, context),
         "mind.ask" => ask_mind(home, bundle, request.text),
         "mind.enhance" => enhance_mind(home, bundle, request.text),
         "file.read" => read_file(home, &bundle.policy, request.target),
@@ -433,6 +436,7 @@ pub fn execute(
             .filter(|_| result.is_ok())
             .map(|value| value.to_string()),
         duration_ms: started.elapsed().as_millis() as u64,
+        task_id: context.task_id.clone(),
     })
     .is_err()
         && result.is_ok()
@@ -543,7 +547,40 @@ fn read_llm(home: &Home, bundle: &Bundle) -> Result<String, GateError> {
         manifest_hash: bundle.llm_hash.clone(),
     };
     fs::write(home.llm_state_path(), serde_json::to_vec_pretty(&state)?)?;
-    Ok(serde_json::to_string_pretty(&state)?)
+    let mut value = serde_json::to_value(&state)?;
+    if let Some(object) = value.as_object_mut() {
+        let status = crate::provider::status(home, bundle);
+        object.insert("provider".into(), status);
+    }
+    Ok(serde_json::to_string_pretty(&value)?)
+}
+
+fn configure_llm(
+    home: &Home,
+    bundle: &Bundle,
+    context: &crate::context::RequestContext,
+    text: Option<&str>,
+) -> Result<String, GateError> {
+    deny_remote_provider_admin(context)?;
+    crate::provider::configure(home, bundle, text).map_err(GateError::Denied)
+}
+
+fn probe_llm(
+    home: &Home,
+    bundle: &Bundle,
+    context: &crate::context::RequestContext,
+) -> Result<String, GateError> {
+    deny_remote_provider_admin(context)?;
+    crate::provider::probe(home, bundle).map_err(GateError::Denied)
+}
+
+fn deny_remote_provider_admin(context: &crate::context::RequestContext) -> Result<(), GateError> {
+    if matches!(context.actor, crate::context::Actor::Named(_)) {
+        return Err(GateError::Denied(
+            "named callers cannot configure the provider".into(),
+        ));
+    }
+    Ok(())
 }
 
 fn enhance_mind(home: &Home, bundle: &Bundle, text: Option<&str>) -> Result<String, GateError> {
@@ -967,6 +1004,21 @@ pub fn complete_with_driver(
             "llm driver {} is not allowed by policy",
             bundle.llm.driver
         )));
+    }
+    if crate::provider::active_mode(home, bundle) == "remote" {
+        crate::provider::remote_ready(home, bundle).map_err(GateError::Denied)?;
+        let _lock = ModelLock::acquire(home)?;
+        return Ok(llm::openai_complete_with(
+            home,
+            system,
+            user,
+            crate::provider::timeout_s(home),
+            &crate::provider::endpoint(home, bundle),
+            &crate::provider::model_name(home, bundle),
+        )?);
+    }
+    if llm::core_driver(&bundle.llm.driver) {
+        return Err(GateError::Denied("inference_unavailable".into()));
     }
     let model_path = if llm::remote_driver(&bundle.llm.driver) {
         home.vault_dir()
@@ -1759,13 +1811,18 @@ fn model_decision(
             | "caller.list"
             | "caller.revoke"
             | "auth.enable"
-            | "secret.ask"
             | "secret.store"
             | "script.run"
             | "code.run"
             | "code.write"
     ) {
         return Err(format!("{action} is direct-operator only"));
+    }
+    if action == "secret.ask"
+        && !crate::secret::surface_mode()
+        && !matches!(context.origin, crate::context::Origin::Direct)
+    {
+        return Err("secret.ask is direct-operator only".into());
     }
     if action == "file.write" {
         if let Ok(path) = workspace_path(home, target) {
@@ -1981,7 +2038,7 @@ pub fn install_vault(home: &Home, bundle: &Bundle, trusted_dir: &Path) -> Result
 
 pub fn install_llm(home: &Home, bundle: &Bundle, trusted_dir: &Path) -> Result<(), GateError> {
     fs::write(home.vault_dir().join("llm.json"), &bundle.llm_raw)?;
-    if !llm::remote_driver(&bundle.llm.driver) {
+    if !llm::weightless_driver(&bundle.llm.driver) {
         let source = llm::verify_model(trusted_dir, &bundle.llm)?;
         let dest = llm::confined_model_path(&home.vault_dir(), &bundle.llm.model.file)?;
         if let Some(parent) = dest.parent() {

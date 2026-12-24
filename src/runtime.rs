@@ -354,9 +354,9 @@ fn ensure_driver_ready(_home: &Home, bundle: &Bundle) -> Result<(), RuntimeError
     if bundle.llm.driver == "llama.cpp" {
         crate::llm::llama_binary()?;
     }
-    if bundle.llm.driver == "openai" {
+    if bundle.llm.driver == "openai" && !bundle.policy.allows_driver("openai") {
         return Err(RuntimeError::Message(
-            "frontier is an enhancement; the signed mind must stay local".into(),
+            "remote inference is not allowed by policy".into(),
         ));
     }
     Ok(())

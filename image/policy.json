@@ -22,13 +22,16 @@
   "llm": {
     "drivers": [
       "llama.cpp",
-      "openai"
+      "openai",
+      "none"
     ]
   },
   "actions": [
     "self.read",
     "prompt.read",
     "llm.read",
+    "llm.configure",
+    "llm.probe",
     "mind.ask",
     "mind.enhance",
     "skill.list",

@@ -18,6 +18,8 @@ pub struct WatchStatus {
     pub active_watch_ids: Vec<String>,
     pub coverage: String,
     pub deferred_kinds: Vec<String>,
+    pub observed_from: u64,
+    pub observed_to: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -25,6 +27,10 @@ struct WatchFile {
     active: Vec<String>,
     children: u32,
     omissions: Vec<String>,
+    #[serde(default)]
+    observed_from: u64,
+    #[serde(default)]
+    observed_to: u64,
 }
 
 pub fn path(root: &Path) -> PathBuf {
@@ -77,17 +83,32 @@ pub fn recover(root: &Path) -> Result<u32, String> {
 }
 
 pub fn status(root: &Path, state: DriverState, now: u64) -> WatchStatus {
-    let file = load(root);
+    let mut file = load(root);
+    if file.observed_from == 0 {
+        file.observed_from = now;
+    }
+    let gap = file.observed_to > 0 && now > file.observed_to + 120;
+    file.observed_to = now;
+    let _ = save(root, &file);
+    let coverage = if file.active.is_empty() || file.observed_to == 0 {
+        "unknown"
+    } else if !file.omissions.is_empty() || gap {
+        "gapped"
+    } else {
+        "complete"
+    };
     WatchStatus {
         driver_state: state,
         last_probe: now,
         active_watch_ids: file.active,
-        coverage: "complete".into(),
+        coverage: coverage.into(),
         deferred_kinds: if reasoning_available(state) {
             Vec::new()
         } else {
             vec!["reason".into()]
         },
+        observed_from: file.observed_from,
+        observed_to: file.observed_to,
     }
 }
 
@@ -147,6 +168,8 @@ fn load(root: &Path) -> WatchFile {
             active: Vec::new(),
             children: 0,
             omissions: Vec::new(),
+            observed_from: 0,
+            observed_to: 0,
         })
 }
 
@@ -205,7 +228,16 @@ mod tests {
         assert_eq!(recover(&dir).unwrap(), 1);
         revoke(&dir, "w1").unwrap();
         assert!(!deliver_omission(&dir, "w1", "9").unwrap());
-        let degraded = status(&dir, DriverState::Degraded, 3);
+        let first = status(&dir, DriverState::Degraded, 3);
+        assert_eq!(first.observed_from, 3);
+        assert_eq!(first.coverage, "unknown");
+        bind(&dir, "w1").unwrap();
+        let observed = status(&dir, DriverState::Degraded, 4);
+        assert_eq!(observed.observed_from, 3);
+        assert_eq!(observed.observed_to, 4);
+        let gapped = status(&dir, DriverState::Degraded, 200);
+        assert_eq!(gapped.coverage, "gapped");
+        let degraded = status(&dir, DriverState::Degraded, 201);
         assert!(degraded.deferred_kinds.iter().any(|item| item == "reason"));
         let _ = fs::remove_dir_all(dir);
     }

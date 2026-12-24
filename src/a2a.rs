@@ -52,7 +52,10 @@ pub fn agent_card_for(runtime: &Runtime, base: &str, auth_required: bool) -> Val
             "auth_required": auth_required,
             "model": bundle.as_ref().map(|item| item.llm.model.name.clone()),
             "driver": bundle.as_ref().map(|item| item.llm.driver.clone()),
-            "capacity": crate::capacity::notice(&runtime.home)
+            "capacity": crate::capacity::notice(&runtime.home),
+            "mode": bundle.as_ref().map(|item| crate::provider::active_mode(&runtime.home, item)),
+            "reasoning": bundle.as_ref().map(|item| crate::provider::status(&runtime.home, item)["reasoning"].clone()),
+            "direct_actions": bundle.as_ref().map(|item| item.policy.actions.clone())
         }
     })
 }
@@ -139,6 +142,15 @@ fn send_message(runtime: &Runtime, id: Value, params: &Value) -> Value {
         .and_then(|value| value.as_str())
         .map(|value| value.to_string())
         .unwrap_or_else(|| caller::new_id("ctx"));
+    if let Some(previous) = crate::job::unverified_successor(&runtime.home, &context_id) {
+        return caller::jsonrpc_err(
+            id,
+            -32012,
+            &format!("previous task {previous} has no verified deliverable"),
+        );
+    }
+    let started = std::time::SystemTime::now();
+    let _ = crate::job::bind(&runtime.home, &task_id, text.trim(), started);
     let user = json!({
         "messageId": if message_id.is_empty() { caller::new_id("msg") } else { message_id.clone() },
         "role": "ROLE_USER",
@@ -166,6 +178,8 @@ fn send_message(runtime: &Runtime, id: Value, params: &Value) -> Value {
     }) {
         Ok(reply) => {
             caller::record_turn(&runtime.home, text.trim(), &reply);
+            let workspace = runtime.home.workspace_dir();
+            let job = crate::job::check(&runtime.home, &task_id, &workspace, text.trim());
             let agent = json!({
                 "messageId": caller::new_id("msg"),
                 "role": "ROLE_AGENT",
@@ -181,7 +195,8 @@ fn send_message(runtime: &Runtime, id: Value, params: &Value) -> Value {
                     "artifactId": caller::new_id("art"),
                     "parts": [{ "text": reply }]
                 }],
-                "caller": caller::current_caller()
+                "caller": caller::current_caller(),
+                "job": job
             });
             if let Err(err) = caller::save_task(&runtime.home, &task) {
                 return caller::jsonrpc_err(id, -32011, &format!("task outcome unknown: {err}"));

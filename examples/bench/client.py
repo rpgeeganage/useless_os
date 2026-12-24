@@ -242,6 +242,9 @@ def _extract_task_id(reply: str) -> str:
         return ""
     result = data.get("result") if isinstance(data, dict) else None
     if isinstance(result, dict):
+        task = result.get("task") if isinstance(result.get("task"), dict) else None
+        if task and task.get("id"):
+            return str(task.get("id"))
         return str(result.get("id") or "")
     return ""
 

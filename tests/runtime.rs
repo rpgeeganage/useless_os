@@ -57,8 +57,8 @@ fn temp_root() -> PathBuf {
           "filesystem": { "read": ["workspace", "prompt", "skills"], "write": ["workspace"] },
           "network": { "default": "deny", "allow": [] },
           "guests": { "max": 1 },
-          "llm": { "drivers": ["stub", "openai"] },
-          "actions": ["self.read", "prompt.read", "llm.read", "mind.ask", "mind.enhance", "skill.list", "skill.read", "file.read", "file.write", "file.append", "file.delete", "file.copy", "file.move", "file.find", "file.download", "file.stat", "file.pack", "file.unpack", "pkg.search", "pkg.install", "dir.pwd", "dir.list", "dir.chdir", "dir.make", "dir.delete", "dir.copy", "net.fetch", "browse.open", "cam.list", "cam.snap", "media.show", "screen.snap", "audio.list", "audio.play", "clip.read", "clip.write", "world.read", "world.write", "world.find", "world.forget", "world.backup", "gap.record", "remind.set", "remind.list", "remind.cancel", "patrol.read", "media.list", "media.copy_in", "media.copy_out", "watch.set", "watch.read", "capacity.read", "memory.read", "memory.write", "memory.find", "memory.forget", "script.run", "code.write", "code.run", "calendar.add", "calendar.list", "calendar.cancel", "mail.setup", "mail.status", "mail.send", "mail.list", "mail.read", "mail.delete", "wifi.list", "wifi.join", "wifi.status", "speech.speak", "speech.listen", "crypt.enable", "crypt.status", "crypt.unlock", "auth.enable", "auth.status", "caller.add", "caller.list", "caller.revoke", "peer.add", "peer.list", "peer.scan", "peer.ping", "peer.login", "peer.tell", "peer.status", "observe.read", "observe.eval", "run.compare", "question.ask", "question.read", "question.cancel", "bind.register", "bind.arrive", "bind.ack", "job.preview", "job.apply", "job.decision", "receipt.read", "job.replay", "fixture.save", "mind.audition", "watch.bind", "watch.status", "watch.revoke", "job.submit", "capacity.survive", "job.classify", "job.compat", "upgrade.rank", "support.ask", "value.report", "fact.choose", "statement.open", "statement.apply", "statement.poll", "handover.offer", "handover.accept", "guest.replace", "batch.ask", "guest.summary", "boot.recovery", "net.status", "net.conn", "svc.list", "svc.status", "user.list", "sys.log", "time.read", "health.read", "disk.read", "proc.list", "log.read", "secret.ask", "secret.store", "secret.status", "guest.spawn", "guest.build", "guest.tell", "guest.list", "guest.kill", "flipper.list", "flipper.status", "flipper.storage", "flipper.gpio", "flipper.nfc.read", "flipper.nfc.write", "flipper.ir", "flipper.subghz", "flipper.hid", "flipper.console", "usb.list", "event.list"]
+          "llm": { "drivers": ["stub", "openai", "none"] },
+          "actions": ["self.read", "prompt.read", "llm.read", "llm.configure", "llm.probe", "mind.ask", "mind.enhance", "skill.list", "skill.read", "file.read", "file.write", "file.append", "file.delete", "file.copy", "file.move", "file.find", "file.download", "file.stat", "file.pack", "file.unpack", "pkg.search", "pkg.install", "dir.pwd", "dir.list", "dir.chdir", "dir.make", "dir.delete", "dir.copy", "net.fetch", "browse.open", "cam.list", "cam.snap", "media.show", "screen.snap", "audio.list", "audio.play", "clip.read", "clip.write", "world.read", "world.write", "world.find", "world.forget", "world.backup", "gap.record", "remind.set", "remind.list", "remind.cancel", "patrol.read", "media.list", "media.copy_in", "media.copy_out", "watch.set", "watch.read", "capacity.read", "memory.read", "memory.write", "memory.find", "memory.forget", "script.run", "code.write", "code.run", "calendar.add", "calendar.list", "calendar.cancel", "mail.setup", "mail.status", "mail.send", "mail.list", "mail.read", "mail.delete", "wifi.list", "wifi.join", "wifi.status", "speech.speak", "speech.listen", "crypt.enable", "crypt.status", "crypt.unlock", "auth.enable", "auth.status", "caller.add", "caller.list", "caller.revoke", "peer.add", "peer.list", "peer.scan", "peer.ping", "peer.login", "peer.tell", "peer.status", "observe.read", "observe.eval", "run.compare", "question.ask", "question.read", "question.cancel", "bind.register", "bind.arrive", "bind.ack", "job.preview", "job.apply", "job.decision", "receipt.read", "job.replay", "fixture.save", "mind.audition", "watch.bind", "watch.status", "watch.revoke", "job.submit", "capacity.survive", "job.classify", "job.compat", "upgrade.rank", "support.ask", "value.report", "fact.choose", "statement.open", "statement.apply", "statement.poll", "handover.offer", "handover.accept", "guest.replace", "batch.ask", "guest.summary", "boot.recovery", "net.status", "net.conn", "svc.list", "svc.status", "user.list", "sys.log", "time.read", "health.read", "disk.read", "proc.list", "log.read", "secret.ask", "secret.store", "secret.status", "guest.spawn", "guest.build", "guest.tell", "guest.list", "guest.kill", "flipper.list", "flipper.status", "flipper.storage", "flipper.gpio", "flipper.nfc.read", "flipper.nfc.write", "flipper.ir", "flipper.subghz", "flipper.hid", "flipper.console", "usb.list", "event.list"]
         }"#,
     )
     .unwrap();
@@ -4416,4 +4416,373 @@ fn ten_named_a2a_reads_granted_observe() {
         err.contains("not allowed") || err.contains("not available") || err.contains("denied"),
         "{err}"
     );
+}
+
+fn write_core_manifest(root: &Path) {
+    fs::write(
+        root.join("trusted/llm.json"),
+        r#"{
+          "version": 1,
+          "driver": "none",
+          "model": { "name": "none", "file": "", "sha256": "none" },
+          "runtime": { "context": 8192, "max_tokens": 512, "threads": 4 }
+        }"#,
+    )
+    .unwrap();
+    let _ = fs::remove_file(root.join("trusted/models/stub.weights"));
+}
+
+fn allow_any_host(root: &Path) {
+    let raw = fs::read_to_string(root.join("trusted/policy.json")).unwrap();
+    let next = raw.replace(
+        r#""network": { "default": "deny", "allow": [] }"#,
+        r#""network": { "default": "deny", "allow": ["*"] }"#,
+    );
+    fs::write(root.join("trusted/policy.json"), next).unwrap();
+}
+
+fn start_fake_provider(reply: &'static str, delay_ms: u64) -> (u16, thread::JoinHandle<()>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let handle = thread::spawn(move || {
+        if let Ok((mut stream, _)) = listener.accept() {
+            let mut buf = [0u8; 4096];
+            let _ = stream.read(&mut buf);
+            if delay_ms > 0 {
+                thread::sleep(std::time::Duration::from_millis(delay_ms));
+            }
+            let body = format!(r#"{{"choices":[{{"message":{{"content":"{reply}"}}}}]}}"#);
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = stream.write_all(response.as_bytes());
+        }
+    });
+    (port, handle)
+}
+
+#[test]
+fn p3_core_boots_without_weights_and_direct_disk_read_works() {
+    let root = temp_root();
+    write_core_manifest(&root);
+    let runtime = boot(&root);
+    let disk = runtime.execute("disk.read", None, None).unwrap();
+    assert!(!disk.is_empty(), "{disk}");
+    let reason = runtime
+        .turn("what can you do", &[])
+        .unwrap_err()
+        .to_string();
+    assert!(reason.contains("inference_unavailable"), "{reason}");
+    let direct = runtime.turn("disk.read", &[]).unwrap();
+    assert!(!direct.is_empty(), "{direct}");
+    let status = runtime.execute("llm.read", None, None).unwrap();
+    assert!(
+        status.contains("\"mode\": \"core\"") || status.contains("\"mode\":\"core\""),
+        "{status}"
+    );
+    assert!(!status.to_ascii_lowercase().contains("sk-"), "{status}");
+}
+
+#[test]
+fn p3_local_pack_still_required_and_does_not_fall_back() {
+    let root = temp_root();
+    let policy = fs::read_to_string(root.join("trusted/policy.json")).unwrap();
+    fs::write(
+        root.join("trusted/policy.json"),
+        policy.replace(
+            r#""drivers": ["stub", "openai", "none"]"#,
+            r#""drivers": ["stub", "openai", "none", "llama.cpp"]"#,
+        ),
+    )
+    .unwrap();
+    fs::write(
+        root.join("trusted/llm.json"),
+        r#"{
+          "version": 1,
+          "driver": "llama.cpp",
+          "model": { "name": "mind", "file": "models/mind.gguf", "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }
+        }"#,
+    )
+    .unwrap();
+    let runtime = Runtime::new(root.join("var"), root.join("trusted"));
+    let err = runtime.init().unwrap_err().to_string();
+    assert!(
+        err.contains("model") || err.contains("Missing") || err.contains("hash"),
+        "{err}"
+    );
+    assert!(!err.to_ascii_lowercase().contains("stub"), "{err}");
+}
+
+#[test]
+fn p3_stub_is_not_core() {
+    let root = temp_root();
+    let runtime = boot(&root);
+    let bundle = runtime.current_bundle().unwrap();
+    assert_eq!(bundle.llm.driver, "stub");
+    assert_eq!(
+        useless_os::provider::active_mode(&runtime.home, &bundle),
+        "stub"
+    );
+}
+
+#[test]
+fn p3_configured_core_keeps_direct_actions_and_refuses_language() {
+    let root = temp_root();
+    let runtime = boot(&root);
+    runtime
+        .execute("llm.configure", None, Some(r#"{"mode":"core"}"#))
+        .unwrap();
+    let bundle = runtime.current_bundle().unwrap();
+    assert_eq!(
+        useless_os::provider::active_mode(&runtime.home, &bundle),
+        "core"
+    );
+    let reason = runtime
+        .turn("what can you do", &[])
+        .unwrap_err()
+        .to_string();
+    assert!(reason.contains("inference_unavailable"), "{reason}");
+    let disk = runtime.turn("disk.read", &[]).unwrap();
+    assert!(!disk.is_empty(), "{disk}");
+}
+
+#[test]
+fn p1_empty_handover_has_no_verified_steps() {
+    let root = temp_root();
+    let runtime = boot(&root);
+    let offered = runtime
+        .execute("handover.offer", Some("desk"), None)
+        .unwrap();
+    assert!(
+        offered.contains("\"verified\": []") || offered.contains("\"verified\":[]"),
+        "{offered}"
+    );
+    assert!(
+        offered.contains("\"blocked_repeats\": []") || offered.contains("\"blocked_repeats\":[]"),
+        "{offered}"
+    );
+}
+
+#[test]
+fn p1_value_report_does_not_count_itself() {
+    let root = temp_root();
+    let runtime = boot(&root);
+    let first = runtime.execute("value.report", None, Some("{}")).unwrap();
+    let second = runtime.execute("value.report", None, Some("{}")).unwrap();
+    let a: serde_json::Value = serde_json::from_str(&first).unwrap();
+    let b: serde_json::Value = serde_json::from_str(&second).unwrap();
+    assert_eq!(a["verified_jobs"], b["verified_jobs"], "{first} {second}");
+    assert_eq!(a["verified_jobs"], 0, "{first}");
+}
+
+#[test]
+fn p1_receipts_carry_task_id() {
+    let root = temp_root();
+    let runtime = boot(&root);
+    let scoped = runtime.for_request(
+        useless_os::context::RequestContext::direct().with_ids(Some("task-live".into()), None),
+    );
+    scoped
+        .execute("file.write", Some("note.txt"), Some("hello"))
+        .unwrap();
+    let blob = fs::read_to_string(root.join("var/mind/receipts.jsonl")).unwrap();
+    assert!(blob.contains("task-live"), "{blob}");
+}
+
+#[test]
+fn p1_a2c_replay_is_scoped_to_session() {
+    let root = temp_root();
+    let runtime = boot(&root);
+    let a2c_runtime = runtime.for_request(useless_os::context::RequestContext::new(
+        useless_os::context::Origin::A2c,
+        useless_os::context::Actor::Named("enr-desk".into()),
+    ));
+    useless_os::caller::with_origin(useless_os::context::Origin::A2c, || {
+        useless_os::caller::with_caller(Some("enr-desk".into()), || {
+            let wrote = useless_os::a2c::handle(
+                &a2c_runtime,
+                r#"{"type":"ACTION","seq":1,"session_id":"s1","tool":"file.write","tool_call_id":"write-1","args":{"target":"note.txt","text":"first"}}"#,
+            );
+            assert!(
+                wrote.to_string().contains("wrote") || wrote.to_string().contains("success"),
+                "{wrote}"
+            );
+            let first = useless_os::a2c::handle(
+                &a2c_runtime,
+                r#"{"type":"ACTION","seq":2,"session_id":"s1","tool":"file.read","tool_call_id":"read-1","args":{"target":"note.txt"}}"#,
+            );
+            assert!(first.to_string().contains("first"), "{first}");
+            let wrote_again = useless_os::a2c::handle(
+                &a2c_runtime,
+                r#"{"type":"ACTION","seq":3,"session_id":"s2","tool":"file.write","tool_call_id":"write-2","args":{"target":"note.txt","text":"second"}}"#,
+            );
+            let _ = wrote_again;
+            let reused = useless_os::a2c::handle(
+                &a2c_runtime,
+                r#"{"type":"ACTION","seq":4,"session_id":"s2","tool":"file.read","tool_call_id":"read-1","args":{"target":"note.txt"}}"#,
+            );
+            let text = reused.to_string();
+            assert!(text.contains("second"), "{text}");
+        });
+    });
+}
+
+#[test]
+fn p4_configure_probe_deny_timeout_missing_key_and_no_leak() {
+    let root = temp_root();
+    allow_any_host(&root);
+    let runtime = boot(&root);
+    let (port, handle) = start_fake_provider("ready", 0);
+    let endpoint = format!("http://127.0.0.1:{port}/v1");
+    let saved = runtime
+        .execute(
+            "llm.configure",
+            None,
+            Some(&format!(
+                r#"{{"mode":"remote","endpoint":"{endpoint}","model":"fake-model","key_required":false}}"#
+            )),
+        )
+        .unwrap();
+    assert!(saved.contains("fake-model"), "{saved}");
+    assert!(!saved.contains("frontier.key"), "{saved}");
+    let key_try = runtime
+        .execute(
+            "llm.configure",
+            None,
+            Some(r#"{"mode":"remote","endpoint":"http://127.0.0.1:9/v1","model":"x","key":"secret-value"}"#),
+        )
+        .unwrap_err()
+        .to_string();
+    assert!(key_try.contains("secret.ask"), "{key_try}");
+    fs::create_dir_all(root.join("var/secrets")).unwrap();
+    fs::write(root.join("var/secrets/frontier.key"), "super-secret-key\n").unwrap();
+    let status = runtime.execute("llm.read", None, None).unwrap();
+    assert!(!status.contains("super-secret-key"), "{status}");
+    let probe = runtime.execute("llm.probe", None, None).unwrap();
+    assert!(probe.contains("ready") || probe.contains("true"), "{probe}");
+    let _ = handle.join();
+    let history = fs::read_to_string(root.join("var/mind/history.jsonl")).unwrap_or_default();
+    let receipts = fs::read_to_string(root.join("var/mind/receipts.jsonl")).unwrap_or_default();
+    assert!(!history.contains("super-secret-key"), "{history}");
+    assert!(!receipts.contains("super-secret-key"), "{receipts}");
+
+    let named = runtime.for_request(useless_os::context::RequestContext::new(
+        useless_os::context::Origin::A2A,
+        useless_os::context::Actor::Named("desk".into()),
+    ));
+    let blocked = named
+        .execute(
+            "llm.configure",
+            None,
+            Some(r#"{"mode":"remote","endpoint":"http://127.0.0.1:9/v1","model":"x"}"#),
+        )
+        .unwrap_err()
+        .to_string();
+    assert!(
+        blocked.contains("named callers")
+            || blocked.contains("denied")
+            || blocked.contains("not available"),
+        "{blocked}"
+    );
+
+    let deny_root = temp_root();
+    let deny_runtime = boot(&deny_root);
+    let deny = deny_runtime
+        .execute(
+            "llm.configure",
+            None,
+            Some(r#"{"mode":"remote","endpoint":"https://blocked.example/v1","model":"demo"}"#),
+        )
+        .unwrap_err()
+        .to_string();
+    assert!(
+        deny.contains("denied") || deny.contains("network"),
+        "{deny}"
+    );
+
+    let miss_root = temp_root();
+    allow_any_host(&miss_root);
+    let miss = boot(&miss_root);
+    miss.execute(
+        "llm.configure",
+        None,
+        Some(r#"{"mode":"remote","endpoint":"https://api.example.com/v1","model":"demo"}"#),
+    )
+    .unwrap();
+    let missing = miss
+        .execute("llm.probe", None, None)
+        .unwrap_err()
+        .to_string();
+    assert!(missing.contains("key"), "{missing}");
+
+    let slow_root = temp_root();
+    allow_any_host(&slow_root);
+    let slow = boot(&slow_root);
+    let (slow_port, slow_handle) = start_fake_provider("ready", 2500);
+    slow.execute(
+        "llm.configure",
+        None,
+        Some(&format!(
+            r#"{{"mode":"remote","endpoint":"http://127.0.0.1:{slow_port}/v1","model":"fake-model","timeout_s":1,"key_required":false}}"#
+        )),
+    )
+    .unwrap();
+    let timed = slow.execute("llm.probe", None, None);
+    assert!(timed.is_err(), "{timed:?}");
+    let _ = slow_handle.join();
+}
+
+#[test]
+fn p1_a2a_missing_file_is_unverified_and_blocks_successor() {
+    let root = temp_root();
+    let runtime = boot(&root);
+    useless_os::owner::ensure(&runtime).unwrap();
+    let first = useless_os::caller::with_channel(Some("a2a".into()), || {
+        useless_os::a2a::handle(
+            &runtime,
+            r#"{"jsonrpc":"2.0","id":1,"method":"SendMessage","params":{"message":{"text":"Write report-27.txt with evidence.","contextId":"ctx-job"}}}"#,
+        )
+    });
+    let text = first.to_string();
+    assert!(
+        text.contains("TASK_STATE_COMPLETED") || text.contains("job"),
+        "{text}"
+    );
+    let job_verified = first["result"]["task"]["job"]["verified"].as_bool();
+    assert_eq!(job_verified, Some(false), "{text}");
+    let second = useless_os::caller::with_channel(Some("a2a".into()), || {
+        useless_os::a2a::handle(
+            &runtime,
+            r#"{"jsonrpc":"2.0","id":2,"method":"SendMessage","params":{"message":{"text":"continue","contextId":"ctx-job"}}}"#,
+        )
+    });
+    let refused = second.to_string();
+    assert!(
+        refused.contains("verified deliverable") || refused.contains("error"),
+        "{refused}"
+    );
+    stop_owner(&root);
+}
+
+#[test]
+fn p6_local_enroll_issues_callers_without_bench_policy_change() {
+    let root = temp_root();
+    let bench = fs::read_to_string("profiles/bench/policy.json").unwrap();
+    fs::write(
+        root.join("trusted/policy.json"),
+        bench.replace("\"llama.cpp\"", "\"stub\", \"llama.cpp\""),
+    )
+    .unwrap();
+    let runtime = boot(&root);
+    fs::create_dir_all(root.join("var/secrets")).unwrap();
+    fs::write(root.join("var/secrets/auth.pass"), "bench-pass\n").unwrap();
+    let issued =
+        useless_os::auth::enroll_local(&runtime.home, &["caller-a".into(), "caller-b".into()])
+            .unwrap();
+    assert!(issued.contains("caller-a:"), "{issued}");
+    assert!(useless_os::auth::enabled(&runtime.home));
+    let policy = fs::read_to_string(root.join("trusted/policy.json")).unwrap();
+    assert!(!policy.contains("caller.add"), "{policy}");
+    assert!(!policy.contains("auth.enable"), "{policy}");
 }

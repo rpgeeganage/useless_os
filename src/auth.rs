@@ -8,6 +8,25 @@ use std::sync::Mutex;
 
 static STORE_LOCK: Mutex<()> = Mutex::new(());
 
+pub fn enroll_local(home: &Home, callers: &[String]) -> Result<String, String> {
+    if home.guest.is_some() {
+        return Err("a guest cannot enroll callers".into());
+    }
+    if !enabled(home) {
+        enable(home)?;
+    }
+    let mut issued = Vec::new();
+    for name in callers {
+        let token = issue_caller(home, name)?;
+        issued.push(format!("{name}:{token}"));
+    }
+    Ok(format!(
+        "enrolled {} caller(s). Tokens stay on this console.\n{}",
+        issued.len(),
+        issued.join("\n")
+    ))
+}
+
 pub fn enable(home: &Home) -> Result<String, String> {
     if home.guest.is_some() {
         return Err("a guest cannot set caller authentication".into());

@@ -12,6 +12,13 @@ case "$PROFILE" in
     ;;
   bench)
     ;;
+  core)
+    if [ -f "$PROFILE_ROOT/core/llm.json" ]; then
+      cp "$PROFILE_ROOT/core/llm.json" "$TRUSTED_DIR/llm.json"
+    fi
+    echo "selected core profile inputs before signing"
+    exit 0
+    ;;
   *)
     echo "unsupported profile $PROFILE" >&2
     exit 1

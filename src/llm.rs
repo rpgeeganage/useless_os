@@ -279,8 +279,8 @@ impl LlmDriver for OpenAiDriver {
     }
 }
 
-pub fn registered_drivers() -> [&'static str; 3] {
-    ["stub", "llama.cpp", "openai"]
+pub fn registered_drivers() -> [&'static str; 4] {
+    ["stub", "llama.cpp", "openai", "none"]
 }
 
 pub fn driver_by_name(name: &str) -> Result<Box<dyn LlmDriver>, LlmError> {
@@ -288,7 +288,26 @@ pub fn driver_by_name(name: &str) -> Result<Box<dyn LlmDriver>, LlmError> {
         "stub" => Ok(Box::new(StubDriver)),
         "llama.cpp" => Ok(Box::new(LlamaCppDriver)),
         "openai" => Ok(Box::new(OpenAiDriver)),
+        "none" => Ok(Box::new(NoneDriver)),
         other => Err(LlmError::UnknownDriver(other.to_string())),
+    }
+}
+
+pub struct NoneDriver;
+
+impl LlmDriver for NoneDriver {
+    fn name(&self) -> &'static str {
+        "none"
+    }
+
+    fn complete(
+        &self,
+        _model_path: &Path,
+        _system: &str,
+        _user: &str,
+        _runtime: &LlmRuntime,
+    ) -> Result<String, LlmError> {
+        Err(LlmError::Runtime("inference_unavailable".into()))
     }
 }
 
@@ -321,6 +340,14 @@ pub fn remote_driver(name: &str) -> bool {
     name == "openai"
 }
 
+pub fn core_driver(name: &str) -> bool {
+    name == "none"
+}
+
+pub fn weightless_driver(name: &str) -> bool {
+    remote_driver(name) || core_driver(name)
+}
+
 pub fn parse_manifest(raw: &str) -> Result<LlmManifest, LlmError> {
     let manifest: LlmManifest = serde_json::from_str(raw)?;
     if manifest.version != 1 {
@@ -336,6 +363,12 @@ pub fn parse_manifest(raw: &str) -> Result<LlmManifest, LlmError> {
         if manifest.model.sha256 != "remote" && !manifest.model.sha256.is_empty() {
             return Err(LlmError::Invalid(
                 "remote driver model sha256 must be remote".into(),
+            ));
+        }
+    } else if core_driver(&manifest.driver) {
+        if manifest.model.sha256 != "none" && !manifest.model.sha256.is_empty() {
+            return Err(LlmError::Invalid(
+                "core driver model sha256 must be none".into(),
             ));
         }
     } else if manifest.model.sha256.len() != 64
@@ -368,7 +401,7 @@ pub fn confined_model_path(root: &Path, relative: &str) -> Result<PathBuf, LlmEr
 }
 
 pub fn verify_model(root: &Path, manifest: &LlmManifest) -> Result<PathBuf, LlmError> {
-    if remote_driver(&manifest.driver) {
+    if weightless_driver(&manifest.driver) {
         return Ok(root.to_path_buf());
     }
     let path = confined_model_path(root, &manifest.model.file)?;
@@ -634,35 +667,71 @@ fn openai_complete(
     user: &str,
     runtime: &LlmRuntime,
 ) -> Result<String, LlmError> {
-    let home = model_path.parent().map(crate::state::Home::new);
-    let key = frontier_key(home.as_ref()).unwrap_or_default();
-    if key.trim().is_empty() {
+    let home = model_path
+        .parent()
+        .map(crate::state::Home::new)
+        .ok_or_else(|| LlmError::Runtime("provider home is missing".into()))?;
+    let bundle = crate::bundle::load_unsigned(&home.vault_dir())
+        .map_err(|err| LlmError::Runtime(err.to_string()))?;
+    let _ = runtime;
+    openai_complete_with(
+        &home,
+        system,
+        user,
+        crate::provider::timeout_s(&home),
+        &crate::provider::endpoint(&home, &bundle),
+        &crate::provider::model_name(&home, &bundle),
+    )
+}
+
+pub fn openai_complete_with(
+    home: &crate::state::Home,
+    system: &str,
+    user: &str,
+    timeout_s: u64,
+    base: &str,
+    model: &str,
+) -> Result<String, LlmError> {
+    if base.trim().is_empty() {
         return Err(LlmError::Runtime(
-            "frontier driver key is not configured".into(),
+            "provider endpoint is not configured".into(),
         ));
     }
-    let base = std::env::var("USELESS_FRONTIER_URL")
-        .unwrap_or_else(|_| "https://api.openai.com/v1".into());
-    let model = std::env::var("USELESS_FRONTIER_MODEL").unwrap_or_else(|_| "gpt-4.1-mini".into());
+    if model.trim().is_empty() {
+        return Err(LlmError::Runtime("provider model is not configured".into()));
+    }
+    let key = frontier_key(Some(home)).unwrap_or_default();
+    let host = crate::provider::host_of(base).unwrap_or_default();
+    if key.trim().is_empty()
+        && crate::provider::key_required(home)
+        && !crate::provider::is_loopback(&host)
+    {
+        return Err(LlmError::Runtime("provider key is not configured".into()));
+    }
     let endpoint = format!("{}/chat/completions", base.trim_end_matches('/'));
     let body = serde_json::json!({
         "model": model,
         "temperature": 0.2,
-        "max_tokens": runtime.max_tokens,
+        "max_tokens": 512,
         "messages": [
             {"role": "system", "content": system},
             {"role": "user", "content": user}
         ]
     });
-    let output = Command::new("curl")
+    let mut command = Command::new("curl");
+    command
         .arg("-sS")
         .arg("--fail")
         .arg("--max-time")
-        .arg("60")
+        .arg(timeout_s.to_string())
         .arg("-H")
-        .arg("Content-Type: application/json")
-        .arg("-H")
-        .arg(format!("Authorization: Bearer {key}"))
+        .arg("Content-Type: application/json");
+    if !key.trim().is_empty() {
+        command
+            .arg("-H")
+            .arg(format!("Authorization: Bearer {key}"));
+    }
+    let output = command
         .arg("-d")
         .arg(body.to_string())
         .arg(endpoint)
