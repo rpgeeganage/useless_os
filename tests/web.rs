@@ -830,6 +830,125 @@ fn wait_http(addr: &str) {
     }
 }
 
+#[test]
+fn external_agent_pairs_checks_its_workspace_and_observes_revocation() {
+    use serde_json::Value;
+    use std::os::unix::fs::PermissionsExt;
+    use useless_os::auth;
+
+    let root = temp_root();
+    let runtime = Runtime::new(root.join("var"), root.join("trusted"));
+    runtime.init().unwrap();
+    runtime.boot().unwrap();
+    let home = runtime.home.clone();
+    let addr = format!("127.0.0.1:{}", free_port());
+    let url = format!("http://{addr}");
+    let listen = addr.clone();
+    thread::spawn(move || {
+        let _ = web::run(runtime, &listen);
+    });
+    wait_http(&addr);
+    let operator = |args: &str, success: bool| {
+        let output = Command::new(env!("CARGO_BIN_EXE_useless"))
+            .arg("--home")
+            .arg(&home.root)
+            .args(args.split_whitespace())
+            .output()
+            .unwrap();
+        assert_eq!(
+            output.status.success(),
+            success,
+            "{args}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    };
+    let agent = |args: &[&str], exit: i32| -> Value {
+        let output = Command::new("python3")
+            .args(["-B", "scripts/agent_setup.py"])
+            .args(args)
+            .args(["--profile", "scout"])
+            .env("HOME", &root)
+            .output()
+            .unwrap();
+        let text = String::from_utf8(output.stdout).unwrap();
+        assert!(!text.contains("uac_") && !text.contains("uev_"));
+        assert_eq!(
+            output.status.code(),
+            Some(exit),
+            "{text}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        serde_json::from_str(&text).unwrap()
+    };
+    let connect = ["connect", "--evaluation", "--probe", "--url", &url];
+    let request = agent(&connect, 2);
+    assert_eq!(request["auth_enabled"], false);
+    let approve = request["operator_args"].as_str().unwrap();
+    operator(approve, false);
+    write_caller_hash(&home.root, "test-only");
+    assert_eq!(agent(&connect, 2)["operator_args"], approve);
+    operator(approve, false); // Collection is a separate owner choice.
+    assert!(!auth::callers_path(&home).exists());
+    operator("eval enable", true);
+    let fields: Vec<_> = approve.split_whitespace().collect();
+    for (index, value) in [
+        (4, "other-device"),
+        (6, "0"),
+        (6, "9999999999"),
+        (8, "invalid"),
+        (10, fields[8]),
+    ] {
+        let mut invalid = fields.clone();
+        invalid[index] = value;
+        operator(&invalid.join(" "), false);
+    }
+    assert!(!auth::callers_path(&home).exists());
+    operator(approve, true);
+    let profile = root.join(".config/useless-os/scout.json");
+    assert_eq!(
+        profile.metadata().unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    let saved = fs::read_to_string(&profile).unwrap();
+    let state: Value = serde_json::from_str(&saved).unwrap();
+    let token = state["caller"].as_str().unwrap();
+    let store = fs::read_to_string(auth::callers_path(&home)).unwrap();
+    assert!(!store.contains(token) && !store.contains(state["reader"].as_str().unwrap()));
+    assert!(!auth::token_accepted(&home, fields[8]));
+    assert!(!auth::named_token(&home, ""));
+    assert!(!auth::named_token(&home, state["reader"].as_str().unwrap()));
+    let id = auth::enrollment_id(&home, token).unwrap();
+    assert!(!auth::provisioning_for(&home, &id));
+    let ready = agent(&connect, 0);
+    assert_eq!(ready["workspace"], "readback_verified");
+    assert_eq!(ready["evaluation"], "enabled");
+    assert_eq!(ready["verified_actions"], 3);
+    let probe = ready["retained_probe"].as_str().unwrap();
+    assert!(home.root.join("actors").join(id).join(probe).is_file());
+    assert!(!home.owner_workspace_dir().join(probe).exists());
+    let page = agent(&["events"], 0);
+    assert!(!page["items"].as_array().unwrap().is_empty());
+    let cursor = page["next_cursor"].as_str().unwrap();
+    operator(approve, true);
+    agent(&["events", "--cursor", cursor], 0);
+    agent(&["report", "--since", "24h"], 0);
+    operator(&approve.replace("scout", "another"), false);
+    operator(&approve.replace(fields[8], &"a".repeat(64)), false);
+    operator(&approve.replace(fields[10], &"b".repeat(64)), false);
+    assert_eq!(
+        fs::read_to_string(auth::callers_path(&home)).unwrap(),
+        store
+    );
+    operator("eval revoke scout", true);
+    assert_eq!(agent(&connect, 1)["status"], "reader_rejected");
+    agent(&["connect", "--url", &url], 0);
+    operator("enroll --revoke scout", true);
+    assert_eq!(agent(&connect, 1)["status"], "caller_rejected");
+    assert!(!auth::token_accepted(&home, token));
+    useless_os::owner::stop(&home);
+    let _ = fs::remove_dir_all(root);
+}
+
 fn json_token(body: &str) -> String {
     body.split("\"token\":\"")
         .nth(1)

@@ -17,6 +17,7 @@ HEADING = re.compile(r"^(#{1,6})\s+(.*)$")
 FENCE = re.compile(r"^```([^\n`]*)\n(.*?)^```", re.M | re.S)
 PUBLIC_PAGES = (
     "README.md",
+    "SKILL.md",
     "profiles/README.md",
     "examples/bench/README.md",
 )
@@ -24,6 +25,7 @@ PUBLIC_PAGES = (
 
 def public_markdown(root: Path) -> list[Path]:
     pages = [root / relative for relative in PUBLIC_PAGES if (root / relative).is_file()]
+    pages.extend(sorted((root / "skills").glob("*/SKILL.md")))
     docs = root / "docs"
     if docs.is_dir():
         pages.extend(sorted(docs.glob("*.md")))

@@ -94,6 +94,8 @@ The login form, static assets, `GET /api/hello`, `POST /api/login` and the agent
 
 Use [local enrollment](LEARN.md#2-initial-passphrases) to issue a token. Reissuing a name rotates its token and preserves the enrollment ID and any provisioning grant. Revoking and then issuing the same name creates a new enrollment. Payload labels cannot select another identity.
 
+An external agent can also [request pairing](AGENT_SETUP.md). Local approval creates a named caller without provisioning rights. The optional separate reader is limited to `eval.read.self` and `eval.export`. An approval cannot replace an existing token or change a reader's permissions. The public agent card advertises the device fingerprint and pairing version. It accepts no registration requests.
+
 On development, an operator can explicitly request provisioning through `POST /api/callers` with `{"name":"setup-agent","provisioning":true}`. Normal login grants no new setup rights. The extra A2C actions are `wifi.list`, `wifi.join`, `wifi.status`, `mail.setup`, `mail.status`, `secret.store` and `secret.status`, each subject to signed policy. Remote secret storage accepts only Wi-Fi and SMTP values. A provisioning grant cannot add an action absent from policy.
 
 ## Filesystem roots

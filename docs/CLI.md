@@ -32,6 +32,7 @@ useless [--home DIR] do ACTION [TARGET] [--text TEXT]
 | `llm-update` | Stage a newly signed model pack, health-check it, run a disposable `self.read`, then activate. A failed candidate leaves the previous generation. Changes to prompt, policy or skills require `boot`. |
 | `enroll [CALLER...]` | [Local enrollment](DOCKER.md#enroll-bench-callers). First use requires a passphrase. Prints `name:token` for each caller. Reissuing a name rotates that token. |
 | `enroll --revoke NAME` | Local revoke. Removes one named caller without adding `caller.revoke` to the bench allow list. |
+| `pair approve NAME` | Approve a [setup request](AGENT_SETUP.md#approve-on-the-device) on a booted, authenticated home. Requires `--device ID --expires-at UNIX_SECONDS --caller-sha256 HEX`. Optional `--eval-self-export-sha256 HEX` grants read and export for this enrollment after `eval enable`. A conflicting credential stops approval. |
 | `owner` | Start the resident owner on a private Unix socket. The normal clients can start it on demand. |
 | `console` | Open the owner prompt. Enter `quit` or `exit` to leave. When enrolled, enter the caller passphrase at the prompt. |
 | `web [--listen HOST:PORT]` | Serve the web console and agent APIs. The flag overrides `USELESS_WEB_LISTEN`, then the host default is `127.0.0.1:8787`. |

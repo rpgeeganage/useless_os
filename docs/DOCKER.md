@@ -4,6 +4,8 @@
 
 **Choose what runs on the device.** [Core](#build-core) runs actions without a model download. [Local](#build) includes Qwen. For a restricted test, build [bench](#profiles) and [enroll two callers](#enroll-bench-callers). For a second visit, [keep two volumes](#storage-and-cold-start).
 
+For an agent-led setup, use the [setup helper](AGENT_SETUP.md#choose-the-computer). It builds Core at a reviewed commit, checks the image and starts a loopback container with a home and a trusted volume. The operator approves pairing locally.
+
 ## Build
 
 For Local or bench, download the pinned Qwen3 4B model from the repository root. For Core, [skip this download](#build-core). The GGUF is outside Git. If you already have `image/cache/mind.gguf`, skip the download and verify the existing file.
