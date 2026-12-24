@@ -1,8 +1,13 @@
 FROM rust:1-trixie AS body
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
-COPY src ./src
+RUN mkdir -p src \
+    && printf 'fn main() {}\n' > src/main.rs \
+    && cargo build --release --bin useless \
+    && rm -rf src target/release/useless target/release/deps/useless* target/release/deps/libuseless*
 COPY web ./web
+COPY trusted/policy.json ./trusted/policy.json
+COPY src ./src
 RUN cargo build --release --bin useless
 
 FROM debian:trixie AS llama

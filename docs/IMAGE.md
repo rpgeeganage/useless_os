@@ -94,34 +94,34 @@ Keep `SHA256SUMS.pi` with the Pi image. The [generated kernel arguments](../imag
 
 ## 5. Release tags
 
-[Release ISO](../.github/workflows/release.yml) runs on matching tag pushes and manual dispatch. A branch dispatch can exercise the build. The publishing job runs when the ref is a tag.
+[Release ISO](../.github/workflows/release.yml) runs on pushes to `main`, matching tag pushes and manual dispatch. A merge to `main` builds and uploads the Core artifacts. The publishing job runs when the ref is a tag. A branch dispatch can exercise the build without publishing a release.
 
-1. The reusable [check workflow](../.github/workflows/check.yml) tests the revision on Linux and macOS.
-2. The changelog job writes `CHANGELOG.release.md`. Native jobs build the ARM64, x86-64 and Pi families.
-3. [The packer](../scripts/pack-asset.sh) gzips each file, splits it into `1900M` parts and appends part checksums to `SHA256SUMS`. The artifact names are `arm64`, `amd64` and `pi`.
-4. For a tag, the workflow creates a draft, uploads the families and combined checksums, then publishes the release.
+1. The reusable [check workflow](../.github/workflows/check.yml) tests the revision on Linux and macOS. Cargo artifacts are cached between runs.
+2. The changelog job writes `CHANGELOG.release.md`. Native jobs build the Core ARM64 and x86-64 Docker images from [Dockerfile.core](../image/Dockerfile.core). Those images omit the engine and weights. Each image is checked with `disk.read`, pushed to GHCR as `core-arm64` or `core-amd64` plus a commit tag, and reused for the matching bootable images. Docker layers, the shared ARM64 Core image, Debian apt archives and debootstrap package caches are reused between runs.
+3. The workflow checks that each Core ISO contains `/live/vmlinuz`, `/live/initrd.img` and `/live/filesystem.squashfs`. [The packer](../scripts/pack-asset.sh) gzips each file, splits it into `1900M` parts and appends part checksums to `SHA256SUMS`. The Actions artifact names stay `arm64`, `amd64` and `pi`. The packed files are `useless-os-core-arm64.tar`, `useless-os-core-arm64.iso`, `useless-os-core-arm64.img`, `useless-os-core-amd64.tar`, `useless-os-core-amd64.iso`, `useless-os-core-amd64.img` and `useless-os-core-pi-arm64.img`.
+4. Each packed file gets a required manifest with the commit, `core` profile, architecture, binary digest and `model_sha256` of `none`.
+5. For a tag, the workflow checks those manifests, creates a draft, uploads the families and combined checksums, then publishes the release.
+
+Local images with the Qwen pack stay a separate local build. The GitHub release path ships Core. Load a packed Docker archive with `docker load -i useless-os-core-arm64.tar` after assembling and checking its parts.
 
 ### Verify what was packaged
 
-The packer can write a manifest per artifact. To require one during packaging, export `USELESS_REQUIRE_MANIFEST=1` and supply the real values of `USELESS_REVISION`, `USELESS_PROFILE`, `USELESS_ARCH`, `USELESS_BINARY_SHA256` and `USELESS_MODEL_SHA256`. The packer computes the original file's digest if `USELESS_ARTIFACT_SHA256` is unset.
+The packer writes a manifest per artifact when `USELESS_REQUIRE_MANIFEST=1` and `USELESS_REVISION`, `USELESS_PROFILE`, `USELESS_ARCH`, `USELESS_BINARY_SHA256` and `USELESS_MODEL_SHA256` are set. The packer computes the original file's digest if `USELESS_ARTIFACT_SHA256` is unset. The [Publish release artifacts workflow](../.github/workflows/publish-release.yml) invokes the checker with `--require` before creating a draft.
 
-> [!IMPORTANT]
-> The main workflow's packing steps leave those manifest inputs optional. The separate [Publish release artifacts workflow](../.github/workflows/publish-release.yml) invokes the checker with `--require` before creating a draft. A set of parts from the first workflow can therefore fail the second workflow's preflight. Check for a complete manifest per artifact before relying on a retry.
-
-On a clean download of one matching family, verify the manifest against the intended revision, profile and architecture. This example assumes an ARM64 development build from the current commit in `dist/`.
+On a clean download of one matching family, verify the manifest against the intended revision, profile and architecture. This example assumes a Core ARM64 build from the current commit in `dist/`.
 
 ```sh
 python3 scripts/check_release_manifest.py dist --require \
-  --revision "$(git rev-parse HEAD)" --profile development --architecture arm64
+  --revision "$(git rev-parse HEAD)" --profile core --architecture arm64
 ```
 
 [The checker](../scripts/check_release_manifest.py) verifies the listed parts and compares supplied expectations. Confirm all expected artifacts are present. For a full release download with its combined checksum file, run the following in the download directory. Stop on any mismatch. Use an empty output directory or unused file names.
 
 ```sh
 shasum -a 256 -c SHA256SUMS
-cat useless-os-arm64.iso.gz.part-* > useless-os-arm64.iso.gz
-gzip -dc useless-os-arm64.iso.gz > useless-os-arm64.iso
-shasum -a 256 useless-os-arm64.iso
+cat useless-os-core-arm64.iso.gz.part-* > useless-os-core-arm64.iso.gz
+gzip -dc useless-os-core-arm64.iso.gz > useless-os-core-arm64.iso
+shasum -a 256 useless-os-core-arm64.iso
 ```
 
 Compare the last digest with the original artifact's `artifact_sha256` from a trusted manifest. Keep checksums for the compressed parts distinct from the digest of the assembled ISO.

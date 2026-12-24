@@ -39,14 +39,26 @@ export DEBIAN_FRONTEND=noninteractive
 rm -rf "$ROOTFS" "$ISO" /work/efi
 mkdir -p "$ROOTFS" "$ISO/live" "$ISO/boot/grub" "$ISO/EFI/BOOT" /out
 
-debootstrap --arch="$DEB_ARCH" --variant=minbase trixie "$ROOTFS" http://deb.debian.org/debian
+DEB_CACHE="/out/debootstrap-cache-${ARCH}"
+mkdir -p "$DEB_CACHE"
+debootstrap --cache-dir="$DEB_CACHE" --arch="$DEB_ARCH" --variant=minbase trixie "$ROOTFS" http://deb.debian.org/debian
 
 mount -t proc proc "$ROOTFS/proc"
 mount -t sysfs sysfs "$ROOTFS/sys"
 mount --bind /dev "$ROOTFS/dev"
 mount --bind /dev/pts "$ROOTFS/dev/pts"
 
+APT_CACHE="/out/apt-archives-${ARCH}"
+if [ -d "$APT_CACHE" ]; then
+  mkdir -p "$ROOTFS/var/cache/apt/archives/partial"
+  mount --bind "$APT_CACHE" "$ROOTFS/var/cache/apt/archives"
+  printf 'APT::Keep-Downloaded-Packages "true";\n' > "$ROOTFS/etc/apt/apt.conf.d/99keep-cache"
+fi
+
 cleanup() {
+  if [ -d "$APT_CACHE" ]; then
+    umount "$ROOTFS/var/cache/apt/archives" || true
+  fi
   umount "$ROOTFS/dev/pts" || true
   umount "$ROOTFS/dev" || true
   umount "$ROOTFS/sys" || true
@@ -219,6 +231,9 @@ cat > "$ROOTFS/etc/hosts" <<'EOF'
 EOF
 
 chroot "$ROOTFS" update-initramfs -u -k all
+if [ -d "$APT_CACHE" ]; then
+  umount "$ROOTFS/var/cache/apt/archives" || true
+fi
 chroot "$ROOTFS" apt-get clean
 rm -rf "$ROOTFS/var/lib/apt/lists/"* "$ROOTFS/var/cache/apt/archives/"*
 

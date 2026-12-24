@@ -14,14 +14,26 @@ export DEBIAN_FRONTEND=noninteractive
 rm -rf "$ROOTFS"
 mkdir -p "$ROOTFS" /out
 
-debootstrap --arch=arm64 --variant=minbase trixie "$ROOTFS" http://deb.debian.org/debian
+DEB_CACHE="/out/debootstrap-cache-pi"
+mkdir -p "$DEB_CACHE"
+debootstrap --cache-dir="$DEB_CACHE" --arch=arm64 --variant=minbase trixie "$ROOTFS" http://deb.debian.org/debian
 
 mount -t proc proc "$ROOTFS/proc"
 mount -t sysfs sysfs "$ROOTFS/sys"
 mount --bind /dev "$ROOTFS/dev"
 mount --bind /dev/pts "$ROOTFS/dev/pts"
 
+APT_CACHE="/out/apt-archives-pi"
+if [ -d "$APT_CACHE" ]; then
+  mkdir -p "$ROOTFS/var/cache/apt/archives/partial"
+  mount --bind "$APT_CACHE" "$ROOTFS/var/cache/apt/archives"
+  printf 'APT::Keep-Downloaded-Packages "true";\n' > "$ROOTFS/etc/apt/apt.conf.d/99keep-cache"
+fi
+
 cleanup() {
+  if [ -d "$APT_CACHE" ]; then
+    umount "$ROOTFS/var/cache/apt/archives" || true
+  fi
   umount "$ROOTFS/dev/pts" || true
   umount "$ROOTFS/dev" || true
   umount "$ROOTFS/sys" || true

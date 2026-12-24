@@ -41,6 +41,8 @@ docker build --platform linux/arm64 -f image/Dockerfile.core \
 docker run --rm --platform linux/arm64 useless-os:core do disk.read
 ```
 
+[Release ISO](../.github/workflows/release.yml) builds the same Core images for ARM64 and x86-64, checks `disk.read`, pushes them to GHCR and packs `useless-os-core-arm64.tar` and `useless-os-core-amd64.tar` with the bootable artifacts. Local images with Qwen stay a local build.
+
 To try the web UI, use the [persistent example](#storage-and-cold-start) with `useless-os:core`, a new container name and two new volumes. Expect `Unavailable` for inference until the operator [configures Remote](LLM.md#configure-remote). Use the container name you chose in subsequent commands. Core rejects the bench build option.
 
 ## Profiles

@@ -59,7 +59,9 @@ if [ "${GITHUB_ACTIONS:-}" = true ] && [ "$CORE" != 1 ]; then
   df -h
 fi
 
-docker build --platform "$PLATFORM" -t "useless-os:iso-builder-$ARCH" -f "$ROOT/image/iso/Dockerfile" "$ROOT/image/iso"
+if ! docker image inspect "useless-os:iso-builder-$ARCH" >/dev/null 2>&1; then
+  docker build --platform "$PLATFORM" -t "useless-os:iso-builder-$ARCH" -f "$ROOT/image/iso/Dockerfile" "$ROOT/image/iso"
+fi
 
 docker run --rm --privileged --platform "$PLATFORM" \
   -e USELESS_ARCH="$ARCH" \

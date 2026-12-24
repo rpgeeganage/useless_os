@@ -44,7 +44,9 @@ docker cp "$CID:/usr/lib/useless/trusted/policy.json" "$PAYLOAD/policy.json"
 docker cp "$CID:/usr/lib/useless/trusted/llm.json" "$PAYLOAD/llm.json"
 docker cp "$CID:/usr/lib/useless/trusted/skills/." "$PAYLOAD/skills/"
 
-docker build --platform linux/arm64 -t useless-os:pi-builder -f "$ROOT/image/pi/Dockerfile" "$ROOT/image/pi"
+if ! docker image inspect useless-os:pi-builder >/dev/null 2>&1; then
+  docker build --platform linux/arm64 -t useless-os:pi-builder -f "$ROOT/image/pi/Dockerfile" "$ROOT/image/pi"
+fi
 
 docker run --rm --privileged --platform linux/arm64 \
   -e USELESS_CORE="$CORE" \

@@ -9,6 +9,10 @@ on:
 
 permissions:
   contents: read
+  actions: write
+
+env:
+  CARGO_INCREMENTAL: 0
 
 jobs:
   check:
@@ -27,6 +31,12 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: check
+          cache-on-failure: true
 
       - name: Install Python
         uses: actions/setup-python@v5
