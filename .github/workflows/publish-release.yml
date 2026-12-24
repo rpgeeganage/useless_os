@@ -17,6 +17,9 @@ permissions:
 jobs:
   publish:
     runs-on: ubuntu-latest
+    env:
+      RELEASE_TAG: ${{ inputs.tag }}
+      BUILD_RUN: ${{ inputs.run_id }}
     steps:
       - name: Check out the tree
         uses: actions/checkout@v4
@@ -60,14 +63,19 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
         run: |
-          tag_sha=$(git rev-list -n 1 "${{ inputs.tag }}")
-          run_sha=$(gh run view "${{ inputs.run_id }}" --json headSha --jq .headSha)
+          if [[ ! "$BUILD_RUN" =~ ^[0-9]+$ || "$RELEASE_TAG" == -* ]]; then
+            echo "Expected a numeric build run ID and a release tag" >&2
+            exit 1
+          fi
+          git check-ref-format "refs/tags/$RELEASE_TAG"
+          tag_sha=$(git rev-parse --verify "refs/tags/${RELEASE_TAG}^{commit}")
+          run_sha=$(gh run view "$BUILD_RUN" --json headSha --jq .headSha)
           if [ -z "$tag_sha" ] || [ -z "$run_sha" ]; then
             echo "could not resolve tag or build revision" >&2
             exit 1
           fi
           if [ "$tag_sha" != "$run_sha" ]; then
-            echo "tag ${{ inputs.tag }} is $tag_sha but run ${{ inputs.run_id }} is $run_sha" >&2
+            echo "tag $RELEASE_TAG is $tag_sha but run $BUILD_RUN is $run_sha" >&2
             exit 1
           fi
           echo "sha=$tag_sha" >> "$GITHUB_OUTPUT"
@@ -82,9 +90,9 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
         run: |
-          gh release create "${{ inputs.tag }}" \
+          gh release create "$RELEASE_TAG" --verify-tag \
             --draft \
-            --title "${{ inputs.tag }}" \
+            --title "$RELEASE_TAG" \
             --notes-file CHANGELOG.release.md
 
       - name: Download ARM64 assets
@@ -103,7 +111,7 @@ jobs:
           df -h
           cat dist/SHA256SUMS >> SHA256SUMS
           rm -f dist/SHA256SUMS
-          gh release upload "${{ inputs.tag }}" dist/*
+          gh release upload "$RELEASE_TAG" dist/*
           rm -rf dist
           df -h
 
@@ -123,7 +131,7 @@ jobs:
           df -h
           cat dist/SHA256SUMS >> SHA256SUMS
           rm -f dist/SHA256SUMS
-          gh release upload "${{ inputs.tag }}" dist/*
+          gh release upload "$RELEASE_TAG" dist/*
           rm -rf dist
           df -h
 
@@ -143,7 +151,7 @@ jobs:
           df -h
           cat dist/SHA256SUMS >> SHA256SUMS
           rm -f dist/SHA256SUMS
-          gh release upload "${{ inputs.tag }}" dist/* SHA256SUMS
+          gh release upload "$RELEASE_TAG" dist/* SHA256SUMS
           rm -rf dist
           df -h
 
@@ -151,4 +159,4 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
-        run: gh release edit "${{ inputs.tag }}" --draft=false
+        run: gh release edit "$RELEASE_TAG" --draft=false
