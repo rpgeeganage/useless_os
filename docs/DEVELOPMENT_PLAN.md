@@ -75,4 +75,4 @@ These notes preserve earlier development experiments. Use them to choose regress
 
 ## Next concrete step
 
-Keep HOLD until a live report names the recovered camera and the remaining disk cause, hosted checks match the candidate, and the remaining device rows have attributable evidence. The named-image `015c90d` report named the disk fault and left the recovered camera as `None`. Groq remains a manual operator check.
+Keep HOLD until a live report names the recovered camera and the remaining disk cause, hosted checks match the candidate, and the remaining device rows have attributable evidence. The named-image `015c90d` report named the disk fault and left the recovered camera as `None`. A Development Groq check on `c788dd3` configured `qwen/qwen3.8-27b`, probed ready, and kept the key out of status, history and receipts.
