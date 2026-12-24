@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 248" width="880" height="248" role="img" aria-labelledby="title desc">
+  <title id="title">What happened during run 27?</title>
+  <desc id="desc">The camera disconnected at 02:12 and was restored at 02:13. The disk filled while saving at 02:16. The test aborted at 02:17.</desc>
+  <!-- Selected events from examples/bench/run-27.log. One minute spans 96 units. -->
+  <rect x="1" y="1" width="878" height="246" rx="16" fill="#151716" stroke="#383d39" stroke-width="2"/>
+  <path d="M2 56H878" stroke="#383d39" stroke-width="2"/>
+  <g font-family="ui-monospace, Menlo, Consolas, monospace" font-size="19">
+    <path d="M30 20l9 8-9 8m16 0h12" fill="none" stroke="#85f99e" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>
+    <text x="74" y="35" font-weight="bold" fill="#ffe5bf">run-27.log</text>
+    <text x="818" y="35" text-anchor="end" fill="#ff948b" font-weight="bold">ABORT</text>
+    <path d="M834 22l12 12m0-12-12 12" stroke="#ff948b" stroke-width="3" stroke-linecap="round"/>
+  </g>
+  <g stroke="#383d39" stroke-width="1.5">
+    <path d="M152 76v119m96-119v119m96-119v119m96-119v119m96-119v119m96-119v119m96-119v119"/>
+    <path d="M152 104h672M152 168h672" stroke="#606962" stroke-width="2"/>
+    <path d="M824 57v138" stroke="#ff948b" stroke-width="2" stroke-dasharray="5 6"/>
+  </g>
+  <g font-family="Arial, Helvetica, sans-serif" font-size="22" font-weight="bold" fill="#f4f3ec">
+    <text x="28" y="112">Camera</text>
+    <text x="28" y="176">Disk</text>
+    <g fill="#151716">
+      <rect x="161" y="85" width="166" height="38"/>
+      <rect x="459" y="85" width="118" height="38"/>
+      <rect x="504" y="149" width="204" height="38"/>
+    </g>
+    <text x="315" y="112" text-anchor="end" fill="#ffad42">Disconnected</text>
+    <text x="469" y="112" fill="#85f99e">Restored</text>
+    <text x="698" y="176" text-anchor="end" fill="#ffad42">Full while saving</text>
+  </g>
+  <path d="M344 104h96M728 168h96" stroke="#ffad42" stroke-width="8" stroke-linecap="round"/>
+  <g fill="#ffad42" stroke="#151716" stroke-width="3">
+    <circle cx="344" cy="104" r="11"/>
+    <circle cx="728" cy="168" r="11"/>
+    <circle cx="440" cy="104" r="14" fill="#85f99e"/>
+  </g>
+  <path d="M434 104l4 4 8-9" fill="none" stroke="#151716" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M817 161l14 14m0-14-14 14" stroke="#ff948b" stroke-width="4" stroke-linecap="round"/>
+  <g font-family="ui-monospace, Menlo, Consolas, monospace" font-size="19" text-anchor="middle" fill="#c5ccc6">
+    <text x="152" y="225">02:10</text>
+    <text x="344" y="225">02:12</text>
+    <text x="440" y="225">02:13</text>
+    <text x="728" y="225">02:16</text>
+    <text x="824" y="225" fill="#ff948b">02:17</text>
+  </g>
+</svg>

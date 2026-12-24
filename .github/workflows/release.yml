@@ -466,7 +466,7 @@ jobs:
 
       - name: Require complete release manifests
         run: |
-          python3 scripts/check_release_manifest.py dist-check --require --revision "${GITHUB_SHA}" --profile core
+          python3 scripts/check_release_manifest.py dist-check --release-set --revision "${GITHUB_SHA}" --profile core
 
       - name: Create a draft GitHub release
         env:

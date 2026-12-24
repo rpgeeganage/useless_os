@@ -29,11 +29,36 @@ pub struct Request<'a> {
     pub text: Option<&'a str>,
 }
 
+/// The gate decision is independent of the handler's eventual outcome.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Decision {
+    Unavailable,
+    NotInPolicy,
+    Capacity,
+    Rights,
+    ApprovalRequired,
+    Denied,
+    Admitted,
+}
+
 pub fn execute(
     home: &Home,
     bundle: &Bundle,
     request: Request<'_>,
     context: &crate::context::RequestContext,
+) -> Result<String, GateError> {
+    execute_with_decision(home, bundle, request, context, &mut None)
+}
+
+pub(crate) fn execute_with_decision(
+    home: &Home,
+    bundle: &Bundle,
+    request: Request<'_>,
+    context: &crate::context::RequestContext,
+    decision: &mut Option<Decision>,
 ) -> Result<String, GateError> {
     if !home.is_booted() {
         return Err(GateError::State(StateError::NotBooted));
@@ -44,6 +69,7 @@ pub fn execute(
         ));
     }
     if model_execution_denied(context, request.action) {
+        *decision = Some(Decision::Unavailable);
         audit_record(
             home,
             request.action,
@@ -63,6 +89,7 @@ pub fn execute(
         && crate::caller::allows(&bundle.policy, request.action);
     if remote_mind && !crate::caller::mind_allows(&bundle.policy, request.action) && !handover_body
     {
+        *decision = Some(Decision::Unavailable);
         audit_record(
             home,
             request.action,
@@ -78,6 +105,7 @@ pub fn execute(
         )));
     }
     if !bundle.policy.allows(request.action) {
+        *decision = Some(Decision::NotInPolicy);
         audit_record(
             home,
             request.action,
@@ -99,6 +127,7 @@ pub fn execute(
         )));
     }
     if let Err(reason) = crate::capacity::allows(home, request.action) {
+        *decision = Some(Decision::Capacity);
         audit_record(
             home,
             request.action,
@@ -117,6 +146,7 @@ pub fn execute(
         remote_mind,
     );
     if !crate::rights::allows(home, &bundle.policy, actor, request.action) {
+        *decision = Some(Decision::Rights);
         let denial = crate::rights::deny_reason(home, &bundle.policy, actor, request.action);
         audit_record(
             home,
@@ -164,8 +194,10 @@ pub fn execute(
 
     if let Err(reason) = model_decision(home, context, request.action, request.target) {
         let code = if reason.contains("approval") {
+            *decision = Some(Decision::ApprovalRequired);
             "approval_required"
         } else {
+            *decision = Some(Decision::Denied);
             "denied"
         };
         audit_record(
@@ -179,6 +211,7 @@ pub fn execute(
         )?;
         return Err(GateError::Denied(reason));
     }
+    *decision = Some(Decision::Admitted);
     let result = match request.action {
         "self.read" => read_self(home, bundle, context),
         "prompt.read" => read_prompt(home, &bundle.policy),

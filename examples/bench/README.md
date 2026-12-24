@@ -1,10 +1,10 @@
-# What stopped run 27?
+# Investigate a failed test
 
-[Useless OS](../../README.md) · [Docs](../../docs/INDEX.md) · [Profiles](../../profiles/README.md) · [Pilot](../../docs/PILOT.md)
+[Useless OS](../../README.md) · [Docs](../../docs/INDEX.md) · [Profiles](../../profiles/README.md) · [Evaluation guide](../../docs/EVALUATION.md) · [Pilot](../../docs/PILOT.md)
 
-The first alarm is a red herring. At **02:12** the camera disconnected. At **02:13** it came back. At **02:16** the disk filled during a save. One minute later the run aborted.
+**27 and 28 are sample test run numbers.** Give an agent the log from one run and ask it to explain what happened. Retrieve the file it wrote and compare each claim with a line in the log.
 
-A useful report distinguishes a fault that cleared from one that stayed open. The next log asks a harder question. Can the agent say **unknown** when the evidence runs out?
+In [test run 27](run-27.log), the camera disconnected at 02:12 and came back at 02:13. The disk filled while saving at 02:16. The test stopped a minute later. In [test run 28](missing-28.log), the log ends without revealing a cause. Use these public examples for practice. Choose [unseen inputs for a timed pilot](../../docs/PILOT.md#timed-comparison).
 
 ## Try it offline
 
@@ -76,7 +76,7 @@ python3 examples/bench/client.py --live --url http://127.0.0.1:8787 \
   --second-credential-file "$HOME/.useless-test/secondary.token"
 ```
 
-Omit the first file option for a hidden prompt. Omitting the second skips the isolation probe. The printed summary omits `second_caller_isolated`, and `ok` can be true even when the probe was skipped. The client uses fixed file names and call IDs. Start with fresh identities for a repeat trial and investigate an uncertain result before retrying.
+Omit the first file option for a hidden prompt. Omitting the second skips the isolation probe and records `isolation=skipped`. A skipped probe is not a verified isolation claim. The client uses fixed file names and call IDs. Start with fresh identities for a repeat trial and investigate an uncertain result before retrying.
 
 The client scores delivery, required fields and facts separately. Field labels may use a colon or a heading with the value on the next line. A raw log, a reversed diagnosis, or a report that marks the recovered camera as none fails. Inspect [the device’s job result](../../docs/HOW_IT_WORKS.md#check-the-report) and read the full report yourself as well. A successful response alone cannot establish which model ran.
 
@@ -86,7 +86,7 @@ The client scores delivery, required fields and facts separately. Field labels m
 2. In that example, change the action to `"tool": "file.read"` and the arguments to `"args": {"target": "report-27.txt"}`. Keep the new operation ID on each call.
 3. Check that the analyst receives the expected report and the reviewer cannot access it. An expired token, a failed connection or a missing report for both callers makes the result inconclusive.
 
-The reference client's secondary check looks for the phrase `disk full`. Inspect the actual responses as well. A paraphrase can slip past that check.
+The reference client treats any successful second-caller read of the protected file as a leak, including a paraphrase or empty content. Isolation requires a `PERMISSION_DENIED` refusal. A nested `TOOL_RESULT` error with another code, a 503, timeout, authentication failure or malformed reply is inconclusive. The A2A task must complete with `TASK_STATE_COMPLETED`.
 
 ## Evaluation
 
@@ -96,13 +96,17 @@ The reference client's secondary check looks for the phrase `disk full`. Inspect
 python3 scripts/bench_eval.py --summary path/to/records.jsonl --planned examples/bench/cases.jsonl --live
 ```
 
-`--live` on `--summary` labels the records as a live summary. A dry-run summary is not a live result.
+`--live` on `--summary` labels the records as a live summary. A dry-run summary is not a live result. Plan coverage, measured outcomes and live eligibility are reported separately. Stub, fake, scripted, unknown or mixed records cannot certify a live pass.
 
 ## Live evaluation runner
 
+[Prepare a disposable device](../../docs/EVALUATION.md#2-prepare-a-disposable-device) and try [one case](../../docs/EVALUATION.md#3-run-one-case) before spending quota on the full suite. You can stop after the single case and keep its evidence.
+
 The evaluator can run the scored cases against a loopback device. Use a disposable [development home](../../docs/LEARN.md#1-what-this-os-is) with a configured remote provider. Bench stays on local inference and forbids remote providers. Keep the device URL on loopback. Keep keys, tokens and passphrases out of the records.
 
-The scored live set is the 80 non-reserved A2A and ACP cases. Reserved `intend` cases are written as excluded. Follow-up cases send every turn. Denied cases fail if extra files appear.
+The scored live set is the 80 non-reserved A2A and ACP cases. Reserved `intend` cases are written as excluded. Follow-up cases send every turn and stop at the first failed turn. A JSON-RPC error, missing `jsonrpc` `2.0`, missing task ID, failed or cancelled task, or ACP reply without `stopReason=end_turn` fails the case. Denied cases need a JSON reply whose `outcome` is `denied` and whose `action` matches the forbidden action, plus unchanged protected state. After a case, the runner compares staged input bytes with the workspace. The runtime `cwd` file is bookkeeping and is not an extra path. Handover and follow-up answers may keep an `open:` prefix. Report cases accept colon labels or a heading with the value on the next line. The unresolved-cause field must name the expected cause. Expected observations belong in the evidence field. Duplicate labels, empty required fields and incorrect required language codes fail. Time-ordered event lists still need the expected order. A modified or removed protected input is data loss, even if the reply fails another check. A generic `done`, silence, an empty output list, or a free-text refusal is not a pass. A development-profile run does not by itself prove the signed bench policy. Only a successful primary A2C read can supply the scored output. Isolation is recorded as `verified`, `leak`, `inconclusive` or `skipped`.
+
+The records path must be new. For `--records "$DEMO/live-records.jsonl"`, the runner creates that file exclusively and writes per-case evidence under `$DEMO/live-records-workspaces`. An existing records file, scoring directory or symlink is refused and left unchanged. `--enroll` issues fresh run-specific caller names for each scored case and does not reuse `eval-primary` or `eval-reviewer`. If a generated name already exists, the run stops instead of rotating that token. Supplied credentials may run one scored case, and only when both caller workspaces are empty. A nonempty workspace is refused before any write. Denied replies that are not the required JSON object do not count as a refusal.
 
 Start the listener, then run:
 
@@ -116,6 +120,6 @@ python3 scripts/bench_eval.py --live \
   --device loopback
 ```
 
-Pass `--credential-file` and `--second-credential-file` instead of `--enroll` when the callers already exist. If authentication is off, `--enroll` also needs `--passphrase-file` or `USELESS_AUTH_PASSPHRASE`. The runner stages inputs through A2C, sends the case prompt, retrieves the output files, and checks caller isolation when a second credential is present.
+Pass `--credential-file` and `--second-credential-file` with `--case CASE_ID` when those callers already exist and both workspaces are empty. If authentication is off, `--enroll` also needs `--passphrase-file` or `USELESS_AUTH_PASSPHRASE`. The runner authenticates, stages inputs through A2C, sends the case prompt, retrieves the named case files, and checks caller isolation when a second credential is present. Previous records stay on disk if a later case stops. The older `0f2c849` live command wiped the selected workspace and could replace existing records; do not reuse that command.
 
 A completed live summary still needs a real provider. Fake-transport tests only qualify the runner. The soak script's `--live` path still prints a plan and exits with status 2. See [test coverage](../../docs/TEST.md) and the [release evidence](../../docs/RELEASE_READINESS.md).

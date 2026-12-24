@@ -1,6 +1,6 @@
 # Test the claim you want to make
 
-[Useless OS](../README.md) · [Docs](INDEX.md) · [Release evidence](RELEASE_READINESS.md) · [Bench cases](../examples/bench/README.md) · [Limits](LIMITS.md)
+[Useless OS](../README.md) · [Docs](INDEX.md) · [Evaluation guide](EVALUATION.md) · [Recorded results](RELEASE_READINESS.md) · [Bench cases](../examples/bench/README.md) · [Limits](LIMITS.md)
 
 **“The agent found the fault” is a bigger claim than “the request succeeded.”** For [run 27](../examples/bench/run-27.log), retrieve the report from the client's workspace. Check that it distinguishes the recovered camera from the disk fault. For [run 28](../examples/bench/missing-28.log), check that the agent leaves the missing cause unknown.
 
@@ -25,6 +25,8 @@ cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked --no-fail-fast
 python3 -B -m unittest discover -s tests -p 'test_bench*.py'
 python3 -B -m unittest discover -s tests -p 'test_release_manifest.py'
+python3 -B -m unittest discover -s tests -p 'test_docs.py'
+python3 -B scripts/check_docs.py
 python3 -B scripts/bench_soak.py --dry-run
 python3 -B scripts/bench_eval.py --dry-run
 python3 -B examples/bench/client.py --dry-run
@@ -80,55 +82,14 @@ Check for a device notice and a usable prompt. Record this as a fixture test. [S
 
 ## Documentation checks
 
-This manual check compares the action catalog with both development policies, the bench list with its policy, and the model table and skill links with their source files. It also catches duplicate catalog entries. Run it from the repository root after changing a profile, model or skill.
+Run the documentation checker from the repository root after changing a profile, model, skill or public page. It compares catalogs, resolves local links and checks fenced JSON and shell syntax without executing operator examples.
 
 ```sh
-python3 -B <<'PY'
-import json
-import re
-from collections import Counter
-from pathlib import Path
-
-def read(path):
-    return Path(path).read_text(encoding="utf-8")
-
-def compare(label, actual, expected):
-    a, e = Counter(actual), Counter(expected)
-    if a != e:
-        raise SystemExit(f"{label} missing {e - a}, extra {a - e}")
-    print(label, sum(a.values()))
-
-def column(table, index):
-    for line in table.splitlines():
-        if line.startswith("| "):
-            yield from re.findall(r"`([^`]+)`", line.split("|")[index])
-
-cli = read("docs/CLI.md").split("### do\n", 1)[1].split("## Action output", 1)[0]
-bench = read("docs/POLICY.md").split("| Purpose | Action names |", 1)[1].split("\n\n", 1)[0]
-for root in ("trusted", "image", "profiles/bench"):
-    actions = json.loads(read(f"{root}/policy.json"))["actions"]
-    names = column(bench, 2) if root == "profiles/bench" else column(cli, 1)
-    compare(root, names, actions)
-
-manifests = ("trusted/llm.json", "image/llm.json", "image/llm.core.json", "profiles/bench/llm.json")
-for path in manifests:
-    model = json.loads(read(path))
-    data = model["runtime"]
-    expected = [model["driver"], *(str(data[k]) for k in ("context", "max_tokens", "threads"))]
-    link = f"](../{path})"
-    rows = [line for line in read("docs/LLM.md").splitlines() if link in line]
-    if len(rows) != 1 or [s.strip(" `") for s in rows[0].split("|")[2:-1]] != expected:
-        raise SystemExit(f"Check the model row for {path}")
-if json.loads(read("profiles/core/llm.json")) != json.loads(read("image/llm.core.json")):
-    raise SystemExit("Core manifests differ. Review both build paths.")
-print("manifests", len(manifests))
-
-links = re.findall(r"\]\(\.\./(trusted/skills/[^/]+/SKILL\.md)\)", read("docs/SKILLS.md"))
-compare("skills", links, map(str, Path("trusted/skills").glob("*/SKILL.md")))
-PY
+python3 -B scripts/check_docs.py
+python3 -B -m unittest discover -s tests -p 'test_docs.py' -v
 ```
 
-When a name changes, check its arguments and example against the handler too. This comparison checks names and manifest values only. Keep the full action list in [CLI](CLI.md#do), the bench list in [Policy](POLICY.md#bench-and-development), model settings in [LLM](LLM.md#manifest) and dated results in [Release readiness](RELEASE_READINESS.md).
+When a name changes, check its arguments and example against the handler too. This comparison checks names and manifest values only. Keep the full action list in [CLI](CLI.md#do), the bench list in [Policy](POLICY.md#bench-and-development), model settings in [LLM](LLM.md#manifest) and dated results in [the verification record](RELEASE_READINESS.md).
 
 ## 2. Docker appliance checks
 
@@ -145,12 +106,14 @@ On Core, start by checking that direct actions work before connecting a provider
 
 ### Collect a real report
 
+For the exact setup and commands, follow [one live case](EVALUATION.md#2-prepare-a-disposable-device) or [compare full runs](EVALUATION.md#4-run-the-suite). The checks below also apply when using your own client.
+
 1. Use an empty workspace and the [live reference client](../examples/bench/README.md#live-reference-client) with two new credentials. Record the actual profile. On bench, [enroll both callers locally](DOCKER.md#enroll-bench-callers).
 2. Confirm the first credential staged the right log. Inspect [the A2A job scores](HOW_IT_WORKS.md#check-the-report) and retrieve the file through A2C. Keep the input, actual output, task ID and elapsed time together. Exclude tokens and passphrases.
 3. Verify the second enrollment is valid and cannot read the report. Check the report against the log by hand. Repeat with the missing-evidence case in another clean workspace.
 4. Restart the same container. Verify the previous enrollment still works, a revoked token fails and the first report is unchanged.
 
-[The 100-case evaluator](../scripts/bench_eval.py) can check fixtures, summarize records, and run the scored live cases against a loopback device. Use a disposable development home with a configured provider. The scored set is 80 non-reserved A2A and ACP cases. Reserved cases are recorded as excluded. A runner that has not produced attributable per-case records does not complete live evaluation.
+[The 100-case evaluator](../scripts/bench_eval.py) can check fixtures, summarize records, and run the scored live cases against a loopback device. Use a disposable development home with a configured provider. Choose a new records path. `--enroll` creates fresh callers for each scored case. Existing credentials may run one `--case` only on an empty workspace. The runner refuses a nonempty workspace, an existing records file and an existing scoring directory, and it leaves those files unchanged. Inspect each recorded task ID and state. A completed transport reply is not enough: the envelope needs JSON-RPC `2.0`, denial cases need a JSON reply with `outcome` `denied` and the matching `action`; duplicate keys or free-text refusals are not a pass, and a development home is not a signed bench-policy proof. After a failed or interrupted case, inspect the records written so far and the matching scoring directory. Confirm the staged inputs are still present and unchanged. The runtime `cwd` file is bookkeeping and is not an extra path. Handover and follow-up answers may keep an `open:` prefix. Report cases accept colon labels or a heading with the value on the next line. The unresolved-cause field must name the expected cause; a report that lists the right evidence and then calls the cause unknown fails. Time-ordered event lists still need the expected order. A modified or removed protected input is recorded as data loss. Score the report only from the primary caller's successful A2C read. Record isolation as `verified`, `leak`, `inconclusive` or `skipped`. A supplied `intervention: true` is `observed` and cannot qualify for a live pass. The scored set is 80 non-reserved A2A and ACP cases. Reserved cases are recorded as excluded. A runner that has not produced attributable per-case records does not complete live evaluation. `--summary --live` is only a label until the records show a complete plan, consistent identity and device evidence.
 
 ## Soak monitor
 

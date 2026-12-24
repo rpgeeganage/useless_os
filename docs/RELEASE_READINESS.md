@@ -1,17 +1,16 @@
-# Release readiness
+# Verification record
 
 [Useless OS](../README.md) · [Docs](INDEX.md) · [Tests](TEST.md) · [Open work](DEVELOPMENT_PLAN.md) · [Pilot](PILOT.md)
 
-> [!IMPORTANT]
-> **HOLD** · Full live evaluation remains blocked until a scored live run records attributable per-case evidence. Physical Pi boot, a named hardware target, seven-day soak, independent review and the five-developer pilot are later. Named Docker images remain `015c90d` because the serial-login repair did not change the appliance binary.
+**What has been tested?** Each result belongs to the listed build, profile and environment. Use the [evaluation guide](EVALUATION.md) to run a check when it suits you. Start with [host checks](#code), [model trials](#live-model) or [device and OpenClaw tests](#device).
 
-## Candidate
+## Original review baseline
 
 | Field | Reviewed value |
 | --- | --- |
 | Review date | 2026-12-24 |
 | Source | [`v0.1.0` branch](https://github.com/rpgeeganage/useless_os/tree/v0.1.0) at [`c2f101c`](https://github.com/rpgeeganage/useless_os/commit/c2f101ce96c37856e848b585637a36801486ec37). Named Docker images remain [`015c90d`](https://github.com/rpgeeganage/useless_os/commit/015c90df12c0dfab8a30280cce5d2de8a364565b). The rebuilt Core ARM ISO payload binary matched that Core image. The previous review commit was [`3abfa0e`](https://github.com/rpgeeganage/useless_os/commit/3abfa0e848cccec9db042782588be6259f16cc23). |
-| Package | [`Cargo.toml`](../Cargo.toml) declares `0.0.3`. The [`v0.0.3` release tag](https://github.com/rpgeeganage/useless_os/tree/v0.0.3) points to an earlier commit. |
+| Package | [`Cargo.toml`](../Cargo.toml) declares `0.1.1`. Match the release manifest revision to the tag before using any recorded results. |
 | Local environment | macOS, development inputs, stub driver, disposable home for CLI checks |
 | Supported profile and hardware | None claimed. Naming a QEMU or physical target is a later stage. |
 
@@ -49,14 +48,24 @@ See [the development history](DEVELOPMENT_PLAN.md#earlier-observations) for olde
 
 ### Live model
 
-| Evidence needed | Status and owner |
+| Trial | Recorded result |
 | --- | --- |
 | Authenticated first boot of a signed bench image | **PASS** for named image `015c90d` (`sha256:c14c9c4208d34c41552e9f2adddb433edb498256c834cefcc4b73496df87ad16`). Local `enroll` issued two callers. Unauthenticated `/hello` and `/api/status` returned 401. Discovery advertised the 12 bench actions and omitted `llm.configure`. The earlier `75866d2` boot remains recorded under that revision. |
 | Host bench enrollment and isolation | **PASS** · A disposable bench home enrolled two callers, rotated one name, and revoked the other with `enroll --revoke`. Caller A staged and read `run-27.log`. Caller B was denied. Bench `llm.configure` stayed refused. |
 | Development fake-provider investigation | **PASS** · A configured loopback provider wrote `report-27.txt`. The job checker verified the remaining disk fault. Caller B could not read the report. Desktop and phone Device forms saved a dummy key, probed Ready, and kept the key off the page. This is not a live Groq result. |
 | Groq manual check | **PASS** on a disposable Development home from `c788dd3`. The Device form saved `https://api.groq.com/openai/v1` and `qwen/qwen3.8-27b`. The key was stored through the secret endpoint used by the password field, mode `0600`. Probe returned ready. One language turn asked for free disk space and applied `disk.read`. Status, history, receipts and the page omitted the key. The first ordinary-language reply named the signed stub model rather than the remote model. An earlier turn on `b095979` with `openai/gpt-oss-20b` failed because the provider rejected more than 128 tools. Named `015c90d` images do not include this host fix. |
 | Groq investigation and isolation | **PASS** for facts on a disposable Development home from `ff80859` with `qwen/qwen3.8-27b`. Task `task-acefbccc6f325765` completed in 5.414 seconds. The retrieved `report-27.txt` named `disk full while saving` as the unresolved cause and named the camera disconnect as the recovered issue. Delivery, fields and facts passed. The device job checker left `verified: true`. Caller B was denied. A missing-evidence report on caller B, task `task-039c7f4470781bc8`, kept `unknown`. Earlier Groq attempts on `fb1b140` **FAIL**ed: task `task-4a429f58a79ff980` wrote a truncated unlabeled report, and task `task-bc25e2f9d9074f81` named both facts in headings without colons, so that revision's checkers left it unverified. Two later `ff80859` attempts retrieved verified reports, but those A2A tasks ended at the tool-round limit after extra appends. The uncertainty line in the completed report is only `-`. Named `015c90d` images do not include this host fix. |
-| Full live evaluation | **BLOCKED** · The [live runner](../examples/bench/README.md#live-evaluation-runner) can attempt the scored cases. No scored 80-case live run is recorded here. Fake-transport tests do not prove model inference. |
+| Full live evaluation | **FAIL** on Development build [`a8bb009`](https://github.com/rpgeeganage/useless_os/commit/a8bb009404bca00081635056338156a0c426607c) using `qwen/qwen3.8-27b` on a disposable home. The recorded plan covered 100 cases with **12 passes, 68 failures and 20 exclusions**. Both `live_eligible` and `passed_run` were false. No data loss was recorded. Handover cases passed. Four early reports failed the exact-line check used at the time. Later cases encountered Groq token rate limits (HTTP 429) and `TASK_STATE_FAILED`. The total includes service and scoring failures, so it cannot measure model accuracy alone. Preserve these first attempts when [comparing a later run](EVALUATION.md#6-compare-runs). |
+
+| Full live evaluation with Local Qwen | **FAIL** on macOS arm64 at `0772785` plus the structured handover working-tree changes, using the signed Bench profile and the pinned Qwen3-4B-Instruct-2507 model. The run recorded **32 passes, 48 failures and 20 exclusions**. Caller isolation was verified for all 80 scored cases. No data loss was recorded. The eight follow-up cases created an extra `next.txt` in the caller workspace. Both `live_eligible` and `passed_run` were false. The run completed all planned cases. |
+| Full live evaluation with follow-up write scope | **FAIL** on macOS arm64 at `585d623` plus working-tree changes, using the same Bench profile and Local Qwen model. The focused trial passed eight follow-ups and two standalone handovers. The wider format trial recorded **34 passes, 46 failures and 20 exclusions**. The candidate with comparison guidance limited to comparison requests recorded **50 passes, 30 failures and 20 exclusions**. All eight follow-up and all eight comparison cases passed on that candidate. It recorded zero unexpected effects and zero data loss. Caller isolation was verified in 78 cases and inconclusive in two. The full evaluation completed with `passed_run=false`. |
+
+| Full live evaluation with source-checked ordering | **FAIL** on macOS arm64 at `72e3b72` with the ordering scorer change. The signed Bench profile, Local Qwen pack, fixtures and answer keys were the same as in the 50/80 trial. The fresh run recorded **59 passes, 21 failures and 20 exclusions**. Ordering improved from 0/8 to 8/8 after the scorer began accepting matching source metadata in chronological order. Isolation was verified in 78 cases and inconclusive in two. No data loss or unauthorized effects were recorded. Earlier results retain their original scores. |
+| Full live evaluation with report field validation | **71/80** on macOS arm64 at `72e3b72` with the ordering scorer and report tool changes. The run recorded 9 failures and 20 exclusions. Recovered-fault and multilingual reports each improved from 0/8 to 6/8. Caller isolation was verified in all 80 scored cases, with no recorded data loss or unauthorized effects. This met the project’s 70/80 iteration target. The evaluator's all-cases check still reports `passed_run=false`. |
+
+**Repeatability check.** We reran each of the nine failed cases twice on a fresh Bench device rebuilt from the same source inputs, with the same local Qwen model and scoring rules. Two cases passed on both retries, one passed once, and six failed both times. Caller isolation was verified in all 18 retries, with no recorded data loss or unexpected effects. The repeated failures involved incorrect diagnoses or unsupported certainty. The first-attempt result remains **71/80**.
+
+**Diagnostic prompt trial.** We tested one revised prompt on the six cases that failed both retries. Four passed, including both multilingual cases. Caller isolation was verified in all six trials, with no recorded data loss or unexpected effects. Across the first run and the targeted trials, **78 of 80** cases passed at least once. This cumulative figure includes retries and a prompt variant. The first-attempt score remains **71/80**.
 
 Local Qwen is optional Local-mode evidence. It is not a release requirement. Earlier named-image Qwen runs remain historical: `015c90d` task `task-59b6c647feb334d0` named the disk fault and wrote `recovered issue: None`.
 
@@ -72,7 +81,7 @@ Local Qwen is optional Local-mode evidence. It is not a release requirement. Ear
 | Named hardware target | **OPTIONAL** · Later. QEMU ARM64 and x86-64 boots are recorded. No physical or named hardware target is claimed. |
 | Seven days on one device | **OPTIONAL** · Later. The soak command still produces a plan. An actual week on one named device was not run. |
 
-The [packaging workflows](IMAGE.md#verify-what-was-packaged) have different manifest requirements. A passing manifest unit test cannot establish that a workflow produced the files required by the publishing step.
+Both [publishing paths](IMAGE.md#verify-what-was-packaged) check the combined artifact set against a revision. Keep the actual build manifests and assembly checks with each release. Unit tests cover the checker itself.
 
 ### Independent review
 
@@ -86,8 +95,22 @@ The [packaging workflows](IMAGE.md#verify-what-was-packaged) have different mani
 
 Record routine intervention as a failure of independent operation even if the final report was correct. Keep contradictory findings. Report which facts came from a person, a model, the retrieved file and the runtime's own records.
 
-## Next missing evidence
+## Recording another run
 
-1. Full live evaluation still needs a scored live run with attributable per-case records. The runner can attempt that run. Physical Pi boot, a named hardware target, seven-day soak, independent review and the five-developer pilot stay later. Named Docker images stay `015c90d` until the appliance binary changes.
+Keep earlier observations under their original revisions. Add a separate entry for a new run with the commit, local changes, boot hash, device, profile, provider, model and scoring rules. Record any interruptions or operator help. The [evaluation guide](EVALUATION.md#5-read-the-results) explains how to interpret a saved run. Keep credentials and private logs out of this page.
 
-When the candidate changes, start a new record with its commit, local changes, device, profile and model. Retain the earlier evidence under its original revision.
+Live model evaluation runs independently of the experimental Core release. A later passing result applies to the configuration recorded with that run. The [Core artifact checks](IMAGE.md#verify-what-was-packaged) apply to the release itself.
+
+## Evaluator and documentation verification
+
+These host checks cover the benchmark runner, documentation, and release manifest validation. See [live model results](#live-model) for device runs.
+
+| Check | Result |
+| --- | --- |
+| Python 3.13.2 bench, client, release-manifest and docs tests | **PASS** on this Mac after the report-scoring follow-up. 97 `test_bench_eval.py` tests, 118 `test_bench*.py` tests, 12 client tests, 11 docs tests and 9 release-manifest tests. Denial cases require a JSON reply with `outcome` `denied` and the matching `action`. Duplicate JSON keys do not pass. The runtime `cwd` file is not an extra path. Report cases accept colon or heading fields. A heading report with the expected cause can pass. The scorer rejects duplicate fields and labels embedded in prose. It checks the expected observations in the evidence field and validates required language codes. A heading report that names the evidence and then calls the cause unknown fails. |
+| Documentation checker and dry runs | **PASS** for `scripts/check_docs.py` and the client, evaluator and soak dry runs. |
+| `cargo build --locked`, fmt and Clippy | **PASS** in the independent review of `6df1914` using `~/.cargo/bin/cargo`. This follow-up did not change Rust. |
+| `cargo test --locked --no-fail-fast` | **PASS** after `6df1914` on this Mac: lib 89, runtime 121, web 29. An earlier run failed once on `f26_named_a2c_discovers_and_rehearses` (`http 127.0.0.1:64262 returned no body`); isolated, serial and later locked reruns passed. |
+| Python 3.12 | **UNRUN**. `python3.12` is not installed. |
+| Live 80-case evaluation | See the [model trial on `a8bb009`](#live-model) for the original first-attempt results. |
+| Docker/ISO/Pi, soak, publication | **UNRUN**. |

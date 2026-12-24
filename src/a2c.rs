@@ -2,7 +2,7 @@ use crate::caller;
 use crate::runtime::Runtime;
 use serde_json::{json, Value};
 
-const PROTOCOL: &str = "0.2.0";
+pub(crate) const PROTOCOL: &str = "0.2.0";
 
 pub fn tools(runtime: &Runtime) -> Value {
     let bundle = match runtime.current_bundle() {
@@ -463,7 +463,13 @@ fn device_id(runtime: &Runtime) -> String {
         .unwrap_or_else(|_| "useless-os".into())
 }
 
-fn tool_error(seq: u64, session_id: &str, tool_call_id: &str, code: &str, message: &str) -> Value {
+pub(crate) fn tool_error(
+    seq: u64,
+    session_id: &str,
+    tool_call_id: &str,
+    code: &str,
+    message: &str,
+) -> Value {
     json!({
         "type": "TOOL_RESULT",
         "seq": seq,

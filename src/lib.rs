@@ -25,6 +25,7 @@ pub mod delegate;
 pub mod desktop;
 pub mod difference;
 pub mod discover;
+pub mod eval;
 pub mod events;
 pub mod flipper;
 pub mod gate;

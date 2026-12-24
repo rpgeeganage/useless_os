@@ -38,7 +38,7 @@ pub fn turn(
         return Err(RuntimeError::Message("inference_unavailable".into()));
     }
     if bundle.llm.driver != "stub" || mode == "remote" {
-        return crate::harness::turn(runtime, &system, &prompt);
+        return crate::harness::turn_with_request(runtime, &system, &prompt, utterance);
     }
     let mut prompt = prompt;
     let started = std::time::Instant::now();

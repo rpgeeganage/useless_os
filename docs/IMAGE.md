@@ -1,6 +1,6 @@
 # From a Docker image to a bootable device
 
-[Useless OS](../README.md) · [Docs](INDEX.md) · [Docker](DOCKER.md) · [Boot checks](TEST.md#iso-boot) · [Release decision](RELEASE_READINESS.md)
+[Useless OS](../README.md) · [Docs](INDEX.md) · [Docker](DOCKER.md) · [Boot checks](TEST.md#iso-boot) · [Build evidence](RELEASE_READINESS.md#device)
 
 **Which image will the builder actually use?** The ARM64 ISO builder prefers `useless-os:cli`. The Pi builder prefers `useless-os:cli-arm64`. If those tags point to different builds, two devices assembled from the same checkout can run different code.
 
@@ -16,6 +16,8 @@
 The table omits the common `useless-os:` prefix. A standalone `useless-os:bench` tag is outside those lookups. The following builds target **development**. Check the [profile guide](../profiles/README.md) before attributing a result to bench.
 
 ## 1. Build the appliance image
+
+After boot, the [standalone evaluation guide](EVAL_API.md#standalone-machine) covers exporting results and issuing a read-only token from the operator console.
 
 For Core, [build the weight-free image](DOCKER.md#build-core) and set `USELESS_CORE=1` in the disk builder. For x86-64 Core, use `linux/amd64` and tag it `useless-os:core-amd64`. Skip the Local commands in this section.
 
@@ -52,7 +54,7 @@ shasum -a 256 useless-os-cli-arm64.tar
 docker load -i useless-os-cli-arm64.tar
 ```
 
-For a registry, use a repository you control, a new version and an explicit architecture. Record the pushed digest with the test results. Follow the [release decision](RELEASE_READINESS.md) before publishing. An existing release tag belongs to its original build.
+For a registry, use a repository you control, a new version and an explicit architecture. Record the pushed digest with the test results. Check the [recorded build and device results](RELEASE_READINESS.md#device) for that revision. An existing release tag belongs to its original build.
 
 ## 3. Build the bootable ISO and VM disk
 
@@ -70,7 +72,7 @@ USELESS_CORE=1 USELESS_ARCH=arm64 bash image/iso/build.sh
 USELESS_CORE=1 USELESS_ARCH=amd64 bash image/iso/build.sh
 ```
 
-QEMU boot of the rebuilt Core ARM64 and amd64 ISOs is recorded in [release readiness](RELEASE_READINESS.md). Naming a hardware target is a later stage.
+QEMU boot of the rebuilt Core ARM64 and amd64 ISOs is recorded in [the verification record](RELEASE_READINESS.md). Naming a hardware target is a later stage.
 
 Each ISO build rewrites `image/cache/SHA256SUMS`. Keep that file with the matching outputs before building the next architecture. Its paths refer to the builder's `/out` directory.
 
@@ -104,9 +106,13 @@ Keep `SHA256SUMS.pi` with the Pi image. The [generated kernel arguments](../imag
 
 Local images with the Qwen pack stay a separate local build. The GitHub release path ships Core. Load a packed Docker archive with `docker load -i useless-os-core-arm64.tar` after assembling and checking its parts.
 
+Publish the experimental Core artifacts after the release workflow's build and artifact checks pass. Run the [live model evaluation](EVALUATION.md) separately and record its results when available.
+
 ### Verify what was packaged
 
-The packer writes a manifest per artifact when `USELESS_REQUIRE_MANIFEST=1` and `USELESS_REVISION`, `USELESS_PROFILE`, `USELESS_ARCH`, `USELESS_BINARY_SHA256` and `USELESS_MODEL_SHA256` are set. The packer computes the original file's digest if `USELESS_ARTIFACT_SHA256` is unset. The [Publish release artifacts workflow](../.github/workflows/publish-release.yml) invokes the checker with `--require` before creating a draft.
+The packer writes a manifest per artifact when `USELESS_REQUIRE_MANIFEST=1` and `USELESS_REVISION`, `USELESS_PROFILE`, `USELESS_ARCH`, `USELESS_BINARY_SHA256` and `USELESS_MODEL_SHA256` are set. The packer computes the original file's digest if `USELESS_ARTIFACT_SHA256` is unset. The tag and manual publish workflows invoke `--release-set` before creating a draft. That check requires all seven Core artifacts, matching architecture, `profile=core`, `model_sha256=none` and one revision. `--require` still checks a single family download. The manual workflow also resolves the tag and the selected build run to the same commit before drafting.
+
+These names are not interchangeable. `USELESS_PROFILE` on [Dockerfile.core](../image/Dockerfile.core) defaults to `development` and selects signed policy inputs. Core driver mode comes from `image/llm.core.json` (`driver: none`). The release packer writes `profile=core` on the artifact manifest. [check-core-docker-image.sh](../scripts/check-core-docker-image.sh) currently accepts any nonempty `useless.profile` label. A passing manifest check does not prove the Docker label, the selected policy, or a published artifact. Those labels remain unverified until a named image is inspected.
 
 On a clean download of one matching family, verify the manifest against the intended revision, profile and architecture. This example assumes a Core ARM64 build from the current commit in `dist/`.
 
@@ -115,7 +121,7 @@ python3 scripts/check_release_manifest.py dist --require \
   --revision "$(git rev-parse HEAD)" --profile core --architecture arm64
 ```
 
-[The checker](../scripts/check_release_manifest.py) verifies the listed parts and compares supplied expectations. Confirm all expected artifacts are present. For a full release download with its combined checksum file, run the following in the download directory. Stop on any mismatch. Use an empty output directory or unused file names.
+[The checker](../scripts/check_release_manifest.py) verifies the listed parts and compares supplied expectations. For a combined download, run `--release-set`. Confirm all expected artifacts are present. For a full release download with its combined checksum file, run the following in the download directory. Stop on any mismatch. Use an empty output directory or unused file names.
 
 ```sh
 shasum -a 256 -c SHA256SUMS

@@ -9,7 +9,7 @@
 The bench [allow list](POLICY.md#bench-and-development) limits the job to reading evidence, inspecting the device and writing a report. Archive, copy, move, download, browser, removable media and guest management are excluded. Treat the evidence files as untrusted data and use a clean workspace for each run.
 
 > [!WARNING]
-> **A fresh bench web deployment needs local enrollment.** The Core, Local and bench images inherit `0.0.0.0:8787`. That listener requires authentication. Bench omits `secret.ask`, `auth.enable`, `caller.add` and `caller.revoke`. Use [local `enroll`](DOCKER.md#enroll-bench-callers) to turn on authentication, issue named callers, rotate a token by reissuing the name, and revoke with `enroll --revoke`. Do not open the listener or import a development home. Named-image two-caller evidence belongs in [release readiness](RELEASE_READINESS.md).
+> **A fresh bench web deployment needs local enrollment.** The Core, Local and bench images inherit `0.0.0.0:8787`. That listener requires authentication. Bench omits `secret.ask`, `auth.enable`, `caller.add` and `caller.revoke`. Use [local `enroll`](DOCKER.md#enroll-bench-callers) to turn on authentication, issue named callers, rotate a token by reissuing the name, and revoke with `enroll --revoke`. Do not open the listener or import a development home. Named-image two-caller evidence belongs in [the verification record](RELEASE_READINESS.md).
 
 Do not open up the listener or move a development home into the bench profile to get a passing result. A dry run, a host stub and an authenticated development demonstration answer different questions.
 
@@ -19,7 +19,7 @@ Do not open up the listener or move a development home into the bench profile to
 | --- | --- |
 | [Host actions](CLI.md) and the signed boot path | Actual storage, privileges, peripherals and model behavior on the target device |
 | [A2A, ACP and A2C](LEARN.md#6-call-the-device-as-an-external-agent) | A live, named caller staging evidence and retrieving a report with a second caller excluded |
-| [Client and 100 offline cases](../examples/bench/README.md) | The client has a live mode. The evaluator can run scored A2A and ACP cases against a loopback device. Fake-transport tests qualify the runner. A full live evaluation still needs attributable per-case records from a real provider. |
+| [Client and 100 offline cases](../examples/bench/README.md) | [Evaluate the device](EVALUATION.md) with the chosen provider. Check the retrieved file, staged inputs, caller isolation and operator help separately. Simulations test the runner. Compare [observations from real runs](RELEASE_READINESS.md#live-model) by build and model. |
 | [Soak plan](TEST.md#soak-monitor) | The CLI prints a plan even with `--live`. There is no continuous device sampler in that command. |
 | [Docker and disk builders](IMAGE.md) | A named boot, authentication and model test for each target revision and architecture |
 | [Development jobs](CLI.md#agent-jobs) | Some handlers use fixtures, simulations or supplied results. Check the specific output before claiming a physical effect. |
@@ -34,7 +34,7 @@ Do not open up the listener or move a development home into the bench profile to
 
 ## Device checks
 
-An ARM64 Core ISO and VM disk from `015c90d` reached public discovery under QEMU on this branch. Serial login on that ISO failed because the appliance accounts were locked. After the builder repair, rebuilt Core images opened a local `operator` serial login, enrolled ISO callers without GRUB intervention, kept a file across disk restart, and booted x86-64 EFI under QEMU TCG. Physical Pi boot is a later stage and stays unverified. Earlier development notes also describe a local SMTP sink, a Wi-Fi scan, a camera test and a warm Qwen turn. Those observations belong to their original builds. Consult [release readiness](RELEASE_READINESS.md) before attributing any of them to this branch.
+An ARM64 Core ISO and VM disk from `015c90d` reached public discovery under QEMU on this branch. Serial login on that ISO failed because the appliance accounts were locked. After the builder repair, rebuilt Core images opened a local `operator` serial login, enrolled ISO callers without GRUB intervention, kept a file across disk restart, and booted x86-64 EFI under QEMU TCG. Physical Pi boot is a later stage and stays unverified. Earlier development notes also describe a local SMTP sink, a Wi-Fi scan, a camera test and a warm Qwen turn. Those observations belong to their original builds. Consult [the verification record](RELEASE_READINESS.md) before attributing any of them to this branch.
 
 A live Wi-Fi join, public mail delivery, physical x86 boot, encrypted-memory recovery across device boot and physical Flipper operations need their own evidence. Physical Pi boot is a later stage. With the Flipper USB CLI open, HID can report `sent: false`. The NFC presentation path does not demonstrate a physical card write.
 

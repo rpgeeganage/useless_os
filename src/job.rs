@@ -1,6 +1,7 @@
 use crate::state::Home;
 use serde_json::{json, Value};
 use std::fs;
+use std::io::Read;
 use std::path::Path;
 use std::time::SystemTime;
 
@@ -144,6 +145,9 @@ pub fn check(home: &Home, task_id: &str, workspace: &Path, prompt: &str) -> Valu
 
 fn fact_check(prompt: &str, text: &str, workspace: &Path) -> Value {
     let prompt_l = prompt.to_ascii_lowercase();
+    if open_job_output(prompt).is_some() {
+        return check_open_job(prompt, text, workspace);
+    }
     let text_l = normalize_report(text).to_ascii_lowercase();
     let wants_unknown = prompt_l.contains("unknown") || prompt_l.contains("no recorded cause");
     let wants_cause = prompt_l.contains("unresolved cause") || prompt_l.contains("cause");
@@ -199,6 +203,46 @@ fn fact_check(prompt: &str, text: &str, workspace: &Path) -> Value {
         "fields": fields,
         "facts": factual,
         "required": required
+    })
+}
+
+pub(crate) fn open_job_output(prompt: &str) -> Option<String> {
+    prompt
+        .to_ascii_lowercase()
+        .contains("with only the remaining open job")
+        .then(|| expected_path(prompt))
+        .flatten()
+}
+
+fn check_open_job(prompt: &str, text: &str, workspace: &Path) -> Value {
+    let output = expected_path(prompt);
+    let source = prompt
+        .split_whitespace()
+        .skip_while(|word| !word.eq_ignore_ascii_case("read"))
+        .nth(1)
+        .map(|name| name.trim_matches(['`', '"', '\'', ',', '.']))
+        .filter(|name| looks_like_file(name) && output.as_deref() != Some(*name));
+    let input = source.and_then(|name| {
+        let mut file = crate::paths::open_read(workspace, Path::new(name)).ok()?;
+        let mut contents = String::new();
+        file.read_to_string(&mut contents).ok()?;
+        Some(contents)
+    });
+    let answer = text.trim();
+    let answer = answer.strip_prefix("open:").unwrap_or(answer).trim();
+    let fields = !answer.is_empty() && answer.lines().count() == 1;
+    let factual = input.as_deref().is_some_and(|input| {
+        let mut open = input
+            .lines()
+            .filter_map(|line| line.trim().strip_prefix("open:"))
+            .map(str::trim);
+        open.next() == Some(answer) && open.next().is_none()
+    });
+    json!({
+        "ok": fields && factual,
+        "fields": fields,
+        "facts": factual,
+        "required": ["the answer must match the single open item in the named input"]
     })
 }
 
@@ -474,6 +518,41 @@ mod tests {
         let _ = fs::create_dir_all(root.join("workspace"));
         let _ = fs::create_dir_all(root.join("mind/jobs"));
         crate::state::Home::new(root)
+    }
+
+    #[test]
+    fn open_job_verification_checks_the_saved_answer() {
+        let home = home();
+        let workspace = home.workspace_dir();
+        let prompt = "Read shift.txt. Write next.txt with only the remaining open job.";
+        let source = workspace.join("shift.txt");
+        let output = workspace.join("next.txt");
+        for (input, answer, verified) in [
+            (
+                Some("warmup complete\nopen: check pressure\n"),
+                "unknown",
+                false,
+            ),
+            (Some("open: check pressure\n"), "check pressure", true),
+            (Some("open: check seal\n"), "open: check seal", true),
+            (
+                Some("open: check seal\nopen: check pressure\n"),
+                "check seal",
+                false,
+            ),
+            (None, "check seal", false),
+        ] {
+            if let Some(input) = input {
+                fs::write(&source, input).unwrap();
+            } else {
+                fs::remove_file(&source).unwrap();
+            }
+            bind(&home, "handover", prompt, SystemTime::now());
+            fs::write(&output, answer).unwrap();
+            let result = check(&home, "handover", &workspace, prompt);
+            assert_eq!(result["delivered"], true, "{result}");
+            assert_eq!(result["verified"], verified, "{result}");
+        }
     }
 
     #[test]

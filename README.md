@@ -1,52 +1,46 @@
 <h1 align="center">
-  <img src="docs/logo-banner.png" alt="Useless OS" width="720">
+  <img src="docs/logo-banner.png" alt="Useless OS" width="560">
 </h1>
 
-<p align="center"><strong>The dog sleeps. The machine remembers.</strong></p>
-
 <p align="center">
-  <a href="#investigate-a-failed-bench-test">Try the bench case</a> ·
-  <a href="#try-the-development-host">Boot locally</a> ·
-  <a href="#boot-without-a-model">Try Core</a> ·
-  <a href="#run-qwen-in-docker">Run Qwen</a> ·
-  <a href="docs/INDEX.md">Docs</a> ·
-  <a href="docs/RELEASE_READINESS.md">Release status</a>
+  <strong>Every AI agent deserves its own computer.</strong><br>
+  Your hardware. Your intelligence. Your rules.
 </p>
 
-**Useless OS gives an AI agent its own Debian computer.** Ask it why a test failed. It can read the log, write a report, and leave a file for the next shift to check. The local runtime decides which actions the agent can take.
+<p align="center">
+  <a href="#quickstart"><strong>Quickstart</strong></a> ·
+  <a href="#choose-a-build">Build a device</a> ·
+  <a href="#connect-your-own-agent">Connect an agent</a> ·
+  <a href="docs/INDEX.md">Docs</a> ·
+  <a href="docs/EVALUATION.md">Evaluate</a>
+</p>
 
-> **Experimental · `v0.1.0` branch.** The [release decision](docs/RELEASE_READINESS.md) is **HOLD**. The [`v0.0.3` tag](https://github.com/rpgeeganage/useless_os/tree/v0.0.3) describes an earlier build.
+**Useless OS gives an AI agent a Debian computer of its own.** It can keep files and memory between sessions, use a local model or a configured provider, and answer requests from other agents. You choose which actions the device permits.
 
-## Investigate a failed bench test
+## Why give an agent a computer?
 
-The camera dropped out. Seven minutes into the run, the bench stopped. Would you replace the camera?
+A developer can close their laptop while a test runs in the lab. The logs stay on the test rig, where a resident agent can read them. Other agents can ask that machine for a measurement, an investigation or a saved report.
 
-```text
-02:10 start
-02:11 temperature OK
-02:12 camera disconnected
-02:13 camera restored
-02:14 calibration PASS
-02:16 disk full while saving
-02:17 abort
-```
+| Another agent asks… | What the machine can do |
+| --- | --- |
+| “How much space is left?” | Call `disk.read` directly, without a model call. |
+| “Why did the test stop?” | Use a configured model to inspect the log and write a [report you can check](#why-did-the-test-stop). |
+| “Can I get that report tomorrow?” | Retrieve the saved file from the same caller's workspace when the device keeps its state. |
 
-The camera recovered. **The disk filled while saving** and the log shows no recovery before the abort. Compare [run 27](examples/bench/run-27.log) with [run 28](examples/bench/missing-28.log), where the honest answer is **unknown**.
+A signed policy limits the available actions. The runtime also checks the caller, how they connected and the resources available. [How a request works](docs/HOW_IT_WORKS.md) · [Current limits](docs/LIMITS.md)
 
-From the repository root, preview how a client would stage the log and read back the report. Then check the 100 evaluation cases. Both commands run offline with Python 3.12.
+## Quickstart
+
+Clone the project, then use the same branch as this page. Both examples run from the repository root without a model or API key.
 
 ```sh
-python3 examples/bench/client.py --dry-run
-python3 scripts/bench_eval.py --dry-run
+git clone https://github.com/rpgeeganage/useless_os.git
+cd useless_os
 ```
 
-These commands check the fixtures and print a request plan. The [reference report](examples/bench/expected/report-27.txt) is the answer key. For a live run, choose a [permitted model](docs/LLM.md#modes), start in a fresh workspace and retrieve the actual report. [Walk through the case →](examples/bench/README.md)
+### Try the development host
 
-## Try the development host
-
-Hide the dog treats. Boot again. See if the machine remembers.
-
-On macOS or Linux with Cargo installed, use a disposable copy of the signing inputs. Keep this terminal open for the rest of the example.
+**The dog sleeps. The machine remembers.** On macOS or Linux with a current stable Cargo toolchain, check real disk space, hide the treats and boot again. Keep this terminal open. The copy of `trusted` matters because `init` signs the directory you give it.
 
 ```sh
 cargo build --locked
@@ -54,89 +48,101 @@ DEMO=$(mktemp -d)
 cp -R trusted "$DEMO/trusted"
 target/debug/useless --home "$DEMO/home" --trusted "$DEMO/trusted" init
 target/debug/useless --home "$DEMO/home" boot
+target/debug/useless --home "$DEMO/home" do disk.read
 target/debug/useless --home "$DEMO/home" do memory.write treats --text "Top shelf, behind the oats."
 target/debug/useless --home "$DEMO/home" boot
 target/debug/useless --home "$DEMO/home" do memory.find oats
 ```
 
-The write prints `remembered treats`. The search finds it by the word `oats` after a second boot. The host uses a stub that echoes prompts. Here `do` calls the memory actions directly, so you can try real storage without downloading a model.
+Look for a disk-space reading, `remembered treats` and then **Top shelf, behind the oats.** The `do` commands use the machine's storage directly. Chat on this host starts with a test driver that echoes prompts.
 
-### Open the console
+<details>
+<summary><strong>Open the web console and discover the agent</strong></summary>
+
+Keep using the same terminal so `DEMO` points to the home you just created.
 
 ```sh
 target/debug/useless --home "$DEMO/home" web --listen 127.0.0.1:8787
 ```
 
-Open [the console](http://127.0.0.1:8787). **Talk** starts a conversation, **Features** shows what the hardware can run, and **Agents** lists the protocols. [Operator guide](docs/GUIDE.md) · [Commands](docs/CLI.md) · [Stop the demo](docs/GUIDE.md#11-stop-and-reset)
-
-> [!IMPORTANT]
-> There is no factory passphrase. A fresh loopback listener allows local development access. Other bind addresses require authentication immediately. [Enroll locally](docs/LEARN.md#2-initial-passphrases) before forwarding traffic, including through a local reverse proxy.
-
-## Boot without a model
-
-**Core** starts with no model download. [Build the Core image](docs/DOCKER.md#build-core), then ask the machine how much disk space it has.
-
-```sh
-docker run --rm --platform linux/arm64 useless-os:core do disk.read
-```
-
-Core can run a named action immediately. Ask for a natural-language diagnosis and it returns `inference_unavailable` until you [connect a provider](docs/LLM.md#configure-remote). For on-device reasoning, use the local image below.
-
-## Run Qwen in Docker
-
-The Local image runs Qwen3 4B with `llama.cpp`. [Download the model and build the image](docs/DOCKER.md#build) before running the development console.
-
-```sh
-docker run --rm -it --platform linux/arm64 --memory 8g useless-os:cli
-```
-
-This example discards state on exit. For another visit, [keep the home and its signed inputs together](docs/DOCKER.md#storage-and-cold-start).
-
-| Choose a profile | What you get |
-| --- | --- |
-| [Development](profiles/README.md) | Try the host stub, Core, local Qwen or a configured remote provider. Explore memory, guests and operator tools. |
-| [Bench](profiles/bench/policy.json) | Explicit image build. Twelve actions for inspecting the device, reading evidence and writing reports. No guests or outbound fetches. [Enroll two callers locally](docs/DOCKER.md#enroll-bench-callers) before the network trial. |
-
-## How a request runs
-
-```mermaid
-flowchart LR
-  human["Console · Web · intend"] --> owner["Resident agent"]
-  client["A2A · ACP"] --> owner
-  owner -->|Requests an action| gate{"Allowed?"}
-  direct["do · A2C"] --> gate
-  gate -->|Yes| action["Run the action"]
-  gate -->|No| refusal["Return the reason"]
-  style owner fill:#ffe5bf,stroke:#f96e1b,color:#1b1411
-  style gate fill:#1b1411,stroke:#85f99e,color:#85f99e
-```
-
-The agent reads signed [skills](docs/SKILLS.md) for guidance. The runtime checks who made the request, which actions the [policy](docs/POLICY.md) allows, and whether the device has capacity. [Follow a single request →](docs/HOW_IT_WORKS.md)
-
-## Connect an agent
-
-With the web console running, discover the device from a second terminal.
+Open [the console](http://127.0.0.1:8787). Try **Talk**, explore **Features**, or inspect the public agent card from a second terminal.
 
 ```sh
 curl -fsS http://127.0.0.1:8787/.well-known/agent-card.json
 ```
 
-| Interface | Use it for |
-| --- | --- |
-| **A2A** · `/a2a` | Ask the resident agent to investigate the log. Retrieve the task by ID. |
-| **ACP** · `/acp` or `useless acp` | Keep a conversation open from an editor. |
-| **A2C** · `/a2c` | Stage a file or retrieve the report directly with a named action. |
+A fresh loopback home allows local access without a passphrase. Keep this demo on loopback. [Enroll locally](docs/LEARN.md#2-initial-passphrases) before forwarding traffic, including through a reverse proxy.
 
-Use the same named enrollment to stage, investigate and retrieve. A second enrollment gets a separate workspace. [Protocol examples](docs/LEARN.md#6-call-the-device-as-an-external-agent) · [Access rules](docs/POLICY.md#caller-routes)
+Press Ctrl+C in the first terminal to stop the listener. [Stop and reset the demo](docs/GUIDE.md#11-stop-and-reset)
 
-## Explore the project
+</details>
 
-| I want to… | Start here |
-| --- | --- |
-| Understand boot, memory and recovery | [Architecture](docs/architecture.md) · [State](docs/STATE.md) · [Trust](docs/TRUSTED_SOURCE.md) |
-| Build a device | [Models](docs/LLM.md) · [Docker](docs/DOCKER.md) · [ISO, VM and Pi](docs/IMAGE.md) |
-| Evaluate the project | [Tests](docs/TEST.md) · [Limits](docs/LIMITS.md) · [Pilot](docs/PILOT.md) · [Evidence](docs/RELEASE_READINESS.md) |
+### Preview the bench case
+
+With Python 3.12 you can inspect the request plan and validate the 100 case definitions offline.
+
+```sh
+python3 examples/bench/client.py --dry-run
+python3 scripts/bench_eval.py --dry-run
+```
+
+The model stays off during both checks. To try a real investigation, [start with one live case](docs/EVALUATION.md#2-prepare-a-disposable-device).
+
+## Choose a build
+
+| I want to… | Start here | What runs |
+| --- | --- | --- |
+| Run actions without model weights | [Core](docs/DOCKER.md#build-core) | Direct actions such as `disk.read`. Add a [remote provider](docs/LLM.md#configure-remote) for reasoning. |
+| Keep inference on the device | [Local](docs/DOCKER.md#build) | Qwen3 4B with `llama.cpp` in a development container. |
+| Restrict the agent to bench work | [Bench](docs/DOCKER.md#profiles) | Twelve actions, local inference and [local caller enrollment](docs/DOCKER.md#enroll-bench-callers). |
+| Boot a virtual machine | [ISO and disk builds](docs/IMAGE.md) | Debian with the selected appliance inputs. Check [tested targets](docs/RELEASE_READINESS.md) before choosing hardware. |
+
+For a persistent container, [keep both volumes](docs/DOCKER.md#storage-and-cold-start). One holds the device's state. The other holds the inputs it signed.
+
+## Connect your own agent
+
+Use the same named account across protocols to keep access to its files. Try the [reference client](examples/bench/client.py) with a working model and a second enrollment to check isolation.
+
+| Step | Interface | What to check |
+| --- | --- | --- |
+| 1. Stage | **A2C** · `file.write` | The caller wrote `run-27.log`. |
+| 2. Investigate | **A2A** · `SendMessage` | Keep the task ID and inspect its final state. |
+| 3. Collect | **A2C** · `file.read` | Retrieve `report-27.txt` and compare it with the log. |
+| 4. Check isolation | **A2C** · second caller | Verify that a different, authenticated caller cannot read the report. |
+
+For an editor conversation, use **ACP** over `/acp` or `useless acp`. [Protocol examples](docs/LEARN.md#6-call-the-device-as-an-external-agent) · [Trace a request](docs/HOW_IT_WORKS.md) · [Caller permissions](docs/POLICY.md#caller-routes)
+
+**Tested with OpenClaw.** OpenClaw `2026.12.19` sent an A2A message to a development device. The stub echoed the prompt and returned a completed task. An unauthenticated request returned HTTP 401. This trial checked messaging and authentication. [See the peer trial](docs/RELEASE_READINESS.md#device).
+
+## Why did the test stop?
+
+Your test rig stops after seven minutes. The camera raised the first alarm. **Would you replace it?**
+
+In this example, your test automation sends the resident agent a log called [`run-27.log`](examples/bench/run-27.log). **27 is the test run number.** The agent’s job is to work out which fault was still unresolved when the test stopped.
+
+[![Timeline of sample test run 27. The camera disconnected at 02:12 and recovered at 02:13. The disk filled while saving at 02:16. The test stopped at 02:17.](docs/run-27.svg)](examples/bench/run-27.log)
+
+<details>
+<summary><strong>See the expected diagnosis</strong></summary>
+
+The camera came back at 02:13. Calibration passed a minute later. **The disk filled while saving**, and the log records no recovery before the abort. Check available storage before replacing the camera.
+
+Now compare [the log from test run 28](examples/bench/missing-28.log). It records a start, a temperature check and an abort. The cause is **unknown**.
+
+These are the [run 27](examples/bench/expected/report-27.txt) and [run 28](examples/bench/expected/missing-28.txt) reference answers. Use them to check the file a model actually returns.
+
+</details>
+
+## Help test Useless OS
+
+Useless OS is experimental. [Try a single case or compare two builds](docs/EVALUATION.md) at your own pace. Check [recorded results](docs/RELEASE_READINESS.md) for the revision you're using.
+
+**Did the agent finish the job or just finish talking?** [Turn on local evaluation](docs/ONLINE_EVAL.md) to see which completed A2A tasks failed their file checks. Review a failure, keep a synthetic regression case or [let another agent check the results](docs/EVAL_API.md) with a read-only token. Collection is off by default and nothing uploads automatically.
+
+A useful first contribution is a small, anonymized log where the obvious diagnosis is wrong. Include the expected answer and the lines that support it. For a bug report, include the commit, profile, steps and observed result. Leave out tokens, passphrases and private logs.
+
+[Operator guide](docs/GUIDE.md) · [Commands](docs/CLI.md) · [Architecture](docs/architecture.md) · [Tests](docs/TEST.md) · [Open work](docs/DEVELOPMENT_PLAN.md)
 
 ## License
 
-Free for non-commercial use under the [license](LICENSE). Commercial use requires prior written permission from Ruwan Geeganage.
+Useless OS is [free for non-commercial use](LICENSE). Commercial use requires prior written permission from Ruwan Geeganage.

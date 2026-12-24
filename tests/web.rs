@@ -1540,6 +1540,102 @@ fn t04_identity_table_rejects_unknown_and_revoked_credentials() {
     useless_os::owner::stop(&useless_os::state::Home::new(auth_root.join("var")));
 }
 
+fn http_status(response: &str) -> u16 {
+    response
+        .lines()
+        .next()
+        .and_then(|line| line.split_whitespace().nth(1))
+        .and_then(|status| status.parse().ok())
+        .expect("HTTP status line")
+}
+
+#[test]
+fn evaluation_bearer_reads_only_its_own_activity_over_http_and_a2c() {
+    let root = temp_root();
+    std::env::set_var("USELESS_BIN", env!("CARGO_BIN_EXE_useless"));
+    let runtime = Runtime::new(root.join("var"), root.join("trusted"));
+    runtime.init().unwrap();
+    runtime.boot().unwrap();
+    let home = runtime.home.clone();
+    write_caller_hash(&home.root, "caller-pass");
+    let ordinary = useless_os::auth::issue_caller(&home, "desk").unwrap();
+    let ordinary = ordinary.split_whitespace().last().unwrap();
+    let cli = |args: &[&str]| {
+        let result = Command::new(env!("CARGO_BIN_EXE_useless"))
+            .arg("--home")
+            .arg(&home.root)
+            .arg("eval")
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        serde_json::from_slice::<serde_json::Value>(&result.stdout).unwrap()
+    };
+    cli(&["enable"]);
+    let grant = cli(&["grant", "desk", "--export"]);
+    let reader = grant["token"].as_str().unwrap();
+    assert_eq!(cli(&["grants"])[0]["caller"], "desk");
+    runtime.execute("time.read", None, None).unwrap();
+    let addr = format!("127.0.0.1:{}", free_port());
+    let listen = addr.clone();
+    thread::spawn(move || {
+        let _ = web::run(runtime, &listen);
+    });
+    wait_http(&addr);
+    for token in ["", ordinary] {
+        assert_eq!(http_status(&get_auth(&addr, "/eval/v1/status", token)), 401);
+    }
+    assert_eq!(http_status(&get_auth(&addr, "/api/status", reader)), 403);
+    assert_eq!(http_status(&get_auth(&addr, "/eval/v1/cases", reader)), 403);
+    assert!(get_auth(&addr, "/eval/v1/status", reader).contains(r#""events":0"#));
+    let task = post_json(
+        &addr,
+        "/a2a",
+        ordinary,
+        r#"{"message":{"role":"ROLE_USER","parts":[{"text":"private request"}]}}"#,
+    );
+    assert!(task.contains("TASK_STATE_COMPLETED"), "{task}");
+    let export = get_auth(&addr, "/eval/v1/export?limit=1", reader);
+    assert_eq!(http_status(&export), 200);
+    let (headers, body) = export.split_once("\r\n\r\n").unwrap();
+    let headers = headers.to_lowercase();
+    assert!(headers.contains("application/x-ndjson"));
+    assert!(headers.contains("cache-control: no-store"));
+    assert!(headers.contains("x-useless-next-cursor:"));
+    assert!(!body.contains("private request"));
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(body).unwrap()["origin"],
+        "A2A"
+    );
+    let tools = get_auth(&addr, "/a2c/tools", reader);
+    assert!(tools.contains("eval.export") && !tools.contains("file.read"));
+    let action = post_json(
+        &addr,
+        "/a2c",
+        reader,
+        r#"{"type":"ACTION","seq":1,"tool":"eval.report","args":{"since":"1h"}}"#,
+    );
+    assert!(action.contains(r#""status":"success""#), "{action}");
+    let denied = post_json(
+        &addr,
+        "/a2c",
+        reader,
+        r#"{"type":"ACTION","tool":"file.read"}"#,
+    );
+    assert!(denied.contains("PERMISSION_DENIED"));
+    assert_eq!(cli(&["revoke", "desk"])["revoked"], true);
+    assert_eq!(
+        http_status(&get_auth(&addr, "/eval/v1/status", reader)),
+        401
+    );
+    assert_eq!(http_status(&get_auth(&addr, "/a2c/tools", ordinary)), 200);
+    useless_os::owner::stop(&home);
+}
+
 #[test]
 fn t05_named_tokens_reach_protocol_routes_only() {
     let root = temp_root();
@@ -1577,13 +1673,10 @@ fn t05_named_tokens_reach_protocol_routes_only() {
             _ => r#"{"type":"HANDSHAKE","seq":1,"session_id":"t05"}"#,
         };
         let reply = post_json(&addr, path, &desk, body);
-        assert!(
-            !reply.contains("403") && !reply.contains("401"),
-            "{path} {reply}"
-        );
+        assert_eq!(http_status(&reply), 200, "{path} {reply}");
     }
     let tools = get_auth(&addr, "/a2c/tools", &desk);
-    assert!(!tools.contains("403") && !tools.contains("401"), "{tools}");
+    assert_eq!(http_status(&tools), 200, "{tools}");
     for path in [
         "/api/turn",
         "/api/history",
@@ -1597,15 +1690,12 @@ fn t05_named_tokens_reach_protocol_routes_only() {
         } else {
             get_auth(&addr, path, &desk)
         };
-        assert!(reply.contains("403"), "{path} {reply}");
+        assert_eq!(http_status(&reply), 403, "{path} {reply}");
     }
     assert_eq!(fs::read_to_string(&marker).unwrap(), "owner-only");
-    assert!(get_auth(&addr, "/api/status", &operator).contains("200"));
+    assert_eq!(http_status(&get_auth(&addr, "/api/status", &operator)), 200);
     let hello = get_auth(&addr, "/api/hello", "");
-    assert!(
-        hello.contains("200") || hello.contains("useless"),
-        "{hello}"
-    );
+    assert_eq!(http_status(&hello), 200, "{hello}");
     useless_os::owner::stop(&useless_os::state::Home::new(root.join("var")));
 }
 

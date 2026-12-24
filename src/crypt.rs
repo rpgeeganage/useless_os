@@ -151,7 +151,7 @@ fn decrypt_file(home: &Home, sealed_path: &std::path::Path, key: &[u8; 32]) -> R
     Ok(())
 }
 
-fn seal(key: &[u8; 32], plain: &[u8]) -> Result<Vec<u8>, String> {
+pub(crate) fn seal(key: &[u8; 32], plain: &[u8]) -> Result<Vec<u8>, String> {
     let cipher_key = Key::try_from(key.as_slice()).map_err(|_| "bad key".to_string())?;
     let cipher = ChaCha20Poly1305::new(&cipher_key);
     let nonce_bytes = random_bytes(12);
@@ -165,7 +165,7 @@ fn seal(key: &[u8; 32], plain: &[u8]) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
-fn open_sealed(key: &[u8; 32], sealed: &[u8]) -> Result<Vec<u8>, String> {
+pub(crate) fn open_sealed(key: &[u8; 32], sealed: &[u8]) -> Result<Vec<u8>, String> {
     if sealed.len() < 12 {
         return Err("ciphertext is too short".into());
     }

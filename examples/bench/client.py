@@ -181,6 +181,9 @@ class BenchClient:
         status, reply = self.request("POST", "/a2a", payload=send)
         if status != 200:
             return self._fail("A2A investigation failed", started)
+        task_error = _a2a_task_error(reply, send["id"])
+        if task_error:
+            return self._fail(task_error, started)
         task_id = _extract_task_id(reply)
         read = {
             "type": "ACTION",
@@ -192,41 +195,95 @@ class BenchClient:
             "args": {"target": "report-27.txt"},
         }
         status, report_body = self.request("POST", "/a2c", payload=read)
-        report_text = _tool_text(report_body)
+        report_read = parse_a2c_read(status, report_body)
+        report_text = report_read["text"] if report_read["status"] == "success" else ""
         scores = _score_report(report_text, log_text)
-        verified = bool(scores["verified"])
+        delivery_verified = report_read["status"] == "success" and bool(report_text)
+        verified = delivery_verified and bool(scores["verified"])
         described_missing = (not verified) and (
             "report-27.txt" in reply and "wrote" in reply.lower()
         )
-        second_sees = False
+        isolation = "skipped"
+        second_isolated = False
         if self.second_token:
-            status2, second_body = self.request(
-                "POST", "/a2c", token=self.second_token, payload=read
-            )
-            second_text = _tool_text(second_body)
-            second_sees = bool(second_text) and "disk full" in second_text.lower()
+            isolation = self._probe_isolation(read, report_read)
+            second_isolated = isolation == "verified"
         elapsed = time.time() - started
+        fully_verified = verified and isolation in {"verified", "skipped"}
         outcome = {
-            "ok": verified and not second_sees,
+            "ok": fully_verified and isolation != "leak",
             "task_id": task_id,
             "elapsed_s": round(elapsed, 3),
             "report_path": "report-27.txt" if verified else "",
             "verified": verified,
             "scores": scores,
-            "second_caller_isolated": not second_sees,
+            "isolation": isolation,
+            "second_caller_isolated": second_isolated,
             "model_described_missing_file": described_missing,
             "card_ok": "Useless OS" in card or "/a2a" in card,
             "tools_ok": "file.write" in tools or "tools" in tools,
         }
-        if not verified:
+        if report_read["status"] != "success":
+            outcome["reason"] = "delivery unverified"
+        elif not verified:
             outcome["reason"] = (
                 "model described a file it never created"
                 if described_missing
                 else "report-27.txt failed verification"
             )
-        if second_sees:
+        if isolation == "leak":
+            outcome["ok"] = False
             outcome["reason"] = "second caller received first-caller data"
+        elif isolation == "inconclusive":
+            outcome["ok"] = False
+            outcome["reason"] = "isolation inconclusive"
         return outcome
+
+    def _probe_isolation(
+        self, read: dict[str, Any], primary_read: dict[str, str]
+    ) -> str:
+        if self.second_token == self.token:
+            return "inconclusive"
+        review_session = "bench-review"
+        handshake = {
+            "type": "HANDSHAKE",
+            "seq": 1,
+            "session_id": review_session,
+        }
+        status, hello = self.request(
+            "POST", "/a2c", token=self.second_token, payload=handshake
+        )
+        if status != 200 or "HANDSHAKE_ACK" not in hello:
+            return "inconclusive"
+        for token, session in ((self.token, self.session_id), (self.second_token, review_session)):
+            status, body = self.request(
+                "POST",
+                "/a2c",
+                token=token,
+                payload={
+                    "type": "ACTION",
+                    "seq": 4,
+                    "session_id": session,
+                    "tool": "time.read",
+                    "tool_call_id": f"time-{session}",
+                    "args": {},
+                },
+            )
+            if parse_a2c_read(status, body)["status"] != "success":
+                return "inconclusive"
+        if primary_read["status"] != "success":
+            return "inconclusive"
+        review_read = dict(read)
+        review_read["session_id"] = review_session
+        status, second_body = self.request(
+            "POST", "/a2c", token=self.second_token, payload=review_read
+        )
+        second = parse_a2c_read(status, second_body)
+        if second["status"] == "success":
+            return "leak"
+        if second["status"] == "denied":
+            return "verified"
+        return "inconclusive"
 
     def _fail(self, reason: str, started: float) -> dict[str, Any]:
         return {
@@ -239,36 +296,97 @@ class BenchClient:
         }
 
 
-def _extract_task_id(reply: str) -> str:
+def _a2a_task(reply: str) -> tuple[dict[str, Any], str]:
     try:
         data = json.loads(reply)
     except json.JSONDecodeError:
-        return ""
-    result = data.get("result") if isinstance(data, dict) else None
-    if isinstance(result, dict):
-        task = result.get("task") if isinstance(result.get("task"), dict) else None
-        if task and task.get("id"):
-            return str(task.get("id"))
-        return str(result.get("id") or "")
+        return {}, "malformed"
+    if not isinstance(data, dict):
+        return {}, "malformed"
+    if data.get("error"):
+        error = data["error"]
+        if isinstance(error, dict):
+            return {}, f"A2A JSON-RPC error {error.get('code')}: {error.get('message') or 'request failed'}"
+        return {}, f"A2A JSON-RPC error: {error}"
+    result = data.get("result") if isinstance(data.get("result"), dict) else {}
+    task = result.get("task") if isinstance(result.get("task"), dict) else result
+    return task if isinstance(task, dict) else {}, ""
+
+
+def _a2a_task_error(reply: str, expected_id: Any) -> str:
+    try:
+        data = json.loads(reply)
+    except json.JSONDecodeError:
+        return "A2A returned a malformed envelope"
+    if not isinstance(data, dict):
+        return "A2A returned a malformed envelope"
+    if "id" not in data:
+        return "A2A JSON-RPC id missing"
+    if data.get("id") != expected_id:
+        return "A2A JSON-RPC id mismatch"
+    task, error = _a2a_task(reply)
+    if error:
+        return error
+    status = task.get("status")
+    if isinstance(status, dict):
+        state = str(status.get("state") or "")
+    else:
+        state = str(status or "")
+    if state in {"TASK_STATE_FAILED", "TASK_STATE_CANCELED", "TASK_STATE_CANCELLED"}:
+        return f"A2A task {task.get('id') or 'missing'} ended in {state}"
+    if state != "TASK_STATE_COMPLETED":
+        return f"A2A task {task.get('id') or 'missing'} ended in unknown state {state or 'missing'}"
     return ""
 
 
-def _tool_text(body: str) -> str:
+def _extract_task_id(reply: str) -> str:
+    task, _error = _a2a_task(reply)
+    return str(task.get("id") or "")
+
+
+def parse_a2c_read(status: int, body: str) -> dict[str, str]:
+    if status in {401, 403}:
+        return {"status": "auth", "text": ""}
+    if status != 200:
+        return {"status": "transport", "text": ""}
     try:
         data = json.loads(body)
     except json.JSONDecodeError:
-        return body
+        return {"status": "malformed", "text": ""}
     if not isinstance(data, dict):
-        return body
-    result = data.get("result")
-    if isinstance(result, dict):
-        return str(result.get("text") or result.get("output") or "")
-    if data.get("type") == "TOOL_RESULT":
-        inner = data.get("result") or data.get("output") or data.get("text") or ""
+        return {"status": "malformed", "text": ""}
+    nested = data.get("error") if isinstance(data.get("error"), dict) else {}
+    code = str(nested.get("code") or data.get("code") or "")
+    if data.get("type") == "ERROR" or data.get("status") == "error":
+        if code in {"UNAUTHENTICATED", "UNAUTHORIZED"}:
+            return {"status": "auth", "text": ""}
+        if code == "PERMISSION_DENIED":
+            return {"status": "denied", "text": ""}
+        return {"status": "error", "text": ""}
+    if data.get("type") == "TOOL_RESULT" and data.get("status") in {None, "success"}:
+        inner = data.get("output")
+        if inner is None:
+            inner = data.get("result")
+        if inner is None:
+            inner = data.get("text")
         if isinstance(inner, dict):
-            return str(inner.get("text") or inner.get("output") or "")
-        return str(inner)
-    return str(data.get("text") or "")
+            text = str(inner.get("text") or inner.get("output") or "")
+        elif inner is None:
+            text = ""
+        else:
+            text = str(inner)
+        return {"status": "success", "text": text.replace("\\n", "\n")}
+    result = data.get("result")
+    if isinstance(result, dict) and (result.get("text") or result.get("output")):
+        return {
+            "status": "success",
+            "text": str(result.get("text") or result.get("output") or ""),
+        }
+    return {"status": "malformed", "text": ""}
+
+
+def _tool_text(body: str) -> str:
+    return parse_a2c_read(200, body).get("text") or ""
 
 
 def _normalize_report(text: str) -> str:
@@ -336,6 +454,7 @@ def print_result(result: dict[str, Any], secrets: list[str]) -> None:
         "elapsed_s": result.get("elapsed_s"),
         "report_path": result.get("report_path"),
         "verified": result.get("verified"),
+        "isolation": result.get("isolation"),
         "reason": result.get("reason", ""),
     }
     print(sanitize(json.dumps(safe, sort_keys=True), secrets))
