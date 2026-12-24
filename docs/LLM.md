@@ -17,6 +17,8 @@ Local image manifests pin the Qwen3-4B-Instruct-2507 GGUF. The Core image has no
 
 Local and stub manifests name a relative model file and its SHA-256. Keep that file under the trusted directory. Core uses an empty file path. Missing runtime settings default to a 2048-token context, 512 output tokens and four threads. [Driver implementation](../src/llm.rs)
 
+After boot, `home/vault/llm.json` is the installed manifest. Its `model` field is an object with `name` and `file`. `home/llm.json` is runtime state, and that file stores `model` as a string. A live preflight reads the vault manifest. If the vault file is missing or malformed, the status is `UNRUN` with an installed-manifest reason. Presence of the named weights file proves only that the file exists.
+
 ## Modes
 
 | Mode | Signed driver | Reasoning |

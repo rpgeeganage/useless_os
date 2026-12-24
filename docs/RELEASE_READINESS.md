@@ -56,7 +56,7 @@ See [the development history](DEVELOPMENT_PLAN.md#earlier-observations) for olde
 | Development fake-provider investigation | **PASS** · A configured loopback provider wrote `report-27.txt`. The job checker verified the remaining disk fault. Caller B could not read the report. Desktop and phone Device forms saved a dummy key, probed Ready, and kept the key off the page. This is not a live Groq result. |
 | Groq manual check | **PASS** on a disposable Development home from `c788dd3`. The Device form saved `https://api.groq.com/openai/v1` and `qwen/qwen3.8-27b`. The key was stored through the secret endpoint used by the password field, mode `0600`. Probe returned ready. One language turn asked for free disk space and applied `disk.read`. Status, history, receipts and the page omitted the key. The first ordinary-language reply named the signed stub model rather than the remote model. An earlier turn on `b095979` with `openai/gpt-oss-20b` failed because the provider rejected more than 128 tools. Named `015c90d` images do not include this host fix. |
 | Groq investigation and isolation | **PASS** for facts on a disposable Development home from `ff80859` with `qwen/qwen3.8-27b`. Task `task-acefbccc6f325765` completed in 5.414 seconds. The retrieved `report-27.txt` named `disk full while saving` as the unresolved cause and named the camera disconnect as the recovered issue. Delivery, fields and facts passed. The device job checker left `verified: true`. Caller B was denied. A missing-evidence report on caller B, task `task-039c7f4470781bc8`, kept `unknown`. Earlier Groq attempts on `fb1b140` **FAIL**ed: task `task-4a429f58a79ff980` wrote a truncated unlabeled report, and task `task-bc25e2f9d9074f81` named both facts in headings without colons, so that revision's checkers left it unverified. Two later `ff80859` attempts retrieved verified reports, but those A2A tasks ended at the tool-round limit after extra appends. The uncertainty line in the completed report is only `-`. Named `015c90d` images do not include this host fix. |
-| Full live evaluation | **BLOCKED** · The [live runner](../examples/bench/README.md#live-evaluation-runner) can attempt the scored cases. No scored 80-case live run is recorded here. Fake-transport tests do not prove model inference. |
+| Full live evaluation | **BLOCKED** · The [live runner](../examples/bench/README.md#live-evaluation-runner) can attempt the scored cases. No scored 80-case live run is recorded here. Fake-transport tests do not prove model inference. A `--summary --live` label is not a live pass. |
 
 Local Qwen is optional Local-mode evidence. It is not a release requirement. Earlier named-image Qwen runs remain historical: `015c90d` task `task-59b6c647feb334d0` named the disk fault and wrote `recovered issue: None`.
 
@@ -91,3 +91,16 @@ Record routine intervention as a failure of independent operation even if the fi
 1. Full live evaluation still needs a scored live run with attributable per-case records. The runner can attempt that run. Physical Pi boot, a named hardware target, seven-day soak, independent review and the five-developer pilot stay later. Named Docker images stay `015c90d` until the appliance binary changes.
 
 When the candidate changes, start a new record with its commit, local changes, device, profile and model. Retain the earlier evidence under its original revision.
+
+## `fixes_0` evaluator and checker fixes
+
+This note covers the evaluator and documentation fixes on `fixes_0` from base `88fd00e`. HOLD remains. These checks qualify the runner and checkers only.
+
+| Check | Result |
+| --- | --- |
+| Python 3.13.2 bench, client, release-manifest and docs tests | **PASS** on this Mac after the review follow-up. 98 `test_bench*.py` tests, 12 client tests, 11 docs tests and 9 release-manifest tests. |
+| Documentation checker and dry runs | **PASS** for `scripts/check_docs.py` and the client, evaluator and soak dry runs. |
+| `cargo build --locked`, fmt and Clippy | **PASS** in the independent review using `/Users/ruwan/.cargo/bin/cargo`. |
+| `cargo test --locked --no-fail-fast` | **FAIL** once on `f26_named_a2c_discovers_and_rehearses` (`http 127.0.0.1:64262 returned no body`). Isolated and serial reruns passed. |
+| Python 3.12 | **UNRUN**. `python3.12` is not installed. |
+| Live 80-case evaluation, real provider, Docker/ISO/Pi, soak, publication | **UNRUN**. |

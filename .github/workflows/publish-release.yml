@@ -20,6 +20,8 @@ jobs:
     steps:
       - name: Check out the tree
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Download changelog
         uses: actions/download-artifact@v4
@@ -52,10 +54,28 @@ jobs:
           run-id: ${{ inputs.run_id }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Bind the selected tag to the build revision
+        id: revision
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          tag_sha=$(git rev-list -n 1 "${{ inputs.tag }}")
+          run_sha=$(gh run view "${{ inputs.run_id }}" --json headSha --jq .headSha)
+          if [ -z "$tag_sha" ] || [ -z "$run_sha" ]; then
+            echo "could not resolve tag or build revision" >&2
+            exit 1
+          fi
+          if [ "$tag_sha" != "$run_sha" ]; then
+            echo "tag ${{ inputs.tag }} is $tag_sha but run ${{ inputs.run_id }} is $run_sha" >&2
+            exit 1
+          fi
+          echo "sha=$tag_sha" >> "$GITHUB_OUTPUT"
+
       - name: Require complete release manifests
         run: |
           chmod +x scripts/check_release_manifest.py scripts/pack-asset.sh
-          python3 scripts/check_release_manifest.py dist-check --require --profile core
+          python3 scripts/check_release_manifest.py dist-check --release-set --revision "${{ steps.revision.outputs.sha }}" --profile core
 
       - name: Create a draft GitHub release
         env:

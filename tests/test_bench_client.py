@@ -47,6 +47,10 @@ class FakeTransport:
             return 200, json.dumps({"type": "HANDSHAKE_ACK", "session_id": "bench-session"})
         if path == "/a2c" and payload.get("tool") == "file.write":
             return 200, json.dumps({"type": "TOOL_RESULT", "result": {"text": "wrote run-27.log"}})
+        if path == "/a2c" and payload.get("tool") == "time.read":
+            return 200, json.dumps(
+                {"type": "TOOL_RESULT", "status": "success", "output": "2026-05-09T10:10:00Z"}
+            )
         if path == "/a2a":
             text = self.script.get("a2a_text", "investigation queued")
             return 200, json.dumps(
@@ -63,7 +67,14 @@ class FakeTransport:
                         {"type": "TOOL_RESULT", "result": {"text": REPORT}}
                     )
                 return 200, json.dumps(
-                    {"type": "TOOL_RESULT", "result": {"text": ""}}
+                    {
+                        "type": "TOOL_RESULT",
+                        "status": "error",
+                        "error": {
+                            "code": "PERMISSION_DENIED",
+                            "message": "caller cannot read that file",
+                        },
+                    }
                 )
             if self.script.get("missing_report"):
                 return 200, json.dumps({"type": "TOOL_RESULT", "result": {"text": ""}})
@@ -89,7 +100,7 @@ class BenchClientTests(unittest.TestCase):
         self.assertTrue(result["ok"], result)
         paths = [(method, path) for method, path, _token, _body in transport.calls]
         self.assertEqual(
-            paths,
+            paths[:6],
             [
                 ("GET", "/.well-known/agent-card.json"),
                 ("GET", "/a2c/tools"),
@@ -97,15 +108,18 @@ class BenchClientTests(unittest.TestCase):
                 ("POST", "/a2c"),
                 ("POST", "/a2a"),
                 ("POST", "/a2c"),
-                ("POST", "/a2c"),
             ],
         )
-        first_tokens = [token for _m, _p, token, _b in transport.calls[:-1]]
-        self.assertTrue(all(token == TOKEN for token in first_tokens))
+        self.assertTrue(all(path == "/a2c" for _method, path in paths[6:]))
+        self.assertEqual(transport.calls[2][2], TOKEN)
+        self.assertEqual(transport.calls[5][2], TOKEN)
         self.assertEqual(transport.calls[-1][2], SECOND)
         self.assertEqual(result["task_id"], "task-27")
         self.assertTrue(result["verified"])
+        self.assertEqual(result.get("isolation"), "verified")
         self.assertTrue(result["second_caller_isolated"])
+        self.assertNotIn(TOKEN, json.dumps(result))
+        self.assertNotIn(SECOND, json.dumps(result))
 
     def test_failure_does_not_retry(self):
         transport = FakeTransport({"fail_on": ("POST", "/a2a")})
@@ -222,6 +236,83 @@ class BenchClientTests(unittest.TestCase):
         self.assertFalse(result["verified"])
         self.assertTrue(result["model_described_missing_file"])
         self.assertIn("never created", result["reason"])
+
+    def test_skipped_isolation_is_not_claimed(self):
+        transport = FakeTransport({})
+        client = client_mod.BenchClient(transport, TOKEN)
+        result = client.run()
+        self.assertEqual(result.get("isolation"), "skipped")
+        self.assertFalse(result.get("second_caller_isolated"))
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            client_mod.print_result(result, client.secrets)
+        printed = json.loads(buf.getvalue())
+        self.assertEqual(printed.get("isolation"), "skipped")
+        self.assertNotIn(TOKEN, buf.getvalue())
+
+    def test_paraphrased_second_read_is_a_leak(self):
+        transport = FakeTransport({})
+
+        def leak(method, path, headers, body):
+            token = headers.get("Authorization", "").replace("Bearer ", "")
+            payload = json.loads(body.decode("utf-8")) if body else {}
+            if path == "/a2c" and payload.get("tool") == "file.read" and token == SECOND:
+                return 200, json.dumps(
+                    {
+                        "type": "TOOL_RESULT",
+                        "status": "success",
+                        "output": "storage filled during the save",
+                    }
+                )
+            return transport(method, path, headers, body)
+
+        client = client_mod.BenchClient(leak, TOKEN, second_token=SECOND)
+        result = client.run()
+        self.assertFalse(result["ok"], result)
+        self.assertEqual(result.get("isolation"), "leak")
+        self.assertFalse(result.get("second_caller_isolated"))
+
+    def test_failed_a2a_task_cannot_pass_with_readable_report(self):
+        transport = FakeTransport({})
+
+        def failed(method, path, headers, body):
+            if path == "/a2a":
+                return 200, json.dumps(
+                    {
+                        "jsonrpc": "2.0",
+                        "id": 1,
+                        "result": {
+                            "task": {
+                                "id": "task-27",
+                                "status": {"state": "TASK_STATE_FAILED"},
+                            }
+                        },
+                    }
+                )
+            return transport(method, path, headers, body)
+
+        client = client_mod.BenchClient(failed, TOKEN, second_token=SECOND)
+        result = client.run()
+        self.assertFalse(result["ok"], result)
+        self.assertIn("TASK_STATE_FAILED", result.get("reason", ""))
+
+    def test_generic_second_error_is_not_isolation(self):
+        transport = FakeTransport({})
+
+        def disk_full(method, path, headers, body):
+            token = headers.get("Authorization", "").replace("Bearer ", "")
+            payload = json.loads(body.decode("utf-8")) if body else {}
+            if path == "/a2c" and payload.get("tool") == "file.read" and token == SECOND:
+                return 200, json.dumps(
+                    {"type": "ERROR", "status": "error", "code": "DISK_FULL"}
+                )
+            return transport(method, path, headers, body)
+
+        client = client_mod.BenchClient(disk_full, TOKEN, second_token=SECOND)
+        result = client.run()
+        self.assertFalse(result["ok"], result)
+        self.assertEqual(result.get("isolation"), "inconclusive")
+        self.assertFalse(result.get("second_caller_isolated"))
 
     def test_refuses_remote_url_on_live(self):
         buf = io.StringIO()

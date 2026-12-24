@@ -77,6 +77,88 @@ def check_manifest(manifest: dict, root: str, expected: dict) -> list[str]:
     return errors
 
 
+RELEASE_SET = {
+    "arm64": (
+        "useless-os-core-arm64.tar",
+        "useless-os-core-arm64.iso",
+        "useless-os-core-arm64.img",
+    ),
+    "amd64": (
+        "useless-os-core-amd64.tar",
+        "useless-os-core-amd64.iso",
+        "useless-os-core-amd64.img",
+    ),
+    "pi": ("useless-os-core-pi-arm64.img",),
+}
+
+
+def check_release_set(manifests: list[str], expected_revision: str | None) -> list[str]:
+    errors: list[str] = []
+    found: dict[str, dict] = {}
+    seen_parts: set[str] = set()
+    revisions: set[str] = set()
+    for path in manifests:
+        try:
+            manifest = load_json(path)
+        except (OSError, ValueError, json.JSONDecodeError) as err:
+            errors.append(f"{path}: {err}")
+            continue
+        artifact = str(manifest.get("artifact") or "")
+        architecture = str(manifest.get("architecture") or "")
+        if artifact in found:
+            errors.append(f"duplicate artifact {artifact}")
+            continue
+        found[artifact] = manifest
+        if manifest.get("profile") != "core":
+            errors.append(f"{artifact}: wrong profile: {manifest.get('profile')!r} != 'core'")
+        if manifest.get("model_sha256") != "none":
+            errors.append(f"{artifact}: model_sha256 must be none")
+        expected_arch = None
+        for arch, names in RELEASE_SET.items():
+            if artifact in names:
+                expected_arch = arch
+                break
+        if expected_arch is None:
+            errors.append(f"unrelated artifact {artifact or path}")
+            continue
+        if architecture != expected_arch:
+            errors.append(
+                f"{artifact}: wrong architecture: {architecture!r} != {expected_arch!r}"
+            )
+        revision = str(manifest.get("revision") or "")
+        revisions.add(revision)
+        if expected_revision and revision != expected_revision:
+            errors.append(f"{artifact}: wrong revision: {revision!r} != {expected_revision!r}")
+        part_errors = check_manifest(
+            manifest,
+            os.path.dirname(path),
+            {
+                "revision": expected_revision,
+                "profile": "core",
+                "architecture": expected_arch,
+                "model_sha256": "none",
+            },
+        )
+        for error in part_errors:
+            errors.append(f"{path}: {error}")
+        for part in manifest.get("parts") or []:
+            name = part.get("name") if isinstance(part, dict) else None
+            if not name:
+                continue
+            if name in seen_parts:
+                errors.append(f"duplicate part {name}")
+            seen_parts.add(name)
+            if not str(name).startswith(artifact):
+                errors.append(f"{artifact}: unrelated part {name}")
+    expected_artifacts = [name for names in RELEASE_SET.values() for name in names]
+    for artifact in expected_artifacts:
+        if artifact not in found:
+            errors.append(f"missing artifact {artifact}")
+    if len(revisions) > 1:
+        errors.append("mixed revisions")
+    return errors
+
+
 def find_manifests(root: str) -> list[str]:
     found = []
     for dirpath, _, filenames in os.walk(root):
@@ -100,14 +182,27 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="fail when no manifest is present",
     )
+    parser.add_argument(
+        "--release-set",
+        action="store_true",
+        help="require the complete Core release set",
+    )
     args = parser.parse_args(argv)
 
     manifests = find_manifests(args.root)
     if not manifests:
-        if args.require:
+        if args.require or args.release_set:
             print("no release manifest found", file=sys.stderr)
             return 1
         print("no release manifest found; skipping")
+        return 0
+    if args.release_set:
+        errors = check_release_set(manifests, args.revision)
+        if errors:
+            for error in errors:
+                print(error, file=sys.stderr)
+            return 1
+        print("release set: ok")
         return 0
 
     expected = {

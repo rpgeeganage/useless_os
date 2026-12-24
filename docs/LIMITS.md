@@ -19,7 +19,7 @@ Do not open up the listener or move a development home into the bench profile to
 | --- | --- |
 | [Host actions](CLI.md) and the signed boot path | Actual storage, privileges, peripherals and model behavior on the target device |
 | [A2A, ACP and A2C](LEARN.md#6-call-the-device-as-an-external-agent) | A live, named caller staging evidence and retrieving a report with a second caller excluded |
-| [Client and 100 offline cases](../examples/bench/README.md) | The client has a live mode. The evaluator can run scored A2A and ACP cases against a loopback device. Fake-transport tests qualify the runner. A full live evaluation still needs attributable per-case records from a real provider. |
+| [Client and 100 offline cases](../examples/bench/README.md) | The client has a live mode. The evaluator can run scored A2A and ACP cases against a loopback device. It can observe staged-input fingerprints, A2C retrieval and caller isolation. It records `intervention` as unmeasured unless an operator supplies that fact. Fake-transport tests qualify the runner. A full live evaluation still needs attributable per-case records from a real provider. |
 | [Soak plan](TEST.md#soak-monitor) | The CLI prints a plan even with `--live`. There is no continuous device sampler in that command. |
 | [Docker and disk builders](IMAGE.md) | A named boot, authentication and model test for each target revision and architecture |
 | [Development jobs](CLI.md#agent-jobs) | Some handlers use fixtures, simulations or supplied results. Check the specific output before claiming a physical effect. |

@@ -106,7 +106,9 @@ Local images with the Qwen pack stay a separate local build. The GitHub release 
 
 ### Verify what was packaged
 
-The packer writes a manifest per artifact when `USELESS_REQUIRE_MANIFEST=1` and `USELESS_REVISION`, `USELESS_PROFILE`, `USELESS_ARCH`, `USELESS_BINARY_SHA256` and `USELESS_MODEL_SHA256` are set. The packer computes the original file's digest if `USELESS_ARTIFACT_SHA256` is unset. The [Publish release artifacts workflow](../.github/workflows/publish-release.yml) invokes the checker with `--require` before creating a draft.
+The packer writes a manifest per artifact when `USELESS_REQUIRE_MANIFEST=1` and `USELESS_REVISION`, `USELESS_PROFILE`, `USELESS_ARCH`, `USELESS_BINARY_SHA256` and `USELESS_MODEL_SHA256` are set. The packer computes the original file's digest if `USELESS_ARTIFACT_SHA256` is unset. The tag and manual publish workflows invoke `--release-set` before creating a draft. That check requires all seven Core artifacts, matching architecture, `profile=core`, `model_sha256=none` and one revision. `--require` still checks a single family download. The manual workflow also resolves the tag and the selected build run to the same commit before drafting.
+
+These names are not interchangeable. `USELESS_PROFILE` on [Dockerfile.core](../image/Dockerfile.core) defaults to `development` and selects signed policy inputs. Core driver mode comes from `image/llm.core.json` (`driver: none`). The release packer writes `profile=core` on the artifact manifest. [check-core-docker-image.sh](../scripts/check-core-docker-image.sh) currently accepts any nonempty `useless.profile` label. A passing manifest check does not prove the Docker label, the selected policy, or a published artifact. Those labels remain unverified until a named image is inspected.
 
 On a clean download of one matching family, verify the manifest against the intended revision, profile and architecture. This example assumes a Core ARM64 build from the current commit in `dist/`.
 
@@ -115,7 +117,7 @@ python3 scripts/check_release_manifest.py dist --require \
   --revision "$(git rev-parse HEAD)" --profile core --architecture arm64
 ```
 
-[The checker](../scripts/check_release_manifest.py) verifies the listed parts and compares supplied expectations. Confirm all expected artifacts are present. For a full release download with its combined checksum file, run the following in the download directory. Stop on any mismatch. Use an empty output directory or unused file names.
+[The checker](../scripts/check_release_manifest.py) verifies the listed parts and compares supplied expectations. For a combined download, run `--release-set`. Confirm all expected artifacts are present. For a full release download with its combined checksum file, run the following in the download directory. Stop on any mismatch. Use an empty output directory or unused file names.
 
 ```sh
 shasum -a 256 -c SHA256SUMS
