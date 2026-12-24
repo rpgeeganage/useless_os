@@ -562,7 +562,9 @@ fn configure_llm(
     text: Option<&str>,
 ) -> Result<String, GateError> {
     deny_remote_provider_admin(context)?;
-    crate::provider::configure(home, bundle, text).map_err(GateError::Denied)
+    let saved = crate::provider::configure(home, bundle, text).map_err(GateError::Denied)?;
+    crate::model::refresh_from_provider(home);
+    Ok(saved)
 }
 
 fn probe_llm(
@@ -571,7 +573,16 @@ fn probe_llm(
     context: &crate::context::RequestContext,
 ) -> Result<String, GateError> {
     deny_remote_provider_admin(context)?;
-    crate::provider::probe(home, bundle).map_err(GateError::Denied)
+    match crate::provider::probe(home, bundle) {
+        Ok(result) => {
+            crate::model::refresh_from_provider(home);
+            Ok(result)
+        }
+        Err(err) => {
+            crate::model::write_status(home, crate::model::Status::Degraded, &err);
+            Err(GateError::Denied(err))
+        }
+    }
 }
 
 fn deny_remote_provider_admin(context: &crate::context::RequestContext) -> Result<(), GateError> {
@@ -946,6 +957,7 @@ fn ask_secret(home: &Home, target: Option<&str>) -> Result<String, GateError> {
     match name {
         "frontier" => {
             crate::state::write_private(&home.frontier_key_path(), key.trim())?;
+            crate::model::refresh_from_provider(home);
             Ok("frontier key stored".into())
         }
         "wifi" => {

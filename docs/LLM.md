@@ -46,8 +46,8 @@ Run `llm-status` for the installed driver, model name and hashes. To inspect the
 | State | What to do |
 | --- | --- |
 | `Starting` | Wait for loading and health checks. |
-| `Ready` | Run a small real task and retrieve its output. Record the driver and device alongside it. |
-| `Degraded` | Check the reason, binaries and owner log before retrying. |
+| `Ready` | Run a small real task and retrieve its output. Record the driver and device alongside it. A configured Remote provider also reports Ready. |
+| `Degraded` | Check the reason, binaries and owner log before retrying. A failed probe can leave this state. |
 | `Unavailable` | Core has no provider. Direct actions continue. Configure Remote if policy allows it. |
 | `Stub` | Use the host checks. Record inference as untested. |
 

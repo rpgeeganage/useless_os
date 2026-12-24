@@ -170,6 +170,21 @@ pub fn after_start(home: &Home, driver: &str, result: Result<(), String>) {
     }
 }
 
+pub fn refresh_from_provider(home: &Home) {
+    let Ok(bundle) = crate::bundle::load_unsigned(&home.vault_dir()) else {
+        return;
+    };
+    match crate::provider::active_mode(home, &bundle).as_str() {
+        "remote" => match crate::provider::remote_ready(home, &bundle) {
+            Ok(()) => write_status(home, Status::Ready, "remote provider"),
+            Err(reason) => write_status(home, Status::Unavailable, &reason),
+        },
+        "core" => write_status(home, Status::Unavailable, "inference_unavailable"),
+        "stub" => write_status(home, Status::Stub, "stub driver"),
+        _ => {}
+    }
+}
+
 pub fn probe_ok(home: &Home) -> bool {
     if let Some(raw) = home.fault_text("model.probe") {
         return raw == "ok";

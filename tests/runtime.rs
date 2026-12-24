@@ -4646,6 +4646,8 @@ fn p4_configure_probe_deny_timeout_missing_key_and_no_leak() {
         .unwrap();
     assert!(saved.contains("fake-model"), "{saved}");
     assert!(!saved.contains("frontier.key"), "{saved}");
+    let state = fs::read_to_string(root.join("var/mind/model.state")).unwrap_or_default();
+    assert!(state.starts_with("Ready"), "{state}");
     let key_try = runtime
         .execute(
             "llm.configure",

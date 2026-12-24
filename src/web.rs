@@ -947,6 +947,7 @@ fn provide_secret(session: &Session, body: &str) -> Response<std::io::Cursor<Vec
             {
                 return json_err(500, &err.to_string());
             }
+            crate::model::refresh_from_provider(&session.runtime.home);
             return json_ok(json!({ "ok": true, "message": "frontier key stored" }));
         }
     }
