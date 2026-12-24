@@ -96,13 +96,15 @@ Keep `SHA256SUMS.pi` with the Pi image. The [generated kernel arguments](../imag
 
 ## 5. Release tags
 
-[Release ISO](../.github/workflows/release.yml) runs on pushes to `main`, matching tag pushes and manual dispatch. A merge to `main` builds and uploads the Core artifacts. The publishing job runs when the ref is a tag. A branch dispatch can exercise the build without publishing a release.
+[Release ISO](../.github/workflows/release.yml) runs on pushes to `main`, matching tag pushes and manual dispatch. A merge to `main` builds and uploads the Core artifacts. A tag push also publishes the release. Leave `rebuild_tag` empty on a branch dispatch to exercise the build without publishing.
+
+If a tag's original workflow failed before creating a release, dispatch a corrected version of **Release ISO** with `rebuild_tag` set to the existing tag name. This publishes a release. The workflow resolves the tag to one commit and checks out that commit for tests and every build. The Actions run identifies the workflow revision. The source commit in the manifests identifies the tagged product.
 
 1. The reusable [check workflow](../.github/workflows/check.yml) tests the revision on Linux and macOS. Cargo artifacts are cached between runs.
 2. The changelog job writes `CHANGELOG.release.md`. Native jobs build the Core ARM64 and x86-64 Docker images from [Dockerfile.core](../image/Dockerfile.core). Those images omit the engine and weights. Each image is checked with `disk.read`, pushed to GHCR as `core-arm64` or `core-amd64` plus a commit tag, and reused for the matching bootable images. Docker layers, the shared ARM64 Core image, Debian apt archives and debootstrap package caches are reused between runs.
 3. The workflow checks that each Core ISO contains `/live/vmlinuz`, `/live/initrd.img` and `/live/filesystem.squashfs`. [The packer](../scripts/pack-asset.sh) gzips each file, splits it into `1900M` parts and appends part checksums to `SHA256SUMS`. The Actions artifact names stay `arm64`, `amd64` and `pi`. The packed files are `useless-os-core-arm64.tar`, `useless-os-core-arm64.iso`, `useless-os-core-arm64.img`, `useless-os-core-amd64.tar`, `useless-os-core-amd64.iso`, `useless-os-core-amd64.img` and `useless-os-core-pi-arm64.img`.
 4. Each packed file gets a required manifest with the commit, `core` profile, architecture, binary digest and `model_sha256` of `none`.
-5. For a tag, the workflow checks those manifests, creates a draft, uploads the families and combined checksums, then publishes the release.
+5. For a tag, the workflow reserves a draft after the tests pass. Each build checks its own manifests and uploads its files to the draft. A separate job downloads the staged files, verifies the full set, rechecks the tag, adds `SHA256SUMS` and publishes. This path uses the registry digest for the shared ARM64 image and requires no Actions artifact storage. Branch builds still use Actions artifacts.
 
 Local images with the Qwen pack stay a separate local build. The GitHub release path ships Core. Load a packed Docker archive with `docker load -i useless-os-core-arm64.tar` after assembling and checking its parts.
 
@@ -110,7 +112,7 @@ Publish the experimental Core artifacts after the release workflow's build and a
 
 ### Verify what was packaged
 
-The packer writes a manifest per artifact when `USELESS_REQUIRE_MANIFEST=1` and `USELESS_REVISION`, `USELESS_PROFILE`, `USELESS_ARCH`, `USELESS_BINARY_SHA256` and `USELESS_MODEL_SHA256` are set. The packer computes the original file's digest if `USELESS_ARTIFACT_SHA256` is unset. The tag and manual publish workflows invoke `--release-set` before creating a draft. That check requires all seven Core artifacts, matching architecture, `profile=core`, `model_sha256=none` and one revision. `--require` still checks a single family download. The manual workflow also resolves the tag and the selected build run to the same commit before drafting.
+The packer writes a manifest per artifact when `USELESS_REQUIRE_MANIFEST=1` and `USELESS_REVISION`, `USELESS_PROFILE`, `USELESS_ARCH`, `USELESS_BINARY_SHA256` and `USELESS_MODEL_SHA256` are set. The packer computes the original file's digest if `USELESS_ARTIFACT_SHA256` is unset. Both publishing paths invoke `--release-set` before publication. That check requires all seven Core artifacts, matching architecture, `profile=core`, `model_sha256=none` and one revision. `--require` still checks a single family download. The separate manual publisher for stored Actions artifacts also resolves the tag and the selected build run to the same commit before drafting.
 
 These names are not interchangeable. `USELESS_PROFILE` on [Dockerfile.core](../image/Dockerfile.core) defaults to `development` and selects signed policy inputs. Core driver mode comes from `image/llm.core.json` (`driver: none`). The release packer writes `profile=core` on the artifact manifest. [check-core-docker-image.sh](../scripts/check-core-docker-image.sh) currently accepts any nonempty `useless.profile` label. A passing manifest check does not prove the Docker label, the selected policy, or a published artifact. Those labels remain unverified until a named image is inspected.
 

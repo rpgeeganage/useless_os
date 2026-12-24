@@ -8,6 +8,11 @@ on:
       - "v*"
       - "[0-9]+.[0-9]+*"
   workflow_dispatch:
+    inputs:
+      rebuild_tag:
+        description: Existing release tag to build and publish with this workflow (leave empty for a branch build)
+        required: false
+        type: string
 
 permissions:
   contents: write
@@ -16,45 +21,96 @@ permissions:
 
 jobs:
   check:
+    needs: changelog
     permissions:
       contents: read
     uses: ./.github/workflows/check.yml
+    with:
+      revision: ${{ needs.changelog.outputs.revision }}
 
   changelog:
-    needs: check
+    permissions:
+      contents: read
     runs-on: ubuntu-latest
     outputs:
       tag: ${{ steps.tag.outputs.tag }}
+      revision: ${{ steps.tag.outputs.revision }}
     steps:
       - name: Check out the tree
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
 
-      - name: Generate the changelog
+      - name: Pin the source revision and generate the changelog
         id: tag
+        env:
+          REBUILD_TAG: ${{ inputs.rebuild_tag }}
         run: |
-          chmod +x scripts/changelog.sh
-          TAG="${GITHUB_REF_NAME}"
-          if [ "${GITHUB_REF_TYPE}" != "tag" ]; then
-            TAG="unreleased"
+          TAG="unreleased"
+          if [ -n "$REBUILD_TAG" ]; then
+            TAG="$REBUILD_TAG"
+            git check-ref-format "refs/tags/$TAG"
+            if [[ "$TAG" == -* || "$TAG" == "unreleased" ]]; then
+              echo "Invalid release tag" >&2
+              exit 1
+            fi
+            git checkout --detach "$(git rev-parse --verify "refs/tags/${TAG}^{commit}")"
+          elif [ "$GITHUB_REF_TYPE" = tag ]; then
+            TAG="$GITHUB_REF_NAME"
+            test "$(git rev-parse --verify "refs/tags/${TAG}^{commit}")" = "$(git rev-parse HEAD)"
           fi
+          echo "revision=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          chmod +x scripts/changelog.sh
           scripts/changelog.sh "$TAG" | tee CHANGELOG.release.md
 
       - name: Keep the changelog
+        if: steps.tag.outputs.tag == 'unreleased'
         uses: actions/upload-artifact@v4
         with:
           name: changelog
           path: CHANGELOG.release.md
 
-  core-arm64:
+  stage:
     needs: [changelog, check]
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    env:
+      BUILD_REVISION: ${{ needs.changelog.outputs.revision }}
+      RELEASE_TAG: ${{ needs.changelog.outputs.tag }}
+    steps:
+      - name: Check out the tested source
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ env.BUILD_REVISION }}
+          fetch-depth: 0
+
+      - name: Reserve an unpublished release for the verified tag
+        if: env.RELEASE_TAG != 'unreleased'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          test -n "$RELEASE_TAG"
+          test "$(git rev-parse --verify "refs/tags/${RELEASE_TAG}^{commit}")" = "$BUILD_REVISION"
+          bash scripts/changelog.sh "$RELEASE_TAG" > CHANGELOG.release.md
+          gh release create "$RELEASE_TAG" --verify-tag --draft \
+            --title "$RELEASE_TAG" --notes-file CHANGELOG.release.md
+
+  core-arm64:
+    outputs:
+      image: ${{ steps.publish.outputs.image }}
+    needs: [changelog, check, stage]
+    env:
+      BUILD_REVISION: ${{ needs.changelog.outputs.revision }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 90
     steps:
       - name: Check out the tree
         uses: actions/checkout@v4
+        with:
+          ref: ${{ env.BUILD_REVISION }}
 
       - name: Free runner disk
         run: |
@@ -77,7 +133,7 @@ jobs:
             useless-os:core
             useless-os:core-arm64
           build-args: |
-            USELESS_REVISION=${{ github.sha }}
+            USELESS_REVISION=${{ env.BUILD_REVISION }}
           provenance: false
           sbom: false
           cache-from: type=gha,scope=core-arm64
@@ -86,7 +142,7 @@ jobs:
       - name: Check the ARM64 Core image
         run: |
           chmod +x scripts/check-core-docker-image.sh
-          bash scripts/check-core-docker-image.sh useless-os:core linux/arm64 "${GITHUB_SHA}"
+          bash scripts/check-core-docker-image.sh useless-os:core linux/arm64 "${BUILD_REVISION}"
 
       - name: Log in to GHCR
         uses: docker/login-action@v3
@@ -96,32 +152,31 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Publish the ARM64 Core image
+        id: publish
         run: |
           IMAGE="ghcr.io/$(echo "${GITHUB_REPOSITORY}" | tr '[:upper:]' '[:lower:]')"
           docker tag useless-os:core "${IMAGE}:core-arm64"
-          docker tag useless-os:core "${IMAGE}:core-${GITHUB_SHA}-arm64"
+          docker tag useless-os:core "${IMAGE}:core-${BUILD_REVISION}-arm64"
           docker push "${IMAGE}:core-arm64"
-          docker push "${IMAGE}:core-${GITHUB_SHA}-arm64"
-
-      - name: Save the ARM64 Core image
-        run: |
-          mkdir -p dist
-          docker save useless-os:core | gzip -1 > dist/useless-os-core-arm64.tar.gz
-          ls -lh dist/useless-os-core-arm64.tar.gz
-
-      - name: Keep the ARM64 Core image
-        uses: actions/upload-artifact@v4
-        with:
-          name: core-arm64-image
-          path: dist/useless-os-core-arm64.tar.gz
+          docker push "${IMAGE}:core-${BUILD_REVISION}-arm64"
+          digest=$(docker buildx imagetools inspect "${IMAGE}:core-${BUILD_REVISION}-arm64" | awk '$1 == "Digest:" {print $2; exit}')
+          if [[ ! "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]; then
+            echo "Missing registry digest for the ARM64 image" >&2
+            exit 1
+          fi
+          echo "image=${IMAGE}@$digest" >> "$GITHUB_OUTPUT"
 
   arm64:
-    needs: [core-arm64]
+    needs: [changelog, core-arm64]
+    env:
+      BUILD_REVISION: ${{ needs.changelog.outputs.revision }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 180
     steps:
       - name: Check out the tree
         uses: actions/checkout@v4
+        with:
+          ref: ${{ env.BUILD_REVISION }}
 
       - name: Free runner disk
         run: |
@@ -143,16 +198,20 @@ jobs:
           restore-keys: |
             debian-iso-arm64-
 
-      - name: Download the ARM64 Core image
-        uses: actions/download-artifact@v4
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
         with:
-          name: core-arm64-image
-          path: core-image
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Load the ARM64 Core image
+      - name: Pull the exact ARM64 Core image
+        env:
+          CORE_IMAGE: ${{ needs.core-arm64.outputs.image }}
         run: |
-          gzip -dc core-image/useless-os-core-arm64.tar.gz | docker load
-          docker tag useless-os:core useless-os:core-arm64
+          docker pull "$CORE_IMAGE"
+          docker tag "$CORE_IMAGE" useless-os:core
+          docker tag "$CORE_IMAGE" useless-os:core-arm64
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
@@ -183,13 +242,13 @@ jobs:
           chmod +x scripts/pack-asset.sh scripts/image-binary-sha256.sh scripts/check-core-docker-image.sh
           mkdir -p dist image/cache
           export USELESS_REQUIRE_MANIFEST=1
-          export USELESS_REVISION="${GITHUB_SHA}"
+          export USELESS_REVISION="${BUILD_REVISION}"
           export USELESS_PROFILE=core
           export USELESS_ARCH=arm64
           export USELESS_MODEL_SHA256=none
           export USELESS_BINARY_SHA256
           USELESS_BINARY_SHA256=$(bash scripts/image-binary-sha256.sh useless-os:core linux/arm64)
-          bash scripts/check-core-docker-image.sh useless-os:core linux/arm64 "${GITHUB_SHA}"
+          bash scripts/check-core-docker-image.sh useless-os:core linux/arm64 "${BUILD_REVISION}"
           docker save -o image/cache/useless-os-core-arm64.tar useless-os:core
           scripts/pack-asset.sh image/cache/useless-os-core-arm64.tar dist
           rm -f image/cache/useless-os-core-arm64.tar
@@ -198,10 +257,21 @@ jobs:
           scripts/pack-asset.sh image/cache/useless-os-core-arm64.img dist
           rm -f image/cache/useless-os-core-arm64.img
           python3 scripts/check_release_manifest.py dist --require \
-            --revision "${GITHUB_SHA}" --profile core --architecture arm64
+            --revision "${BUILD_REVISION}" --profile core --architecture arm64
           df -h
 
+      - name: Stage ARM64 assets on the draft release
+        if: needs.changelog.outputs.tag != 'unreleased'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ needs.changelog.outputs.tag }}
+        run: |
+          test "$(gh release view "$RELEASE_TAG" --json isDraft --jq .isDraft)" = true
+          gh release upload "$RELEASE_TAG" dist/*.manifest.json dist/*.gz.part-*
+
       - name: Keep ARM64 assets
+        if: needs.changelog.outputs.tag == 'unreleased'
         uses: actions/upload-artifact@v4
         with:
           name: arm64
@@ -217,12 +287,16 @@ jobs:
           key: debian-iso-arm64-${{ hashFiles('image/iso/make-iso.sh') }}-${{ github.run_id }}
 
   amd64:
-    needs: [changelog, check]
+    needs: [changelog, check, stage]
+    env:
+      BUILD_REVISION: ${{ needs.changelog.outputs.revision }}
     runs-on: ubuntu-latest
     timeout-minutes: 180
     steps:
       - name: Check out the tree
         uses: actions/checkout@v4
+        with:
+          ref: ${{ env.BUILD_REVISION }}
 
       - name: Free runner disk
         run: |
@@ -256,7 +330,7 @@ jobs:
           load: true
           tags: useless-os:core-amd64
           build-args: |
-            USELESS_REVISION=${{ github.sha }}
+            USELESS_REVISION=${{ env.BUILD_REVISION }}
           provenance: false
           sbom: false
           cache-from: type=gha,scope=core-amd64
@@ -265,7 +339,7 @@ jobs:
       - name: Check the x86_64 Core image
         run: |
           chmod +x scripts/check-core-docker-image.sh
-          bash scripts/check-core-docker-image.sh useless-os:core-amd64 linux/amd64 "${GITHUB_SHA}"
+          bash scripts/check-core-docker-image.sh useless-os:core-amd64 linux/amd64 "${BUILD_REVISION}"
 
       - name: Log in to GHCR
         uses: docker/login-action@v3
@@ -278,9 +352,9 @@ jobs:
         run: |
           IMAGE="ghcr.io/$(echo "${GITHUB_REPOSITORY}" | tr '[:upper:]' '[:lower:]')"
           docker tag useless-os:core-amd64 "${IMAGE}:core-amd64"
-          docker tag useless-os:core-amd64 "${IMAGE}:core-${GITHUB_SHA}-amd64"
+          docker tag useless-os:core-amd64 "${IMAGE}:core-${BUILD_REVISION}-amd64"
           docker push "${IMAGE}:core-amd64"
-          docker push "${IMAGE}:core-${GITHUB_SHA}-amd64"
+          docker push "${IMAGE}:core-${BUILD_REVISION}-amd64"
 
       - name: Build the x86_64 ISO builder
         uses: docker/build-push-action@v6
@@ -308,13 +382,13 @@ jobs:
           chmod +x scripts/pack-asset.sh scripts/image-binary-sha256.sh scripts/check-core-docker-image.sh
           mkdir -p dist image/cache
           export USELESS_REQUIRE_MANIFEST=1
-          export USELESS_REVISION="${GITHUB_SHA}"
+          export USELESS_REVISION="${BUILD_REVISION}"
           export USELESS_PROFILE=core
           export USELESS_ARCH=amd64
           export USELESS_MODEL_SHA256=none
           export USELESS_BINARY_SHA256
           USELESS_BINARY_SHA256=$(bash scripts/image-binary-sha256.sh useless-os:core-amd64 linux/amd64)
-          bash scripts/check-core-docker-image.sh useless-os:core-amd64 linux/amd64 "${GITHUB_SHA}"
+          bash scripts/check-core-docker-image.sh useless-os:core-amd64 linux/amd64 "${BUILD_REVISION}"
           docker save -o image/cache/useless-os-core-amd64.tar useless-os:core-amd64
           scripts/pack-asset.sh image/cache/useless-os-core-amd64.tar dist
           rm -f image/cache/useless-os-core-amd64.tar
@@ -323,10 +397,21 @@ jobs:
           scripts/pack-asset.sh image/cache/useless-os-core-amd64.img dist
           rm -f image/cache/useless-os-core-amd64.img
           python3 scripts/check_release_manifest.py dist --require \
-            --revision "${GITHUB_SHA}" --profile core --architecture amd64
+            --revision "${BUILD_REVISION}" --profile core --architecture amd64
           df -h
 
+      - name: Stage x86_64 assets on the draft release
+        if: needs.changelog.outputs.tag != 'unreleased'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ needs.changelog.outputs.tag }}
+        run: |
+          test "$(gh release view "$RELEASE_TAG" --json isDraft --jq .isDraft)" = true
+          gh release upload "$RELEASE_TAG" dist/*.manifest.json dist/*.gz.part-*
+
       - name: Keep x86_64 assets
+        if: needs.changelog.outputs.tag == 'unreleased'
         uses: actions/upload-artifact@v4
         with:
           name: amd64
@@ -342,12 +427,16 @@ jobs:
           key: debian-iso-amd64-${{ hashFiles('image/iso/make-iso.sh') }}-${{ github.run_id }}
 
   pi:
-    needs: [core-arm64]
+    needs: [changelog, core-arm64]
+    env:
+      BUILD_REVISION: ${{ needs.changelog.outputs.revision }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 180
     steps:
       - name: Check out the tree
         uses: actions/checkout@v4
+        with:
+          ref: ${{ env.BUILD_REVISION }}
 
       - name: Free runner disk
         run: |
@@ -367,16 +456,20 @@ jobs:
           restore-keys: |
             debian-pi-arm64-
 
-      - name: Download the ARM64 Core image
-        uses: actions/download-artifact@v4
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
         with:
-          name: core-arm64-image
-          path: core-image
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Load the ARM64 Core image
+      - name: Pull the exact ARM64 Core image
+        env:
+          CORE_IMAGE: ${{ needs.core-arm64.outputs.image }}
         run: |
-          gzip -dc core-image/useless-os-core-arm64.tar.gz | docker load
-          docker tag useless-os:core useless-os:core-arm64
+          docker pull "$CORE_IMAGE"
+          docker tag "$CORE_IMAGE" useless-os:core
+          docker tag "$CORE_IMAGE" useless-os:core-arm64
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
@@ -406,7 +499,7 @@ jobs:
           chmod +x scripts/pack-asset.sh scripts/image-binary-sha256.sh
           mkdir -p dist
           export USELESS_REQUIRE_MANIFEST=1
-          export USELESS_REVISION="${GITHUB_SHA}"
+          export USELESS_REVISION="${BUILD_REVISION}"
           export USELESS_PROFILE=core
           export USELESS_ARCH=pi
           export USELESS_MODEL_SHA256=none
@@ -415,10 +508,21 @@ jobs:
           scripts/pack-asset.sh image/cache/useless-os-core-pi-arm64.img dist
           rm -f image/cache/useless-os-core-pi-arm64.img
           python3 scripts/check_release_manifest.py dist --require \
-            --revision "${GITHUB_SHA}" --profile core --architecture pi
+            --revision "${BUILD_REVISION}" --profile core --architecture pi
           df -h
 
+      - name: Stage the Pi asset on the draft release
+        if: needs.changelog.outputs.tag != 'unreleased'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ needs.changelog.outputs.tag }}
+        run: |
+          test "$(gh release view "$RELEASE_TAG" --json isDraft --jq .isDraft)" = true
+          gh release upload "$RELEASE_TAG" dist/*.manifest.json dist/*.gz.part-*
+
       - name: Keep the Pi asset
+        if: needs.changelog.outputs.tag == 'unreleased'
         uses: actions/upload-artifact@v4
         with:
           name: pi
@@ -435,105 +539,45 @@ jobs:
 
   publish:
     needs: [changelog, arm64, amd64, pi]
+    env:
+      BUILD_REVISION: ${{ needs.changelog.outputs.revision }}
+      RELEASE_TAG: ${{ needs.changelog.outputs.tag }}
     runs-on: ubuntu-latest
-    if: github.ref_type == 'tag'
+    if: needs.changelog.outputs.tag != 'unreleased'
     steps:
       - name: Check out the tree
         uses: actions/checkout@v4
-
-      - name: Download changelog
-        uses: actions/download-artifact@v4
         with:
-          name: changelog
+          ref: ${{ env.BUILD_REVISION }}
 
-      - name: Download ARM64 assets for the manifest check
-        uses: actions/download-artifact@v4
-        with:
-          name: arm64
-          path: dist-check/arm64
-
-      - name: Download x86_64 assets for the manifest check
-        uses: actions/download-artifact@v4
-        with:
-          name: amd64
-          path: dist-check/amd64
-
-      - name: Download Pi assets for the manifest check
-        uses: actions/download-artifact@v4
-        with:
-          name: pi
-          path: dist-check/pi
-
-      - name: Require complete release manifests
+      - name: Free runner disk
         run: |
-          python3 scripts/check_release_manifest.py dist-check --release-set --revision "${GITHUB_SHA}" --profile core
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL \
+            /usr/local/.ghcup /usr/share/swift /usr/share/miniconda /opt/microsoft /opt/google \
+            /usr/local/share/powershell /usr/local/share/chromium /usr/share/mysql
+          df -h
 
-      - name: Create a draft GitHub release
+      - name: Download the staged release for independent verification
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
         run: |
-          gh release create "${GITHUB_REF_NAME}" \
-            --draft \
-            --title "${GITHUB_REF_NAME}" \
-            --notes-file CHANGELOG.release.md
+          test "$(gh release view "$RELEASE_TAG" --json isDraft --jq .isDraft)" = true
+          gh release download "$RELEASE_TAG" --dir dist-check --pattern '*.manifest.json' --pattern '*.gz.part-*'
 
-      - name: Download ARM64 assets
-        uses: actions/download-artifact@v4
-        with:
-          name: arm64
-          path: dist
+      - name: Check all seven manifests and each downloaded part
+        run: |
+          python3 scripts/check_release_manifest.py dist-check --release-set --revision "$BUILD_REVISION" --profile core
+          cd dist-check
+          sha256sum *.gz.part-* > SHA256SUMS
 
-      - name: Upload ARM64 assets
+      - name: Verify the tag and publish the checked release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
         run: |
-          df -h
-          cat dist/SHA256SUMS >> SHA256SUMS
-          rm -f dist/SHA256SUMS
-          gh release upload "${GITHUB_REF_NAME}" dist/*
-          rm -rf dist
-          df -h
-
-      - name: Download x86_64 assets
-        uses: actions/download-artifact@v4
-        with:
-          name: amd64
-          path: dist
-
-      - name: Upload x86_64 assets
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GH_REPO: ${{ github.repository }}
-        run: |
-          df -h
-          cat dist/SHA256SUMS >> SHA256SUMS
-          rm -f dist/SHA256SUMS
-          gh release upload "${GITHUB_REF_NAME}" dist/*
-          rm -rf dist
-          df -h
-
-      - name: Download Pi assets
-        uses: actions/download-artifact@v4
-        with:
-          name: pi
-          path: dist
-
-      - name: Upload Pi assets
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GH_REPO: ${{ github.repository }}
-        run: |
-          df -h
-          cat dist/SHA256SUMS >> SHA256SUMS
-          rm -f dist/SHA256SUMS
-          gh release upload "${GITHUB_REF_NAME}" dist/* SHA256SUMS
-          rm -rf dist
-          df -h
-
-      - name: Publish the GitHub release
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GH_REPO: ${{ github.repository }}
-        run: gh release edit "${GITHUB_REF_NAME}" --draft=false
+          git fetch --no-tags --depth=1 origin "refs/tags/$RELEASE_TAG"
+          test "$(git rev-parse 'FETCH_HEAD^{commit}')" = "$BUILD_REVISION"
+          test "$(gh release view "$RELEASE_TAG" --json isDraft --jq .isDraft)" = true
+          gh release upload "$RELEASE_TAG" dist-check/SHA256SUMS
+          gh release edit "$RELEASE_TAG" --draft=false

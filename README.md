@@ -32,7 +32,9 @@ A signed policy limits the available actions. The runtime also checks the caller
 
 ## Give your agent its own computer
 
-Point your agent at [SKILL.md](SKILL.md) in a checkout you trust. Give it your device URL or authorize a local Docker build. Try this prompt with a running device on loopback.
+Useless OS is agent-native. Give your agent the [setup skill](SKILL.md) in a trusted v0.1.2 checkout. It can plan a local Docker build or connect to an existing computer, request its own workspace and check its work after you approve. [Try the guided console demo](https://useless-os.github.io/#demo).
+
+Try this prompt with a running v0.1.2 device on loopback.
 
 > Read SKILL.md. Connect to http://127.0.0.1:8787 as scout. Send me the pairing request and wait for approval. Then write a test file, read it back and tell me what you verified.
 
