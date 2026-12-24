@@ -31,7 +31,7 @@
 | [Client and evaluator](../examples/bench/README.md#try-it-offline) | **PASS** for the dry-run request plan and 100 case definitions |
 | [Soak](TEST.md#soak-monitor) | **PASS** for a dry-run schedule of 10,080 slots |
 | Clippy and full locked test suite | **PASS** on this Mac for `cargo fmt`, Clippy `-D warnings`, lib 87 and runtime 119. The first full web run failed `t08_owner_receives_identity_origin_and_ids` with an empty HTTP body. An isolated rerun and a serial web rerun both passed 29. Ubuntu `75866d2` failed `llm_update_swaps_a_resigned_model` because a same-length model rewrite reused a one-second hash cache. |
-| Hosted [Linux and macOS checks](../.github/workflows/check.yml) | **PASS** for [`7e5c257`](https://github.com/rpgeeganage/useless_os/actions/runs/51477192439) and [`83c48cc`](https://github.com/rpgeeganage/useless_os/actions/runs/51504446157). [`75866d2`](https://github.com/rpgeeganage/useless_os/actions/runs/51502154294) passed on macOS and failed on Ubuntu. Hosted checks for [`3a57f1d`](https://github.com/rpgeeganage/useless_os/commit/3a57f1d07e7d4904768b1267de11bde38bc70159) remain **UNRUN** until that run finishes. |
+| Hosted [Linux and macOS checks](../.github/workflows/check.yml) | **PASS** for [`7e5c257`](https://github.com/rpgeeganage/useless_os/actions/runs/51477192439), [`83c48cc`](https://github.com/rpgeeganage/useless_os/actions/runs/51504446157) and [`ab0d9cc`](https://github.com/rpgeeganage/useless_os/actions/runs/51509582921). [`75866d2`](https://github.com/rpgeeganage/useless_os/actions/runs/51502154294) passed on macOS and failed on Ubuntu. |
 
 <details>
 <summary>Why older test counts differ</summary>
