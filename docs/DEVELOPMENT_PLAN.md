@@ -75,4 +75,4 @@ These notes preserve earlier development experiments. Use them to choose regress
 
 ## Next concrete step
 
-Keep HOLD until hosted checks match the candidate and the remaining device rows have attributable evidence. A Development Groq investigation on `ff80859` named the recovered camera and the remaining disk cause. The named-image `015c90d` report named the disk fault and left the recovered camera as `None`.
+Keep HOLD until the remaining device rows have attributable evidence. Hosted checks passed for `a6dd0db`. A Development Groq investigation on `ff80859` named the recovered camera and the remaining disk cause. The named-image `015c90d` report named the disk fault and left the recovered camera as `None`.

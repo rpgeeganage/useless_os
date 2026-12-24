@@ -10,7 +10,7 @@
 | Field | Reviewed value |
 | --- | --- |
 | Review date | 2026-12-24 |
-| Source | [`v0.1.0` branch](https://github.com/rpgeeganage/useless_os/tree/v0.1.0) at [`ff80859`](https://github.com/rpgeeganage/useless_os/commit/ff8085922900fe7ef959d54ad005aec28138a6ea). Named Docker images and the Core ISO below identify [`015c90d`](https://github.com/rpgeeganage/useless_os/commit/015c90df12c0dfab8a30280cce5d2de8a364565b). The previous review commit was [`785bf60`](https://github.com/rpgeeganage/useless_os/commit/785bf609ada57bba8bfaee8de4cddbad7905a445). |
+| Source | [`v0.1.0` branch](https://github.com/rpgeeganage/useless_os/tree/v0.1.0) at [`a6dd0db`](https://github.com/rpgeeganage/useless_os/commit/a6dd0dbb24febaf8ad2aa318283344d2e57527ba). Named Docker images and the Core ISO below identify [`015c90d`](https://github.com/rpgeeganage/useless_os/commit/015c90df12c0dfab8a30280cce5d2de8a364565b). The previous review commit was [`785bf60`](https://github.com/rpgeeganage/useless_os/commit/785bf609ada57bba8bfaee8de4cddbad7905a445). |
 | Package | [`Cargo.toml`](../Cargo.toml) declares `0.0.3`. The [`v0.0.3` release tag](https://github.com/rpgeeganage/useless_os/tree/v0.0.3) points to an earlier commit. |
 | Local environment | macOS, development inputs, stub driver, disposable home for CLI checks |
 | Supported profile and hardware | None claimed |
@@ -31,7 +31,7 @@
 | [Client and evaluator](../examples/bench/README.md#try-it-offline) | **PASS** for the dry-run request plan and 100 case definitions |
 | [Soak](TEST.md#soak-monitor) | **PASS** for a dry-run schedule of 10,080 slots |
 | Clippy and full locked test suite | **PASS** on this Mac for `cargo fmt`, Clippy `-D warnings`, lib 89, runtime 121, web 29 and Python 43 on `ff80859`. An earlier full web run on `83c48cc` failed `t08_owner_receives_identity_origin_and_ids` with an empty HTTP body. Isolated and serial reruns of that earlier tree passed 29. Ubuntu `75866d2` failed `llm_update_swaps_a_resigned_model` because a same-length model rewrite reused a one-second hash cache. |
-| Hosted [Linux and macOS checks](../.github/workflows/check.yml) | **UNRUN** for `ff80859`. **PASS** for [`fb1b140`](https://github.com/rpgeeganage/useless_os/actions/runs/51533728424), [`785bf60`](https://github.com/rpgeeganage/useless_os/actions/runs/51533135612), [`c788dd3`](https://github.com/rpgeeganage/useless_os/actions/runs/51532391898), [`b095979`](https://github.com/rpgeeganage/useless_os/actions/runs/51522089673), [`7fdef8d`](https://github.com/rpgeeganage/useless_os/actions/runs/51518446757), [`015c90d`](https://github.com/rpgeeganage/useless_os/actions/runs/51515445614), [`a4faee7`](https://github.com/rpgeeganage/useless_os/actions/runs/51513268841), [`0438071`](https://github.com/rpgeeganage/useless_os/actions/runs/51510483282), [`ab0d9cc`](https://github.com/rpgeeganage/useless_os/actions/runs/51509582921), [`83c48cc`](https://github.com/rpgeeganage/useless_os/actions/runs/51504446157) and [`7e5c257`](https://github.com/rpgeeganage/useless_os/actions/runs/51477192439). [`75866d2`](https://github.com/rpgeeganage/useless_os/actions/runs/51502154294) passed on macOS and failed on Ubuntu. |
+| Hosted [Linux and macOS checks](../.github/workflows/check.yml) | **PASS** for [`a6dd0db`](https://github.com/rpgeeganage/useless_os/actions/runs/51540085893), [`fb1b140`](https://github.com/rpgeeganage/useless_os/actions/runs/51533728424), [`785bf60`](https://github.com/rpgeeganage/useless_os/actions/runs/51533135612), [`c788dd3`](https://github.com/rpgeeganage/useless_os/actions/runs/51532391898), [`b095979`](https://github.com/rpgeeganage/useless_os/actions/runs/51522089673), [`7fdef8d`](https://github.com/rpgeeganage/useless_os/actions/runs/51518446757), [`015c90d`](https://github.com/rpgeeganage/useless_os/actions/runs/51515445614), [`a4faee7`](https://github.com/rpgeeganage/useless_os/actions/runs/51513268841), [`0438071`](https://github.com/rpgeeganage/useless_os/actions/runs/51510483282), [`ab0d9cc`](https://github.com/rpgeeganage/useless_os/actions/runs/51509582921), [`83c48cc`](https://github.com/rpgeeganage/useless_os/actions/runs/51504446157) and [`7e5c257`](https://github.com/rpgeeganage/useless_os/actions/runs/51477192439). [`75866d2`](https://github.com/rpgeeganage/useless_os/actions/runs/51502154294) passed on macOS and failed on Ubuntu. |
 
 <details>
 <summary>Why older test counts differ</summary>
@@ -84,7 +84,6 @@ Record routine intervention as a failure of independent operation even if the fi
 
 ## Next missing evidence
 
-1. Record hosted checks for `ff80859`.
-2. Fill the remaining serial-login, Pi, x86-64 and independent-review rows. Update the decision only after reviewing the outstanding risks. Named bench `015c90d` still has the earlier live Qwen fact miss.
+1. Fill the remaining serial-login, Pi, x86-64 and independent-review rows. Update the decision only after reviewing the outstanding risks. Named bench `015c90d` still has the earlier live Qwen fact miss.
 
 When the candidate changes, start a new record with its commit, local changes, device, profile and model. Retain the earlier evidence under its original revision.
