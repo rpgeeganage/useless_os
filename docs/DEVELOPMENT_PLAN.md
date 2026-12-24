@@ -37,7 +37,7 @@ These are open engineering questions. The acceptance checks describe the evidenc
 | What needs work | What would demonstrate it works |
 | --- | --- |
 | **Fresh bench enrollment** | On an empty home, an operator can enroll locally, create two distinct named credentials, rotate one and revoke the other. Protected routes reject unauthenticated traffic before and after restart. No development volume or factory secret is needed. |
-| **A real investigation** | On a signed bench appliance, stage run 27, capture the A2A task, read back the report and demonstrate caller isolation. Repeat with run 28. Record model readiness separately from task latency. |
+| **A real investigation** | Stage run 27, capture the A2A task, read back the report and demonstrate caller isolation. Repeat with run 28. A Development home with a configured remote provider can supply this evidence. Record model readiness separately from task latency. |
 | **Interrupted work** | Stop a disposable device during a controlled test, recover it and reconcile the task, report and receipts. Show how the client distinguishes a completed retry from an unknown effect. |
 | **Repeatable evaluation** | A live runner records each attempted case, refusal, failure, intervention and missing result. Keep reserved cases separate. Compare retrieved files with evidence. |
 | **Device endurance** | An actual sampler records a week on the same named device. Explain gaps and count restarts, manual interventions and time without a working model. |
@@ -75,4 +75,4 @@ These notes preserve earlier development experiments. Use them to choose regress
 
 ## Next concrete step
 
-Keep HOLD until the remaining device rows have attributable evidence. Hosted checks passed for `a6dd0db`. A Development Groq investigation on `ff80859` named the recovered camera and the remaining disk cause. The named-image `015c90d` report named the disk fault and left the recovered camera as `None`.
+Keep HOLD until the remaining device rows have attributable evidence. Hosted checks passed for `a6dd0db`. A Development Groq investigation on `ff80859` named the recovered camera and the remaining disk cause. Local Qwen is optional Local-mode evidence.

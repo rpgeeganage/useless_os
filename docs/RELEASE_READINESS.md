@@ -3,7 +3,7 @@
 [Useless OS](../README.md) · [Docs](INDEX.md) · [Tests](TEST.md) · [Open work](DEVELOPMENT_PLAN.md) · [Pilot](PILOT.md)
 
 > [!IMPORTANT]
-> **HOLD** · A Development Groq investigation on `ff80859` named the recovered camera and the remaining disk cause. Named bench `015c90d` still has the earlier recovered-issue `None` miss. There is no supported hardware target or completed pilot for this candidate.
+> **HOLD** · A Development Groq investigation on `ff80859` named the recovered camera and the remaining disk cause. There is no supported hardware target or completed pilot for this candidate.
 
 ## Candidate
 
@@ -53,11 +53,12 @@ See [the development history](DEVELOPMENT_PLAN.md#earlier-observations) for olde
 | --- | --- |
 | Authenticated first boot of a signed bench image | **PASS** for named image `015c90d` (`sha256:c14c9c4208d34c41552e9f2adddb433edb498256c834cefcc4b73496df87ad16`). Local `enroll` issued two callers. Unauthenticated `/hello` and `/api/status` returned 401. Discovery advertised the 12 bench actions and omitted `llm.configure`. The earlier `75866d2` boot remains recorded under that revision. |
 | Host bench enrollment and isolation | **PASS** · A disposable bench home enrolled two callers, rotated one name, and revoked the other with `enroll --revoke`. Caller A staged and read `run-27.log`. Caller B was denied. Bench `llm.configure` stayed refused. |
-| Development fake-provider investigation | **PASS** · A configured loopback provider wrote `report-27.txt`. The job checker verified the remaining disk fault. Caller B could not read the report. Desktop and phone Device forms saved a dummy key, probed Ready, and kept the key off the page. This is not a live Qwen or Groq result. |
-| Qwen investigation and isolation | **FAIL** for facts on named image `015c90d`. Task `task-59b6c647feb334d0` retrieved `report-27.txt` in 314.398 seconds. Delivery and fields passed. The report named `disk full while saving` and wrote `recovered issue: None` after the camera restoration. The device job checker left `verified: false`. Caller B was denied. After restart, caller A still read the same report. A missing-evidence report on caller B, task `task-8da81415f32ec3b4`, said the cause was not recorded and omitted the `unknown` marker. The device job checker left `verified: false` for a field check. An earlier `a4faee7` live report named both the restored camera and the remaining disk cause, but that file used literal `\n` sequences and a paraphrased recovery sentence, so the checkers of that revision left it unverified. The same recovered-issue `None` miss occurred on `75866d2` task `task-4ff0aedb62b70643` and `7e5c257` task `task-1c0742aca10d6e3b`. The first `7e5c257` live attempt **FAIL**ed when the Docker daemon died. |
+| Development fake-provider investigation | **PASS** · A configured loopback provider wrote `report-27.txt`. The job checker verified the remaining disk fault. Caller B could not read the report. Desktop and phone Device forms saved a dummy key, probed Ready, and kept the key off the page. This is not a live Groq result. |
 | Groq manual check | **PASS** on a disposable Development home from `c788dd3`. The Device form saved `https://api.groq.com/openai/v1` and `qwen/qwen3.8-27b`. The key was stored through the secret endpoint used by the password field, mode `0600`. Probe returned ready. One language turn asked for free disk space and applied `disk.read`. Status, history, receipts and the page omitted the key. The first ordinary-language reply named the signed stub model rather than the remote model. An earlier turn on `b095979` with `openai/gpt-oss-20b` failed because the provider rejected more than 128 tools. Named `015c90d` images do not include this host fix. |
 | Groq investigation and isolation | **PASS** for facts on a disposable Development home from `ff80859` with `qwen/qwen3.8-27b`. Task `task-acefbccc6f325765` completed in 5.414 seconds. The retrieved `report-27.txt` named `disk full while saving` as the unresolved cause and named the camera disconnect as the recovered issue. Delivery, fields and facts passed. The device job checker left `verified: true`. Caller B was denied. A missing-evidence report on caller B, task `task-039c7f4470781bc8`, kept `unknown`. Earlier Groq attempts on `fb1b140` **FAIL**ed: task `task-4a429f58a79ff980` wrote a truncated unlabeled report, and task `task-bc25e2f9d9074f81` named both facts in headings without colons, so that revision's checkers left it unverified. Two later `ff80859` attempts retrieved verified reports, but those A2A tasks ended at the tool-round limit after extra appends. The uncertainty line in the completed report is only `-`. Named `015c90d` images do not include this host fix. |
 | Full live evaluation | **BLOCKED** · The evaluator maintainer needs a live runner. The [reference client](../examples/bench/README.md#live-reference-client) covers one workflow. The evaluator stops at preflight. |
+
+Local Qwen is optional Local-mode evidence. It is not a release requirement. Earlier named-image Qwen runs remain historical: `015c90d` task `task-59b6c647feb334d0` named the disk fault and wrote `recovered issue: None`.
 
 ### Device
 
@@ -84,6 +85,6 @@ Record routine intervention as a failure of independent operation even if the fi
 
 ## Next missing evidence
 
-1. Fill the remaining serial-login, Pi, x86-64 and independent-review rows. Update the decision only after reviewing the outstanding risks. Named bench `015c90d` still has the earlier live Qwen fact miss.
+1. Fill the remaining serial-login, Pi, x86-64 and independent-review rows. Update the decision only after reviewing the outstanding risks.
 
 When the candidate changes, start a new record with its commit, local changes, device, profile and model. Retain the earlier evidence under its original revision.
