@@ -7,6 +7,7 @@ use rig::AgentBuilder;
 use serde_json::json;
 
 const MAX_TURNS: usize = 10;
+const REMOTE_NATIVE_TOOL_LIMIT: usize = 128;
 
 pub fn turn(runtime: &Runtime, system: &str, prompt: &str) -> Result<String, RuntimeError> {
     let bundle = runtime.current_bundle()?;
@@ -52,13 +53,13 @@ async fn run_turn(
     system: String,
     prompt: String,
 ) -> Result<String, RuntimeError> {
-    let tools = body_tools(runtime.clone(), &actions)?;
+    let native = body_tools(runtime.clone(), &actions)?;
     let reply = if driver == "llama.cpp" {
         let url = llama_base(&runtime)?;
         let client: OpenAI = OpenAIConfig::with_key(&LLAMACPP, "local")
             .with_base_url(url)
             .client();
-        prompt_agent(client.chat("local"), system, prompt, max_tokens, tools).await?
+        prompt_agent(client.chat("local"), system, prompt, max_tokens, native).await?
     } else if driver == "openai" {
         let bundle = runtime.current_bundle()?;
         crate::provider::remote_ready(&runtime.home, &bundle).map_err(RuntimeError::Message)?;
@@ -69,6 +70,7 @@ async fn run_turn(
         } else {
             model_name
         };
+        let (system, tools) = remote_tools(runtime.clone(), &actions, native, system)?;
         let client: OpenAI = OpenAIConfig::new(key).with_base_url(base).client();
         prompt_agent(client.chat(model), system, prompt, max_tokens, tools).await?
     } else {
@@ -101,6 +103,85 @@ where
         .await
         .map_err(|err| RuntimeError::Message(err.to_string()))?;
     Ok(response.output())
+}
+
+fn remote_tools(
+    runtime: Runtime,
+    actions: &[String],
+    native: Vec<DynamicTool>,
+    system: String,
+) -> Result<(String, Vec<DynamicTool>), RuntimeError> {
+    if native.len() <= REMOTE_NATIVE_TOOL_LIMIT {
+        return Ok((system, native));
+    }
+    let system = format!(
+        "{system}\nThis provider accepts at most {REMOTE_NATIVE_TOOL_LIMIT} native tools. Call the body tool. Set action to an allowed action name. Add target and text when the action needs them."
+    );
+    Ok((system, vec![dispatch_tool(runtime, actions)?]))
+}
+
+pub fn resolve_action(requested: &str, allowed: &[String]) -> Option<String> {
+    let requested = requested.trim();
+    if requested.is_empty() || requested == "reply" || requested == "mind.ask" {
+        return None;
+    }
+    if allowed
+        .iter()
+        .any(|item| item == requested && item != "reply" && item != "mind.ask")
+    {
+        return Some(requested.to_string());
+    }
+    let dotted = requested.replace('_', ".");
+    if allowed
+        .iter()
+        .any(|item| item == &dotted && item != "reply" && item != "mind.ask")
+    {
+        return Some(dotted);
+    }
+    None
+}
+
+fn dispatch_tool(runtime: Runtime, actions: &[String]) -> Result<DynamicTool, RuntimeError> {
+    let allowed: Vec<String> = actions
+        .iter()
+        .filter(|action| *action != "reply" && *action != "mind.ask")
+        .cloned()
+        .collect();
+    let tool = DynamicTool::new(
+        ToolName::new("body").map_err(|err| RuntimeError::Message(err.to_string()))?,
+        "Ask the body for one allowed action. Policy decides whether it runs.",
+        json!({
+            "type": "object",
+            "properties": {
+                "action": { "type": "string", "description": "Allowed body action, such as disk.read" },
+                "target": { "type": "string", "description": "Optional path, name, or identifier" },
+                "text": { "type": "string", "description": "Optional text or JSON for this action" }
+            },
+            "required": ["action"]
+        }),
+        move |args| {
+            let runtime = runtime.clone();
+            let allowed = allowed.clone();
+            Box::pin(async move {
+                let requested = args
+                    .get("action")
+                    .and_then(|value| value.as_str())
+                    .unwrap_or("");
+                let Some(action_name) = resolve_action(requested, &allowed) else {
+                    return Err(ToolExecutionError::refused(
+                        "that action is not available".to_string(),
+                    ));
+                };
+                let target = args.get("target").and_then(|value| value.as_str());
+                let text = args.get("text").and_then(|value| value.as_str());
+                match runtime.execute(&action_name, target, text) {
+                    Ok(output) => Ok(ToolOutput::text(crate::mind::cap_observation(&output))),
+                    Err(err) => Err(ToolExecutionError::refused(err.to_string())),
+                }
+            })
+        },
+    );
+    Ok(tool)
 }
 
 fn body_tools(runtime: Runtime, actions: &[String]) -> Result<Vec<DynamicTool>, RuntimeError> {
@@ -331,6 +412,25 @@ mod tests {
         assert_eq!(tool_name("flipper.nfc.read"), "flipper_nfc_read");
         assert_eq!(tool_name("file.download"), "file_download");
         assert_eq!(tool_name("dir.copy"), "dir_copy");
+    }
+
+    #[test]
+    fn maps_dispatch_names_back_to_allowed_actions() {
+        let allowed = vec!["disk.read".into(), "flipper.nfc.read".into()];
+        assert_eq!(
+            resolve_action("disk.read", &allowed).as_deref(),
+            Some("disk.read")
+        );
+        assert_eq!(
+            resolve_action("disk_read", &allowed).as_deref(),
+            Some("disk.read")
+        );
+        assert_eq!(
+            resolve_action("flipper_nfc_read", &allowed).as_deref(),
+            Some("flipper.nfc.read")
+        );
+        assert!(resolve_action("pkg.install", &allowed).is_none());
+        assert!(resolve_action("mind.ask", &allowed).is_none());
     }
 
     #[test]

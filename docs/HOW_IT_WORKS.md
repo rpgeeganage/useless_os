@@ -158,7 +158,7 @@ For a missing report, start with [identity](../src/identity.rs), [request contex
 | [`src/owner.rs`](../src/owner.rs) | Resident owner process and private Unix socket |
 | [`src/mind.rs`](../src/mind.rs) | Durable history, working-set trim, and observation cap |
 | [`src/agent.rs`](../src/agent.rs) | Agent turn. Stub keeps the JSON loop. Other drivers go through Rig |
-| [`src/harness.rs`](../src/harness.rs) | Rig mind loop. Body actions are the only tools |
+| [`src/harness.rs`](../src/harness.rs) | Rig mind loop. Body actions are the only tools. A remote provider that caps native tools receives one body dispatcher |
 | [`src/skills.rs`](../src/skills.rs) | skill pack load, catalog, and vault install |
 | [`src/observe.rs`](../src/observe.rs) | time, health, disk, network, process, service, user, log, and file facts |
 | [`src/flipper.rs`](../src/flipper.rs) | Flipper USB/Bluetooth discovery and typed companion actions |

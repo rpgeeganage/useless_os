@@ -5062,3 +5062,112 @@ fn local_provider_stop_keeps_direct_actions_and_watch_coverage() {
     let again = runtime.execute("watch.status", None, None).unwrap();
     assert!(again.contains("import.v1"), "{again}");
 }
+
+fn read_http_request(stream: &mut std::net::TcpStream) -> String {
+    stream
+        .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+        .unwrap();
+    let mut buf = Vec::new();
+    let mut tmp = [0u8; 4096];
+    loop {
+        let n = stream.read(&mut tmp).unwrap_or(0);
+        if n == 0 {
+            break;
+        }
+        buf.extend_from_slice(&tmp[..n]);
+        if let Some(header_end) = buf.windows(4).position(|window| window == b"\r\n\r\n") {
+            let headers = String::from_utf8_lossy(&buf[..header_end]);
+            let length = headers
+                .lines()
+                .find_map(|line| {
+                    line.to_ascii_lowercase()
+                        .strip_prefix("content-length:")
+                        .map(|value| value.trim().parse::<usize>().unwrap_or(0))
+                })
+                .unwrap_or(0);
+            if buf.len() >= header_end + 4 + length {
+                break;
+            }
+        }
+    }
+    String::from_utf8_lossy(&buf).into_owned()
+}
+
+fn start_capped_provider(reply: &'static str) -> (u16, thread::JoinHandle<usize>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let handle = thread::spawn(move || {
+        let mut max_tools = 0usize;
+        listener.set_nonblocking(true).unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while std::time::Instant::now() < deadline {
+            match listener.accept() {
+                Ok((mut stream, _)) => {
+                    stream.set_nonblocking(false).unwrap();
+                    let request = read_http_request(&mut stream);
+                    let body = request.split("\r\n\r\n").nth(1).unwrap_or("");
+                    let tools = serde_json::from_str::<serde_json::Value>(body)
+                        .ok()
+                        .and_then(|value| {
+                            value
+                                .get("tools")
+                                .and_then(|item| item.as_array())
+                                .map(|items| items.len())
+                        })
+                        .unwrap_or(0);
+                    max_tools = max_tools.max(tools);
+                    let (status, payload) = if tools > 128 {
+                        (
+                            "400 Bad Request",
+                            r#"{"error":{"message":"tools maximum number of items is 128","type":"invalid_request_error"}}"#.to_string(),
+                        )
+                    } else {
+                        (
+                            "200 OK",
+                            format!(
+                                r#"{{"id":"chatcmpl-test","object":"chat.completion","choices":[{{"index":0,"message":{{"role":"assistant","content":"{reply}"}},"finish_reason":"stop"}}]}}"#
+                            ),
+                        )
+                    };
+                    let response = format!(
+                        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{payload}",
+                        payload.len()
+                    );
+                    let _ = stream.write_all(response.as_bytes());
+                    if tools <= 128 {
+                        break;
+                    }
+                }
+                Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
+                    thread::sleep(std::time::Duration::from_millis(20));
+                }
+                Err(_) => break,
+            }
+        }
+        max_tools
+    });
+    (port, handle)
+}
+
+#[test]
+fn remote_turn_stays_within_provider_tool_limit() {
+    let root = temp_root();
+    allow_any_host(&root);
+    let runtime = boot(&root);
+    let (port, handle) = start_capped_provider("qwen-ready");
+    let endpoint = format!("http://127.0.0.1:{port}/v1");
+    runtime
+        .execute(
+            "llm.configure",
+            None,
+            Some(&format!(
+                r#"{{"mode":"remote","endpoint":"{endpoint}","model":"fake-model","key_required":false}}"#
+            )),
+        )
+        .unwrap();
+    let reply = runtime.turn("say ready", &[]).unwrap();
+    assert!(reply.contains("qwen-ready"), "{reply}");
+    let max_tools = handle.join().unwrap();
+    assert!(max_tools > 0, "provider saw no tools");
+    assert!(max_tools <= 128, "provider saw {max_tools} tools");
+}

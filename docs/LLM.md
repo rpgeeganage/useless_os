@@ -41,6 +41,8 @@ Development policy may pin `llm.remote_endpoint`, `llm.remote_model`, `llm.input
 
 A public endpoint without a stored key fails closed unless the operator marks the provider keyless. Loopback test endpoints may omit a key.
 
+A remote turn sends one native tool per allowed body action. If that list is longer than 128, the turn sends one `body` dispatcher instead. The dispatcher accepts an allowed action name, plus optional target and text. Bench stays under that limit and keeps one native tool per action. Policy still decides each call.
+
 ## Readiness
 
 Run `llm-status` for the installed driver, model name and hashes. To inspect the running service use the operator's `GET /api/status` field `model_state` or read `mind/model.state`. The first line is the state. A second line can explain it.
