@@ -49,7 +49,7 @@ flowchart LR
   G --> H["Start owner"]
 ```
 
-1. `init` creates device keys, signs a private copy of the trusted inputs and pins its directory.
+1. The operator [makes a private copy](LEARN.md#1-what-this-os-is) of the trusted inputs for each home. `init` creates the device keys, writes `bundle.sig` **in the supplied directory** and pins that path in `config.json`. Reusing a writable directory across homes can replace the first device's signature.
 2. `boot` checks state compatibility, validates the staged bundle and checks the selected driver. [Recovery](TRUSTED_SOURCE.md#recovery) can select a verified saved generation.
 3. The runtime backs up the existing vault, installs the chosen bytes and records the generation on a normal boot. Boot invalidates pending package approval, clears pending secret exchange and rotates the observation journal.
 4. It measures capacity, attempts memory unlock and requests a self-model. Boot success establishes an installed bundle. Check [model readiness](LLM.md#readiness) separately.

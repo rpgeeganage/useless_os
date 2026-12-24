@@ -17,7 +17,7 @@ Local image manifests pin the Qwen3-4B-Instruct-2507 GGUF. The Core image has no
 
 Local and stub manifests name a relative model file and its SHA-256. Keep that file under the trusted directory. Core uses an empty file path. Missing runtime settings default to a 2048-token context, 512 output tokens and four threads. [Driver implementation](../src/llm.rs)
 
-After boot, `home/vault/llm.json` is the installed manifest. Its `model` field is an object with `name` and `file`. `home/llm.json` is runtime state, and that file stores `model` as a string. A live preflight reads the vault manifest. If the vault file is missing or malformed, the status is `UNRUN` with an installed-manifest reason. Presence of the named weights file proves only that the file exists.
+After boot, `home/vault/llm.json` is the installed manifest. Its `model` field is an object with `name` and `file`. `home/llm.json` is runtime state, and that file stores `model` as a string. A local model preflight reads the vault manifest. If that file is missing or malformed, the status is `UNRUN` with an installed-manifest reason. A configured Remote provider has a separate preflight for its endpoint, model and credentials. Presence of the named weights file proves only that the file exists.
 
 ## Modes
 
@@ -61,7 +61,9 @@ Development policy may pin `llm.remote_endpoint`, `llm.remote_model`, `llm.input
 
 A public endpoint without a stored key fails closed unless the operator marks the provider keyless. Loopback test endpoints may omit a key.
 
-A remote turn sends one native tool per allowed body action. If that list is longer than 128, the turn sends one `body` dispatcher instead. The dispatcher accepts an allowed action name, plus optional target and text. Bench stays under that limit and keeps one native tool per action. Policy still decides each call. A remote turn uses at least 1024 output tokens so a report write is not cut off by the signed 512-token pack limit. A mind turn may use up to 16 tool rounds.
+For a remote turn, the [model harness](../src/harness.rs) sends one native tool per allowed action up to 128 tools. Above that count it exposes a single `body` tool. The dispatcher accepts an allowed action name and optional target and text. The runtime checks each call against policy. Bench uses local inference.
+
+For Remote, the harness sets the requested output limit to the larger of `runtime.max_tokens` and 1,024. A signed setting of 512 therefore requests **up to 1,024 tokens**. The model can finish sooner, and a long response can still be cut off. Local inference uses the signed limit. A model turn can use up to 16 tool rounds. Check the retrieved file before scoring a report.
 
 ## Readiness
 

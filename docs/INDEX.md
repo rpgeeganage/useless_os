@@ -4,39 +4,43 @@
 
 # Useless OS documentation
 
-[Home](../README.md) · [Branch status](RELEASE_READINESS.md) · [What still needs testing](LIMITS.md)
+[Home](../README.md) · [Quickstart](../README.md#quickstart) · [Evaluation guide](EVALUATION.md) · [Recorded results](RELEASE_READINESS.md)
 
-**Start with a log and finish with a file you can check.** The [run 27 example](../examples/bench/README.md) takes you from a camera disconnect to the fault that stayed open. The offline walkthrough needs only Python.
+## What is Useless OS?
 
-## Pick a route
+Useless OS gives a resident AI agent a Debian computer. It keeps files and memory on the device, works with a local or remote model, and serves other agents. You set the policy that limits what each request can do.
 
-| If you are… | Start | Then |
+## Why give the agent its own machine?
+
+The work can stay next to the equipment and data. A client can disconnect and later use the same named account to retrieve a saved file. The [state guide](STATE.md#who-owns-a-file) explains which files and conversations follow each caller. For containers, [keep both volumes](DOCKER.md#storage-and-cold-start) across replacements.
+
+## What can it do?
+
+| Goal | Try it | What you can check |
 | --- | --- | --- |
-| Trying the project | [First boot and credentials](LEARN.md) | [Operator guide](GUIDE.md) |
-| Writing a client | [A2A, ACP and A2C](LEARN.md#6-call-the-device-as-an-external-agent) | [Caller permissions](POLICY.md#caller-routes) |
-| Building an appliance | [Choose a profile](../profiles/README.md) | [Docker](DOCKER.md) · [ISO, VM and Pi](IMAGE.md) |
-| Reviewing a change | [How requests run](HOW_IT_WORKS.md) | [Architecture](architecture.md) · [Development plan](DEVELOPMENT_PLAN.md) |
-| Evaluating a bench | [Test guide](TEST.md) | [Pilot](PILOT.md) · [Release readiness](RELEASE_READINESS.md) |
+| Inspect the device | [First boot](../README.md#try-the-development-host) | Read free space and find a note after another boot. |
+| Connect an agent | [Protocol examples](LEARN.md#6-call-the-device-as-an-external-agent) | Discover the device, call a tool and inspect a task by ID. [OpenClaw trial](RELEASE_READINESS.md#device) |
+| Delegate an investigation | [Example investigation](../README.md#why-did-the-test-stop) | Compare a sample log with its expected report. A second log omits the cause. |
+| Build an appliance | [Profiles](../profiles/README.md) · [Docker](DOCKER.md) · [ISO, VM and Pi](IMAGE.md) | Check the installed driver, policy, build revision and boot evidence. |
 
-## Look something up
+## How can I check the results?
 
-| Question | Reference |
+[Start offline](EVALUATION.md#1-check-the-examples-offline) to validate the fixtures. When a model is available, [prepare a test device](EVALUATION.md#2-prepare-a-disposable-device), run one case and read back the actual file. The guide also covers comparing two builds. For an optional human trial, use [fresh, unseen cases](PILOT.md).
+
+| I need to… | Read |
 | --- | --- |
-| What arguments does this action take? | [CLI and action catalog](CLI.md) |
-| What does the agent know how to do? | [Skill catalog](SKILLS.md) |
-| Why was an action refused? | [Policy and approvals](POLICY.md) · [Capacity](architecture.md#capacity-ranks) |
-| Which files do I need to keep? | [State and backup](STATE.md) · [Signed inputs](TRUSTED_SOURCE.md) |
-| Which model will answer, and is it ready? | [Drivers and readiness](LLM.md) |
-| Which claims have evidence? | [Limits](LIMITS.md) · [Verification record](RELEASE_READINESS.md) |
+| Set up a device and authenticate | [First boot and credentials](LEARN.md) · [Operator guide](GUIDE.md) |
+| Find an action or a skill | [CLI and action catalog](CLI.md) · [Skill catalog](SKILLS.md) |
+| Understand a refusal | [Policy and approvals](POLICY.md) · [Capacity](architecture.md#capacity-ranks) |
+| Back up the device or change signed inputs | [State and backup](STATE.md) · [Trusted source](TRUSTED_SOURCE.md) |
+| Select a model or diagnose readiness | [Drivers and providers](LLM.md) · [Current limits](LIMITS.md) |
+| Follow a request through the code | [Request walkthrough](HOW_IT_WORKS.md) · [Architecture](architecture.md) |
+| Review a change | [Test guide](TEST.md) · [Recorded results](RELEASE_READINESS.md) · [Development plan](DEVELOPMENT_PLAN.md) |
 
-## The product in one page
+## Terms used in the guides
 
-The **owner** is the resident agent. It can talk to you, a client or an editor. Its **model** suggests actions. The **runtime** (the `useless` binary, also called the body) checks each request and runs the handler. A **skill** is a signed set of instructions. An **action** is a specific operation such as `file.read`. Seeing a skill in the catalog grants no permission.
+The **owner** is the resident agent. A **guest** shares the device and model under a narrower policy. A **named caller** connects with its own token. Its enrollment identifies the workspace across protocols. Conversation history also depends on the channel and session.
 
-A **guest** works on the device under a narrower policy. A **named caller** connects from a client with a token. Its enrollment identifies the workspace across protocols. Its conversation history also depends on the channel and session.
+A **skill** gives the agent instructions. An **action** is an operation such as `file.read`. The **runtime** (the `useless` binary) checks each request before running a handler. Reading a skill grants no permissions.
 
-## Bench and development
-
-Development includes the host stub, [Core without weights](DOCKER.md#build-core) and a local model image. A development operator can also [configure Remote](LLM.md#configure-remote). Bench restricts the runtime to twelve actions and local inference. Keep their state and trusted inputs separate. The [profile guide](../profiles/README.md) maps each build to its inputs.
-
-These pages travel with the source. For each test result, check the commit and image recorded in [release readiness](RELEASE_READINESS.md).
+**Development** includes the host test driver, Core without weights and the Local model image. A permitted development device can also [use a remote provider](LLM.md#configure-remote). **Bench** restricts the runtime to twelve actions and local inference. Keep each profile's state and trusted inputs separate.

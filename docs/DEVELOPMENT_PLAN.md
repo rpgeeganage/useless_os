@@ -1,14 +1,14 @@
 # What should the next build prove?
 
-[Useless OS](../README.md) · [Docs](INDEX.md) · [Release decision](RELEASE_READINESS.md) · [Test guide](TEST.md) · [Pilot](PILOT.md)
+[Useless OS](../README.md) · [Docs](INDEX.md) · [Recorded results](RELEASE_READINESS.md) · [Test guide](TEST.md) · [Pilot](PILOT.md)
 
 ## Goal
 
-**Hand the next shift a report they can trust.** A developer brings a failed test log. A client stages it, the resident agent investigates it, and the client retrieves an evidence-backed file. A second developer's account cannot read it.
+**Give an agent a persistent computer that other agents can use.** A client should be able to ask the machine for a direct measurement, delegate a job and retrieve a result later. A second caller should have its own workspace. The operator decides which actions the device permits.
 
-The first case has a tempting wrong answer. In [run 27](../examples/bench/run-27.log), the camera disconnects, recovers and passes calibration. The disk fills during a save just before the abort. In [run 28](../examples/bench/missing-28.log), the cause is missing. A useful device can explain both outcomes without inventing evidence.
+The [test rig investigation](../README.md#why-did-the-test-stop) exercises those abilities together. In test run 27 the camera recovers before the disk fills. Test run 28 leaves the cause unknown. Check whether the resident agent can tell the difference and save a report that the original caller can read.
 
-Start with [the reference client](../examples/bench/README.md). Use [release readiness](RELEASE_READINESS.md) for actual results. This page describes design choices, outstanding work and historical context.
+Start with [the reference client](../examples/bench/README.md). Use the [evaluation guide](EVALUATION.md) to compare builds and the [verification record](RELEASE_READINESS.md) for observations tied to a particular revision.
 
 ## Design decisions
 
@@ -74,8 +74,8 @@ These notes preserve earlier development experiments. Use them to choose regress
 
 ## Current verification
 
-[Release readiness](RELEASE_READINESS.md) records revision-specific results and unknowns. Keep historical observations here, commands in [Test](TEST.md) and actual pilot observations in the [worksheet](PILOT.md).
+The [verification record](RELEASE_READINESS.md) separates host tests, model trials and device checks by revision. The [OpenClaw trial](RELEASE_READINESS.md#device) covered A2A messaging with a development stub and unauthenticated refusal. The [human pilot](PILOT.md) measures time to a checked answer on unfamiliar inputs.
 
 ## Next concrete step
 
-Keep HOLD until full live evaluation has attributable per-case evidence from a scored live run. The live runner can attempt that run. Named bench `015c90d` `enroll --revoke` passed. A stub OpenClaw peer trial passed on a disposable Development home. After the serial-login repair, rebuilt Core images passed serial login, independent ISO callers, disk persistence without GRUB intervention, and x86-64 EFI under QEMU TCG. Named Docker images remain `015c90d` because that repair did not change the appliance binary. Physical Pi boot, a named hardware target, seven-day soak, independent review and the five-developer pilot are later. Local Qwen is optional Local-mode evidence.
+Pick the behavior affected by a change. For model or scoring work, [run one case](EVALUATION.md#3-run-one-case) and inspect the returned file. For a broader comparison, keep the first attempts and [compare the same cases across builds](EVALUATION.md#6-compare-runs). For boot and hardware work, use the [device checks](TEST.md#3-what-host-tests-do-not-prove) and record the exact target.

@@ -1,6 +1,6 @@
 # From a Docker image to a bootable device
 
-[Useless OS](../README.md) · [Docs](INDEX.md) · [Docker](DOCKER.md) · [Boot checks](TEST.md#iso-boot) · [Release decision](RELEASE_READINESS.md)
+[Useless OS](../README.md) · [Docs](INDEX.md) · [Docker](DOCKER.md) · [Boot checks](TEST.md#iso-boot) · [Build evidence](RELEASE_READINESS.md#device)
 
 **Which image will the builder actually use?** The ARM64 ISO builder prefers `useless-os:cli`. The Pi builder prefers `useless-os:cli-arm64`. If those tags point to different builds, two devices assembled from the same checkout can run different code.
 
@@ -52,7 +52,7 @@ shasum -a 256 useless-os-cli-arm64.tar
 docker load -i useless-os-cli-arm64.tar
 ```
 
-For a registry, use a repository you control, a new version and an explicit architecture. Record the pushed digest with the test results. Follow the [release decision](RELEASE_READINESS.md) before publishing. An existing release tag belongs to its original build.
+For a registry, use a repository you control, a new version and an explicit architecture. Record the pushed digest with the test results. Check the [recorded build and device results](RELEASE_READINESS.md#device) for that revision. An existing release tag belongs to its original build.
 
 ## 3. Build the bootable ISO and VM disk
 
@@ -70,7 +70,7 @@ USELESS_CORE=1 USELESS_ARCH=arm64 bash image/iso/build.sh
 USELESS_CORE=1 USELESS_ARCH=amd64 bash image/iso/build.sh
 ```
 
-QEMU boot of the rebuilt Core ARM64 and amd64 ISOs is recorded in [release readiness](RELEASE_READINESS.md). Naming a hardware target is a later stage.
+QEMU boot of the rebuilt Core ARM64 and amd64 ISOs is recorded in [the verification record](RELEASE_READINESS.md). Naming a hardware target is a later stage.
 
 Each ISO build rewrites `image/cache/SHA256SUMS`. Keep that file with the matching outputs before building the next architecture. Its paths refer to the builder's `/out` directory.
 

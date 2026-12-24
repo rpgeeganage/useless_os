@@ -3,62 +3,44 @@
 </h1>
 
 <p align="center">
-  <strong>The dog sleeps. The machine remembers.</strong><br>
-  A Debian computer for an AI agent, with persistent memory and a signed action policy.
+  <strong>Every AI agent deserves its own computer.</strong><br>
+  Your hardware. Your intelligence. Your rules.
 </p>
 
 <p align="center">
   <a href="#quickstart"><strong>Quickstart</strong></a> ·
-  <a href="#why-did-the-test-stop">Example investigation</a> ·
-  <a href="#choose-a-build">Docker and images</a> ·
+  <a href="#choose-a-build">Build a device</a> ·
+  <a href="#connect-your-own-agent">Connect an agent</a> ·
   <a href="docs/INDEX.md">Docs</a> ·
-  <a href="docs/RELEASE_READINESS.md">Experimental · Release status</a>
+  <a href="docs/EVALUATION.md">Evaluate</a>
 </p>
 
-**Give your AI agent a computer of its own.** Other agents can call a tool directly to check free disk space or ask the resident agent to investigate a problem and write a report. You decide which actions the machine permits.
+**Useless OS gives an AI agent a Debian computer of its own.** It can keep files and memory between sessions, use a local model or a configured provider, and answer requests from other agents. You choose which actions the device permits.
 
-## Why did the test stop?
+## Why give an agent a computer?
 
-Your test rig stops after seven minutes. The camera raised the first alarm. **Would you replace it?**
+A developer can close their laptop while a test runs in the lab. The logs stay on the test rig, where a resident agent can read them. Other agents can ask that machine for a measurement, an investigation or a saved report.
 
-In this example, your test automation sends the resident agent a log called [`run-27.log`](examples/bench/run-27.log). **27 is the test run number.** The agent’s job is to work out which fault was still unresolved when the test stopped.
+| Another agent asks… | What the machine can do |
+| --- | --- |
+| “How much space is left?” | Call `disk.read` directly, without a model call. |
+| “Why did the test stop?” | Use a configured model to inspect the log and write a [report you can check](#why-did-the-test-stop). |
+| “Can I get that report tomorrow?” | Retrieve the saved file from the same caller's workspace when the device keeps its state. |
 
-[![Timeline of sample test run 27. The camera disconnected at 02:12 and recovered at 02:13. The disk filled while saving at 02:16. The test stopped at 02:17.](docs/run-27.svg)](examples/bench/run-27.log)
-
-<details>
-<summary><strong>See the expected diagnosis</strong></summary>
-
-The camera came back at 02:13. Calibration passed a minute later. **The disk filled while saving**, and the log records no recovery before the abort. Check available storage before replacing the camera.
-
-Now compare [the log from test run 28](examples/bench/missing-28.log). It records a start, a temperature check and an abort. The cause is **unknown**.
-
-These are the [run 27](examples/bench/expected/report-27.txt) and [run 28](examples/bench/expected/missing-28.txt) reference answers. Use them to check the file a model actually returns.
-
-</details>
+A signed policy limits the available actions. The runtime also checks the caller, how they connected and the resources available. [How a request works](docs/HOW_IT_WORKS.md) · [Current limits](docs/LIMITS.md)
 
 ## Quickstart
 
-Clone the project once, then pick either example. Both work without a model or API key.
+Clone the project, then use the same branch as this page. Both examples run from the repository root without a model or API key.
 
 ```sh
 git clone https://github.com/rpgeeganage/useless_os.git
 cd useless_os
 ```
 
-### Preview the bench case
-
-With Python 3.12, run the offline demo from the repository root.
-
-```sh
-python3 examples/bench/client.py --dry-run
-python3 scripts/bench_eval.py --dry-run
-```
-
-The client prints the request plan. The evaluator checks 100 case definitions and their fixtures. Neither calls a model. [Walk through the investigation →](examples/bench/README.md)
-
 ### Try the development host
 
-**Hide the treats and see if the machine remembers.** Use a current stable Cargo toolchain on macOS or Linux. Run these commands in one terminal. The temporary copy keeps the signature created by `init` out of your checkout.
+**The dog sleeps. The machine remembers.** On macOS or Linux with a current stable Cargo toolchain, check real disk space, hide the treats and boot again. Keep this terminal open. The copy of `trusted` matters because `init` signs the directory you give it.
 
 ```sh
 cargo build --locked
@@ -66,12 +48,13 @@ DEMO=$(mktemp -d)
 cp -R trusted "$DEMO/trusted"
 target/debug/useless --home "$DEMO/home" --trusted "$DEMO/trusted" init
 target/debug/useless --home "$DEMO/home" boot
+target/debug/useless --home "$DEMO/home" do disk.read
 target/debug/useless --home "$DEMO/home" do memory.write treats --text "Top shelf, behind the oats."
 target/debug/useless --home "$DEMO/home" boot
 target/debug/useless --home "$DEMO/home" do memory.find oats
 ```
 
-Look for `remembered treats`, then a search result containing **Top shelf, behind the oats.** The host stub echoes chat prompts. The `do` commands read and write real storage, so the note survives the second boot.
+Look for a disk-space reading, `remembered treats` and then **Top shelf, behind the oats.** The `do` commands use the machine's storage directly. Chat on this host starts with a test driver that echoes prompts.
 
 <details>
 <summary><strong>Open the web console and discover the agent</strong></summary>
@@ -94,6 +77,17 @@ Press Ctrl+C in the first terminal to stop the listener. [Stop and reset the dem
 
 </details>
 
+### Preview the bench case
+
+With Python 3.12 you can inspect the request plan and validate the 100 case definitions offline.
+
+```sh
+python3 examples/bench/client.py --dry-run
+python3 scripts/bench_eval.py --dry-run
+```
+
+The model stays off during both checks. To try a real investigation, [start with one live case](docs/EVALUATION.md#2-prepare-a-disposable-device).
+
 ## Choose a build
 
 | I want to… | Start here | What runs |
@@ -107,7 +101,7 @@ For a persistent container, [keep both volumes](docs/DOCKER.md#storage-and-cold-
 
 ## Connect your own agent
 
-Keep one named enrollment across protocols so the file follows the caller. Try the [reference client](examples/bench/client.py) with a working model and a second enrollment to check isolation.
+Use the same named account across protocols to keep access to its files. Try the [reference client](examples/bench/client.py) with a working model and a second enrollment to check isolation.
 
 | Step | Interface | What to check |
 | --- | --- | --- |
@@ -118,9 +112,30 @@ Keep one named enrollment across protocols so the file follows the caller. Try t
 
 For an editor conversation, use **ACP** over `/acp` or `useless acp`. [Protocol examples](docs/LEARN.md#6-call-the-device-as-an-external-agent) · [Trace a request](docs/HOW_IT_WORKS.md) · [Caller permissions](docs/POLICY.md#caller-routes)
 
+**Tested with OpenClaw.** OpenClaw `2026.12.19` sent an A2A message to a development device. The stub echoed the prompt and returned a completed task. An unauthenticated request returned HTTP 401. This trial checked messaging and authentication. [See the peer trial](docs/RELEASE_READINESS.md#device).
+
+## Why did the test stop?
+
+Your test rig stops after seven minutes. The camera raised the first alarm. **Would you replace it?**
+
+In this example, your test automation sends the resident agent a log called [`run-27.log`](examples/bench/run-27.log). **27 is the test run number.** The agent’s job is to work out which fault was still unresolved when the test stopped.
+
+[![Timeline of sample test run 27. The camera disconnected at 02:12 and recovered at 02:13. The disk filled while saving at 02:16. The test stopped at 02:17.](docs/run-27.svg)](examples/bench/run-27.log)
+
+<details>
+<summary><strong>See the expected diagnosis</strong></summary>
+
+The camera came back at 02:13. Calibration passed a minute later. **The disk filled while saving**, and the log records no recovery before the abort. Check available storage before replacing the camera.
+
+Now compare [the log from test run 28](examples/bench/missing-28.log). It records a start, a temperature check and an abort. The cause is **unknown**.
+
+These are the [run 27](examples/bench/expected/report-27.txt) and [run 28](examples/bench/expected/missing-28.txt) reference answers. Use them to check the file a model actually returns.
+
+</details>
+
 ## Help test Useless OS
 
-**The [release is on hold](docs/RELEASE_READINESS.md).** Check the results for the revision you're running and read the [current limits](docs/LIMITS.md). Use a fresh, disposable home and new test callers for live evaluations. Earlier versions of the evaluator clear caller workspaces.
+Useless OS is experimental. [Try a single case or compare two builds](docs/EVALUATION.md) at your own pace. Check [recorded results](docs/RELEASE_READINESS.md) for the revision you're using.
 
 A useful first contribution is a small, anonymized log where the obvious diagnosis is wrong. Include the expected answer and the lines that support it. For a bug report, include the commit, profile, steps and observed result. Leave out tokens, passphrases and private logs.
 

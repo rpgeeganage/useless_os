@@ -1,6 +1,6 @@
 # Test the claim you want to make
 
-[Useless OS](../README.md) · [Docs](INDEX.md) · [Release evidence](RELEASE_READINESS.md) · [Bench cases](../examples/bench/README.md) · [Limits](LIMITS.md)
+[Useless OS](../README.md) · [Docs](INDEX.md) · [Evaluation guide](EVALUATION.md) · [Recorded results](RELEASE_READINESS.md) · [Bench cases](../examples/bench/README.md) · [Limits](LIMITS.md)
 
 **“The agent found the fault” is a bigger claim than “the request succeeded.”** For [run 27](../examples/bench/run-27.log), retrieve the report from the client's workspace. Check that it distinguishes the recovered camera from the disk fault. For [run 28](../examples/bench/missing-28.log), check that the agent leaves the missing cause unknown.
 
@@ -89,7 +89,7 @@ python3 -B scripts/check_docs.py
 python3 -B -m unittest discover -s tests -p 'test_docs.py' -v
 ```
 
-When a name changes, check its arguments and example against the handler too. This comparison checks names and manifest values only. Keep the full action list in [CLI](CLI.md#do), the bench list in [Policy](POLICY.md#bench-and-development), model settings in [LLM](LLM.md#manifest) and dated results in [Release readiness](RELEASE_READINESS.md).
+When a name changes, check its arguments and example against the handler too. This comparison checks names and manifest values only. Keep the full action list in [CLI](CLI.md#do), the bench list in [Policy](POLICY.md#bench-and-development), model settings in [LLM](LLM.md#manifest) and dated results in [the verification record](RELEASE_READINESS.md).
 
 ## 2. Docker appliance checks
 
@@ -105,6 +105,8 @@ docker exec useless-web cat /var/lib/useless/mind/model.state
 On Core, start by checking that direct actions work before connecting a provider. For reasoning, wait for `Ready` and try a small ordinary-language task. A development-only package search can show a source preview. Treat install permission and [local approval](CLI.md#package-decisions) as separate checks.
 
 ### Collect a real report
+
+For the exact setup and commands, follow [one live case](EVALUATION.md#2-prepare-a-disposable-device) or [compare full runs](EVALUATION.md#4-run-the-suite). The checks below also apply when using your own client.
 
 1. Use an empty workspace and the [live reference client](../examples/bench/README.md#live-reference-client) with two new credentials. Record the actual profile. On bench, [enroll both callers locally](DOCKER.md#enroll-bench-callers).
 2. Confirm the first credential staged the right log. Inspect [the A2A job scores](HOW_IT_WORKS.md#check-the-report) and retrieve the file through A2C. Keep the input, actual output, task ID and elapsed time together. Exclude tokens and passphrases.

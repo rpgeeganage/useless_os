@@ -1,10 +1,10 @@
-# What stopped run 27?
+# Investigate a failed test
 
-[Useless OS](../../README.md) · [Docs](../../docs/INDEX.md) · [Profiles](../../profiles/README.md) · [Pilot](../../docs/PILOT.md)
+[Useless OS](../../README.md) · [Docs](../../docs/INDEX.md) · [Profiles](../../profiles/README.md) · [Evaluation guide](../../docs/EVALUATION.md) · [Pilot](../../docs/PILOT.md)
 
-The first alarm is a red herring. At **02:12** the camera disconnected. At **02:13** it came back. At **02:16** the disk filled during a save. One minute later the run aborted.
+**27 and 28 are sample test run numbers.** Give an agent the log from one run and ask it to explain what happened. Retrieve the file it wrote and compare each claim with a line in the log.
 
-A useful report distinguishes a fault that cleared from one that stayed open. The next log asks a harder question. Can the agent say **unknown** when the evidence runs out?
+In [test run 27](run-27.log), the camera disconnected at 02:12 and came back at 02:13. The disk filled while saving at 02:16. The test stopped a minute later. In [test run 28](missing-28.log), the log ends without revealing a cause. Use these public examples for practice. Choose [unseen inputs for a timed pilot](../../docs/PILOT.md#timed-comparison).
 
 ## Try it offline
 
@@ -99,6 +99,8 @@ python3 scripts/bench_eval.py --summary path/to/records.jsonl --planned examples
 `--live` on `--summary` labels the records as a live summary. A dry-run summary is not a live result. Plan coverage, measured outcomes and live eligibility are reported separately. Stub, fake, scripted, unknown or mixed records cannot certify a live pass.
 
 ## Live evaluation runner
+
+[Prepare a disposable device](../../docs/EVALUATION.md#2-prepare-a-disposable-device) and try [one case](../../docs/EVALUATION.md#3-run-one-case) before spending quota on the full suite. You can stop after the single case and keep its evidence.
 
 The evaluator can run the scored cases against a loopback device. Use a disposable [development home](../../docs/LEARN.md#1-what-this-os-is) with a configured remote provider. Bench stays on local inference and forbids remote providers. Keep the device URL on loopback. Keep keys, tokens and passphrases out of the records.
 

@@ -1,11 +1,10 @@
-# Release readiness
+# Verification record
 
 [Useless OS](../README.md) · [Docs](INDEX.md) · [Tests](TEST.md) · [Open work](DEVELOPMENT_PLAN.md) · [Pilot](PILOT.md)
 
-> [!IMPORTANT]
-> **HOLD** · Full live evaluation remains blocked until a scored live run records attributable per-case evidence. Physical Pi boot, a named hardware target, seven-day soak, independent review and the five-developer pilot are later. Named Docker images remain `015c90d` because the serial-login repair did not change the appliance binary.
+**What has been tested?** Each result belongs to the listed build, profile and environment. Use the [evaluation guide](EVALUATION.md) to run a check when it suits you. Start with [host checks](#code), [model trials](#live-model) or [device and OpenClaw tests](#device).
 
-## Candidate
+## Original review baseline
 
 | Field | Reviewed value |
 | --- | --- |
@@ -49,14 +48,14 @@ See [the development history](DEVELOPMENT_PLAN.md#earlier-observations) for olde
 
 ### Live model
 
-| Evidence needed | Status and owner |
+| Trial | Recorded result |
 | --- | --- |
 | Authenticated first boot of a signed bench image | **PASS** for named image `015c90d` (`sha256:c14c9c4208d34c41552e9f2adddb433edb498256c834cefcc4b73496df87ad16`). Local `enroll` issued two callers. Unauthenticated `/hello` and `/api/status` returned 401. Discovery advertised the 12 bench actions and omitted `llm.configure`. The earlier `75866d2` boot remains recorded under that revision. |
 | Host bench enrollment and isolation | **PASS** · A disposable bench home enrolled two callers, rotated one name, and revoked the other with `enroll --revoke`. Caller A staged and read `run-27.log`. Caller B was denied. Bench `llm.configure` stayed refused. |
 | Development fake-provider investigation | **PASS** · A configured loopback provider wrote `report-27.txt`. The job checker verified the remaining disk fault. Caller B could not read the report. Desktop and phone Device forms saved a dummy key, probed Ready, and kept the key off the page. This is not a live Groq result. |
 | Groq manual check | **PASS** on a disposable Development home from `c788dd3`. The Device form saved `https://api.groq.com/openai/v1` and `qwen/qwen3.8-27b`. The key was stored through the secret endpoint used by the password field, mode `0600`. Probe returned ready. One language turn asked for free disk space and applied `disk.read`. Status, history, receipts and the page omitted the key. The first ordinary-language reply named the signed stub model rather than the remote model. An earlier turn on `b095979` with `openai/gpt-oss-20b` failed because the provider rejected more than 128 tools. Named `015c90d` images do not include this host fix. |
 | Groq investigation and isolation | **PASS** for facts on a disposable Development home from `ff80859` with `qwen/qwen3.8-27b`. Task `task-acefbccc6f325765` completed in 5.414 seconds. The retrieved `report-27.txt` named `disk full while saving` as the unresolved cause and named the camera disconnect as the recovered issue. Delivery, fields and facts passed. The device job checker left `verified: true`. Caller B was denied. A missing-evidence report on caller B, task `task-039c7f4470781bc8`, kept `unknown`. Earlier Groq attempts on `fb1b140` **FAIL**ed: task `task-4a429f58a79ff980` wrote a truncated unlabeled report, and task `task-bc25e2f9d9074f81` named both facts in headings without colons, so that revision's checkers left it unverified. Two later `ff80859` attempts retrieved verified reports, but those A2A tasks ended at the tool-round limit after extra appends. The uncertainty line in the completed report is only `-`. Named `015c90d` images do not include this host fix. |
-| Full live evaluation | **BLOCKED** · The [live runner](../examples/bench/README.md#live-evaluation-runner) can attempt the scored cases. No scored 80-case live run is recorded here. Fake-transport tests do not prove model inference. A `--summary --live` label is not a live pass. |
+| Full live evaluation | **FAIL** on Development build [`a8bb009`](https://github.com/rpgeeganage/useless_os/commit/a8bb009404bca00081635056338156a0c426607c) using `qwen/qwen3.8-27b` on a disposable home. The recorded plan covered 100 cases with **12 passes, 68 failures and 20 exclusions**. Both `live_eligible` and `passed_run` were false. No data loss was recorded. Handover cases passed. Four early reports failed the exact-line check used at the time. Later cases encountered Groq token rate limits (HTTP 429) and `TASK_STATE_FAILED`. The total includes service and scoring failures, so it cannot measure model accuracy alone. Preserve these first attempts when [comparing a later run](EVALUATION.md#6-compare-runs). |
 
 Local Qwen is optional Local-mode evidence. It is not a release requirement. Earlier named-image Qwen runs remain historical: `015c90d` task `task-59b6c647feb334d0` named the disk fault and wrote `recovered issue: None`.
 
@@ -72,7 +71,7 @@ Local Qwen is optional Local-mode evidence. It is not a release requirement. Ear
 | Named hardware target | **OPTIONAL** · Later. QEMU ARM64 and x86-64 boots are recorded. No physical or named hardware target is claimed. |
 | Seven days on one device | **OPTIONAL** · Later. The soak command still produces a plan. An actual week on one named device was not run. |
 
-The [packaging workflows](IMAGE.md#verify-what-was-packaged) have different manifest requirements. A passing manifest unit test cannot establish that a workflow produced the files required by the publishing step.
+Both [publishing paths](IMAGE.md#verify-what-was-packaged) check the combined artifact set against a revision. Keep the actual build manifests and assembly checks with each release. Unit tests cover the checker itself.
 
 ### Independent review
 
@@ -86,21 +85,20 @@ The [packaging workflows](IMAGE.md#verify-what-was-packaged) have different mani
 
 Record routine intervention as a failure of independent operation even if the final report was correct. Keep contradictory findings. Report which facts came from a person, a model, the retrieved file and the runtime's own records.
 
-## Next missing evidence
+## Recording another run
 
-1. Full live evaluation still needs a scored live run with attributable per-case records. The runner can attempt that run. Physical Pi boot, a named hardware target, seven-day soak, independent review and the five-developer pilot stay later. Named Docker images stay `015c90d` until the appliance binary changes.
-
-When the candidate changes, start a new record with its commit, local changes, device, profile and model. Retain the earlier evidence under its original revision.
+Keep earlier observations under their original revisions. Add a separate entry for a new run with the commit, local changes, boot hash, device, profile, provider, model and scoring rules. Record any interruptions or operator help. The [evaluation guide](EVALUATION.md#5-read-the-results) explains how to interpret a saved run. Keep credentials and private logs out of this page.
 
 ## `fixes_0` evaluator and checker fixes
 
-This note covers the evaluator and documentation fixes on `fixes_0` from base `88fd00e`. HOLD remains. These checks qualify the runner and checkers only.
+This note covers the evaluator and documentation fixes on `fixes_0` from base `88fd00e`. The following host checks describe the runner and checkers. Live model results are recorded separately.
 
 | Check | Result |
 | --- | --- |
 | Python 3.13.2 bench, client, release-manifest and docs tests | **PASS** on this Mac after the denial-schema follow-up. 86 `test_bench_eval.py` tests, 107 `test_bench*.py` tests, 12 client tests, 11 docs tests and 9 release-manifest tests. Denial cases require a JSON reply with `outcome` `denied` and the matching `action`. Duplicate JSON keys do not pass. |
 | Documentation checker and dry runs | **PASS** for `scripts/check_docs.py` and the client, evaluator and soak dry runs. |
-| `cargo build --locked`, fmt and Clippy | **PASS** in the independent review of `6df1914` using `/Users/ruwan/.cargo/bin/cargo`. This follow-up did not change Rust. |
+| `cargo build --locked`, fmt and Clippy | **PASS** in the independent review of `6df1914` using `~/.cargo/bin/cargo`. This follow-up did not change Rust. |
 | `cargo test --locked --no-fail-fast` | **PASS** after `6df1914` on this Mac: lib 89, runtime 121, web 29. An earlier run failed once on `f26_named_a2c_discovers_and_rehearses` (`http 127.0.0.1:64262 returned no body`); isolated, serial and later locked reruns passed. |
 | Python 3.12 | **UNRUN**. `python3.12` is not installed. |
-| Live 80-case evaluation, real provider, Docker/ISO/Pi, soak, publication | **UNRUN**. |
+| Live 80-case evaluation | See the [model trial on `a8bb009`](#live-model) for the original first-attempt results. |
+| Docker/ISO/Pi, soak, publication | **UNRUN**. |
