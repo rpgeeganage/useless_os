@@ -1830,6 +1830,19 @@ fn model_decision(
     ) {
         return Err(format!("{action} is direct-operator only"));
     }
+    if matches!(action, "llm.configure" | "llm.probe")
+        && matches!(context.actor, crate::context::Actor::Named(_))
+    {
+        return Err("named callers cannot configure the provider".into());
+    }
+    if matches!(action, "llm.configure" | "llm.probe")
+        && matches!(
+            context.origin,
+            crate::context::Origin::OwnerChat | crate::context::Origin::Direct
+        )
+    {
+        return Ok(());
+    }
     if action == "secret.ask"
         && !crate::secret::surface_mode()
         && !matches!(context.origin, crate::context::Origin::Direct)

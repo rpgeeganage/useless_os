@@ -59,7 +59,7 @@ pub fn dispatch(
 ) -> Result<String, String> {
     match action {
         "observe.read" => observe_read(home, target, text),
-        "observe.eval" => observe_eval(home, target),
+        "observe.eval" => observe_eval(home, target, text),
         "run.compare" => run_compare(home, target, text),
         "question.ask" => question_ask(home, target, text),
         "question.read" => question_read(home, target),
@@ -186,19 +186,28 @@ fn observe_read(home: &Home, target: Option<&str>, text: Option<&str>) -> Result
     serde_json::to_string(&page).map_err(|err| err.to_string())
 }
 
-fn observe_eval(home: &Home, target: Option<&str>) -> Result<String, String> {
+fn observe_eval(home: &Home, target: Option<&str>, text: Option<&str>) -> Result<String, String> {
     let run_id = target.ok_or_else(|| "run id is required".to_string())?;
     let samples =
         crate::journal::samples_for_run(home, run_id, "owner").map_err(|err| err.to_string())?;
     let run = samples.first().map(|item| item.run).unwrap_or(0);
-    let verdict = match teach_live(home) {
-        Ok(rule) => evaluate(&rule, run, &samples),
-        Err(_) => crate::absence::Verdict::Unknown,
+    let supplied = text.map(str::trim).filter(|value| !value.is_empty());
+    let (verdict, rule_source) = if let Some(raw) = supplied {
+        match serde_json::from_str::<crate::absence::Rule>(raw) {
+            Ok(rule) => (evaluate(&rule, run, &samples), "supplied"),
+            Err(_) => (crate::absence::Verdict::Unknown, "supplied"),
+        }
+    } else {
+        match teach_live(home) {
+            Ok(rule) => (evaluate(&rule, run, &samples), "taught"),
+            Err(_) => (crate::absence::Verdict::Unknown, "taught"),
+        }
     };
     Ok(json!({
         "run_id": run_id,
         "verdict": format!("{verdict:?}"),
         "samples": samples.len(),
+        "rule_source": rule_source,
         "simulated": false
     })
     .to_string())

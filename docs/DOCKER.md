@@ -52,7 +52,7 @@ docker build --platform linux/arm64 -f image/Dockerfile \
 [Profile selection](../image/select-profile.sh) precedes first-boot signing. Use a fresh home and trusted directory for each profile. See [the input matrix](../profiles/README.md) for the differences.
 
 > [!WARNING]
-> Both images configure web mode to listen on all container interfaces. That requires authentication. The [bench policy](../profiles/bench/policy.json) omits the actions for setting a passphrase and issuing tokens. The web enrollment steps below apply to **development**. A build alone cannot establish that a fresh bench image accepts authenticated callers.
+> Both images configure web mode to listen on all container interfaces. That requires authentication. The [bench policy](../profiles/bench/policy.json) omits the actions for setting a passphrase and issuing tokens. Use local `enroll` on a bench home. The web enrollment steps below apply to **development**.
 
 ## Run
 
@@ -99,7 +99,7 @@ If the state file has yet to appear, check the boot log and wait for owner start
 The example publishes the host port on loopback. Inside the container, `USELESS_WEB_LISTEN=0.0.0.0:8787` still exposes the listener to its container network. A non-loopback listener can also advertise an HTTP beacon. Use an isolated network during testing.
 
 1. Open [the local console](http://127.0.0.1:8787). The page, hello endpoint and agent card are public. An unauthenticated protected request should return 401.
-2. In a local terminal, capture a new passphrase with the hidden prompt and enable authentication. There is no factory password.
+2. In a local terminal, capture a new passphrase with the hidden prompt and enable authentication. There is no factory password. On bench, use `useless --home /var/lib/useless enroll CALLER` instead of `auth.enable` and `caller.add`.
 3. Reload the page, log in, then check `model_state` in the operator's `/api/status` response. For a protocol client, [issue a named token](LEARN.md#2-initial-passphrases).
 
 ```sh

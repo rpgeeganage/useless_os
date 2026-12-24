@@ -225,7 +225,21 @@ fn action(runtime: &Runtime, parsed: &Value, seq: u64) -> Value {
             "operation outcome is unknown",
         );
     }
-    match caller::execute(runtime, tool, target, text) {
+    let task_id = parsed
+        .get("task_id")
+        .and_then(|value| value.as_str())
+        .or_else(|| args.get("task_id").and_then(|value| value.as_str()))
+        .filter(|value| !value.is_empty())
+        .map(|value| value.to_string());
+    let scoped = runtime.for_request(runtime.context.clone().with_ids(
+        task_id,
+        if session_id.is_empty() {
+            None
+        } else {
+            Some(session_id.to_string())
+        },
+    ));
+    match caller::execute(&scoped, tool, target, text) {
         Ok(output) => {
             crate::agentjob::store_a2c(
                 &runtime.home,

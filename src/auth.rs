@@ -27,6 +27,13 @@ pub fn enroll_local(home: &Home, callers: &[String]) -> Result<String, String> {
     ))
 }
 
+pub fn revoke_local(home: &Home, name: &str) -> Result<String, String> {
+    if home.guest.is_some() {
+        return Err("a guest cannot revoke callers".into());
+    }
+    revoke_caller(home, name)
+}
+
 pub fn enable(home: &Home) -> Result<String, String> {
     if home.guest.is_some() {
         return Err("a guest cannot set caller authentication".into());

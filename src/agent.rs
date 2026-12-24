@@ -25,6 +25,7 @@ pub fn turn(
     if utterance.is_empty() {
         return Err(RuntimeError::Message("user prompt is required".into()));
     }
+    let _pin = crate::provider::pin_turn(&runtime.home);
     let bundle = runtime.current_bundle()?;
     let system = agent_system(runtime, &bundle)?;
     let history = crate::mind::working_set(history);

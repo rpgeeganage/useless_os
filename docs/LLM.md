@@ -35,7 +35,9 @@ Bench stays on `llama.cpp` and forbids remote inference. Selecting Remote cannot
 - **`llama.cpp`** uses a local model. Boot checks for `llama-cli`. The resident owner starts `llama-server` with `--jinja` and checks its health. Direct completion can use the CLI when there is no resident server.
 - **`openai`** is the OpenAI-compatible remote driver. Development policy may use it as the signed primary driver. Bench excludes it.
 
-Configure Remote from the Device tab, from `do llm.configure`, or through the `configure-llm` skill. Supply the endpoint and model name. Store the key with `secret.ask frontier` or the Device password field. The key stays in `secrets/frontier.key`. Status, history, and receipts never return it.
+Configure Remote from the Device tab, from `do llm.configure`, or through the resident agent's `configure-llm` skill. Named remote callers cannot configure the provider. Supply the endpoint and model name. Store the key with `secret.ask frontier` or the Device password field. The key stays in `secrets/frontier.key`. Status, history, and receipts never return it.
+
+Development policy may pin `llm.remote_endpoint`, `llm.remote_model`, `llm.input_classes`, `llm.timeout_s` and `llm.cost_budget`. A mismatch, a disallowed input class, or an exhausted budget fails closed.
 
 A public endpoint without a stored key fails closed unless the operator marks the provider keyless. Loopback test endpoints may omit a key.
 
@@ -60,4 +62,4 @@ The [model supervisor](../src/model.rs) tracks the resident child. A responsive 
 3. Run `sign` for that home. Use `llm-update` when only model inputs changed. Use `boot` when the prompt, skills or policy also changed.
 4. Compare installed hashes and restart the owner to load the chosen model. Check readiness and retrieve a new report before attributing a result to it.
 
-The model-only update installs the model and manifest. It does not perform the full boot generation lifecycle. Remote endpoint and model changes use `llm.configure` and do not rewrite the signed pack.
+The model-only update stages the signed pack, checks the driver, runs `self.read`, then activates. A failed health probe or disposable task restores the previous vault. Remote endpoint and model changes use `llm.configure` and do not rewrite the signed pack. An active turn keeps the provider revision it started with. A later save applies to the next turn.

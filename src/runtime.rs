@@ -183,15 +183,45 @@ impl Runtime {
                 "prompt, policy, or skills changed; boot is required".into(),
             ));
         }
+        if self.home.root.join("health.fail").exists() {
+            return Err(RuntimeError::Message(
+                "candidate pack failed the health probe".into(),
+            ));
+        }
         ensure_driver_ready(&self.home, &trusted)?;
-        gate::install_llm(&self.home, &trusted, &config.trusted_dir)?;
+        let (staged, staging) =
+            crate::generation::stage_verified(&self.home, &config.trusted_dir, &verifying_key)
+                .map_err(RuntimeError::Message)?;
+        if staged.prompt_hash != vault.prompt_hash
+            || staged.policy_hash != vault.policy_hash
+            || staged.skills_hash != vault.skills_hash
+        {
+            return Err(RuntimeError::Message(
+                "prompt, policy, or skills changed; boot is required".into(),
+            ));
+        }
+        ensure_driver_ready(&self.home, &staged)?;
+        backup_vault(&self.home)?;
+        if let Err(err) = gate::install_llm(&self.home, &staged, &staging) {
+            let _ = restore_vault_backup(&self.home);
+            return Err(err.into());
+        }
         fs::write(
             self.home.vault_dir().join("bundle.hash"),
-            &trusted.bundle_hash,
+            &staged.bundle_hash,
         )?;
+        if self.execute("self.read", None, None).is_err() {
+            let _ = restore_vault_backup(&self.home);
+            return Err(RuntimeError::Message(
+                "candidate pack failed the disposable task".into(),
+            ));
+        }
+        crate::generation::remember_active(&self.home, &staged, &staging)
+            .map_err(RuntimeError::Message)?;
+        crate::model::refresh_from_provider(&self.home);
         Ok(format!(
             "updated {} {}",
-            trusted.llm.driver, trusted.model_hash
+            staged.llm.driver, staged.model_hash
         ))
     }
 
@@ -320,6 +350,19 @@ impl Runtime {
         .map_err(RuntimeError::Message)?;
         self.execute("pkg.install", Some(&claimed.package), None)
     }
+}
+
+fn restore_vault_backup(home: &Home) -> Result<(), RuntimeError> {
+    let previous = home.root.join("vault.prev");
+    if !previous.join("bundle.hash").exists() && !previous.join("llm.json").exists() {
+        return Ok(());
+    }
+    let vault = home.vault_dir();
+    if vault.exists() {
+        fs::remove_dir_all(&vault)?;
+    }
+    copy_dir(&previous, &vault)?;
+    Ok(())
 }
 
 fn backup_vault(home: &Home) -> Result<(), RuntimeError> {

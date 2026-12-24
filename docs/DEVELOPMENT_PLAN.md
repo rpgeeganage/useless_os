@@ -18,7 +18,7 @@ Start with [the reference client](../examples/bench/README.md). Use [release rea
 | The runtime checks each action. | Put parameter validation, permissions and side-effect checks in the handler and gate. A skill can advise an agent, never grant access. |
 | The device owns its state. | Preserve the device identity, pinned inputs and signed generations across restart. Carry the caller identity through the owner and tool execution. |
 | Workspace and history have different scopes. | Share files across protocols for one enrollment. Preserve session boundaries for conversations. Test revocation and re-enrollment. |
-| Local inference is primary. | Keep Qwen available without a cloud account. Treat external assistance as an explicit development capability. Check the actual driver and readiness. |
+| Core, Local and Remote are deployment modes. | Core boots without weights. Local keeps a signed pack. Remote uses an explicit OpenAI-compatible provider when policy allows it. Check the actual mode and readiness. |
 | Guests share the device. | Keep their workspace, memory and permissions separate. Recheck guest rights against installed policy after changes. |
 | Debian supplies the operating environment. | Expose typed operations, including device facts and files. Keep execution tools on the direct operator path. A Flipper is a companion peripheral. |
 | The browser is an operator console. | Keep Talk easy to return to. Test a narrow screen and a wide split view. Render browsing on the device. |
@@ -44,7 +44,7 @@ These are open engineering questions. The acceptance checks describe the evidenc
 | **Reproducible images** | Match the revision, profile, target, binary and model to every assembled image. Verify manifests and parts on both publication paths and boot each claimed target. |
 | **Independent use** | An independent reviewer inspects a normal job, refusal and interruption. Five developers compare their existing method with the appliance and record repeat use. |
 
-The [bench enrollment gap](LIMITS.md#restricted-bench-profile) blocks an authenticated first run on a fresh bench web appliance. The [client](../examples/bench/client.py) already has a live mode. The [evaluation](../scripts/bench_eval.py) and [soak](../scripts/bench_soak.py) commands still need live execution paths.
+Local `enroll` can authenticate a fresh bench home without opening the listener. The [client](../examples/bench/client.py) already has a live mode. The [evaluation](../scripts/bench_eval.py) and [soak](../scripts/bench_soak.py) commands still need live execution paths.
 
 ## Status
 
@@ -75,4 +75,4 @@ These notes preserve earlier development experiments. Use them to choose regress
 
 ## Next concrete step
 
-Run the hosted checks on the exact candidate. In parallel, prove local enrollment from empty bench state before scheduling a live two-caller investigation. Keep the log, report, refusal and recovery evidence together for review.
+Keep HOLD until a live report names the recovered camera and the remaining disk cause, hosted checks match the candidate, and the remaining device rows have attributable evidence. The named-image `7e5c257` report named the disk fault and left the recovered camera as `None`. Groq remains a manual operator check.

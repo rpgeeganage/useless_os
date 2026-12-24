@@ -700,6 +700,10 @@ pub fn openai_complete_with(
     if model.trim().is_empty() {
         return Err(LlmError::Runtime("provider model is not configured".into()));
     }
+    if let Ok(bundle) = crate::bundle::load_unsigned(&home.vault_dir()) {
+        crate::provider::remote_ready(home, &bundle).map_err(LlmError::Runtime)?;
+    }
+    crate::provider::record_remote_call(home).map_err(LlmError::Runtime)?;
     let key = frontier_key(Some(home)).unwrap_or_default();
     let host = crate::provider::host_of(base).unwrap_or_default();
     if key.trim().is_empty()

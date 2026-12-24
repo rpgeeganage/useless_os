@@ -40,12 +40,27 @@ pub struct GuestPolicy {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LlmPolicy {
     pub drivers: Vec<String>,
+    #[serde(default)]
+    pub remote_endpoint: Option<String>,
+    #[serde(default)]
+    pub remote_model: Option<String>,
+    #[serde(default)]
+    pub input_classes: Vec<String>,
+    #[serde(default)]
+    pub timeout_s: Option<u64>,
+    #[serde(default)]
+    pub cost_budget: Option<u64>,
 }
 
 impl Default for LlmPolicy {
     fn default() -> Self {
         Self {
             drivers: vec!["stub".into(), "llama.cpp".into(), "openai".into()],
+            remote_endpoint: None,
+            remote_model: None,
+            input_classes: Vec::new(),
+            timeout_s: None,
+            cost_budget: None,
         }
     }
 }

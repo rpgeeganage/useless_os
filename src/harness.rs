@@ -18,6 +18,7 @@ pub fn turn(runtime: &Runtime, system: &str, prompt: &str) -> Result<String, Run
     } else {
         bundle.llm.driver.clone()
     };
+    let pinned = crate::provider::snapshot(&runtime.home);
     let model_name = crate::provider::model_name(&runtime.home, &bundle);
     let max_tokens = bundle.llm.runtime.max_tokens as u64;
     let actor = crate::rights::actor_for(
@@ -28,6 +29,7 @@ pub fn turn(runtime: &Runtime, system: &str, prompt: &str) -> Result<String, Run
     let actions =
         crate::rights::advertised(&runtime.home, &bundle.policy, actor, runtime.context.origin);
     let handle = std::thread::spawn(move || {
+        let _pin = crate::provider::pin_snapshot(&runtime.home, pinned);
         let rt = tokio::runtime::Builder::new_multi_thread()
             .enable_all()
             .build()

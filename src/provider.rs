@@ -3,8 +3,66 @@ use crate::policy::Policy;
 use crate::state::Home;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::cell::RefCell;
 use std::fs;
 use std::path::PathBuf;
+
+thread_local! {
+    static TURN_PIN: RefCell<Option<(PathBuf, ProviderConfig, u32)>> = const { RefCell::new(None) };
+}
+
+pub struct TurnPin;
+
+impl Drop for TurnPin {
+    fn drop(&mut self) {
+        TURN_PIN.with(|slot| {
+            let mut guard = slot.borrow_mut();
+            if let Some((_, _, depth)) = guard.as_mut() {
+                if *depth > 1 {
+                    *depth -= 1;
+                    return;
+                }
+            }
+            *guard = None;
+        });
+    }
+}
+
+pub fn snapshot(home: &Home) -> ProviderConfig {
+    load(home)
+}
+
+pub fn pin_turn(home: &Home) -> TurnPin {
+    pin_snapshot(home, snapshot(home))
+}
+
+pub fn pin_snapshot(home: &Home, config: ProviderConfig) -> TurnPin {
+    TURN_PIN.with(|slot| {
+        let mut guard = slot.borrow_mut();
+        if let Some((root, _, depth)) = guard.as_mut() {
+            if root == &home.root {
+                *depth += 1;
+                return;
+            }
+        }
+        *guard = Some((home.root.clone(), config, 1));
+    });
+    TurnPin
+}
+
+fn inference_config(home: &Home) -> ProviderConfig {
+    TURN_PIN
+        .with(|slot| {
+            slot.borrow().as_ref().and_then(|(root, config, _)| {
+                if root == &home.root {
+                    Some(config.clone())
+                } else {
+                    None
+                }
+            })
+        })
+        .unwrap_or_else(|| load(home))
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ProviderConfig {
@@ -70,7 +128,7 @@ pub fn signed_mode(driver: &str) -> &'static str {
 }
 
 pub fn active_mode(home: &Home, bundle: &Bundle) -> String {
-    let config = load(home);
+    let config = inference_config(home);
     match config.mode.as_str() {
         "remote" if bundle.policy.allows_driver("openai") => "remote".into(),
         "core" => "core".into(),
@@ -81,7 +139,7 @@ pub fn active_mode(home: &Home, bundle: &Bundle) -> String {
 }
 
 pub fn endpoint(home: &Home, _bundle: &Bundle) -> String {
-    let config = load(home);
+    let config = inference_config(home);
     if !config.endpoint.trim().is_empty() {
         return config.endpoint.trim().trim_end_matches('/').to_string();
     }
@@ -94,7 +152,7 @@ pub fn endpoint(home: &Home, _bundle: &Bundle) -> String {
 }
 
 pub fn model_name(home: &Home, bundle: &Bundle) -> String {
-    let config = load(home);
+    let config = inference_config(home);
     if !config.model.trim().is_empty() {
         return config.model.trim().to_string();
     }
@@ -105,12 +163,18 @@ pub fn model_name(home: &Home, bundle: &Bundle) -> String {
 }
 
 pub fn timeout_s(home: &Home) -> u64 {
-    load(home).timeout_s.max(1)
+    let configured = inference_config(home).timeout_s.max(1);
+    if let Ok(bundle) = crate::bundle::load_unsigned(&home.vault_dir()) {
+        if let Some(limit) = bundle.policy.llm.timeout_s {
+            return configured.min(limit.max(1));
+        }
+    }
+    configured
 }
 
 pub fn key_required(home: &Home) -> bool {
-    let config = load(home);
-    if path(home).exists() {
+    let config = inference_config(home);
+    if path(home).exists() || TURN_PIN.with(|slot| slot.borrow().is_some()) {
         config.key_required
     } else {
         true
@@ -164,6 +228,12 @@ pub fn remote_ready(home: &Home, bundle: &Bundle) -> Result<(), String> {
     if !network_allows(&bundle.policy, &endpoint) {
         return Err("provider endpoint is denied by network policy".into());
     }
+    policy_allows_remote(home, bundle, &endpoint, &model_name(home, bundle))?;
+    if let Some(budget) = bundle.policy.llm.cost_budget {
+        if remote_calls(home) >= budget {
+            return Err("provider cost budget is exhausted".into());
+        }
+    }
     let host = host_of(&endpoint).unwrap_or_default();
     if key_required(home) && !key_present(home) && !is_loopback(&host) {
         return Err("provider key is not configured".into());
@@ -172,6 +242,51 @@ pub fn remote_ready(home: &Home, bundle: &Bundle) -> Result<(), String> {
         return Ok(());
     }
     Ok(())
+}
+
+fn policy_allows_remote(
+    _home: &Home,
+    bundle: &Bundle,
+    endpoint: &str,
+    model: &str,
+) -> Result<(), String> {
+    if let Some(allowed) = bundle.policy.llm.remote_endpoint.as_deref() {
+        if allowed.trim().trim_end_matches('/') != endpoint.trim().trim_end_matches('/') {
+            return Err("provider endpoint is not the policy endpoint".into());
+        }
+    }
+    if let Some(allowed) = bundle.policy.llm.remote_model.as_deref() {
+        if allowed.trim() != model.trim() {
+            return Err("provider model is not the policy model".into());
+        }
+    }
+    if !bundle.policy.llm.input_classes.is_empty()
+        && !bundle
+            .policy
+            .llm
+            .input_classes
+            .iter()
+            .any(|item| item.eq_ignore_ascii_case("chat"))
+    {
+        return Err("policy does not allow chat input for remote inference".into());
+    }
+    Ok(())
+}
+
+fn usage_path(home: &Home) -> PathBuf {
+    home.mind_dir().join("remote.usage")
+}
+
+pub fn remote_calls(home: &Home) -> u64 {
+    fs::read_to_string(usage_path(home))
+        .ok()
+        .and_then(|raw| raw.trim().parse().ok())
+        .unwrap_or(0)
+}
+
+pub fn record_remote_call(home: &Home) -> Result<(), String> {
+    let next = remote_calls(home).saturating_add(1);
+    crate::state::write_private(&usage_path(home), &next.to_string()).map_err(|err| err.to_string())
 }
 
 pub fn status(home: &Home, bundle: &Bundle) -> Value {
@@ -238,6 +353,11 @@ pub fn configure(home: &Home, bundle: &Bundle, text: Option<&str>) -> Result<Str
             if !network_allows(&bundle.policy, endpoint) {
                 return Err("provider endpoint is denied by network policy".into());
             }
+            let model = spec
+                .get("model")
+                .and_then(|value| value.as_str())
+                .unwrap_or(config.model.as_str());
+            policy_allows_remote(home, bundle, endpoint, model)?;
             config.endpoint = endpoint.trim_end_matches('/').into();
         }
     }
@@ -265,6 +385,9 @@ pub fn configure(home: &Home, bundle: &Bundle, text: Option<&str>) -> Result<Str
     if config.mode == "remote" && config.model.trim().is_empty() {
         return Err("model name is required".into());
     }
+    if config.mode == "remote" {
+        policy_allows_remote(home, bundle, &config.endpoint, &config.model)?;
+    }
     save(home, &config)?;
     Ok(status(home, bundle).to_string())
 }
@@ -287,4 +410,53 @@ pub fn probe(home: &Home, bundle: &Bundle) -> Result<String, String> {
         "model": model_name(home, bundle)
     })
     .to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::state::Home;
+
+    #[test]
+    fn turn_pin_keeps_the_original_provider() {
+        let root = std::env::temp_dir().join(format!(
+            "useless-pin-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&root).unwrap();
+        let home = Home::new(&root);
+        save(
+            &home,
+            &ProviderConfig {
+                mode: "remote".into(),
+                endpoint: "http://127.0.0.1:9/v1".into(),
+                model: "first".into(),
+                timeout_s: 4,
+                key_required: false,
+            },
+        )
+        .unwrap();
+        let pin = pin_turn(&home);
+        save(
+            &home,
+            &ProviderConfig {
+                mode: "remote".into(),
+                endpoint: "http://127.0.0.1:9/v1".into(),
+                model: "second".into(),
+                timeout_s: 4,
+                key_required: false,
+            },
+        )
+        .unwrap();
+        assert_eq!(load(&home).model, "second");
+        let bundle_model = inference_config(&home).model;
+        assert_eq!(bundle_model, "first");
+        drop(pin);
+        assert_eq!(inference_config(&home).model, "second");
+        let _ = fs::remove_dir_all(root);
+    }
 }

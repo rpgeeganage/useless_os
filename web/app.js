@@ -324,6 +324,10 @@ async function refreshStatus() {
     ownerMeta.textContent = data.busy ? "thinking" : modelState.toLowerCase();
     const hint = document.getElementById("bench-hint");
     if (hint) hint.hidden = !data.bench;
+    if (data.frontier_notice && data.frontier_notice !== lastFrontierNotice) {
+      lastFrontierNotice = data.frontier_notice;
+      addLine("status", data.frontier_notice);
+    }
     if (!busy) setBusy(Boolean(data.busy));
     const list = guestRecords(data.guests);
     guestCount.textContent = String(list.length);
@@ -468,6 +472,7 @@ secretForm.addEventListener("submit", async (event) => {
 
 let providerDirty = false;
 let providerProbeHold = false;
+let lastFrontierNotice = "";
 
 function fillProvider(provider) {
   const status = document.getElementById("provider-status");
@@ -609,7 +614,10 @@ async function loadHello(ready) {
   try {
     const data = ready && ready.banner ? ready : await apiFetch("/api/hello").then((res) => res.json());
     banner.textContent = data.banner || "";
-    if (data.frontier_notice) addLine("status", data.frontier_notice);
+    if (data.frontier_notice) {
+      lastFrontierNotice = data.frontier_notice;
+      addLine("status", data.frontier_notice);
+    }
     if (data.capacity_notice && String(data.capacity_notice).includes("limiting")) {
       addLine("status", data.capacity_notice);
     }

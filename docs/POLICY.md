@@ -35,10 +35,19 @@ Read the linked JSON for the full lists. The following is a small example of the
   "filesystem": { "read": ["workspace"], "write": [] },
   "network": { "default": "deny", "allow": [] },
   "guests": { "max": 0 },
-  "llm": { "drivers": ["stub"] },
+  "llm": {
+    "drivers": ["stub"],
+    "remote_endpoint": "https://api.example.com/v1",
+    "remote_model": "example-model",
+    "input_classes": ["chat"],
+    "timeout_s": 30,
+    "cost_budget": 20
+  },
   "actions": ["file.read", "health.read"]
 }
 ```
+
+The extra `llm` fields are optional. When they are present, remote configure and probe must match the pinned endpoint and model, allow the `chat` input class, honor the timeout, and stop after the call budget.
 
 ## Validation
 

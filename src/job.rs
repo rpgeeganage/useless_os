@@ -182,6 +182,16 @@ fn fact_check(prompt: &str, text: &str, workspace: &Path) -> Value {
                     .iter()
                     .any(|fault| text_l.contains(&fault.to_ascii_lowercase()));
             }
+            let recovered = recovered_issues(&log);
+            if !recovered.is_empty() {
+                required.push("recovered issue must name a restored fault".into());
+                let claimed = claimed_recovered(&text_l);
+                factual = factual
+                    && match claimed.as_deref() {
+                        Some("none") | Some("unknown") | None => false,
+                        Some(issue) => recovered.iter().any(|item| cause_matches(issue, item)),
+                    };
+            }
         }
     }
     json!({
@@ -280,6 +290,45 @@ fn log_name(prompt: &str) -> Option<String> {
             None
         }
     })
+}
+
+fn recovered_issues(log: &str) -> Vec<String> {
+    let mut open: Vec<(String, String)> = Vec::new();
+    let mut recovered = Vec::new();
+    for line in log.lines() {
+        let body = strip_stamp(line);
+        if body.is_empty() {
+            continue;
+        }
+        let lower = body.to_ascii_lowercase();
+        let component = lower.split_whitespace().next().unwrap_or("").to_string();
+        if component.is_empty() {
+            continue;
+        }
+        if is_recovery(&lower) {
+            if let Some((_, phrase)) = open.iter().find(|(name, _)| name == &component) {
+                recovered.push(phrase.clone());
+            }
+            open.retain(|(name, _)| name != &component);
+        } else if is_fault(&lower) {
+            open.retain(|(name, _)| name != &component);
+            open.push((component, body.to_string()));
+        }
+    }
+    recovered
+}
+
+fn claimed_recovered(text: &str) -> Option<String> {
+    for marker in ["recovered issue:", "recovered:"] {
+        if let Some(at) = text.find(marker) {
+            let rest = text[at + marker.len()..].trim();
+            let issue = rest.split(['\n', '.', ';']).next().unwrap_or("").trim();
+            if !issue.is_empty() {
+                return Some(issue.to_string());
+            }
+        }
+    }
+    None
 }
 
 fn claimed_cause(text: &str) -> Option<String> {
@@ -478,6 +527,21 @@ mod tests {
         bind(&home, "t-rev-wrong", reverse, SystemTime::now());
         let reverse_wrong = check(&home, "t-rev-wrong", &workspace, reverse);
         assert_eq!(reverse_wrong["verified"], false, "{reverse_wrong}");
+
+        fs::write(
+            workspace.join("run-27.log"),
+            "02:12 camera disconnected\n02:13 camera restored\n02:16 disk full while saving\n02:17 abort\n",
+        )
+        .unwrap();
+        fs::write(
+            workspace.join("report-27.txt"),
+            "evidence: camera restored then disk full\nunresolved cause: disk full while saving\nrecovered issue: None\nuncertainty: none\n",
+        )
+        .unwrap();
+        bind(&home, "t-recovered-none", prompt, SystemTime::now());
+        let recovered_none = check(&home, "t-recovered-none", &workspace, prompt);
+        assert_eq!(recovered_none["verified"], false, "{recovered_none}");
+        assert_eq!(recovered_none["scores"]["facts"], false, "{recovered_none}");
         let _ = fs::remove_dir_all(&home.root);
     }
 }

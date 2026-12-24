@@ -133,6 +133,34 @@ class BenchClientTests(unittest.TestCase):
         result = client.run()
         self.assertTrue(result["verified"])
         self.assertEqual(result["report_path"], "report-27.txt")
+        self.assertTrue(result["scores"]["delivery"])
+        self.assertTrue(result["scores"]["fields"])
+        self.assertTrue(result["scores"]["facts"])
+
+    def test_raw_log_and_reversed_diagnosis_fail(self):
+        log = (ROOT / "examples" / "bench" / "run-27.log").read_text(encoding="utf-8")
+        raw = client_mod._score_report(log, log)
+        self.assertTrue(raw["delivery"])
+        self.assertFalse(raw["fields"])
+        self.assertFalse(raw["facts"])
+        reversed_report = (
+            "evidence: camera disconnected\n"
+            "unresolved cause: camera disconnected\n"
+            "recovered issue: disk full while saving\n"
+            "uncertainty: none\n"
+        )
+        scored = client_mod._score_report(reversed_report, log)
+        self.assertTrue(scored["delivery"])
+        self.assertTrue(scored["fields"])
+        self.assertFalse(scored["facts"])
+        none_recovered = (
+            "evidence: disk full\n"
+            "unresolved cause: disk full while saving\n"
+            "recovered issue: None\n"
+            "uncertainty: none\n"
+        )
+        missed = client_mod._score_report(none_recovered, log)
+        self.assertFalse(missed["facts"])
 
     def test_model_describes_file_never_created(self):
         transport = FakeTransport(

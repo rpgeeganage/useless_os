@@ -66,7 +66,7 @@ The first caller needs one enrollment across both protocols. The second must hav
 ## Live reference client
 
 > [!WARNING]
-> The [bench profile](../../docs/LIMITS.md#restricted-bench-profile) omits local enrollment actions. A fresh bench image has no documented path to issue these tokens. Use the following only with an already enrolled, disposable test device. Record its actual profile.
+> The [bench profile](../../docs/LIMITS.md#restricted-bench-profile) omits web enrollment actions. Issue tokens with local `enroll` on a disposable device. Do not open the listener. Record the actual profile and image revision.
 
 The [client](client.py) defaults to dry-run mode and loopback port `7420`. Pass `--live` to send requests and set the URL explicitly for the usual web port. Each private file below must contain just the token, without the command's printed label.
 
@@ -78,7 +78,7 @@ python3 examples/bench/client.py --live --url http://127.0.0.1:8787 \
 
 Omit the first file option for a hidden prompt. Omitting the second skips the isolation probe. The client uses fixed file names and call IDs. Start with fresh identities for a repeat trial and investigate an uncertain result before retrying.
 
-The client checks for two phrases in the retrieved text and looks for a disk reference in the second response. Read the full report yourself to check chronology, recovery and uncertainty. A successful response alone cannot establish which model ran.
+The client scores delivery, required fields and facts separately. A raw log, a reversed diagnosis, or a report that marks the recovered camera as none fails. Read the full report yourself as well. A successful response alone cannot establish which model ran.
 
 ## Evaluation
 

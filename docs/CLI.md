@@ -28,8 +28,9 @@ useless [--home DIR] do ACTION [TARGET] [--text TEXT]
 | `status` | Show the installed bundle hash. Inspect `mind/recovery.json` for the boot decision. |
 | `self-model` | Same as `do self.read`, subject to policy. |
 | `llm-status` | Show the installed driver, model and hashes. See [readiness](LLM.md#readiness) for the live process. |
-| `llm-update` | Install a newly signed model or manifest. Changes to prompt, policy or skills require `boot`. |
-| `enroll [CALLER...]` | Local bootstrap. Turns on caller authentication and issues named tokens without adding those actions to the bench allow list. |
+| `llm-update` | Stage a newly signed model pack, health-check it, run a disposable `self.read`, then activate. A failed candidate leaves the previous generation. Changes to prompt, policy or skills require `boot`. |
+| `enroll [CALLER...]` | Local bootstrap. Turns on caller authentication and issues named tokens without adding those actions to the bench allow list. Reissuing a name rotates that token. |
+| `enroll --revoke NAME` | Local revoke. Removes one named caller without adding `caller.revoke` to the bench allow list. |
 | `owner` | Start the resident owner on a private Unix socket. The normal clients can start it on demand. |
 | `console` | Open the owner prompt. Enter `quit` or `exit` to leave. When enrolled, enter the caller passphrase at the prompt. |
 | `web [--listen HOST:PORT]` | Serve the web console and agent APIs. The flag overrides `USELESS_WEB_LISTEN`, then the host default is `127.0.0.1:8787`. |
@@ -241,7 +242,7 @@ Inspect the preview ID. The preview stores a plan and leaves the report unwritte
 | Action | Target | `--text` and result |
 | --- | --- | --- |
 | `observe.read` | Run ID | Page options such as `{"after_seq":0,"limit":20}`. Returns observations and coverage. |
-| `observe.eval` | Run ID | Evaluate the observed sequence. Insufficient training can yield `Unknown`. |
+| `observe.eval` | Run ID | Optional rule JSON in `--text`. Evaluate the observed sequence against the supplied rule, or a taught rule when `--text` is omitted. Insufficient training can yield `Unknown`. |
 | `run.compare` | Reference run ID | Candidate run ID. Compare recorded samples. |
 | `question.ask` | Question ID | JSON with `event_a`, `event_b` and Unix `expires_at`. |
 | `question.read` | Question ID | Read the question after processing events. |

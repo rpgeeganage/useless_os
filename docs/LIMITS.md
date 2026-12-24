@@ -9,7 +9,7 @@
 The bench [allow list](POLICY.md#bench-and-development) limits the job to reading evidence, inspecting the device and writing a report. Archive, copy, move, download, browser, removable media and guest management are excluded. Treat the evidence files as untrusted data and use a clean workspace for each run.
 
 > [!WARNING]
-> **A fresh bench web deployment needs local enrollment.** Both Docker profiles inherit `0.0.0.0:8787`. That listener requires authentication. Bench omits `secret.ask`, `auth.enable` and `caller.add`. Use the local `enroll` command to turn on authentication and issue named callers. Do not open the listener or import a development home. The authenticated two-caller trial remains unverified until that path is run on a named image.
+> **A fresh bench web deployment needs local enrollment.** Both Docker profiles inherit `0.0.0.0:8787`. That listener requires authentication. Bench omits `secret.ask`, `auth.enable`, `caller.add` and `caller.revoke`. Use the local `enroll` command to turn on authentication, issue named callers, rotate a token by reissuing the name, and revoke with `enroll --revoke`. Do not open the listener or import a development home. Named-image two-caller evidence belongs in [release readiness](RELEASE_READINESS.md).
 
 Do not open up the listener or move a development home into the bench profile to get a passing result. A dry run, a host stub and an authenticated development demonstration answer different questions.
 

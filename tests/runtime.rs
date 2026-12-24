@@ -4787,4 +4787,224 @@ fn p6_local_enroll_issues_callers_without_bench_policy_change() {
     let policy = fs::read_to_string(root.join("trusted/policy.json")).unwrap();
     assert!(!policy.contains("caller.add"), "{policy}");
     assert!(!policy.contains("auth.enable"), "{policy}");
+    let rotated = useless_os::auth::enroll_local(&runtime.home, &["caller-a".into()]).unwrap();
+    assert!(rotated.contains("caller-a:"), "{rotated}");
+    useless_os::auth::revoke_local(&runtime.home, "caller-b").unwrap();
+    let listed = useless_os::auth::list_callers(&runtime.home).unwrap();
+    assert!(listed.contains("caller-a"), "{listed}");
+    assert!(!listed.contains("caller-b"), "{listed}");
+    assert!(runtime
+        .execute("caller.revoke", Some("caller-a"), None)
+        .is_err());
+}
+
+#[test]
+fn p5_owner_chat_can_configure_provider_named_caller_cannot() {
+    let root = temp_root();
+    allow_any_host(&root);
+    let runtime = boot(&root);
+    let chat = runtime.for_request(useless_os::context::RequestContext::new(
+        useless_os::context::Origin::OwnerChat,
+        useless_os::context::Actor::Operator,
+    ));
+    let saved = chat
+        .execute(
+            "llm.configure",
+            None,
+            Some(r#"{"mode":"remote","endpoint":"http://127.0.0.1:9/v1","model":"fake-model","key_required":false}"#),
+        )
+        .unwrap();
+    assert!(saved.contains("remote"), "{saved}");
+    let named = runtime.for_request(useless_os::context::RequestContext::new(
+        useless_os::context::Origin::A2c,
+        useless_os::context::Actor::Named("caller-a".into()),
+    ));
+    let denied = useless_os::caller::with_origin(useless_os::context::Origin::A2c, || {
+        useless_os::caller::with_caller(Some("caller-a".into()), || {
+            named.execute(
+                "llm.configure",
+                None,
+                Some(r#"{"mode":"remote","endpoint":"http://127.0.0.1:9/v1","model":"other"}"#),
+            )
+        })
+    });
+    assert!(denied.is_err(), "{denied:?}");
+    let named_owner = runtime.for_request(useless_os::context::RequestContext::new(
+        useless_os::context::Origin::OwnerChat,
+        useless_os::context::Actor::Named("caller-a".into()),
+    ));
+    let denied_named = named_owner
+        .execute(
+            "llm.configure",
+            None,
+            Some(r#"{"mode":"remote","endpoint":"http://127.0.0.1:9/v1","model":"other"}"#),
+        )
+        .unwrap_err()
+        .to_string();
+    assert!(denied_named.contains("named callers"), "{denied_named}");
+    let current = runtime.execute("llm.read", None, None).unwrap();
+    assert!(current.contains("fake-model"), "{current}");
+    assert!(!current.contains("other"), "{current}");
+}
+
+#[test]
+fn p1_a2c_receipts_carry_supplied_task_id() {
+    let root = temp_root();
+    let runtime = boot(&root);
+    let a2c_runtime = runtime.for_request(useless_os::context::RequestContext::new(
+        useless_os::context::Origin::A2c,
+        useless_os::context::Actor::Named("enr-desk".into()),
+    ));
+    useless_os::caller::with_origin(useless_os::context::Origin::A2c, || {
+        useless_os::caller::with_caller(Some("enr-desk".into()), || {
+            let wrote = useless_os::a2c::handle(
+                &a2c_runtime,
+                r#"{"type":"ACTION","seq":1,"session_id":"s1","task_id":"task-a2c","tool":"file.write","tool_call_id":"write-task","args":{"target":"note.txt","text":"hello"}}"#,
+            );
+            assert!(
+                wrote.to_string().contains("wrote") || wrote.to_string().contains("success"),
+                "{wrote}"
+            );
+        });
+    });
+    let blob = fs::read_to_string(root.join("var/mind/receipts.jsonl")).unwrap();
+    assert!(blob.contains("task-a2c"), "{blob}");
+}
+
+#[test]
+fn p2_observe_eval_uses_the_supplied_rule() {
+    let root = temp_root();
+    grant_agent_jobs(&root);
+    let runtime = boot(&root);
+    fs::create_dir_all(root.join("var/media.stub")).unwrap();
+    fs::write(root.join("var/media.stub/note.txt"), "alpha").unwrap();
+    runtime
+        .execute("media.copy_in", Some("stub/note.txt"), Some("note.txt"))
+        .unwrap();
+    fs::remove_dir_all(root.join("var/media.stub")).unwrap();
+    let _ = useless_os::events::scan_and_record(&runtime.home);
+    let run = useless_os::journal::latest_run(&runtime.home, "disk", "stub")
+        .unwrap()
+        .expect("run");
+    let taught = runtime.execute("observe.eval", Some(&run), None).unwrap();
+    assert!(taught.contains("Satisfied"), "{taught}");
+    let supplied = runtime
+        .execute(
+            "observe.eval",
+            Some(&run),
+            Some(r#"{"kinds":["Detached","CopyVerified","Attached"]}"#),
+        )
+        .unwrap();
+    assert!(
+        supplied.contains("Unknown") || supplied.contains("Missing"),
+        "{supplied}"
+    );
+    assert!(supplied.contains("supplied"), "{supplied}");
+}
+
+#[test]
+fn p4_policy_endpoint_budget_and_input_class_are_enforced() {
+    let root = temp_root();
+    allow_any_host(&root);
+    let (port, handle) = start_fake_provider("ready", 0);
+    let endpoint = format!("http://127.0.0.1:{port}/v1");
+    let policy = fs::read_to_string(root.join("trusted/policy.json")).unwrap();
+    let next = policy.replace(
+        r#""llm": { "drivers": ["stub", "openai", "none"] }"#,
+        &format!(
+            r#""llm": {{ "drivers": ["stub", "openai", "none"], "remote_endpoint": "{endpoint}", "remote_model": "pinned", "input_classes": ["chat"], "timeout_s": 2, "cost_budget": 1 }}"#
+        ),
+    );
+    fs::write(root.join("trusted/policy.json"), next).unwrap();
+    let runtime = boot(&root);
+    let wrong = runtime
+        .execute(
+            "llm.configure",
+            None,
+            Some(&format!(
+                r#"{{"mode":"remote","endpoint":"{endpoint}","model":"other","key_required":false}}"#
+            )),
+        )
+        .unwrap_err()
+        .to_string();
+    assert!(wrong.contains("policy model"), "{wrong}");
+    runtime
+        .execute(
+            "llm.configure",
+            None,
+            Some(&format!(
+                r#"{{"mode":"remote","endpoint":"{endpoint}","model":"pinned","key_required":false}}"#
+            )),
+        )
+        .unwrap();
+    let probed = runtime.execute("llm.probe", None, None).unwrap();
+    assert!(
+        probed.contains("ready") || probed.contains("ok"),
+        "{probed}"
+    );
+    let exhausted = runtime
+        .execute("llm.probe", None, None)
+        .unwrap_err()
+        .to_string();
+    assert!(exhausted.contains("budget"), "{exhausted}");
+    let _ = handle.join();
+}
+
+#[test]
+fn pack_switch_keeps_previous_generation_when_health_fails() {
+    let root = temp_root();
+    let runtime = boot(&root);
+    let before = runtime.llm_status().unwrap();
+    fs::write(
+        root.join("trusted/models/stub.weights"),
+        "useless-stub-model-v2\n",
+    )
+    .unwrap();
+    let model_hash = hash_file(&root.join("trusted/models/stub.weights")).unwrap();
+    fs::write(
+        root.join("trusted/llm.json"),
+        format!(
+            r#"{{
+          "version": 1,
+          "driver": "stub",
+          "model": {{
+            "name": "useless-stub-v2",
+            "file": "models/stub.weights",
+            "sha256": "{model_hash}"
+          }}
+        }}"#
+        ),
+    )
+    .unwrap();
+    runtime.sign().unwrap();
+    fs::write(root.join("var/health.fail"), "1\n").unwrap();
+    let err = runtime.llm_update().unwrap_err().to_string();
+    assert!(err.contains("health"), "{err}");
+    let after = runtime.llm_status().unwrap();
+    assert_eq!(before, after);
+}
+
+#[test]
+fn local_provider_stop_keeps_direct_actions_and_watch_coverage() {
+    let root = temp_root();
+    grant_agent_jobs(&root);
+    let runtime = boot(&root);
+    let bound = runtime
+        .execute("watch.bind", Some("import.v1"), None)
+        .unwrap();
+    assert!(bound.contains("observed_from"), "{bound}");
+    useless_os::model::write_status(
+        &runtime.home,
+        useless_os::model::Status::Unavailable,
+        "local provider stopped",
+    );
+    let disk = runtime.execute("disk.read", Some("/"), None).unwrap();
+    assert!(disk.contains("filesystem_total_bytes"), "{disk}");
+    let status = runtime.execute("watch.status", None, None).unwrap();
+    assert!(status.contains("observed_from"), "{status}");
+    assert!(status.contains("observed_to"), "{status}");
+    assert!(status.contains("reason"), "{status}");
+    runtime.execute("boot.recovery", None, None).unwrap();
+    let again = runtime.execute("watch.status", None, None).unwrap();
+    assert!(again.contains("import.v1"), "{again}");
 }
