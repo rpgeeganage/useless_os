@@ -101,9 +101,9 @@ Keep earlier observations under their original revisions. Add a separate entry f
 
 Live model evaluation runs independently of the experimental Core release. A later passing result applies to the configuration recorded with that run. The [Core artifact checks](IMAGE.md#verify-what-was-packaged) apply to the release itself.
 
-## `fixes_0` evaluator and checker fixes
+## Evaluator and documentation verification
 
-This note covers the evaluator and documentation fixes on `fixes_0` from base `88fd00e`. The following host checks describe the runner and checkers. Live model results are recorded separately.
+These host checks cover the benchmark runner, documentation, and release manifest validation. See [live model results](#live-model) for device runs.
 
 | Check | Result |
 | --- | --- |
