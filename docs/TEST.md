@@ -63,7 +63,7 @@ Expect the exact note after boot. Check the capacity and recovery records for li
 
 1. [Enroll and start the listener](LEARN.md#2-initial-passphrases). Open the browser. A wrong passphrase should leave you at login. A correct passphrase should open **Talk**. The stub echoes a prompt.
 2. Compare **Features** and **Agents** with the operator's `/api/features` and `/api/agents` responses. Check the capacity notice when features are limited.
-3. In a session without credentials, verify that hello and the agent card load. Protected requests should return 401.
+3. In a session without credentials, verify that hello and the agent card load. Protected requests should return 401. If a reverse proxy terminates TLS in front of the loopback listener, repeat that unauthenticated refusal through HTTPS.
 4. [Make a named A2C request](LEARN.md#6-call-the-device-as-an-external-agent). Expect `HANDSHAKE_ACK` and access to `time.read`. An authenticated named token should receive 403 on the operator's `/api/status`.
 5. Check that a caller sees only its own A2A tasks and that an unknown ACP session is refused. Revoke the test enrollment and confirm its token stops working.
 
