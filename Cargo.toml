@@ -1,6 +1,6 @@
 [package]
 name = "useless_os"
-version = "0.0.3"
+version = "0.1.1"
 license-file = "LICENSE"
 edition = "2021"
 description = "Experimental agent-first appliance runtime"

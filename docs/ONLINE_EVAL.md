@@ -6,6 +6,8 @@ An agent can finish an A2A request and leave the expected report empty. **Online
 
 Collection is **off by default**. It runs locally on the computer that handles the work. The operator controls sampling, retention, labels and export. No evaluation command uploads data or calls a model.
 
+[Delegate read-only access to another agent](EVAL_API.md) with a separate evaluator token. The operator can scope it to a single enrollment or the whole device and choose whether to allow event exports and approved cases.
+
 ## Try it without a model
 
 From the repository root, create a temporary home with its own signing inputs. The examples use the host stub. Keep the same terminal open for the next three blocks.
@@ -69,7 +71,7 @@ useless eval disable
 - The first `enable` defaults to 100% of eligible work and 30 days of retention. Later calls preserve any omitted settings. The allowed ranges are 1–100% and 1–365 days.
 - Sampling uses a stable, home-specific trace identifier. An A2A task and its tool calls share a sampling decision while settings are unchanged. A direct `do` request gets its own trace. Counts describe the captured sample. There is no extrapolation.
 - `--since` accepts a positive integer followed by `s`, `m`, `h` or `d`. It uses the event's completion time. Omit it to see all retained events.
-- `disable` stops new collection and cancels pending writes. You can still inspect earlier evidence. Expired rows are removed on the next captured write or evaluation command, including before a retention increase. There is no background cleanup while the computer is idle. Approved cases and exported files have separate lifetimes.
+- `disable` stops new collection and cancels pending writes. Existing grants retain access to unexpired evidence. Use `eval revoke NAME` to end access. Expired rows are removed on the next captured write or local evaluation command, including before a retention increase. Remote reads filter expired rows without deleting them. There is no background cleanup while the computer is idle. Approved cases and exported files have separate lifetimes.
 
 ## Read a report
 

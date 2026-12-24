@@ -10,7 +10,7 @@
 | --- | --- |
 | Review date | 2026-12-24 |
 | Source | [`v0.1.0` branch](https://github.com/rpgeeganage/useless_os/tree/v0.1.0) at [`c2f101c`](https://github.com/rpgeeganage/useless_os/commit/c2f101ce96c37856e848b585637a36801486ec37). Named Docker images remain [`015c90d`](https://github.com/rpgeeganage/useless_os/commit/015c90df12c0dfab8a30280cce5d2de8a364565b). The rebuilt Core ARM ISO payload binary matched that Core image. The previous review commit was [`3abfa0e`](https://github.com/rpgeeganage/useless_os/commit/3abfa0e848cccec9db042782588be6259f16cc23). |
-| Package | [`Cargo.toml`](../Cargo.toml) declares `0.0.3`. The [`v0.0.3` release tag](https://github.com/rpgeeganage/useless_os/tree/v0.0.3) points to an earlier commit. |
+| Package | [`Cargo.toml`](../Cargo.toml) declares `0.1.1`. Match the release manifest revision to the tag before using any recorded results. |
 | Local environment | macOS, development inputs, stub driver, disposable home for CLI checks |
 | Supported profile and hardware | None claimed. Naming a QEMU or physical target is a later stage. |
 

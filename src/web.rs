@@ -100,6 +100,14 @@ fn handle(session: Arc<Session>, mut request: Request) {
         Method::Post => "POST",
         _ => "OTHER",
     };
+    let bearer = request_bearer(&request);
+    if crate::eval::remote::handles(&path, &bearer) {
+        let response = evaluation(&session.runtime.home, method_name, &mut request, &bearer)
+            .with_header(header("Cache-Control", "no-store"))
+            .with_header(header("X-Content-Type-Options", "nosniff"));
+        let _ = request.respond(response);
+        return;
+    }
     let protected = !matches!(
         (method.clone(), path.as_str()),
         (Method::Get, "/")
@@ -378,7 +386,37 @@ fn caller_ok_identity(session: &Session, identity: &crate::identity::Identity) -
     )
 }
 
-fn request_token(request: &Request) -> String {
+fn evaluation(
+    home: &crate::state::Home,
+    method: &str,
+    request: &mut Request,
+    bearer: &str,
+) -> Response<std::io::Cursor<Vec<u8>>> {
+    use crate::eval::remote::{handle, Reply};
+    let mut body = String::new();
+    if method == "POST" && request.url().split('?').next() == Some("/a2c") {
+        match read_body(request) {
+            Ok(data) => body = data,
+            Err(error) => return body_err(&error),
+        }
+    }
+    match handle(home, method, request.url(), bearer, &body) {
+        Ok(Reply::Json(value)) => json_ok(value),
+        Ok(Reply::Lines { data, cursor, more }) => Response::from_string(data)
+            .with_header(header(
+                "Content-Type",
+                "application/x-ndjson; charset=utf-8",
+            ))
+            .with_header(header("X-Useless-Next-Cursor", &cursor))
+            .with_header(header(
+                "X-Useless-Has-More",
+                if more { "true" } else { "false" },
+            )),
+        Err((code, message)) => json_err(code, message),
+    }
+}
+
+fn request_bearer(request: &Request) -> String {
     let header = request
         .headers()
         .iter()
@@ -390,8 +428,13 @@ fn request_token(request: &Request) -> String {
         .or_else(|| header.strip_prefix("bearer "))
         .unwrap_or("")
         .trim();
+    bearer.to_string()
+}
+
+fn request_token(request: &Request) -> String {
+    let bearer = request_bearer(request);
     if !bearer.is_empty() {
-        return bearer.to_string();
+        return bearer;
     }
     let cookies = request
         .headers()

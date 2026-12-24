@@ -89,6 +89,7 @@ The login form, static assets, `GET /api/hello`, `POST /api/login` and the agent
 | --- | --- |
 | Operator session cookie or operator bearer token | Protected operator APIs and protocol routes. Protocol actions still have channel restrictions. |
 | Named bearer token | Public routes, `POST /a2a`, `POST /acp`, `POST /a2c` and `GET /a2c/tools`. No protected `/api/*` access, including `/api/agent`. |
+| [Evaluator bearer token](EVAL_API.md) | Granted read-only `GET /eval/v1/*` resources and evaluation tools on `GET /a2c/tools` and `POST /a2c`. Issued locally for one enrollment. Ordinary body actions, agent turns and operator routes are unavailable. |
 | No token on unauthenticated loopback | Local development access. Enable authentication before forwarding traffic. |
 
 Use [local enrollment](LEARN.md#2-initial-passphrases) to issue a token. Reissuing a name rotates its token and preserves the enrollment ID and any provisioning grant. Revoking and then issuing the same name creates a new enrollment. Payload labels cannot select another identity.

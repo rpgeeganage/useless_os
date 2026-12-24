@@ -25,7 +25,7 @@ See [workspace selection](../src/state.rs), [history selection](../src/mind.rs) 
 | `mind/recovery.json` | Attempted and active generations, health, data compatibility and rollback reason |
 | `pending/pkg.json` | The local package decision, with its expiry and status |
 | `mind/observations.db` | Journal of run observations |
-| `evaluation.sqlite3` | Opt-in [online evaluation](ONLINE_EVAL.md) settings, local sampling salt, expiring event records and approved synthetic cases. Keep the database and its SQLite side files private. |
+| `evaluation.sqlite3` | Opt-in [online evaluation](ONLINE_EVAL.md) settings, local salt, expiring events, approved cases, change order, opaque ownership tags, [evaluator](EVAL_API.md) token digests and cursor keys. Keep the database and its SQLite side files private. |
 | `mind/receipts.jsonl` | Action receipts. Use a request ID for `receipt.read`. |
 | `mind/jobs/<task-id>.json` | [A2A output checks](HOW_IT_WORKS.md#check-the-report). May include the retrieved text. Treat this record as private. |
 | `mind/remote.usage` | Count of recorded remote calls for the provider budget. |

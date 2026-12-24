@@ -51,7 +51,7 @@ impl Counts {
 }
 
 #[derive(Default)]
-struct Summary {
+pub(super) struct Summary {
     by_kind: BTreeMap<Kind, Counts>,
     gate: BTreeMap<crate::gate::Decision, u64>,
     by_action: BTreeMap<String, Counts>,
@@ -68,7 +68,7 @@ struct Summary {
 }
 
 impl Summary {
-    fn add(&mut self, e: &Event) {
+    pub(super) fn add(&mut self, e: &Event) {
         self.events += 1;
         self.needs_review += u64::from(e.needs_review());
         self.by_kind.entry(e.kind).or_default().add(e);
@@ -115,7 +115,7 @@ impl Summary {
             .push(e.duration_ms);
     }
 
-    fn finish(self, since: i64) -> Value {
+    pub(super) fn finish(self, since: i64) -> Value {
         let mut latency = BTreeMap::new();
         for (kind, mut times) in self.durations {
             times.sort_unstable();
@@ -139,14 +139,18 @@ pub(super) fn report(db: &Connection, since: i64) -> Result<Value> {
     Ok(summary.finish(since))
 }
 
+pub(super) fn failure(e: &Event) -> Value {
+    json!({"id":e.id,"trace":e.trace,"utc":e.utc,"kind":e.kind,
+        "action":e.action,"gate":e.gate,"outcome":e.outcome,"reason":e.reason,
+        "verified":e.verified,"correction":e.correction,"recovery":e.recovery,
+        "replayable":replay::draft(e).is_some()})
+}
+
 pub(super) fn failures(db: &Connection, since: i64) -> Result<Value> {
     let mut values = Vec::new();
     store::visit(db, since, |e| {
         if e.needs_review() {
-            values.push(json!({"id":e.id,"trace":e.trace,"utc":e.utc,"kind":e.kind,
-                "action":e.action,"gate":e.gate,"outcome":e.outcome,"reason":e.reason,
-                "verified":e.verified,"correction":e.correction,"recovery":e.recovery,
-                "replayable":replay::draft(&e).is_some()}));
+            values.push(failure(&e));
         }
         Ok(())
     })?;

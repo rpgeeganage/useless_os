@@ -160,7 +160,7 @@ impl Event {
     }
 }
 
-fn tag(salt: &[u8; 32], domain: &str, value: &str) -> String {
+pub(super) fn tag(salt: &[u8; 32], domain: &str, value: &str) -> String {
     let digest = Sha256::new()
         .chain_update(salt)
         .chain_update(domain)
@@ -189,6 +189,7 @@ fn cpu_us() -> Option<u64> {
 }
 
 pub(crate) struct Observation {
+    owner: Option<String>,
     db: Connection,
     config: store::Settings,
     event: Event,
@@ -220,6 +221,16 @@ impl Observation {
         if u32::from_str_radix(&trace[..8], 16).ok()? % 100 >= u32::from(config.sample) {
             return None;
         }
+        // Only trusted runtime context may establish ownership. Never use task
+        // IDs, session identifiers or labels supplied in protocol payloads.
+        let enrollment = match &runtime.context.actor {
+            crate::context::Actor::Named(id) => Some(id.clone()),
+            _ if origin == Origin::A2A => crate::caller::current_caller(),
+            _ => None,
+        };
+        let owner = enrollment
+            .as_deref()
+            .map(|id| tag(&config.salt, "owner", id));
         let event = Event {
             schema: 1,
             id: hex::encode(rand::random::<[u8; 16]>()),
@@ -246,6 +257,7 @@ impl Observation {
             correction: None,
         };
         Some(Self {
+            owner,
             db,
             config,
             event,
@@ -411,7 +423,14 @@ impl Observation {
         if self
             .event
             .validate()
-            .and_then(|_| store::record(&mut self.db, self.config.epoch, &self.event))
+            .and_then(|_| {
+                store::record(
+                    &mut self.db,
+                    self.config.epoch,
+                    &self.event,
+                    self.owner.as_deref(),
+                )
+            })
             .is_err()
         {
             warn();

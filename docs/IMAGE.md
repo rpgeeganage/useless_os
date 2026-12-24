@@ -17,6 +17,8 @@ The table omits the common `useless-os:` prefix. A standalone `useless-os:bench`
 
 ## 1. Build the appliance image
 
+After boot, the [standalone evaluation guide](EVAL_API.md#standalone-machine) covers exporting results and issuing a read-only token from the operator console.
+
 For Core, [build the weight-free image](DOCKER.md#build-core) and set `USELESS_CORE=1` in the disk builder. For x86-64 Core, use `linux/amd64` and tag it `useless-os:core-amd64`. Skip the Local commands in this section.
 
 For Local, [download and verify the GGUF](DOCKER.md#build) in the checkout you intend to build. The scripts copy binaries, prompt, policy, manifest and skills from a container. The model comes from the checkout's `image/cache/mind.gguf`. Use a clean build area to avoid mixing old payload files with new ones.

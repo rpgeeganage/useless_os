@@ -34,6 +34,14 @@ pub(super) struct Settings {
 }
 
 pub(super) fn open(home: &Home, create: bool) -> Result<Option<Connection>> {
+    connect(home, create, false)
+}
+
+pub(super) fn reader(home: &Home) -> Result<Option<Connection>> {
+    connect(home, false, true)
+}
+
+fn connect(home: &Home, create: bool, read_only: bool) -> Result<Option<Connection>> {
     let path = home.root.join(FILE);
     if create {
         if !home.is_booted() {
@@ -56,12 +64,22 @@ pub(super) fn open(home: &Home, create: bool) -> Result<Option<Connection>> {
     if metadata.mode() & 0o077 != 0 || metadata.nlink() != 1 {
         return Err("evaluation database must have one link and private permissions".into());
     }
+    let mode = if read_only {
+        OpenFlags::SQLITE_OPEN_READ_ONLY
+    } else {
+        OpenFlags::SQLITE_OPEN_READ_WRITE
+    };
     let mut db = Connection::open_with_flags(
         home.root.canonicalize()?.join(FILE),
-        OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NOFOLLOW,
+        mode | OpenFlags::SQLITE_OPEN_NOFOLLOW,
     )?;
     db.busy_timeout(Duration::from_millis(100))?;
-    db.execute_batch("PRAGMA trusted_schema=OFF; PRAGMA secure_delete=ON;")?;
+    db.execute_batch("PRAGMA trusted_schema=OFF;")?;
+    if read_only {
+        db.execute_batch("PRAGMA query_only=ON;")?;
+        return Ok(Some(db));
+    }
+    db.execute_batch("PRAGMA secure_delete=ON;")?;
     if create {
         // Exports can be long-lived readers. Allow collection to continue meanwhile.
         db.pragma_update(None, "journal_mode", "WAL")?;
@@ -87,7 +105,52 @@ pub(super) fn open(home: &Home, create: bool) -> Result<Option<Connection>> {
         )?;
         tx.commit()?;
     }
+    if db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))? == 0 {
+        migrate_feed(&mut db)?;
+    }
     Ok(Some(db))
+}
+
+// Keep ownership and change ordering out of JSONL. A label edit moves its
+// event to the latest position so readers can upsert it even within a second.
+// Legacy data remains unowned. The existing events/cases layouts stay intact.
+fn migrate_feed(db: &mut Connection) -> Result<()> {
+    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    if tx.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))? == 0 {
+        tx.execute_batch(
+            "
+            CREATE TABLE readers (
+                owner TEXT PRIMARY KEY, digest BLOB NOT NULL UNIQUE, cursor_key BLOB NOT NULL,
+                all_events INTEGER NOT NULL, can_export INTEGER NOT NULL, can_cases INTEGER NOT NULL
+            );
+            CREATE TABLE feed (
+                seq INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, id TEXT NOT NULL,
+                owner TEXT, UNIQUE(kind,id)
+            );
+            CREATE INDEX scoped_feed ON feed(owner,kind,seq);
+            CREATE INDEX global_feed ON feed(kind,seq);
+            INSERT INTO feed(kind,id) SELECT 'event',id FROM events ORDER BY utc,id;
+            INSERT INTO feed(kind,id) SELECT 'case',id FROM cases ORDER BY id;
+            CREATE TRIGGER added AFTER INSERT ON events BEGIN
+                INSERT INTO feed(kind,id) VALUES('event',NEW.id);
+            END;
+            CREATE TRIGGER labeled AFTER UPDATE OF data ON events BEGIN
+                INSERT OR REPLACE INTO feed(kind,id,owner)
+                    SELECT kind,id,owner FROM feed WHERE kind='event' AND id=NEW.id;
+            END;
+            CREATE TRIGGER expired AFTER DELETE ON events BEGIN
+                DELETE FROM feed WHERE kind='event' AND id=OLD.id;
+            END;
+            CREATE TRIGGER approved AFTER INSERT ON cases BEGIN
+                INSERT INTO feed(kind,id,owner) VALUES ('case',NEW.id,
+                    (SELECT owner FROM feed WHERE kind='event' AND id=NEW.id));
+            END;
+            PRAGMA user_version=1;
+        ",
+        )?;
+    }
+    tx.commit()?;
+    Ok(())
 }
 
 pub(super) fn settings(db: &Connection) -> Result<Settings> {
@@ -115,7 +178,12 @@ pub(super) fn prune(db: &Connection, days: u16) -> Result<()> {
 }
 
 // No lock is held while a tool runs. A disable/reconfigure cancels in-flight writes.
-pub(super) fn record(db: &mut Connection, epoch: i64, event: &Event) -> Result<()> {
+pub(super) fn record(
+    db: &mut Connection,
+    epoch: i64,
+    event: &Event,
+    owner: Option<&str>,
+) -> Result<()> {
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let config = settings(&tx)?;
     if config.enabled && epoch == config.epoch {
@@ -124,12 +192,18 @@ pub(super) fn record(db: &mut Connection, epoch: i64, event: &Event) -> Result<(
             "INSERT INTO events VALUES (?1,?2,?3)",
             params![event.id, event.utc, serde_json::to_string(event)?],
         )?;
+        if let Some(owner) = owner {
+            tx.execute(
+                "UPDATE feed SET owner=?1 WHERE kind='event' AND id=?2",
+                params![owner, event.id],
+            )?;
+        }
     }
     tx.commit()?;
     Ok(())
 }
 
-fn decode(data: &str) -> Result<Event> {
+pub(super) fn decode(data: &str) -> Result<Event> {
     let event: Event = serde_json::from_str(data).map_err(|_| "invalid evaluation record")?;
     event.validate()?;
     Ok(event)

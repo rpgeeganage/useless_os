@@ -29,6 +29,8 @@ The work can stay next to the equipment and data. A client can disconnect and la
 
 To see what happens during everyday use, [collect local evaluation data](ONLINE_EVAL.md). Inspect failed deliverables, export a sample and replay an approved synthetic check. Collection is off by default.
 
+To give a second agent read-only access, [issue an evaluator token](EVAL_API.md). The same HTTP and A2C interfaces work on Docker and standalone devices.
+
 | I need to… | Read |
 | --- | --- |
 | Set up a device and authenticate | [First boot and credentials](LEARN.md) · [Operator guide](GUIDE.md) |

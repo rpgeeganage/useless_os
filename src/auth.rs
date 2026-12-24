@@ -283,6 +283,17 @@ pub fn enrollment_id(home: &Home, offered: &str) -> Option<String> {
         .map(|(_, record)| record.id)
 }
 
+/// Evaluation grants follow the stable enrollment across ordinary token rotations.
+pub(crate) fn eval_accounts(home: &Home) -> Result<BTreeMap<String, String>, String> {
+    if home.guest.is_some() || !enabled(home) {
+        return Err("enable caller authentication and enroll a caller first".into());
+    }
+    Ok(load_store(home)?
+        .into_iter()
+        .map(|(name, record)| (name, record.id))
+        .collect())
+}
+
 pub fn named_token(home: &Home, offered: &str) -> bool {
     enrollment_id(home, offered).is_some()
 }

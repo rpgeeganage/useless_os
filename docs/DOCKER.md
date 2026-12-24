@@ -103,6 +103,8 @@ If the state file has yet to appear, check the boot log and wait for owner start
 
 ## Private bind, authentication, and recovery
 
+For a running container, [extract a local JSONL file or delegate read-only evaluation](EVAL_API.md#docker). Keep the evaluator token separate from operator and caller credentials.
+
 The example publishes the host port on loopback. Inside the container, `USELESS_WEB_LISTEN=0.0.0.0:8787` still exposes the listener to its container network. A non-loopback listener can also advertise an HTTP beacon. Use an isolated network during testing.
 
 1. Open [the local console](http://127.0.0.1:8787). The page, hello endpoint and agent card are public. An unauthenticated protected request should return 401.

@@ -1,5 +1,7 @@
 # Evaluate Useless OS on your own machine
 
+For real workloads, see [local evaluation](ONLINE_EVAL.md) and [read-only access for an evaluator agent](EVAL_API.md). This guide covers repeatable benchmark cases.
+
 [Home](../README.md) · [Docs](INDEX.md) · [Sample cases](../examples/bench/README.md) · [Recorded results](RELEASE_READINESS.md#live-model)
 
 **Pick the question you want to answer.** You can stop after any step. Keep each run's results so you can see what changes when you switch builds, models or providers.

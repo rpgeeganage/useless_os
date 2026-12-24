@@ -74,13 +74,17 @@ fn parse_case(id: &str, data: &str) -> Result<Reason> {
     Ok(reason)
 }
 
+pub(super) fn case(id: &str, data: &str) -> Result<Value> {
+    Ok(describe(id, parse_case(id, data)?))
+}
+
 pub(super) fn cases(db: &Connection) -> Result<Value> {
     let mut stmt = db.prepare("SELECT id,fixture FROM cases ORDER BY id")?;
     let mut rows = stmt.query([])?;
     let mut cases = Vec::new();
     while let Some(row) = rows.next()? {
         let id: String = row.get(0)?;
-        cases.push(describe(&id, parse_case(&id, &row.get::<_, String>(1)?)?));
+        cases.push(case(&id, &row.get::<_, String>(1)?)?);
     }
     Ok(json!(cases))
 }

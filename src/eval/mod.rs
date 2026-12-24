@@ -1,10 +1,16 @@
-//! Opt-in, operator-only evaluation of completed runtime work.
+//! Local evaluation with explicitly delegated, read-only access to evidence.
+mod access;
 mod capture;
+mod feed;
+pub(crate) mod remote;
+#[cfg(test)]
+mod remote_tests;
 mod replay;
 mod report;
 mod store;
 
 use crate::state::Home;
+pub use access::Scope;
 use capture::Event;
 pub(crate) use capture::Observation;
 pub use capture::Recovery;
@@ -28,6 +34,22 @@ pub enum Command {
     Disable,
     /// Show sampling, retention and record counts.
     Status,
+    /// Issue or rotate a separate, read-only evaluator token for an enrollment.
+    Grant {
+        caller: String,
+        #[arg(long, value_enum, default_value = "self")]
+        scope: Scope,
+        /// Permit event pages and JSONL exports.
+        #[arg(long)]
+        export: bool,
+        /// Permit approved synthetic case pages.
+        #[arg(long)]
+        cases: bool,
+    },
+    /// List active evaluation grants without revealing tokens.
+    Grants,
+    /// Revoke evaluation access without removing the ordinary caller.
+    Revoke { caller: String },
     /// Summarize terminal outcomes, verification and latency.
     Report {
         /// Look back from now, e.g. 30m, 24h or 7d. Defaults to all retained events.
@@ -154,6 +176,14 @@ pub fn run(home: &Home, command: Command) -> Result<()> {
             status(&db)?
         }
         Status => status(&db)?,
+        Grant {
+            caller,
+            scope,
+            export,
+            cases,
+        } => access::grant(home, &db, &caller, scope, export, cases)?,
+        Grants => access::list(home, &db)?,
+        Revoke { caller } => access::revoke(home, &db, &caller)?,
         Report { since } => report::report(&db, cutoff(since))?,
         Failures { since } => report::failures(&db, cutoff(since))?,
         Export { since, output, .. } => {
