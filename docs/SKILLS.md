@@ -4,6 +4,8 @@
 
 **A skill is a recipe the agent can read.** An action is something the runtime can do. The name `read-file` opens the recipe with `skill.read`. The action `file.read` opens the actual file.
 
+**Connecting from outside the device?** Start with the repository's [setup skill](../SKILL.md) and [operator guide](AGENT_SETUP.md). That skill runs on the client before pairing. Only the signed device skills below are installed by boot and available through `skill.read`.
+
 Try this in the [development demo](LEARN.md#1-what-this-os-is).
 
 ```sh

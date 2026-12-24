@@ -4,6 +4,8 @@
 
 Give a reviewer a separate token to answer questions such as **“Which completed requests failed their file checks?”** The reviewer can read a report without permission to run a command, change a label or approve a test.
 
+For an agent checking **its own work**, [pair the agent](AGENT_SETUP.md) with `--evaluation`. The agent generates a separate self-read and export credential locally. Collection still requires operator opt-in. Skip `eval grant` for a paired reader unless you intend to replace its credential.
+
 The same listener serves HTTP and A2C. Collection, enrollment and evaluation grants are separate choices. They start off on a fresh home. Upgrade the running owner and web service together. Back up the home before upgrading. The first local evaluation command or capture upgrades existing records in place. Older records without ownership information are visible only with device-wide access.
 
 ## 1. Choose the running computer

@@ -4,9 +4,6 @@ use argon2::{Algorithm, Argon2, Params, Version};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::fs;
-use std::sync::Mutex;
-
-static STORE_LOCK: Mutex<()> = Mutex::new(());
 
 pub fn enroll_local(home: &Home, callers: &[String]) -> Result<String, String> {
     if home.guest.is_some() {
@@ -180,6 +177,69 @@ pub fn issue_caller(home: &Home, name: &str) -> Result<String, String> {
     issue_caller_with(home, name, false)
 }
 
+// Local commands and the running web service can update the same store.
+// Lock a stable sibling because save_records atomically replaces callers.json.
+fn lock_store(home: &Home) -> Result<fs::File, String> {
+    let file = fs::File::options()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(home.secrets_dir().join("callers.lock"))
+        .map_err(|err| err.to_string())?;
+    file.lock().map_err(|err| err.to_string())?;
+    Ok(file)
+}
+
+pub(crate) fn pair_caller(
+    home: &Home,
+    name: &str,
+    digest: String,
+    reader: Option<[u8; 32]>,
+) -> Result<(), String> {
+    if home.guest.is_some() || !enabled(home) {
+        return Err("enable authentication on the device with enroll first".into());
+    }
+    if clean_caller_name(name)? != name || !name.as_bytes()[0].is_ascii_alphanumeric() {
+        return Err("invalid pairing name".into());
+    }
+    let _guard = lock_store(home)?;
+    let mut records = load_store(home)?;
+    let exists = records.contains_key(name);
+    if let Some(record) = records.get(name) {
+        if record.paired_sha256.as_ref() != Some(&digest) {
+            return Err("caller already in use, no credentials replaced".into());
+        }
+    } else if records
+        .values()
+        .any(|record| record.paired_sha256.as_ref() == Some(&digest))
+    {
+        return Err("caller or fingerprint already in use, no credentials replaced".into());
+    }
+    let id = records
+        .entry(name.into())
+        .or_insert_with(|| CallerRecord {
+            token: String::new(),
+            paired_sha256: Some(digest),
+            id: format!("acct-{}", hex::encode(rand::random::<[u8; 8]>())),
+            label: name.into(),
+            provisioning: false,
+        })
+        .id
+        .clone();
+    let save = || {
+        if exists {
+            Ok(())
+        } else {
+            save_records(home, &records)
+        }
+    };
+    if let Some(reader) = reader {
+        crate::eval::pair_reader(home, &id, reader, save).map_err(|err| err.to_string())
+    } else {
+        save()
+    }
+}
+
 pub fn issue_caller_with(home: &Home, name: &str, provisioning: bool) -> Result<String, String> {
     if home.guest.is_some() {
         return Err("a guest cannot issue a caller token".into());
@@ -188,7 +248,7 @@ pub fn issue_caller_with(home: &Home, name: &str, provisioning: bool) -> Result<
     if !enabled(home) {
         return Err("turn caller authentication on before issuing a caller token".into());
     }
-    let _guard = STORE_LOCK.lock().map_err(|err| err.to_string())?;
+    let _guard = lock_store(home)?;
     let token = hex::encode(rand::random::<[u8; 16]>());
     let mut callers = load_store(home)?;
     let existing = callers.get(&name).cloned();
@@ -205,6 +265,7 @@ pub fn issue_caller_with(home: &Home, name: &str, provisioning: bool) -> Result<
         name.clone(),
         CallerRecord {
             token: token.clone(),
+            paired_sha256: None,
             id: enrollment,
             label: name.clone(),
             provisioning: grant,
@@ -240,7 +301,7 @@ pub fn revoke_caller(home: &Home, name: &str) -> Result<String, String> {
         return Err("a guest cannot revoke a caller token".into());
     }
     let name = clean_caller_name(name)?;
-    let _guard = STORE_LOCK.lock().map_err(|err| err.to_string())?;
+    let _guard = lock_store(home)?;
     let mut callers = load_store(home)?;
     if callers.remove(&name).is_none() {
         return Err(format!("no caller named {name}"));
@@ -260,13 +321,13 @@ pub fn token_accepted(home: &Home, offered: &str) -> bool {
     }
     load_records(home)
         .values()
-        .any(|record| record.token == offered)
+        .any(|record| record.accepts(offered))
 }
 
 pub fn caller_name(home: &Home, offered: &str) -> Option<String> {
     load_records(home)
         .into_iter()
-        .find(|(_, record)| record.token == offered)
+        .find(|(_, record)| record.accepts(offered))
         .map(|(name, record)| {
             if record.label.is_empty() {
                 name
@@ -279,7 +340,7 @@ pub fn caller_name(home: &Home, offered: &str) -> Option<String> {
 pub fn enrollment_id(home: &Home, offered: &str) -> Option<String> {
     load_records(home)
         .into_iter()
-        .find(|(_, record)| record.token == offered)
+        .find(|(_, record)| record.accepts(offered))
         .map(|(_, record)| record.id)
 }
 
@@ -307,11 +368,29 @@ pub fn provisioning_for(home: &Home, account_id: &str) -> bool {
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 struct CallerRecord {
     token: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    paired_sha256: Option<String>,
     id: String,
     #[serde(default)]
     label: String,
     #[serde(default)]
     provisioning: bool,
+}
+
+impl CallerRecord {
+    fn accepts(&self, offered: &str) -> bool {
+        if offered.is_empty() {
+            return false;
+        }
+        match &self.paired_sha256 {
+            Some(digest) => {
+                offered.len() == 68
+                    && offered.starts_with("uac_")
+                    && crate::bundle::hash_bytes(offered.as_bytes()) == *digest
+            }
+            None => self.token == offered,
+        }
+    }
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -370,6 +449,7 @@ fn load_store(home: &Home) -> Result<BTreeMap<String, CallerRecord>, String> {
                     name.clone(),
                     CallerRecord {
                         token,
+                        paired_sha256: None,
                         id: format!("acct-{}", hex::encode(rand::random::<[u8; 8]>())),
                         label: name,
                         provisioning: false,

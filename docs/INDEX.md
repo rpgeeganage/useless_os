@@ -19,6 +19,7 @@ The work can stay next to the equipment and data. A client can disconnect and la
 | Goal | Try it | What you can check |
 | --- | --- | --- |
 | Inspect the device | [First boot](../README.md#try-the-development-host) | Read free space and find a note after another boot. |
+| Let an agent set itself up | [Agent skill](../SKILL.md) · [Operator steps](AGENT_SETUP.md) | Approve one named workspace and verify live tools and file readback. |
 | Connect an agent | [Protocol examples](LEARN.md#6-call-the-device-as-an-external-agent) | Discover the device, call a tool and inspect a task by ID. [OpenClaw trial](RELEASE_READINESS.md#device) |
 | Delegate an investigation | [Example investigation](../README.md#why-did-the-test-stop) | Compare a sample log with its expected report. A second log omits the cause. |
 | Build an appliance | [Profiles](../profiles/README.md) · [Docker](DOCKER.md) · [ISO, VM and Pi](IMAGE.md) | Check the installed driver, policy, build revision and boot evidence. |

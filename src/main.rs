@@ -23,6 +23,11 @@ enum Command {
     Sign,
     Boot,
     Status,
+    /// Approve agent-generated credentials on this device.
+    Pair {
+        #[command(subcommand)]
+        command: useless_os::pair::Command,
+    },
     /// Collect, inspect and export local evaluation evidence.
     Eval {
         #[command(subcommand)]
@@ -71,6 +76,8 @@ fn main() {
         Command::Init => runtime.init(),
         Command::Sign => runtime.sign(),
         Command::Boot => runtime.boot(),
+        Command::Pair { command } => useless_os::pair::run(&runtime, command)
+            .map_err(useless_os::runtime::RuntimeError::Message),
         Command::Eval { command } => match useless_os::eval::run(&runtime.home, command) {
             Ok(()) => return,
             Err(err) => Err(useless_os::runtime::RuntimeError::Message(err.to_string())),

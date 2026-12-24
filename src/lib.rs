@@ -46,6 +46,7 @@ pub mod model;
 pub mod observe;
 pub mod owner;
 pub mod packjob;
+pub mod pair;
 pub mod paths;
 pub mod patrol;
 pub mod peer;

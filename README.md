@@ -9,6 +9,7 @@
 
 <p align="center">
   <a href="#quickstart"><strong>Quickstart</strong></a> ·
+  <a href="#give-your-agent-its-own-computer">Agent setup</a> ·
   <a href="#choose-a-build">Build a device</a> ·
   <a href="#connect-your-own-agent">Connect an agent</a> ·
   <a href="docs/INDEX.md">Docs</a> ·
@@ -28,6 +29,14 @@ A developer can close their laptop while a test runs in the lab. The logs stay o
 | “Can I get that report tomorrow?” | Retrieve the saved file from the same caller's workspace when the device keeps its state. |
 
 A signed policy limits the available actions. The runtime also checks the caller, how they connected and the resources available. [How a request works](docs/HOW_IT_WORKS.md) · [Current limits](docs/LIMITS.md)
+
+## Give your agent its own computer
+
+Point your agent at [SKILL.md](SKILL.md) in a checkout you trust. Give it your device URL or authorize a local Docker build. Try this prompt with a running device on loopback.
+
+> Read SKILL.md. Connect to http://127.0.0.1:8787 as scout. Send me the pairing request and wait for approval. Then write a test file, read it back and tell me what you verified.
+
+You [approve the request on the device](docs/AGENT_SETUP.md#approve-on-the-device). The agent keeps its credentials on its own machine. It can also [review its own work](skills/evaluation/SKILL.md) if you opt in.
 
 ## Quickstart
 

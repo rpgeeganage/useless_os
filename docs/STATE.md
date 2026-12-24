@@ -112,7 +112,7 @@ All paths below are relative to the home. Some appear only after a specific feat
 | `secrets/auth.pass` | `secret.ask auth` | Temporary enrollment input. Removed by `auth.enable`. |
 | `secrets/auth.hash` | `auth.enable` or initial `enroll` | Caller authentication verifier. Its presence enables authentication. |
 | `secrets/web.token` | web login | Operator web token |
-| `secrets/callers.json` | Token issuance | Enrollment records, bearer tokens, labels and provisioning grants |
+| `secrets/callers.json` | Token issuance and [pairing](AGENT_SETUP.md) | Enrollment records, ordinary bearer tokens or paired caller fingerprints, labels and provisioning grants. Writers coordinate through `secrets/callers.lock`. |
 
 ### Test fixtures
 

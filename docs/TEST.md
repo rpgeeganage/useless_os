@@ -26,6 +26,7 @@ cargo test --locked --no-fail-fast
 python3 -B -m unittest discover -s tests -p 'test_bench*.py'
 python3 -B -m unittest discover -s tests -p 'test_release_manifest.py'
 python3 -B -m unittest discover -s tests -p 'test_docs.py'
+python3 -B -m unittest discover -s tests -p 'test_agent_setup.py'
 python3 -B scripts/check_docs.py
 python3 -B scripts/bench_soak.py --dry-run
 python3 -B scripts/bench_eval.py --dry-run
@@ -44,6 +45,7 @@ cargo test --locked --test runtime p3_core_boots_without_weights_and_direct_disk
 cargo test --locked --test runtime p6_local_enroll_issues_callers_without_bench_policy_change
 cargo test --locked --test runtime p1_a2a_missing_file_is_unverified_and_blocks_successor
 cargo test --locked --test web t05_named_tokens_reach_protocol_routes_only
+cargo test --locked --test web external_agent_pairs_checks_its_workspace_and_observes_revocation
 cargo test --locked --test web t34_task_is_persisted_before_the_turn
 cargo test --locked --test web t35_duplicate_a2c_runs_once
 cargo test --locked --test web t52_private_bind_and_restart_keep_state
