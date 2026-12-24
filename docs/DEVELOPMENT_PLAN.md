@@ -75,4 +75,4 @@ These notes preserve earlier development experiments. Use them to choose regress
 
 ## Next concrete step
 
-Keep HOLD until the remaining device rows have attributable evidence. Hosted checks passed for `a6dd0db`. A Development Groq investigation on `ff80859` named the recovered camera and the remaining disk cause. Host TLS forwarding on `e42afda` kept unauthenticated refusal through a local reverse proxy. Local Qwen is optional Local-mode evidence.
+Keep HOLD until serial login works on the Core ISO and the remaining boot rows have attributable evidence. Named bench `015c90d` `enroll --revoke` passed. A stub OpenClaw peer trial passed on a disposable Development home. Disk persistence and enrolled ISO callers succeeded only after GRUB intervention. x86-64 EFI GRUB could not load `/live/vmlinuz`. Physical Pi boot stays blocked without hardware. Seven-day soak, independent review and the five-developer pilot are optional. Local Qwen is optional Local-mode evidence.

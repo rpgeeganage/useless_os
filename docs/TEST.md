@@ -11,7 +11,7 @@
 | One caller cannot read another's report | Use two valid enrollments, check both can authenticate and verify that only the first can retrieve its report. |
 | The model can investigate a failure | [Run a fresh case](#2-docker-appliance-checks) and inspect the file and its evidence. |
 | The device survives a restart | Boot a persistent disk, check authentication and read a known file. |
-| The device stays usable for a week | Collect timestamped samples on one named device. [The soak plan](#soak-monitor) defines the schedule. |
+| The device stays usable for a week | Optional later check. Collect timestamped samples on one named device. [The soak plan](#soak-monitor) defines the schedule. |
 
 ## 1. Host checks
 

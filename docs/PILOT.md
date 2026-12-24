@@ -2,7 +2,7 @@
 
 [Useless OS](../README.md) · [Docs](INDEX.md) · [Run 27](../examples/bench/README.md) · [Evidence](RELEASE_READINESS.md)
 
-**Can a developer get a trustworthy explanation of a failed run faster than they can today?** Give each participant the same starting point and let them decide whether the result is useful. This is a pilot worksheet. The observation table is empty.
+**Can a developer get a trustworthy explanation of a failed run faster than they can today?** Give each participant the same starting point and let them decide whether the result is useful. This is a pilot worksheet. The observation table is empty. The five-developer pilot is optional and can be run later.
 
 ## Before the session
 
@@ -37,11 +37,11 @@ Record minutes saved as manual time minus time to a verified report. Keep negati
 
 | Anonymous participant ID | First report time | Manual baseline | Minutes saved | Repeat days | Failures | Support minutes | Paid pilot decision | What they would use without this device | Contradictory evidence |
 |---|---|---|---|---|---|---|---|---|---|
-| | UNRUN | | | | | | | | |
-| | UNRUN | | | | | | | | |
-| | UNRUN | | | | | | | | |
-| | UNRUN | | | | | | | | |
-| | UNRUN | | | | | | | | |
+| | OPTIONAL | | | | | | | | |
+| | OPTIONAL | | | | | | | | |
+| | OPTIONAL | | | | | | | | |
+| | OPTIONAL | | | | | | | | |
+| | OPTIONAL | | | | | | | | |
 
 ## Continue, revise, or stop
 

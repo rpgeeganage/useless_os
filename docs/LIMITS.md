@@ -34,7 +34,7 @@ Do not open up the listener or move a development home into the bench profile to
 
 ## Device checks
 
-An ARM64 Core ISO and VM disk from `015c90d` reached public discovery under QEMU on this branch. Serial login, Pi and x86-64 boot remain unverified here. Earlier development notes also describe a local SMTP sink, a Wi-Fi scan, a camera test and a warm Qwen turn. Those observations belong to their original builds. Consult [release readiness](RELEASE_READINESS.md) before attributing any of them to this branch.
+An ARM64 Core ISO and VM disk from `015c90d` reached public discovery under QEMU on this branch. Serial login on that ISO failed because the appliance accounts are locked. Enrolled ISO callers and a file kept across disk restart succeeded only after GRUB intervention. x86-64 EFI GRUB could not load `/live/vmlinuz`. Physical Pi boot stays unverified. Earlier development notes also describe a local SMTP sink, a Wi-Fi scan, a camera test and a warm Qwen turn. Those observations belong to their original builds. Consult [release readiness](RELEASE_READINESS.md) before attributing any of them to this branch.
 
 A live Wi-Fi join, public mail delivery, Pi and x86 boot, encrypted-memory recovery across device boot and physical Flipper operations need their own evidence. With the Flipper USB CLI open, HID can report `sent: false`. The NFC presentation path does not demonstrate a physical card write.
 

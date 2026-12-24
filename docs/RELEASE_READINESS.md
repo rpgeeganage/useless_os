@@ -3,14 +3,14 @@
 [Useless OS](../README.md) · [Docs](INDEX.md) · [Tests](TEST.md) · [Open work](DEVELOPMENT_PLAN.md) · [Pilot](PILOT.md)
 
 > [!IMPORTANT]
-> **HOLD** · A Development Groq investigation on `ff80859` named the recovered camera and the remaining disk cause. There is no supported hardware target or completed pilot for this candidate.
+> **HOLD** · Serial login on the named Core ISO failed. Independent ISO enrollment and disk persistence needed GRUB intervention. x86-64 EFI GRUB could not load the live kernel. No Pi was attached. There is no supported hardware target for this candidate.
 
 ## Candidate
 
 | Field | Reviewed value |
 | --- | --- |
 | Review date | 2026-12-24 |
-| Source | [`v0.1.0` branch](https://github.com/rpgeeganage/useless_os/tree/v0.1.0) at [`a6dd0db`](https://github.com/rpgeeganage/useless_os/commit/a6dd0dbb24febaf8ad2aa318283344d2e57527ba). Named Docker images and the Core ISO below identify [`015c90d`](https://github.com/rpgeeganage/useless_os/commit/015c90df12c0dfab8a30280cce5d2de8a364565b). The previous review commit was [`785bf60`](https://github.com/rpgeeganage/useless_os/commit/785bf609ada57bba8bfaee8de4cddbad7905a445). |
+| Source | [`v0.1.0` branch](https://github.com/rpgeeganage/useless_os/tree/v0.1.0) at [`28a8b2b`](https://github.com/rpgeeganage/useless_os/commit/28a8b2bcb38706b0cd0c54e1e25d81090cda4bd8). Named Docker images and the Core ISO below identify [`015c90d`](https://github.com/rpgeeganage/useless_os/commit/015c90df12c0dfab8a30280cce5d2de8a364565b). The previous review commit was [`a6dd0db`](https://github.com/rpgeeganage/useless_os/commit/a6dd0dbb24febaf8ad2aa318283344d2e57527ba). |
 | Package | [`Cargo.toml`](../Cargo.toml) declares `0.0.3`. The [`v0.0.3` release tag](https://github.com/rpgeeganage/useless_os/tree/v0.0.3) points to an earlier commit. |
 | Local environment | macOS, development inputs, stub driver, disposable home for CLI checks |
 | Supported profile and hardware | None claimed |
@@ -64,20 +64,21 @@ Local Qwen is optional Local-mode evidence. It is not a release requirement. Ear
 
 | Evidence needed | Status and owner |
 | --- | --- |
-| Rebuilt [Docker image](DOCKER.md) and [bootable images](IMAGE.md) | **PASS** for named ARM64 Core `015c90d` (`sha256:a38839b03c1135e29da3fa36d98f3fd64f2ea285a566fc115af3b80b43105342`): `driver: none`, no `llama-cli`, enrolled A2C `disk.read` worked, language returned `inference_unavailable`, and named `llm.configure` stayed omitted. Named bench `015c90d` booted. The Core ARM64 ISO `sha256:5f0a0f508ae49d9de4598cc0cd466a71ff989f79ad6c32aa45ce1f26df954e15` and a copy of the matching VM disk `sha256:f75713792e956b27796fe6af711fde3f6ef9d8424cc6e838efe64df0847c4818` both returned hello 200, the agent card 200 and unauthenticated `/api/status` 401 under QEMU. Hello advertised Core and `inference_unavailable`. The ISO payload binary matched the Core image. Pi artifacts remain **UNRUN**. Earlier Core `75866d2` and ISO `2f0ac82c…` boots remain recorded under those revisions. |
-| ARM64 and x86-64 EFI, persistent VM and Pi | **PASS** for ARM64 Core ISO and VM-disk QEMU boot with public discovery and unauthenticated refusal. Serial login, enrolled ISO callers, a file kept across disk restart, x86-64 EFI and Pi remain **UNRUN**. |
-| Private bind, TLS forwarding and restart | **PASS** for the named bench container on `127.0.0.1:64331`: unauthenticated refusal, restart, and caller A still reading `report-27.txt`. `enroll --revoke` on this `015c90d` container remains **UNRUN**. The earlier `75866d2` container on `127.0.0.1:64229` recorded revoke then 401. **PASS** for host TLS forwarding on `e42afda`: a disposable Development home stayed on `127.0.0.1:18795` HTTP, a local reverse proxy terminated a self-signed certificate on `127.0.0.1:8443`, hello and the agent card returned 200, unauthenticated `/api/status` returned 401, a named token reached `/a2c/tools`, and the named token still received 403 on `/api/status`. An unenrolled loopback home forwarded the same way still returned 200 on `/api/status`, so the proxy did not switch authentication on. Named `015c90d` images were not used for this TLS check. |
-| Seven days on one device | **BLOCKED** · The soak command produces a plan. The operator needs real samples, gaps, maintenance and restart records. |
+| Rebuilt [Docker image](DOCKER.md) and [bootable images](IMAGE.md) | **PASS** for named ARM64 Core `015c90d` (`sha256:a38839b03c1135e29da3fa36d98f3fd64f2ea285a566fc115af3b80b43105342`): `driver: none`, no `llama-cli`, enrolled A2C `disk.read` worked, language returned `inference_unavailable`, and named `llm.configure` stayed omitted. Named bench `015c90d` booted. The Core ARM64 ISO `sha256:5f0a0f508ae49d9de4598cc0cd466a71ff989f79ad6c32aa45ce1f26df954e15` and a copy of the matching VM disk `sha256:f75713792e956b27796fe6af711fde3f6ef9d8424cc6e838efe64df0847c4818` both returned hello 200, the agent card 200 and unauthenticated `/api/status` 401 under QEMU. Hello advertised Core and `inference_unavailable`. The ISO payload binary matched the Core image. Physical Pi boot of the 23 Dec development image remains **BLOCKED**. Earlier Core `75866d2` and ISO `2f0ac82c…` boots remain recorded under those revisions. |
+| ARM64 and x86-64 EFI, persistent VM and Pi | **PASS** for ARM64 Core ISO and VM-disk QEMU boot with public discovery and unauthenticated refusal. **FAIL** for serial login on the named Core ISO: the console reached `useless-os login:`, and `root`, `useless` and `debian` returned `Login incorrect`. Independent enrolled ISO callers **FAIL** because that login cannot open a shell. After a recorded GRUB `init=/bin/bash` intervention, two ISO callers enrolled, caller A wrote and read `iso-028.txt`, and caller B was denied. **PASS** for a file kept across disk restart only after the same intervention on a copy of the Core disk: caller A wrote `persist-028.txt`, a normal restart kept authentication and the file, and caller B remained denied. Disk serial login also **FAIL**ed. **FAIL** for x86-64 EFI on this ARM Mac under QEMU TCG: the 23 Dec development ISO `sha256:8b1cf9b3d8f7374ba85df4f844e2313d0d0736664e429480be90bb9a5d100ff7` reached GRUB, then reported `file '/live/vmlinuz' not found`. The ISO listing still contains that file. Hello timed out. Named `015c90d` Core was not used. Physical Pi boot remains **BLOCKED** because no Pi was attached. QEMU `raspi3b` and `raspi4b` ran the 23 Dec development image `sha256:72c6a0253e0cd732189f1069d4279f020ae6615e2ab089a95c1ecb59c9d071e7` and produced no serial output. |
+| Private bind, TLS forwarding and restart | **PASS** for the named bench container on `127.0.0.1:64331`: unauthenticated refusal, restart, and caller A still reading `report-27.txt`. **PASS** for `enroll --revoke` on named bench `015c90d` at `127.0.0.1:18794`: two callers enrolled, revoke made caller A 401, caller B stayed 200, and unauthenticated `/api/status` stayed 401. The earlier `75866d2` container on `127.0.0.1:64229` recorded revoke then 401. **PASS** for host TLS forwarding on `e42afda`: a disposable Development home stayed on `127.0.0.1:18795` HTTP, a local reverse proxy terminated a self-signed certificate on `127.0.0.1:8443`, hello and the agent card returned 200, unauthenticated `/api/status` returned 401, a named token reached `/a2c/tools`, and the named token still received 403 on `/api/status`. An unenrolled loopback home forwarded the same way still returned 200 on `/api/status`, so the proxy did not switch authentication on. Named `015c90d` images were not used for this TLS check. |
+| OpenClaw peer trial | **PASS** on a disposable Development stub home. OpenClaw `2026.12.19` sent an A2A message to peer `useless` at `POST /a2a`. Useless OS completed task `task-4dcb0c2d415b8503` with `stub heard: What can you do?`. Unauthenticated `/a2a` returned 401. No Groq key was used. Named `015c90d` images were not used. |
+| Seven days on one device | **OPTIONAL** · Later. The soak command still produces a plan. An actual week on one named device was not run. |
 
 The [packaging workflows](IMAGE.md#verify-what-was-packaged) have different manifest requirements. A passing manifest unit test cannot establish that a workflow produced the files required by the publishing step.
 
 ### Independent review
 
-**UNRUN** · An independent reviewer should see a normal investigation, a policy refusal and an interrupted task on the intended build. Include the actor, effect, output, recovery decision and any operator intervention.
+**OPTIONAL** · Later. An independent reviewer should see a normal investigation, a policy refusal and an interrupted task on the intended build. Include the actor, effect, output, recovery decision and any operator intervention.
 
 ### Customer evidence
 
-**UNRUN** · The founder should use the [five-developer worksheet](PILOT.md) to record baseline time, time to a checked result, support time, repeat use and whether anyone chooses paid continuation. Leave missing observations blank.
+**OPTIONAL** · Later. The founder should use the [five-developer worksheet](PILOT.md) to record baseline time, time to a checked result, support time, repeat use and whether anyone chooses paid continuation. Leave missing observations blank.
 
 ## Human checks
 
@@ -85,6 +86,6 @@ Record routine intervention as a failure of independent operation even if the fi
 
 ## Next missing evidence
 
-1. Fill the remaining serial-login, Pi, x86-64 and independent-review rows. Update the decision only after reviewing the outstanding risks.
+1. Repair serial login on the Core ISO, then repeat enrolled ISO callers and disk persistence without GRUB intervention. Repair x86-64 EFI so GRUB can load `/live/vmlinuz`. Boot a Pi when hardware is attached. Seven-day soak, independent review and the five-developer pilot stay optional.
 
 When the candidate changes, start a new record with its commit, local changes, device, profile and model. Retain the earlier evidence under its original revision.

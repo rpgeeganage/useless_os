@@ -80,7 +80,7 @@ bash image/pi/build.sh
 USELESS_CORE=1 bash image/pi/build.sh
 ```
 
-The Core Pi image has no engine and no weights. Physical Pi boot of that image stays unverified.
+The Core Pi image has no engine and no weights. Physical Pi boot of that image stays unverified. A 23 Dec development Pi image produced no QEMU serial output on `raspi3b` or `raspi4b`.
 
 Keep `SHA256SUMS.pi` with the Pi image. The [generated kernel arguments](../image/pi/make-pi.sh) select `/dev/mmcblk0p2`, so use a spare SD card for the first trial. Start with an 8 GB Pi 4 or 5 and record the board, RAM, storage and cooling. [Run the Pi checks](TEST.md#pi-boot) before claiming hardware support.
 
