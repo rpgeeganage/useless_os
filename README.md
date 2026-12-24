@@ -9,26 +9,28 @@
 
 <p align="center">
   <a href="#quickstart"><strong>Quickstart</strong></a> ·
-  <a href="#what-stopped-run-27">Solve a case</a> ·
+  <a href="#why-did-the-test-stop">Example investigation</a> ·
   <a href="#choose-a-build">Docker and images</a> ·
   <a href="docs/INDEX.md">Docs</a> ·
   <a href="docs/RELEASE_READINESS.md">Experimental · Release status</a>
 </p>
 
-**Give Useless OS a log at the end of a shift.** Its resident agent can investigate the failure and leave a report for the next operator. The model proposes actions. The runtime checks who asked, what the policy allows and what the machine can run.
+**Give your AI agent a computer of its own.** Other agents can call a tool directly to check free disk space or ask the resident agent to investigate a problem and write a report. You decide which actions the machine permits.
 
-## What stopped run 27?
+## Why did the test stop?
 
-A test rig aborted seven minutes into a run. The first alarm came from the camera. **Would you replace it?**
+Your test rig stops after seven minutes. The camera raised the first alarm. **Would you replace it?**
 
-[![Selected events from run 27. The camera disconnected at 02:12 and recovered at 02:13. The disk filled while saving at 02:16. The run aborted at 02:17.](docs/run-27.svg)](examples/bench/run-27.log)
+In this example, your test automation sends the resident agent a log called [`run-27.log`](examples/bench/run-27.log). **27 is the test run number.** The agent’s job is to work out which fault was still unresolved when the test stopped.
+
+[![Timeline of sample test run 27. The camera disconnected at 02:12 and recovered at 02:13. The disk filled while saving at 02:16. The test stopped at 02:17.](docs/run-27.svg)](examples/bench/run-27.log)
 
 <details>
-<summary><strong>Open the shift report</strong></summary>
+<summary><strong>See the expected diagnosis</strong></summary>
 
 The camera came back at 02:13. Calibration passed a minute later. **The disk filled while saving**, and the log records no recovery before the abort. Check available storage before replacing the camera.
 
-Now read [run 28](examples/bench/missing-28.log). It records a start, a temperature check and an abort. The correct answer there is **unknown**.
+Now compare [the log from test run 28](examples/bench/missing-28.log). It records a start, a temperature check and an abort. The cause is **unknown**.
 
 These are the [run 27](examples/bench/expected/report-27.txt) and [run 28](examples/bench/expected/missing-28.txt) reference answers. Use them to check the file a model actually returns.
 
