@@ -4279,6 +4279,30 @@ fn t42_bench_tool_schemas_require_arguments() {
 }
 
 #[test]
+fn p2_a2c_discovery_describes_each_development_action() {
+    let root = temp_root();
+    let runtime = boot(&root);
+    let tools = useless_os::a2c::tools(&runtime);
+    let generic = useless_os::harness::tool_schema("not.a.real.action");
+    for tool in tools["tools"].as_array().unwrap() {
+        let name = tool["name"].as_str().unwrap();
+        let description = tool["description"].as_str().unwrap();
+        assert!(
+            !description.starts_with("Typed Useless OS body action"),
+            "{name}: {description}"
+        );
+        assert_ne!(
+            &tool["args_schema"], &generic,
+            "{name} still uses the generic schema"
+        );
+        assert_eq!(tool["output"], "string");
+        assert!(tool["effect"].as_str().is_some());
+        assert!(tool["retry"].as_str().is_some());
+        assert!(tool["reason_codes"].as_array().unwrap().len() >= 2);
+    }
+}
+
+#[test]
 fn t51_select_profile_refuses_missing_or_wrong_inputs() {
     let root = temp_root();
     let trusted = root.join("trusted-stage");

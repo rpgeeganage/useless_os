@@ -155,7 +155,7 @@ pub fn tool_schema(action: &str) -> serde_json::Value {
         | "remind.list" | "patrol.read" | "media.list" | "watch.read" | "calendar.list"
         | "mail.status" | "mail.list" | "wifi.list" | "wifi.status" | "crypt.enable"
         | "crypt.status" | "crypt.unlock" | "auth.enable" | "auth.status" | "caller.list"
-        | "peer.list" | "peer.scan" | "observe.read" | "value.report" => schema_none(),
+        | "peer.list" | "peer.scan" | "value.report" => schema_none(),
         "llm.configure" => schema_text(
             true,
             "JSON with mode, endpoint, and model. Never include a key.",
@@ -192,8 +192,8 @@ pub fn tool_schema(action: &str) -> serde_json::Value {
             "Required target for this action",
             "Optional text for this action",
         ),
-        "observe.eval" | "job.replay" | "receipt.read" | "question.read" | "question.cancel"
-        | "handover.accept" | "statement.poll" => json!({
+        "observe.read" | "observe.eval" | "job.replay" | "receipt.read" | "question.read"
+        | "question.cancel" | "handover.accept" | "statement.poll" => json!({
             "type": "object",
             "properties": {
                 "target": { "type": "string", "description": "Scoped run, question, receipt, handover, or statement id" },
@@ -211,6 +211,36 @@ pub fn tool_schema(action: &str) -> serde_json::Value {
                 "required": ["target"]
             })
         }
+        "watch.status" | "boot.recovery" => schema_none(),
+        "watch.bind" | "watch.revoke" | "bind.arrive" | "job.decision" | "guest.summary" => {
+            schema_target(true, "Required watch, alias, decision, or guest id")
+        }
+        "watch.set" | "job.classify" | "guest.replace" => {
+            schema_target(false, "Optional guest, run, or rollback name")
+        }
+        "flipper.hid" | "job.preview" | "fixture.save" | "mind.audition" | "fact.choose" => {
+            schema_text(true, "Required text or JSON for this action")
+        }
+        "capacity.survive" | "job.compat" | "upgrade.rank" => {
+            schema_text(false, "Optional JSON for this action")
+        }
+        "media.copy_in" | "media.copy_out" | "secret.store" | "flipper.gpio"
+        | "flipper.nfc.write" | "script.run" | "code.write" | "mail.setup" | "bind.ack"
+        | "job.submit" | "statement.apply" | "batch.ask" => schema_target_text(
+            true,
+            true,
+            "Required target for this action",
+            "Required text for this action",
+        ),
+        "flipper.ir" | "flipper.subghz" | "flipper.console" | "bind.register" | "support.ask" => {
+            schema_target_text(
+                true,
+                false,
+                "Required target for this action",
+                "Optional text for this action",
+            )
+        }
+        "watch.rehearse" => schema_target(true, "Watch id, such as import.v1"),
         _ => schema_target_text(
             false,
             false,
@@ -301,5 +331,24 @@ mod tests {
         assert_eq!(tool_name("flipper.nfc.read"), "flipper_nfc_read");
         assert_eq!(tool_name("file.download"), "file_download");
         assert_eq!(tool_name("dir.copy"), "dir_copy");
+    }
+
+    #[test]
+    fn catalog_actions_have_specific_schemas() {
+        let generic = tool_schema("not.a.real.action");
+        let policy: serde_json::Value =
+            serde_json::from_str(include_str!("../trusted/policy.json")).unwrap();
+        for action in policy["actions"].as_array().unwrap() {
+            let name = action.as_str().unwrap();
+            assert_ne!(
+                tool_schema(name),
+                generic,
+                "{name} still uses the generic schema"
+            );
+        }
+        let batch = tool_schema("batch.ask");
+        let required = batch["required"].as_array().unwrap();
+        assert!(required.iter().any(|item| item == "target"));
+        assert!(required.iter().any(|item| item == "text"));
     }
 }
