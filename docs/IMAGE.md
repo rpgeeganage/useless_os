@@ -58,6 +58,14 @@ USELESS_ARCH=arm64 bash image/iso/build.sh
 USELESS_ARCH=amd64 bash image/iso/build.sh
 ```
 
+A Core ISO or VM disk uses the Core image and omits the engine and weights:
+
+```sh
+USELESS_CORE=1 USELESS_ARCH=arm64 bash image/iso/build.sh
+```
+
+Physical Core boot stays unverified until that image is built and started on a named host.
+
 Each ISO build rewrites `image/cache/SHA256SUMS`. Keep that file with the matching outputs before building the next architecture. Its paths refer to the builder's `/out` directory.
 
 - **Live ISO** · EFI loads GRUB and the live kernel. Expect a fresh live session after reboot.
@@ -69,7 +77,10 @@ The owner service initializes a fresh device and boots it. The web service and t
 
 ```sh
 bash image/pi/build.sh
+USELESS_CORE=1 bash image/pi/build.sh
 ```
+
+The Core Pi image has no engine and no weights. Physical Pi boot of that image stays unverified.
 
 Keep `SHA256SUMS.pi` with the Pi image. The [generated kernel arguments](../image/pi/make-pi.sh) select `/dev/mmcblk0p2`, so use a spare SD card for the first trial. Start with an 8 GB Pi 4 or 5 and record the board, RAM, storage and cooling. [Run the Pi checks](TEST.md#pi-boot) before claiming hardware support.
 

@@ -29,6 +29,7 @@ useless [--home DIR] do ACTION [TARGET] [--text TEXT]
 | `self-model` | Same as `do self.read`, subject to policy. |
 | `llm-status` | Show the installed driver, model and hashes. See [readiness](LLM.md#readiness) for the live process. |
 | `llm-update` | Install a newly signed model or manifest. Changes to prompt, policy or skills require `boot`. |
+| `enroll [CALLER...]` | Local bootstrap. Turns on caller authentication and issues named tokens without adding those actions to the bench allow list. |
 | `owner` | Start the resident owner on a private Unix socket. The normal clients can start it on demand. |
 | `console` | Open the owner prompt. Enter `quit` or `exit` to leave. When enrolled, enter the caller passphrase at the prompt. |
 | `web [--listen HOST:PORT]` | Serve the web console and agent APIs. The flag overrides `USELESS_WEB_LISTEN`, then the host default is `127.0.0.1:8787`. |
@@ -62,7 +63,9 @@ These tables describe the development policy's action names. The [bench list](PO
 | --- | --- | --- | --- |
 | `self.read` | — | — | Returns and writes the self-model |
 | `prompt.read` | — | — | Returns vault prompt text if policy allows reading `prompt` |
-| `llm.read` | — | — | Returns driver, model name, and hashes |
+| `llm.read` | — | — | Returns driver, model name, hashes, and redacted provider status |
+| `llm.configure` | — | JSON with mode, endpoint, model | Sets the provider. A key in this text is refused. |
+| `llm.probe` | — | — | Calls the configured provider with a disposable prompt |
 | `mind.ask` | — | user text | Requests a direct completion from the selected driver. |
 | `mind.enhance` | — | hard task | Development operator can request external assistance with a configured key. |
 | `skill.list` | — | — | Returns the skill catalog of `name` and `description` |
@@ -285,7 +288,9 @@ Inspect the preview ID. The preview stores a plan and leaves the report unwritte
 |---|---|
 | `self.read` | Pretty-printed self-model JSON |
 | `prompt.read` | Vault prompt text |
-| `llm.read` | Pretty-printed LLM state JSON |
+| `llm.read` | Pretty-printed LLM state JSON, including redacted provider status |
+| `llm.configure` | Redacted provider status JSON |
+| `llm.probe` | Probe result JSON. The key is never returned |
 | `mind.ask` | Driver reply text |
 | `file.read` | File contents |
 | `file.write` | `wrote <relative-path>` |

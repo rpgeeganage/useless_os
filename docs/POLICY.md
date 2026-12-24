@@ -11,7 +11,7 @@
 | Policy source | [trusted/policy.json](../trusted/policy.json) | [image/policy.json](../image/policy.json) | [profiles/bench/policy.json](../profiles/bench/policy.json) |
 | Guest maximum | 3 | 3 | 0 |
 | Allowed fetch hosts | `*` | `*` | None |
-| Driver list | `stub`, `llama.cpp`, `openai` | `llama.cpp`, `openai` | `llama.cpp` |
+| Driver list | `stub`, `llama.cpp`, `openai`, `none` | `llama.cpp`, `openai`, `none` | `llama.cpp` |
 | Action list | [Development catalog](CLI.md#do) | Same names as host | Twelve names below |
 
 These are the complete bench action groups.

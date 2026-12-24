@@ -29,7 +29,7 @@ The second command should return the note. This file belongs to the local operat
 
 ## 2. Initial passphrases
 
-**There is no factory passphrase.** These steps are for the development profile. The [bench profile](LIMITS.md#restricted-bench-profile) omits enrollment actions.
+**There is no factory passphrase.** These steps are for the development profile. The [bench profile](LIMITS.md#restricted-bench-profile) omits `auth.enable` and `caller.add`. Use local `enroll` on a bench home. Do not open the listener.
 
 A fresh host listener on `127.0.0.1`, `localhost` or `::1` permits unauthenticated development access. A public bind requires authentication from the start. Enroll locally before putting a reverse proxy in front of a loopback listener.
 

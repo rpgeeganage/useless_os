@@ -44,6 +44,8 @@ All paths below are relative to the home. Some appear only after a specific feat
 | `owner.key` | `init` | Hex Ed25519 private key, mode `0600` on Unix |
 | `vault/prompt.md` | `boot` | Verified prompt bytes |
 | `vault/policy.json` | `boot` | Verified policy bytes |
+| `provider.json` | `llm.configure` | Endpoint, model name, mode, timeout. Never a key |
+| `secrets/frontier.key` | `secret.ask frontier` or Device key field | Provider key, mode private. Status never returns it |
 | `vault/llm.json` | `boot` / `llm-update` | Verified LLM manifest |
 | `vault/skills/<name>/SKILL.md` | `boot` | Verified Agent Skills pack |
 | `vault/<model file>` | `boot` / `llm-update` | Verified model bytes |

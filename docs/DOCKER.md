@@ -30,6 +30,14 @@ docker build --platform linux/arm64 -f image/Dockerfile \
 
 The Debian 13 image checks the model digest again and builds `llama-cli` and `llama-server` from `llama.cpp` revision `e251ff1`. It includes Chromium, Python, Node.js, speech tools and NetworkManager. The service runs as `useless`. A tool being installed tells you little about host devices, network access or package privileges.
 
+The Core image uses [Dockerfile.core](../image/Dockerfile.core). It has no engine and no weights. Direct actions work. Reasoning stays unavailable until a permitted remote provider is configured.
+
+```sh
+docker build --platform linux/arm64 -f image/Dockerfile.core \
+  --build-arg USELESS_REVISION="$(git rev-parse HEAD)" \
+  -t useless-os:core .
+```
+
 ## Profiles
 
 Development is the default. To select the restricted bench inputs during a separate build, use another tag.

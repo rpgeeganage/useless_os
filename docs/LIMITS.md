@@ -9,7 +9,7 @@
 The bench [allow list](POLICY.md#bench-and-development) limits the job to reading evidence, inspecting the device and writing a report. Archive, copy, move, download, browser, removable media and guest management are excluded. Treat the evidence files as untrusted data and use a clean workspace for each run.
 
 > [!WARNING]
-> **A fresh bench web deployment has an enrollment gap.** Both Docker profiles inherit `0.0.0.0:8787`. That listener requires authentication. Bench omits `secret.ask`, `auth.enable` and `caller.add`, so the development enrollment commands cannot bootstrap it. The image entrypoint does not provision named credentials. The authenticated two-caller trial remains unverified.
+> **A fresh bench web deployment needs local enrollment.** Both Docker profiles inherit `0.0.0.0:8787`. That listener requires authentication. Bench omits `secret.ask`, `auth.enable` and `caller.add`. Use the local `enroll` command to turn on authentication and issue named callers. Do not open the listener or import a development home. The authenticated two-caller trial remains unverified until that path is run on a named image.
 
 Do not open up the listener or move a development home into the bench profile to get a passing result. A dry run, a host stub and an authenticated development demonstration answer different questions.
 
@@ -43,7 +43,7 @@ A live Wi-Fi join, public mail delivery, Pi and x86 boot, encrypted-memory recov
 - Protect the local operating-system account, `owner.key`, trusted inputs and backups. Anyone with the owner signing key can authorize new inputs.
 - The action gate is an application boundary. Local direct `script.run` starts an unconfined user process. Code execution and scripts are unavailable to model requests, guests and remote protocols.
 - File checks differ by operation. Directory-handle tests for specific file operations do not establish equivalent handling by archives, copy, move or external tools.
-- The memory lock covers the owner's SQLite database. Workspace files, logs, transcripts and credentials need separate protection.
+- The memory lock covers the owner's SQLite database. Workspace files, logs, transcripts and credentials need separate protection. `crypt.enable` does not encrypt `secrets/frontier.key`. The key stays mode-private and is omitted from status, history, and receipts.
 - Web authentication follows the **bind address** and enrollment state. Forwarding through a local proxy does not switch it on. The development web service uses HTTP and can advertise a LAN beacon on a public bind.
 - The container runs as `useless`. A policy entry for package installation cannot confer system package-manager privileges.
 

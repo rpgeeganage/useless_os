@@ -78,8 +78,8 @@ Use explicit `--home` for CLI work. The image entrypoint converts its environmen
 | `USELESS_AUTH_PASSPHRASE` | Caller passphrase for `auth.enable` when nonempty. Takes precedence over `secrets/auth.pass` |
 | `USELESS_VAULT_PASSPHRASE` | Vault passphrase for encryption enable, unlock, and boot unlock |
 | `USELESS_FRONTIER_KEY` | Frontier key. Non-terminal `secret.ask frontier` can read it. Other targets read stdin |
-| `USELESS_FRONTIER_URL` | Frontier base URL. Default `https://api.openai.com/v1` |
-| `USELESS_FRONTIER_MODEL` | Frontier model name. Default `gpt-4.1-mini` |
+| `USELESS_FRONTIER_URL` | Optional development override for the provider base URL. Device `provider.json` is the source of truth. There is no silent OpenAI default. |
+| `USELESS_FRONTIER_MODEL` | Optional development override for the provider model name. |
 | `USELESS_LLAMA_BIN` | `llama-cli` path |
 | `USELESS_LLAMA_SERVER` | `llama-server` path |
 | `USELESS_LLAMA_URL` | Existing llama-server URL |
