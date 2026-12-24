@@ -50,6 +50,7 @@ pub fn agent_card_for(runtime: &Runtime, base: &str, auth_required: bool) -> Val
         "skills": skills,
         "useless": {
             "auth_required": auth_required,
+            "pairing": bundle.as_ref().and_then(|_| crate::pair::discovery(&runtime.home)),
             "model": bundle.as_ref().map(|item| item.llm.model.name.clone()),
             "driver": bundle.as_ref().map(|item| item.llm.driver.clone()),
             "capacity": crate::capacity::notice(&runtime.home),

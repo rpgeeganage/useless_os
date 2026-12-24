@@ -21,6 +21,40 @@ use std::path::PathBuf;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
+/// Reserve a self-only reader before publishing a new enrollment. Repeating an
+/// approval after an interrupted commit preserves the enrollment and cursor key.
+pub(crate) fn pair_reader(
+    home: &Home,
+    id: &str,
+    digest: [u8; 32],
+    save_caller: impl FnOnce() -> std::result::Result<(), String>,
+) -> Result<()> {
+    let disabled = "operator must opt in with eval enable before pairing a reader";
+    let mut db = store::open(home, false)?.ok_or(disabled)?;
+    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let config = store::settings(&tx)?;
+    if !config.enabled {
+        return Err(disabled.into());
+    }
+    let owner = capture::tag(&config.salt, "owner", id);
+    tx.execute(
+        "INSERT OR IGNORE INTO readers(owner,digest,cursor_key,all_events,can_export,can_cases)
+         VALUES(?1,?2,?3,0,1,0)",
+        params![owner, digest, rand::random::<[u8; 32]>()],
+    )?;
+    if !tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM readers WHERE owner=?1 AND digest=?2
+         AND all_events=0 AND can_export=1 AND can_cases=0)",
+        params![owner, digest],
+        |r| r.get::<_, bool>(0),
+    )? {
+        return Err("evaluation grant conflict, no credentials replaced".into());
+    }
+    save_caller()?;
+    tx.commit()?;
+    Ok(())
+}
+
 #[derive(clap::Subcommand)]
 pub enum Command {
     /// Start or reconfigure local collection for this booted home.
