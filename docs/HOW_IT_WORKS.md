@@ -12,7 +12,7 @@ A client writes [run-27.log](../examples/bench/run-27.log) through A2C, asks the
 | Investigate | A2A `SendMessage` with a message ID | Keep the task ID. Check its final state and the actions the agent attempted. |
 | Collect | A2C `file.read` with a fresh tool call ID | Inspect the actual file. It should explain why the camera recovered and the disk remained full. |
 
-The client needs a working model and an enrolled caller for this trial. The [offline version](../examples/bench/README.md) prints the plan. Check the [bench enrollment gap](LIMITS.md#restricted-bench-profile) before testing a new appliance.
+The client needs a working model and an enrolled caller for this trial. The [offline version](../examples/bench/README.md) prints the plan. On a fresh bench installation, [enroll both callers locally](DOCKER.md#enroll-bench-callers).
 
 ## 2. What follows the caller?
 
@@ -20,7 +20,20 @@ The **enrollment** selects the caller's workspace. Switching from A2C to A2A wit
 
 The **conversation** also depends on the channel and session. A new ACP session can have a different transcript while still seeing the same caller's files. Put evidence in a file when the next session needs it.
 
-The **operation ID** helps the runtime recognize a retry. A2A uses `messageId`, ACP combines a session and request ID, and A2C uses `tool_call_id`. A duplicate may return a saved result. Reusing an ID with changed input can conflict. For an uncertain outcome, inspect the task and affected file before issuing a new ID. [Caller routes](POLICY.md#caller-routes) · [On-disk records](STATE.md)
+The **operation ID** helps the runtime recognize a retry. A2A uses `messageId`, ACP combines a session and request ID, and A2C scopes `tool_call_id` to a session. A duplicate may return a saved result. Reusing an ID with changed input can conflict. For an uncertain outcome, inspect the task and affected file before issuing a new ID. [Caller routes](POLICY.md#caller-routes) · [On-disk records](STATE.md)
+
+### Check the report
+
+For a file-producing [A2A request](../src/a2a.rs), say `Write report-27.txt` early in the prompt. Use a simple filename in the workspace root. The [job checker](../src/job.rs) looks for a filename after `write`, `create` or `save`. It checks the file's freshness, reads the text and applies rules for the requested result.
+
+| A2A response field | What it tells you |
+| --- | --- |
+| `result.task.status.state` | Whether the turn completed. |
+| `result.task.job.delivered` | Whether the checker found the expected file and accepted its timestamp. |
+| `result.task.job.scores` | When available, separate delivery, required field and fact checks. |
+| `result.task.job.verified` and `reason` | Whether the checks passed and where to investigate. |
+
+A completed task can have `verified: false`. For run 27, a report that names the disk fault but says no issue recovered misses the camera restoration. On a conversational prompt with no requested file, `no declared deliverable` is expected. For an unverified declared file, another request in that context can return `-32012`. Inspect the original task and file before continuing.
 
 ## 3. Repository layout
 
@@ -56,7 +69,7 @@ bundle_hash  = SHA-256(prompt.md bytes || 0x00 || policy.json bytes || 0x00 || l
 signature    = Ed25519_sign(owner_private_key, bundle_hash ASCII hex)
 ```
 
-For a remote driver there is no local GGUF to hash. Each skill directory includes `SKILL.md`. Its name must match the directory. Companion files such as `check.json` also enter the signed bytes. See [the skill catalog](SKILLS.md) and [source verification](TRUSTED_SOURCE.md).
+The `none` and `openai` signed drivers have no local weights to hash. Switching provider mode leaves the signed pack intact. Each skill directory includes `SKILL.md`. Its name must match the directory. Companion files such as `check.json` also enter the signed bytes. See [the skill catalog](SKILLS.md) and [source verification](TRUSTED_SOURCE.md).
 
 ## 6. Policy gate
 
@@ -78,8 +91,8 @@ Use explicit `--home` for CLI work. The image entrypoint converts its environmen
 | `USELESS_AUTH_PASSPHRASE` | Caller passphrase for `auth.enable` when nonempty. Takes precedence over `secrets/auth.pass` |
 | `USELESS_VAULT_PASSPHRASE` | Vault passphrase for encryption enable, unlock, and boot unlock |
 | `USELESS_FRONTIER_KEY` | Frontier key. Non-terminal `secret.ask frontier` can read it. Other targets read stdin |
-| `USELESS_FRONTIER_URL` | Optional development override for the provider base URL. Device `provider.json` is the source of truth. There is no silent OpenAI default. |
-| `USELESS_FRONTIER_MODEL` | Optional development override for the provider model name. |
+| `USELESS_FRONTIER_URL` | Fallback base URL if the provider configuration has no endpoint. There is no default service. |
+| `USELESS_FRONTIER_MODEL` | Fallback model name after the configured model and any signed `openai` model name. |
 | `USELESS_LLAMA_BIN` | `llama-cli` path |
 | `USELESS_LLAMA_SERVER` | `llama-server` path |
 | `USELESS_LLAMA_URL` | Existing llama-server URL |
@@ -92,11 +105,11 @@ Use explicit `--home` for CLI work. The image entrypoint converts its environmen
 | `USELESS_BIN` | `useless` binary path used by guests and tests |
 | `USELESS_PROFILE` | Selects image inputs at build time. Changing only the runtime environment cannot replace a signed policy. |
 | `USELESS_TURN_DEADLINE_MS` | Owner turn deadline in milliseconds. The default is 900000. |
-| `USELESS_HTTP_CAP` | Concurrent non-lightweight web handlers. Default 32. Status, hello and selected static resources are counted separately from this limit. |
+| `USELESS_HTTP_CAP` | Concurrent non-lightweight web handlers. Default 32. Status, hello and selected static resources are exempt from this limit. |
 
 ## 7. Drivers
 
-The [manifest table](LLM.md#manifest) gives the context, output cap and thread count for each profile. The host stub exercises the turn loop. For local inference, the owner starts or contacts a model server and checks its health. `llm-status` describes what is installed. Check `model_state` on the operator status endpoint and run a real task to see whether inference works.
+The [manifest table](LLM.md#manifest) gives the context, output cap and thread count for each profile. The host stub exercises the turn loop. Core can execute explicit actions without a model. A development operator can [configure Remote](LLM.md#configure-remote). For local inference, the owner starts or contacts a model server and checks its health. `llm-status` describes what is installed. Check `provider` and `model_state` on the operator status endpoint and run a real task to see whether inference works.
 
 ## 8. Self-model
 

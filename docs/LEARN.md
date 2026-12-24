@@ -29,7 +29,7 @@ The second command should return the note. This file belongs to the local operat
 
 ## 2. Initial passphrases
 
-**There is no factory passphrase.** These steps are for the development profile. The [bench profile](LIMITS.md#restricted-bench-profile) omits `auth.enable` and `caller.add`. Use local `enroll` on a bench home. Do not open the listener.
+**There is no factory passphrase.** The steps below are for development. On a restricted bench, [use local `enroll`](DOCKER.md#enroll-bench-callers). That command works outside the action list, which omits `auth.enable` and `caller.add`.
 
 A fresh host listener on `127.0.0.1`, `localhost` or `::1` permits unauthenticated development access. A public bind requires authentication from the start. Enroll locally before putting a reverse proxy in front of a loopback listener. Keep the device on HTTP. Terminate TLS on the proxy, then confirm that an unauthenticated protected request still returns 401 through HTTPS.
 
@@ -75,7 +75,7 @@ Open [the local console](http://127.0.0.1:8787) in your browser and sign in with
 
 ## 4. Talk to the mind
 
-Start in **Talk**. Try “What can you do?” The host stub echoes the prompt. With a ready Qwen development image, ask the agent to read a local operator file and write a new summary. Read back the summary to check the work.
+Start in **Talk**. Try “What can you do?” The host stub echoes the prompt. In Core, try `disk.read`. A free-form question needs a configured provider. With a ready Local or Remote development device, ask the agent to read a test file and write a new summary. Read back the summary to check the work.
 
 The local CLI also accepts `console` for a conversation or `intend "What can you do?"` for one turn. Only the interactive console treats `quit` and `exit` as exit commands.
 
@@ -151,7 +151,7 @@ Send a JSON-RPC request to `POST /a2a` with the same authorization header. Use a
 }
 ```
 
-A2A 1.0 accepts `SendMessage`, `GetTask`, `ListTasks` and `CancelTask` as well as `message/send`, `tasks/get`, `tasks/list` and `tasks/cancel`. Keep the returned task ID. `GetTask` takes `params.id`. A terminal task cannot be canceled. To stage a real log and read the resulting file, follow the [reference client](../examples/bench/README.md#live-reference-client).
+A2A 1.0 accepts `SendMessage`, `GetTask`, `ListTasks` and `CancelTask` as well as `message/send`, `tasks/get`, `tasks/list` and `tasks/cancel`. Keep the returned task ID. `GetTask` takes `params.id`. When you request a file, inspect [`result.task.job`](HOW_IT_WORKS.md#check-the-report) and retrieve the file, even if the task says `TASK_STATE_COMPLETED`. A terminal task cannot be canceled. To stage a real log and read the resulting file, follow the [reference client](../examples/bench/README.md#live-reference-client).
 
 ### ACP · keep an editor session
 
@@ -166,7 +166,7 @@ printf '%s\n' \
 
 Use the returned `sessionId` in `session/prompt` with a `prompt` string. A new prompt needs a new request ID. ACP supports `authenticate` and `session/cancel`. A busy turn cannot be interrupted. Stdio still uses remote model rights. A2A and ACP also expose `handover/offer` and `handover/accept` when policy grants them.
 
-## 7. Verify the cut
+## 7. Verify the connection
 
 Confirm that a public card loads without credentials, an enrolled protected route rejects missing credentials, and a named token cannot use the operator's `/api/status`. Record a model result only after retrieving its output. [Test guide](TEST.md) · [Release evidence](RELEASE_READINESS.md)
 

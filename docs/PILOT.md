@@ -8,8 +8,8 @@
 
 1. Ask how they investigate a failure now. Time that method on a comparable case and record what they would use without this device.
 2. Use a spare device or a disposable home and matching trusted inputs. Record the revision, hardware, profile, model and policy. Keep the participant's normal bench intact.
-3. Walk through the [offline cases](../examples/bench/README.md#try-it-offline). Confirm that the operator has a ready local model and two distinct test enrollments for any live trial.
-4. Check the [enrollment gap](LIMITS.md#restricted-bench-profile). If the intended setup is unavailable, record the live trial as **UNRUN**. Label development demonstrations separately.
+3. Walk through the [offline cases](../examples/bench/README.md#try-it-offline). Confirm that the operator has a ready provider permitted by the profile and two distinct test enrollments for any live trial.
+4. Follow [local bench enrollment](DOCKER.md#enroll-bench-callers) for a restricted device. If the intended setup is unavailable, record the live trial as **UNRUN**. Label development demonstrations separately.
 
 ## Sample case
 

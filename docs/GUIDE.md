@@ -9,7 +9,8 @@
 | Starting point | Use it to | Next step |
 | --- | --- | --- |
 | Laptop, no model | Try storage and policy with the development stub | [Create a demo home](LEARN.md#1-what-this-os-is) |
-| ARM64 development container | Give Qwen a plain-language task | [Run the appliance](DOCKER.md) |
+| Core container | Run direct actions without weights, then choose whether to connect a provider | [Build Core](DOCKER.md#build-core) |
+| Local development container | Give Qwen a plain-language task | [Run the appliance](DOCKER.md) |
 | Restricted bench | Evaluate evidence and report quality | [Check prerequisites](LIMITS.md#restricted-bench-profile) · [Try run 27](../examples/bench/README.md) |
 | ISO, persistent VM disk or Pi | Check a bootable device | [Build and verify](IMAGE.md) |
 
@@ -28,11 +29,11 @@ Type `quit` or `exit` to close the console. To send a single prompt use `intend 
 
 ## 3. Start the Docker appliance
 
-Use [Docker](DOCKER.md) to build a specific profile, start the web service and enroll the operator on development. Keep the host port on loopback during local experiments. Check `/api/hello` for authentication requirements and [model state](LLM.md#readiness) before requesting a report.
+Use [Docker](DOCKER.md) to build a specific profile, start the web service and enroll the operator. Bench uses [local enrollment](DOCKER.md#enroll-bench-callers) on the device. Keep the host port on loopback during local experiments. Check `/api/hello` for authentication requirements and [model state](LLM.md#readiness) before requesting a report.
 
 ## 4. Talk to the mind
 
-Start in **Talk**. On a development device with a local model, work through a small handover.
+Start in **Talk**. On a development device with a ready Local or Remote provider, work through a small handover.
 
 1. Stage [handover.txt](../examples/bench/handover.txt) in the operator workspace.
 2. Ask “Which job is still open? Write only that job to a new file called next.txt.”
@@ -74,7 +75,7 @@ target/debug/useless --home "$DEMO/home" do capacity.read
 
 Read `tier`, `limited` and `notice`. **Features** shows the hardware assessment. Check [policy](POLICY.md) as well. For example, a full-capacity machine running the restricted bench profile still cannot download a file. [Tier thresholds](architecture.md#capacity-ranks)
 
-## 8. Later world jobs
+## 8. Devices and services
 
 | Goal | What you need on development |
 | --- | --- |
@@ -100,9 +101,9 @@ target/debug/useless --home "$DEMO/home" do guest.kill helper
 
 A guest has a separate workspace, policy, memory and history. Its saved permissions are checked against current policy. On the host, expect a stub turn. Bench permits zero guests.
 
-## 10. Frontier enhancement
+## 10. Choose the provider
 
-The development profile can use a configured external provider for a direct enhancement request. Check where the prompt will go before entering a key. [Configuration and model behavior](LLM.md#registered-drivers)
+Open **Device** and check the mode, endpoint and model. With Remote selected, the next conversation can send prompts and tool results to that service. Use a disposable example and review the destination before entering a key. [Set up Remote](LLM.md#configure-remote) · [Check readiness](LLM.md#readiness)
 
 ## 11. Stop and reset
 

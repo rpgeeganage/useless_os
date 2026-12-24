@@ -38,6 +38,9 @@ Choose one test at a time. Confirm the runner reports a matching test. The [runt
 cargo test --locked --test runtime t20_model_high_impact_actions_need_approval
 cargo test --locked --test runtime t24_owner_uses_a_private_unix_socket
 cargo test --locked --test runtime t40_bench_profile_allowlist_is_exact
+cargo test --locked --test runtime p3_core_boots_without_weights_and_direct_disk_read_works
+cargo test --locked --test runtime p6_local_enroll_issues_callers_without_bench_policy_change
+cargo test --locked --test runtime p1_a2a_missing_file_is_unverified_and_blocks_successor
 cargo test --locked --test web t05_named_tokens_reach_protocol_routes_only
 cargo test --locked --test web t34_task_is_persisted_before_the_turn
 cargo test --locked --test web t35_duplicate_a2c_runs_once
@@ -77,7 +80,7 @@ Check for a device notice and a usable prompt. Record this as a fixture test. [S
 
 ## Documentation checks
 
-This manual check compares both development action tables, the bench list, model settings and skill links with the files the builds consume. It also catches duplicate catalog entries. Run it from the repository root after changing a profile, model or skill.
+This manual check compares the action catalog with both development policies, the bench list with its policy, and the model table and skill links with their source files. It also catches duplicate catalog entries. Run it from the repository root after changing a profile, model or skill.
 
 ```sh
 python3 -B <<'PY'
@@ -101,19 +104,24 @@ def column(table, index):
             yield from re.findall(r"`([^`]+)`", line.split("|")[index])
 
 cli = read("docs/CLI.md").split("### do\n", 1)[1].split("## Action output", 1)[0]
-bench = read("docs/POLICY.md").split("These are the complete bench action groups.", 1)[1]
-bench = bench.split("The bench prompt", 1)[0]
+bench = read("docs/POLICY.md").split("| Purpose | Action names |", 1)[1].split("\n\n", 1)[0]
 for root in ("trusted", "image", "profiles/bench"):
     actions = json.loads(read(f"{root}/policy.json"))["actions"]
     names = column(bench, 2) if root == "profiles/bench" else column(cli, 1)
     compare(root, names, actions)
-    model = json.loads(read(f"{root}/llm.json"))
+
+manifests = ("trusted/llm.json", "image/llm.json", "image/llm.core.json", "profiles/bench/llm.json")
+for path in manifests:
+    model = json.loads(read(path))
     data = model["runtime"]
     expected = [model["driver"], *(str(data[k]) for k in ("context", "max_tokens", "threads"))]
-    link = f"](../{root}/llm.json)"
+    link = f"](../{path})"
     rows = [line for line in read("docs/LLM.md").splitlines() if link in line]
     if len(rows) != 1 or [s.strip(" `") for s in rows[0].split("|")[2:-1]] != expected:
-        raise SystemExit(f"Check the model row for {root}")
+        raise SystemExit(f"Check the model row for {path}")
+if json.loads(read("profiles/core/llm.json")) != json.loads(read("image/llm.core.json")):
+    raise SystemExit("Core manifests differ. Review both build paths.")
+print("manifests", len(manifests))
 
 links = re.findall(r"\]\(\.\./(trusted/skills/[^/]+/SKILL\.md)\)", read("docs/SKILLS.md"))
 compare("skills", links, map(str, Path("trusted/skills").glob("*/SKILL.md")))
@@ -133,12 +141,12 @@ docker exec useless-web useless --home /var/lib/useless llm-status
 docker exec useless-web cat /var/lib/useless/mind/model.state
 ```
 
-Wait for `Ready`. Try a small ordinary-language task. A development-only package search can show a source preview. Treat install permission and [local approval](CLI.md#package-decisions) as separate checks.
+On Core, start by checking that direct actions work before connecting a provider. For reasoning, wait for `Ready` and try a small ordinary-language task. A development-only package search can show a source preview. Treat install permission and [local approval](CLI.md#package-decisions) as separate checks.
 
 ### Collect a real report
 
-1. Use an empty workspace and the [live reference client](../examples/bench/README.md#live-reference-client) with two new credentials. Record the actual profile. A new bench web appliance has an [enrollment blocker](LIMITS.md#restricted-bench-profile).
-2. Confirm the first credential staged the right log. Check the A2A task and retrieve the file through A2C. Keep the input, actual output, task ID and elapsed time together. Exclude tokens and passphrases.
+1. Use an empty workspace and the [live reference client](../examples/bench/README.md#live-reference-client) with two new credentials. Record the actual profile. On bench, [enroll both callers locally](DOCKER.md#enroll-bench-callers).
+2. Confirm the first credential staged the right log. Inspect [the A2A job scores](HOW_IT_WORKS.md#check-the-report) and retrieve the file through A2C. Keep the input, actual output, task ID and elapsed time together. Exclude tokens and passphrases.
 3. Verify the second enrollment is valid and cannot read the report. Check the report against the log by hand. Repeat with the missing-evidence case in another clean workspace.
 4. Restart the same container. Verify the previous enrollment still works, a revoked token fails and the first report is unchanged.
 
@@ -198,7 +206,7 @@ Check the actual association and route. Keep scan, join and connectivity results
 
 ### ISO boot
 
-[Build the image](IMAGE.md#3-build-the-bootable-iso-and-vm-disk) first. This example uses Apple silicon, HVF, 8 GiB RAM and Homebrew's QEMU paths. Confirm both firmware files exist and host port 18787 is free. Use a fresh variables file per device.
+[Build the image](IMAGE.md#3-build-the-bootable-iso-and-vm-disk) first. The command below uses the Local filename. For Core, substitute `image/cache/useless-os-core-arm64.iso`. This example uses Apple silicon, HVF, 8 GiB RAM and Homebrew's QEMU paths. Confirm both firmware files exist and host port 18787 is free. Use a fresh variables file per device.
 
 ```sh
 EFI=$(mktemp -d)
@@ -228,10 +236,10 @@ curl -fsS http://127.0.0.1:18787/.well-known/agent-card.json
 curl -sS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:18787/api/status
 ```
 
-Expect 401 for the last request on the appliance. The serial boot log is separate from the tty1 console. Record authenticated access only after completing local enrollment on the target. The headless command above checks boot and HTTP access.
+Expect 401 for the last request on the appliance. The serial boot log is separate from the tty1 console. On the serial console, set a local `operator` password on first connection, log in as `operator`, then enroll callers from that shell. The operator password is not a caller passphrase. Record authenticated access only after completing that local enrollment. The headless command above checks boot and HTTP access. GRUB edits and `init=/bin/bash` are interventions.
 
 For persistence, use a working copy of the raw VM disk. Replace the three CD and SCSI options with `-drive if=virtio,format=raw,file=PATH_TO_COPY`. Write a test file, shut the guest down cleanly and check that file and authentication after restart. Record an x86-64 boot separately on matching hardware or a suitable VM.
 
 ### Pi boot
 
-Use [the Pi build](IMAGE.md#4-build-the-raspberry-pi-image). Confirm the target is a spare SD card before writing it. Flashing replaces its contents. On an isolated network, check local boot, `/api/hello`, unauthenticated refusal and local enrollment. Record the model state, available disk space and a retrieved report after restart. If a step is blocked, record the last successful step.
+Physical Pi boot is a later stage. Use [the Pi build](IMAGE.md#4-build-the-raspberry-pi-image). Confirm the target is a spare SD card before writing it. Flashing replaces its contents. On an isolated network, check local boot, `/api/hello`, unauthenticated refusal and local enrollment. Record the model state, available disk space and a retrieved report after restart. If a step is blocked, record the last successful step.

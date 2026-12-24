@@ -9,12 +9,17 @@
 | ARM64 EFI | `cli`, then `cli-arm64` | `useless-os-arm64.iso` and `useless-os-arm64.img` |
 | x86-64 EFI | `cli-amd64` | `useless-os-amd64.iso` and `useless-os-amd64.img` |
 | Raspberry Pi | `cli-arm64`, then `cli` | `useless-os-pi-arm64.img` |
+| Core ARM64 EFI | `core`, then `core-arm64` | `useless-os-core-arm64.iso` and `useless-os-core-arm64.img` |
+| Core x86-64 EFI | `core-amd64` | `useless-os-core-amd64.iso` and `useless-os-core-amd64.img` |
+| Core Raspberry Pi | `core-arm64`, then `core` | `useless-os-core-pi-arm64.img` |
 
 The table omits the common `useless-os:` prefix. A standalone `useless-os:bench` tag is outside those lookups. The following builds target **development**. Check the [profile guide](../profiles/README.md) before attributing a result to bench.
 
 ## 1. Build the appliance image
 
-[Download and verify the GGUF](DOCKER.md#build) in the checkout you intend to build. The scripts copy binaries, prompt, policy, manifest and skills from a container. The model comes from the checkout's `image/cache/mind.gguf`. Use a clean build area to avoid mixing old payload files with new ones.
+For Core, [build the weight-free image](DOCKER.md#build-core) and set `USELESS_CORE=1` in the disk builder. For x86-64 Core, use `linux/amd64` and tag it `useless-os:core-amd64`. Skip the Local commands in this section.
+
+For Local, [download and verify the GGUF](DOCKER.md#build) in the checkout you intend to build. The scripts copy binaries, prompt, policy, manifest and skills from a container. The model comes from the checkout's `image/cache/mind.gguf`. Use a clean build area to avoid mixing old payload files with new ones.
 
 Run the command for your target architecture. The ARM64 example assigns both local tags to the same build. Check for existing tags you need to keep before replacing them.
 
@@ -58,29 +63,32 @@ USELESS_ARCH=arm64 bash image/iso/build.sh
 USELESS_ARCH=amd64 bash image/iso/build.sh
 ```
 
-A Core ISO or VM disk uses the Core image and omits the engine and weights:
+For Core, use the matching architecture with the Core flag. These images omit the engine and weights.
 
 ```sh
 USELESS_CORE=1 USELESS_ARCH=arm64 bash image/iso/build.sh
+USELESS_CORE=1 USELESS_ARCH=amd64 bash image/iso/build.sh
 ```
 
-Physical Core boot stays unverified until that image is built and started on a named host.
+QEMU boot of the rebuilt Core ARM64 and amd64 ISOs is recorded in [release readiness](RELEASE_READINESS.md). Naming a hardware target is a later stage.
 
 Each ISO build rewrites `image/cache/SHA256SUMS`. Keep that file with the matching outputs before building the next architecture. Its paths refer to the builder's `/out` directory.
 
 - **Live ISO** · EFI loads GRUB and the live kernel. Expect a fresh live session after reboot.
 - **VM disk** · Attach the raw `.img` as a writable virtio disk. The [generated boot configuration](../image/iso/make-iso.sh) expects `/dev/vda2` for the root partition. Use a copy for persistence tests.
 
-The owner, web and tty1 console services run as `useless`. The owner initializes a fresh device and boots it. The web service and tty1 console depend on the owner. Service startup allows 900 seconds. The listener uses `0.0.0.0:8787` and protected routes require authentication. Check [the QEMU walkthrough](TEST.md#iso-boot) for public discovery, login and persistence tests.
+The owner, web and tty1 console services run as `useless`. The owner initializes a fresh device and boots it. The web service and tty1 console depend on the owner. `useless` stays a locked service account. The serial console opens a local `operator` login. The first serial connection asks you to set an operator password. That password is not a caller passphrase. There is still no factory caller passphrase. From that shell, store a caller passphrase with `sudo -u useless /usr/local/bin/useless --home /var/lib/useless do secret.ask auth`, then enroll with `sudo -u useless /usr/local/bin/useless --home /var/lib/useless enroll NAME`. Service startup allows 900 seconds. The listener uses `0.0.0.0:8787` and protected routes require authentication. Check [the QEMU walkthrough](TEST.md#iso-boot) for public discovery, login and persistence tests.
 
 ## 4. Build the Raspberry Pi image
+
+Choose the first command for Local or the second for Core. Each build writes its own image and replaces the shared `SHA256SUMS.pi` file.
 
 ```sh
 bash image/pi/build.sh
 USELESS_CORE=1 bash image/pi/build.sh
 ```
 
-The Core Pi image has no engine and no weights. Physical Pi boot of that image stays unverified. A 23 Dec development Pi image produced no QEMU serial output on `raspi3b` or `raspi4b`.
+The Core Pi image has no engine and no weights. Physical Pi boot is a later stage and stays unverified. A 23 Dec development Pi image produced no QEMU serial output on `raspi3b` or `raspi4b`.
 
 Keep `SHA256SUMS.pi` with the Pi image. The [generated kernel arguments](../image/pi/make-pi.sh) select `/dev/mmcblk0p2`, so use a spare SD card for the first trial. Start with an 8 GB Pi 4 or 5 and record the board, RAM, storage and cooling. [Run the Pi checks](TEST.md#pi-boot) before claiming hardware support.
 

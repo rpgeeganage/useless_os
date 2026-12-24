@@ -23,7 +23,7 @@ These are the complete bench action groups.
 | Find and read evidence | `dir.pwd`, `dir.list`, `file.read`, `file.stat` |
 | Write a report | `file.write` |
 
-The bench prompt tells the agent to treat log lines as data and leave existing reports alone. The allow list omits archive, copy, move, download, browser, removable media, guest management and credential setup. See the [fresh enrollment limitation](LIMITS.md#restricted-bench-profile).
+The bench prompt tells the agent to treat log lines as data and leave existing reports alone. The allow list omits archive, copy, move, download, browser, removable media, guest management and credential setup. The [local `enroll` command](DOCKER.md#enroll-bench-callers) can provision callers independently of these actions.
 
 ## Schema
 
@@ -47,11 +47,11 @@ Read the linked JSON for the full lists. The following is a small example of the
 }
 ```
 
-The extra `llm` fields are optional. When they are present, remote configure and probe must match the pinned endpoint and model, allow the `chat` input class, honor the timeout, and stop after the call budget.
+This example permits only the stub. The optional provider fields illustrate constraints, which grant no extra access. For Remote, check the allowed driver, host, actions, endpoint, model and `chat` input class. The timeout limits request time and the budget counts calls. [Provider setup](LLM.md#configure-remote)
 
 ## Validation
 
-[The parser](../src/policy.rs) requires version 1, network default `deny`, at least one action and at least one driver. Omitting the `llm` block selects the default driver list. The manifest must name a registered, permitted driver. [Driver selection](LLM.md) further limits which model can own the device.
+[The parser](../src/policy.rs) requires version 1, network default `deny` and at least one driver. It rejects an empty action list when `guests.max` is greater than zero. Omitting the `llm` block selects the default driver list. The manifest must name a registered, permitted driver. [Driver selection](LLM.md) further limits which model can own the device.
 
 ## Allow list
 
@@ -65,17 +65,17 @@ flowchart LR
   style P fill:#ffe5bf,stroke:#f96e1b,color:#1b1411
 ```
 
-These constraints combine. An exact action name is required. The `*` wildcard is for fetch **hosts** only. Handler checks still apply to paths, package sources, guest counts and credentials. [Effective rights](../src/rights.rs) and the [action gate](../src/gate.rs) are the implementation references.
+These constraints combine. An exact action name is required. The `*` wildcard permits network hosts. It cannot add actions. For [Remote](LLM.md#configure-remote), the provider also permits loopback test endpoints. Driver and endpoint constraints still apply. Handler checks still apply to paths, package sources, guest counts and credentials. [Effective rights](../src/rights.rs) and the [action gate](../src/gate.rs) are the implementation references.
 
 | Request | Available when granted | Boundaries |
 | --- | --- | --- |
 | Local operator using `do` | Direct development actions, including `script.run` and `code.run` | Policy, capacity and handler checks still apply. |
-| Owner model via console, web or `intend` | Read, search, create new files and request eligible agent jobs | Origin checks block scripts, code execution, credential capture and caller administration. High-impact requests can require approval. |
+| Owner model via console, web or `intend` | Read, search, create new files and request eligible agent jobs | Origin checks block scripts, code execution and caller administration. Keep credentials in the dedicated local prompt or password field. High-impact requests can require approval. |
 | Guest | Intersection of current policy, the guest ceiling and saved grants | No child guests, packages, device administration, secrets, code or scripts. Saved rights are clamped on reload. |
 | A2A or ACP | Filtered remote model actions and signed [agent jobs](CLI.md#agent-jobs) | Owner memory, world data, reminders, calendar, mail, shared viewer, credential setup and interpreters are excluded. Stdio ACP uses this model path too. |
-| A2C | Filtered direct actions and signed agent jobs | No model turn. A named enrollment needs an additional provisioning grant for setup. |
+| A2C | Filtered direct actions and signed agent jobs | No model turn. A named enrollment needs a provisioning grant for Wi-Fi and SMTP setup. It cannot configure or probe the model provider. |
 
-The [caller filters](../src/caller.rs) remove private operations from the guest-derived baseline and add eligible agent jobs. `watch.rehearse` requires an explicit signed grant and a named caller on A2C. Both development policies omit it. Inspect `GET /a2c/tools` using the actual credential. The runtime checks again at execution.
+The [caller filters](../src/caller.rs) remove private operations from the guest-derived baseline and add eligible agent jobs. `watch.rehearse` requires an explicit signed grant and a named caller on A2C. Both development policies omit it. Development can expose redacted provider status through `llm.read` on A2C. Inspect `GET /a2c/tools` using the actual credential. The runtime checks again at execution.
 
 ## Approvals
 

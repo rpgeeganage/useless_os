@@ -29,7 +29,7 @@ useless [--home DIR] do ACTION [TARGET] [--text TEXT]
 | `self-model` | Same as `do self.read`, subject to policy. |
 | `llm-status` | Show the installed driver, model and hashes. See [readiness](LLM.md#readiness) for the live process. |
 | `llm-update` | Stage a newly signed model pack, health-check it, run a disposable `self.read`, then activate. A failed candidate leaves the previous generation. Changes to prompt, policy or skills require `boot`. |
-| `enroll [CALLER...]` | Local bootstrap. Turns on caller authentication and issues named tokens without adding those actions to the bench allow list. Reissuing a name rotates that token. |
+| `enroll [CALLER...]` | [Local enrollment](DOCKER.md#enroll-bench-callers). First use requires a passphrase. Prints `name:token` for each caller. Reissuing a name rotates that token. |
 | `enroll --revoke NAME` | Local revoke. Removes one named caller without adding `caller.revoke` to the bench allow list. |
 | `owner` | Start the resident owner on a private Unix socket. The normal clients can start it on demand. |
 | `console` | Open the owner prompt. Enter `quit` or `exit` to leave. When enrolled, enter the caller passphrase at the prompt. |
@@ -65,7 +65,7 @@ These tables describe the development policy's action names. The [bench list](PO
 | `self.read` | — | — | Returns and writes the self-model |
 | `prompt.read` | — | — | Returns vault prompt text if policy allows reading `prompt` |
 | `llm.read` | — | — | Returns driver, model name, hashes, and redacted provider status |
-| `llm.configure` | — | JSON with mode, endpoint, model | Sets the provider. A key in this text is refused. |
+| `llm.configure` | — | JSON with mode, endpoint, model | Sets the [provider](LLM.md#configure-remote). Supply keys separately. Named clients cannot change it. |
 | `llm.probe` | — | — | Calls the configured provider with a disposable prompt |
 | `mind.ask` | — | user text | Requests a direct completion from the selected driver. |
 | `mind.enhance` | — | hard task | Development operator can request external assistance with a configured key. |

@@ -9,7 +9,7 @@
 The bench [allow list](POLICY.md#bench-and-development) limits the job to reading evidence, inspecting the device and writing a report. Archive, copy, move, download, browser, removable media and guest management are excluded. Treat the evidence files as untrusted data and use a clean workspace for each run.
 
 > [!WARNING]
-> **A fresh bench web deployment needs local enrollment.** Both Docker profiles inherit `0.0.0.0:8787`. That listener requires authentication. Bench omits `secret.ask`, `auth.enable`, `caller.add` and `caller.revoke`. Use the local `enroll` command to turn on authentication, issue named callers, rotate a token by reissuing the name, and revoke with `enroll --revoke`. Do not open the listener or import a development home. Named-image two-caller evidence belongs in [release readiness](RELEASE_READINESS.md).
+> **A fresh bench web deployment needs local enrollment.** The Core, Local and bench images inherit `0.0.0.0:8787`. That listener requires authentication. Bench omits `secret.ask`, `auth.enable`, `caller.add` and `caller.revoke`. Use [local `enroll`](DOCKER.md#enroll-bench-callers) to turn on authentication, issue named callers, rotate a token by reissuing the name, and revoke with `enroll --revoke`. Do not open the listener or import a development home. Named-image two-caller evidence belongs in [release readiness](RELEASE_READINESS.md).
 
 Do not open up the listener or move a development home into the bench profile to get a passing result. A dry run, a host stub and an authenticated development demonstration answer different questions.
 
@@ -34,9 +34,9 @@ Do not open up the listener or move a development home into the bench profile to
 
 ## Device checks
 
-An ARM64 Core ISO and VM disk from `015c90d` reached public discovery under QEMU on this branch. Serial login on that ISO failed because the appliance accounts are locked. Enrolled ISO callers and a file kept across disk restart succeeded only after GRUB intervention. x86-64 EFI GRUB could not load `/live/vmlinuz`. Physical Pi boot stays unverified. Earlier development notes also describe a local SMTP sink, a Wi-Fi scan, a camera test and a warm Qwen turn. Those observations belong to their original builds. Consult [release readiness](RELEASE_READINESS.md) before attributing any of them to this branch.
+An ARM64 Core ISO and VM disk from `015c90d` reached public discovery under QEMU on this branch. Serial login on that ISO failed because the appliance accounts were locked. After the builder repair, rebuilt Core images opened a local `operator` serial login, enrolled ISO callers without GRUB intervention, kept a file across disk restart, and booted x86-64 EFI under QEMU TCG. Physical Pi boot is a later stage and stays unverified. Earlier development notes also describe a local SMTP sink, a Wi-Fi scan, a camera test and a warm Qwen turn. Those observations belong to their original builds. Consult [release readiness](RELEASE_READINESS.md) before attributing any of them to this branch.
 
-A live Wi-Fi join, public mail delivery, Pi and x86 boot, encrypted-memory recovery across device boot and physical Flipper operations need their own evidence. With the Flipper USB CLI open, HID can report `sent: false`. The NFC presentation path does not demonstrate a physical card write.
+A live Wi-Fi join, public mail delivery, physical x86 boot, encrypted-memory recovery across device boot and physical Flipper operations need their own evidence. Physical Pi boot is a later stage. With the Flipper USB CLI open, HID can report `sent: false`. The NFC presentation path does not demonstrate a physical card write.
 
 ## Security notes for this experiment
 

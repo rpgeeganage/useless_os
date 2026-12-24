@@ -26,7 +26,7 @@
 | What does the agent know how to do? | [Skill catalog](SKILLS.md) |
 | Why was an action refused? | [Policy and approvals](POLICY.md) · [Capacity](architecture.md#capacity-ranks) |
 | Which files do I need to keep? | [State and backup](STATE.md) · [Signed inputs](TRUSTED_SOURCE.md) |
-| Is the local model ready? | [Drivers and readiness](LLM.md) |
+| Which model will answer, and is it ready? | [Drivers and readiness](LLM.md) |
 | Which claims have evidence? | [Limits](LIMITS.md) · [Verification record](RELEASE_READINESS.md) |
 
 ## The product in one page
@@ -37,6 +37,6 @@ A **guest** works on the device under a narrower policy. A **named caller** conn
 
 ## Bench and development
 
-The default development profile has a wider policy. The bench profile has twelve actions and a local model. Keep their state and trusted inputs separate. The [profile guide](../profiles/README.md) maps each build to its inputs.
+Development includes the host stub, [Core without weights](DOCKER.md#build-core) and a local model image. A development operator can also [configure Remote](LLM.md#configure-remote). Bench restricts the runtime to twelve actions and local inference. Keep their state and trusted inputs separate. The [profile guide](../profiles/README.md) maps each build to its inputs.
 
 These pages describe the `v0.1.0` branch. The package version and a published tag answer different questions. See [release readiness](RELEASE_READINESS.md) for the revision under review.

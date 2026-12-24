@@ -7,6 +7,7 @@
 <p align="center">
   <a href="#investigate-a-failed-bench-test">Try the bench case</a> ·
   <a href="#try-the-development-host">Boot locally</a> ·
+  <a href="#boot-without-a-model">Try Core</a> ·
   <a href="#run-qwen-in-docker">Run Qwen</a> ·
   <a href="docs/INDEX.md">Docs</a> ·
   <a href="docs/RELEASE_READINESS.md">Release status</a>
@@ -39,7 +40,7 @@ python3 examples/bench/client.py --dry-run
 python3 scripts/bench_eval.py --dry-run
 ```
 
-These commands check the fixtures and print a request plan. The [reference report](examples/bench/expected/report-27.txt) is the answer key. A live run needs a local model, a fresh workspace, and a report retrieved from that workspace. [Walk through the case →](examples/bench/README.md)
+These commands check the fixtures and print a request plan. The [reference report](examples/bench/expected/report-27.txt) is the answer key. For a live run, choose a [permitted model](docs/LLM.md#modes), start in a fresh workspace and retrieve the actual report. [Walk through the case →](examples/bench/README.md)
 
 ## Try the development host
 
@@ -71,9 +72,19 @@ Open [the console](http://127.0.0.1:8787). **Talk** starts a conversation, **Fea
 > [!IMPORTANT]
 > There is no factory passphrase. A fresh loopback listener allows local development access. Other bind addresses require authentication immediately. [Enroll locally](docs/LEARN.md#2-initial-passphrases) before forwarding traffic, including through a local reverse proxy.
 
+## Boot without a model
+
+**Core** starts with no model download. [Build the Core image](docs/DOCKER.md#build-core), then ask the machine how much disk space it has.
+
+```sh
+docker run --rm --platform linux/arm64 useless-os:core do disk.read
+```
+
+Core can run a named action immediately. Ask for a natural-language diagnosis and it returns `inference_unavailable` until you [connect a provider](docs/LLM.md#configure-remote). For on-device reasoning, use the local image below.
+
 ## Run Qwen in Docker
 
-The appliance runs Qwen3 4B with `llama.cpp`. [Download the model and build the image](docs/DOCKER.md#build) before running the development console.
+The Local image runs Qwen3 4B with `llama.cpp`. [Download the model and build the image](docs/DOCKER.md#build) before running the development console.
 
 ```sh
 docker run --rm -it --platform linux/arm64 --memory 8g useless-os:cli
@@ -83,8 +94,8 @@ This example discards state on exit. For another visit, [keep the home and its s
 
 | Choose a profile | What you get |
 | --- | --- |
-| [Development](profiles/README.md) | Host stub or a local Qwen image. Try memory, guests, agent jobs and operator tools. |
-| [Bench](profiles/bench/policy.json) | Explicit image build. Twelve actions for inspecting the device, reading evidence and writing reports. No guests or outbound fetches. [Check the enrollment gap](docs/LIMITS.md#restricted-bench-profile) before planning a network trial. |
+| [Development](profiles/README.md) | Try the host stub, Core, local Qwen or a configured remote provider. Explore memory, guests and operator tools. |
+| [Bench](profiles/bench/policy.json) | Explicit image build. Twelve actions for inspecting the device, reading evidence and writing reports. No guests or outbound fetches. [Enroll two callers locally](docs/DOCKER.md#enroll-bench-callers) before the network trial. |
 
 ## How a request runs
 

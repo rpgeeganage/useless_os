@@ -26,6 +26,8 @@ See [workspace selection](../src/state.rs), [history selection](../src/mind.rs) 
 | `pending/pkg.json` | The local package decision, with its expiry and status |
 | `mind/observations.db` | Journal of run observations |
 | `mind/receipts.jsonl` | Action receipts. Use a request ID for `receipt.read`. |
+| `mind/jobs/<task-id>.json` | [A2A output checks](HOW_IT_WORKS.md#check-the-report). May include the retrieved text. Treat this record as private. |
+| `mind/remote.usage` | Count of recorded remote calls for the provider budget. |
 | `mind/previews/` and `mind/decisions/` | Simulated plans and recorded application decisions |
 | `mind/resume/` | Resumable job records and protocol operation IDs |
 | `mind/questions/`, `mind/bindings/` and `mind/watches/` | Event questions, device bindings and watch state |
@@ -44,8 +46,6 @@ All paths below are relative to the home. Some appear only after a specific feat
 | `owner.key` | `init` | Hex Ed25519 private key, mode `0600` on Unix |
 | `vault/prompt.md` | `boot` | Verified prompt bytes |
 | `vault/policy.json` | `boot` | Verified policy bytes |
-| `provider.json` | `llm.configure` | Endpoint, model name, mode, timeout. Never a key |
-| `secrets/frontier.key` | `secret.ask frontier` or Device key field | Provider key, mode private. Status never returns it |
 | `vault/llm.json` | `boot` / `llm-update` | Verified LLM manifest |
 | `vault/skills/<name>/SKILL.md` | `boot` | Verified Agent Skills pack |
 | `vault/<model file>` | `boot` / `llm-update` | Verified model bytes |
@@ -104,11 +104,12 @@ All paths below are relative to the home. Some appear only after a specific feat
 | `secrets/peer.tokens` | `peer.login` | Peer caller tokens |
 | `secrets/crypt.salt` | `crypt.enable` | Vault encryption salt |
 | `secrets/crypt.check` | `crypt.enable` | Sealed check bytes used by `crypt.unlock` |
-| `secrets/frontier.key` | `secret.ask` | Frontier API key, mode `0600` |
+| `provider.json` | `llm.configure` | Mode, endpoint, model, timeout and key requirement. See [provider configuration](LLM.md#configure-remote). |
+| `secrets/frontier.key` | `secret.ask frontier` or Device password field | Provider key stored separately, mode `0600` |
 | `secrets/wifi.key` | `secret.ask` wifi | Wi-Fi passphrase, mode `0600` |
 | `secrets/vault.key` | `secret.ask` vault | Vault passphrase, mode `0600` |
 | `secrets/auth.pass` | `secret.ask auth` | Temporary enrollment input. Removed by `auth.enable`. |
-| `secrets/auth.hash` | `auth.enable` | Caller authentication verifier. Its presence enables authentication. |
+| `secrets/auth.hash` | `auth.enable` or initial `enroll` | Caller authentication verifier. Its presence enables authentication. |
 | `secrets/web.token` | web login | Operator web token |
 | `secrets/callers.json` | Token issuance | Enrollment records, bearer tokens, labels and provisioning grants |
 
@@ -163,6 +164,8 @@ All paths below are relative to the home. Some appear only after a specific feat
 ```
 
 ## LLM state
+
+This is an example of the installed state from `llm-status`. Check `do llm.read` on development for the active provider, which can differ from this signed driver.
 
 ```json
 {

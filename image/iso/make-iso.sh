@@ -63,7 +63,7 @@ chroot "$ROOTFS" apt-get update
 chroot "$ROOTFS" apt-get install -y --no-install-recommends \
   "$KERNEL_PKG" live-boot systemd-sysv dbus \
   ca-certificates curl ffmpeg libgomp1 chromium xdg-utils alsa-utils espeak-ng apt kmod \
-  python3 nodejs network-manager passwd \
+  python3 nodejs network-manager passwd sudo \
   initramfs-tools grub-efi-"${DEB_ARCH}" grub2-common
 
 install -d "$ROOTFS/usr/lib/useless/bin" \
@@ -87,8 +87,42 @@ if [ "${USELESS_CORE:-0}" != 1 ]; then
   cp /payload/mind.gguf "$ROOTFS/usr/lib/useless/trusted/models/mind.gguf"
   echo "$MODEL_HASH  $ROOTFS/usr/lib/useless/trusted/models/mind.gguf" | sha256sum -c
 fi
-chroot "$ROOTFS" useradd --system --home-dir /var/lib/useless --shell /usr/sbin/nologin --no-create-home useless || true
+chroot "$ROOTFS" useradd --system --home-dir /var/lib/useless --shell /usr/sbin/nologin --no-create-home useless
+chroot "$ROOTFS" useradd --create-home --shell /bin/bash -g operator operator
+chroot "$ROOTFS" passwd -l operator
 chroot "$ROOTFS" chown -R useless:useless /var/lib/useless /usr/lib/useless/trusted
+install -d -m 0755 "$ROOTFS/etc/sudoers.d" "$ROOTFS/etc/systemd/system/serial-getty@.service.d"
+cat > "$ROOTFS/etc/sudoers.d/useless-operator" <<'EOF'
+Defaults:operator env_keep += "USELESS_AUTH_PASSPHRASE"
+operator ALL=(useless) NOPASSWD:SETENV: /usr/local/bin/useless
+EOF
+chmod 0440 "$ROOTFS/etc/sudoers.d/useless-operator"
+cat > "$ROOTFS/usr/local/bin/useless-serial-setup" <<'EOF'
+#!/bin/sh
+set -eu
+dev="$1"
+term="${2:-vt100}"
+exec <"/dev/$dev" >"/dev/$dev" 2>&1 || true
+state=$(passwd -S operator 2>/dev/null | awk '{print $2}')
+if [ "$state" = "L" ] || [ "$state" = "NP" ]; then
+  printf '\nLocal operator console.\nSet a password for operator. This is not a caller passphrase.\n'
+  until passwd operator; do
+    printf 'Password was not set.\n'
+  done
+fi
+exec /sbin/agetty --noclear --keep-baud 115200,57600,38400,9600 "$dev" "$term"
+EOF
+chmod 0755 "$ROOTFS/usr/local/bin/useless-serial-setup"
+cat > "$ROOTFS/etc/systemd/system/serial-getty@.service.d/operator.conf" <<'EOF'
+[Service]
+ExecStart=
+ExecStart=-/usr/local/bin/useless-serial-setup %I $TERM
+EOF
+cat > "$ROOTFS/etc/motd" <<'EOF'
+Local operator console. There is no factory caller passphrase.
+Store a caller passphrase with: sudo -u useless /usr/local/bin/useless --home /var/lib/useless do secret.ask auth
+Then enroll with: sudo -u useless /usr/local/bin/useless --home /var/lib/useless enroll NAME
+EOF
 
 cat > "$ROOTFS/usr/local/bin/useless-session" <<'EOF'
 #!/bin/sh

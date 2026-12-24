@@ -32,9 +32,9 @@ A small machine should explain which tasks it can still perform. Keep capacity s
 
 ## Build order
 
-These are open engineering questions. The acceptance checks describe the evidence needed to close them.
+Use these checks when a build changes. Some have already passed for particular revisions. The [release record](RELEASE_READINESS.md) identifies the device, outcome and remaining gaps. Endurance, independent review and the pilot are optional follow-ups.
 
-| What needs work | What would demonstrate it works |
+| Capability | Evidence to collect |
 | --- | --- |
 | **Fresh bench enrollment** | On an empty home, an operator can enroll locally, create two distinct named credentials, rotate one and revoke the other. Protected routes reject unauthenticated traffic before and after restart. No development volume or factory secret is needed. |
 | **A real investigation** | Stage run 27, capture the A2A task, read back the report and demonstrate caller isolation. Repeat with run 28. A Development home with a configured remote provider can supply this evidence. Record model readiness separately from task latency. |
@@ -59,6 +59,9 @@ Local `enroll` can authenticate a fresh bench home without opening the listener.
 | `a6982d3` | Caller isolation, recovery and bench checks |
 | `5801ca5` | Host job paths for the owner and named channels |
 | `75d17d1` | Trusted-directory ownership for the unprivileged appliance and a larger development image context |
+| `ed84418` | Core mode, provider selection and checks for requested output files |
+| `015c90d` | Handling of escaped newlines and paraphrased recovery statements in reports |
+| `c788dd3` and `ff80859` | Remote tool dispatch for large action sets and scoring for reports with headings |
 
 ### Earlier observations
 
@@ -75,4 +78,4 @@ These notes preserve earlier development experiments. Use them to choose regress
 
 ## Next concrete step
 
-Keep HOLD until serial login works on the Core ISO and the remaining boot rows have attributable evidence. Named bench `015c90d` `enroll --revoke` passed. A stub OpenClaw peer trial passed on a disposable Development home. Disk persistence and enrolled ISO callers succeeded only after GRUB intervention. x86-64 EFI GRUB could not load `/live/vmlinuz`. Physical Pi boot stays blocked without hardware. Seven-day soak, independent review and the five-developer pilot are optional. Local Qwen is optional Local-mode evidence.
+Keep HOLD until full live evaluation has a live runner and attributable per-case evidence. Named bench `015c90d` `enroll --revoke` passed. A stub OpenClaw peer trial passed on a disposable Development home. After the serial-login repair, rebuilt Core images passed serial login, independent ISO callers, disk persistence without GRUB intervention, and x86-64 EFI under QEMU TCG. Named Docker images remain `015c90d` because that repair did not change the appliance binary. Physical Pi boot, a named hardware target, seven-day soak, independent review and the five-developer pilot are later. Local Qwen is optional Local-mode evidence.

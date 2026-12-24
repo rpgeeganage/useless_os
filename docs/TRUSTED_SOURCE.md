@@ -25,7 +25,7 @@ The global `--trusted` flag chooses the directory at `init`. Later `sign`, `boot
 | `policy.json` | Allowed actions, filesystem labels, network hosts, driver list and guest maximum |
 | `llm.json` | Driver, relative model path, expected hash and runtime settings |
 | `skills/<name>/SKILL.md` and companion files | Catalog, guidance and supporting material |
-| Model file | Local weights checked against the manifest |
+| Model file | Weights checked against the manifest for local and stub drivers. The Core image needs no weights. |
 | `bundle.sig` | Signature written by `init` or `sign` |
 
 ## Verification
@@ -52,4 +52,4 @@ Actions load installed files from the vault. Keep it private. [The action loader
 
 To change inputs deliberately, review the pinned directory, stop active work and run `sign` against the correct home. Record the printed hash. Run `boot` for a full change or [update just the model](LLM.md#update-path). Verify the active hash with `status` and inspect `llm-status` before resuming. Signing unknown changes would authorize them.
 
-The source is a local directory. There is no remote enrollment service for trusted inputs.
+The signing source is a local directory. The operator can [select a remote provider](LLM.md#configure-remote) on development without replacing the signed inputs. Compare the installed driver with the active mode when diagnosing a model change.

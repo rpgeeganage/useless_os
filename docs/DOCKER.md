@@ -1,12 +1,12 @@
-# Run Qwen in Docker
+# Run Useless OS in Docker
 
 [Useless OS](../README.md) · [Docs](INDEX.md) · [Choose a profile](../profiles/README.md) · [Image builds](IMAGE.md) · [Test the appliance](TEST.md#2-docker-appliance-checks)
 
-**Want one conversation?** Build the development image and [run a disposable console](#run). **Want the machine to remember tomorrow?** [Keep two volumes](#storage-and-cold-start), then enroll locally.
+**Choose what runs on the device.** [Core](#build-core) runs actions without a model download. [Local](#build) includes Qwen. For a restricted test, build [bench](#profiles) and [enroll two callers](#enroll-bench-callers). For a second visit, [keep two volumes](#storage-and-cold-start).
 
 ## Build
 
-From the repository root, download the pinned Qwen3 4B model. The GGUF is outside Git. If you already have `image/cache/mind.gguf`, skip the download and verify the existing file.
+For Local or bench, download the pinned Qwen3 4B model from the repository root. For Core, [skip this download](#build-core). The GGUF is outside Git. If you already have `image/cache/mind.gguf`, skip the download and verify the existing file.
 
 ```sh
 mkdir -p image/cache
@@ -30,13 +30,18 @@ docker build --platform linux/arm64 -f image/Dockerfile \
 
 The Debian 13 image checks the model digest again and builds `llama-cli` and `llama-server` from `llama.cpp` revision `e251ff1`. It includes Chromium, Python, Node.js, speech tools and NetworkManager. The service runs as `useless`. A tool being installed tells you little about host devices, network access or package privileges.
 
-The Core image uses [Dockerfile.core](../image/Dockerfile.core). It has no engine and no weights. Direct actions work. Reasoning stays unavailable until a permitted remote provider is configured.
+### Build Core
+
+[Dockerfile.core](../image/Dockerfile.core) uses development policy and the `none` driver. It omits the inference engine and weights. Run from the repository root.
 
 ```sh
 docker build --platform linux/arm64 -f image/Dockerfile.core \
   --build-arg USELESS_REVISION="$(git rev-parse HEAD)" \
-  -t useless-os:core .
+  -t useless-os:core -t useless-os:core-arm64 .
+docker run --rm --platform linux/arm64 useless-os:core do disk.read
 ```
+
+To try the web UI, use the [persistent example](#storage-and-cold-start) with `useless-os:core`, a new container name and two new volumes. Expect `Unavailable` for inference until the operator [configures Remote](LLM.md#configure-remote). Use the container name you chose in subsequent commands. Core rejects the bench build option.
 
 ## Profiles
 
@@ -52,7 +57,7 @@ docker build --platform linux/arm64 -f image/Dockerfile \
 [Profile selection](../image/select-profile.sh) precedes first-boot signing. Use a fresh home and trusted directory for each profile. See [the input matrix](../profiles/README.md) for the differences.
 
 > [!WARNING]
-> Both images configure web mode to listen on all container interfaces. That requires authentication. The [bench policy](../profiles/bench/policy.json) omits the actions for setting a passphrase and issuing tokens. Use local `enroll` on a bench home. The web enrollment steps below apply to **development**.
+> All three images listen on all container interfaces in web mode. Protected routes require authentication. Development can use `secret.ask auth` and `auth.enable`. The [bench policy](../profiles/bench/policy.json) omits those actions. Use the [local enrollment command](#enroll-bench-callers) on bench.
 
 ## Run
 
@@ -99,7 +104,7 @@ If the state file has yet to appear, check the boot log and wait for owner start
 The example publishes the host port on loopback. Inside the container, `USELESS_WEB_LISTEN=0.0.0.0:8787` still exposes the listener to its container network. A non-loopback listener can also advertise an HTTP beacon. Use an isolated network during testing.
 
 1. Open [the local console](http://127.0.0.1:8787). The page, hello endpoint and agent card are public. An unauthenticated protected request should return 401.
-2. In a local terminal, capture a new passphrase with the hidden prompt and enable authentication. There is no factory password. On bench, use `useless --home /var/lib/useless enroll CALLER` instead of `auth.enable` and `caller.add`.
+2. In a local terminal, capture a new passphrase with the hidden prompt and enable authentication. There is no factory password. Bench operators should [use the separate example below](#enroll-bench-callers).
 3. Reload the page, log in, then check `model_state` in the operator's `/api/status` response. For a protocol client, [issue a named token](LEARN.md#2-initial-passphrases).
 
 ```sh
@@ -118,6 +123,34 @@ docker start useless-web
 ```
 
 Before replacing it, stop writers and [back up both directories](STATE.md#backup-and-restore) with the matching image digest. Restore onto a fresh pair of volumes at the same paths. Check the active generation, authentication and a known file before reconnecting clients. Investigate unexpected recovery or missing credentials before proceeding.
+
+### Enroll bench callers
+
+Start a separate restricted device on a different loopback port. Use fresh volume names. Wait for boot to finish before enrolling.
+
+```sh
+docker run -d --name useless-bench --platform linux/arm64 --memory 8g \
+  -p 127.0.0.1:8788:8787 \
+  -v useless-bench-home-01:/var/lib/useless \
+  -v useless-bench-trusted-01:/usr/lib/useless/trusted \
+  useless-os:bench web
+docker logs useless-bench
+```
+
+`enroll` is a local command. It can create the first verifier without granting the model any new actions. On first use it needs a passphrase supplied locally. This example prompts inside the container and passes the value to the enrollment process without putting it on the command line.
+
+```sh
+docker exec -it useless-bench bash -c '
+  read -r -s -p "Choose a caller passphrase: " USELESS_AUTH_PASSPHRASE || exit 1
+  printf "\n"
+  export USELESS_AUTH_PASSPHRASE
+  exec useless --home /var/lib/useless enroll analyst reviewer
+'
+```
+
+The terminal prints one `name:token` line per caller. Keep the two values private and separate. Use only the text after the colon with the [live client](../examples/bench/README.md#live-reference-client). Its URL for this device is `http://127.0.0.1:8788`. Check model readiness before sending a real task.
+
+Reissuing `enroll analyst` rotates that token. To revoke the reviewer **after the isolation test**, run `docker exec useless-bench useless --home /var/lib/useless enroll --revoke reviewer`. Confirm the old credential is refused. Stop the device with `docker stop useless-bench`.
 
 ## Update the model in a running container
 

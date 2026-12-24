@@ -11,7 +11,7 @@ target/debug/useless --home "$DEMO/home" do skill.list
 target/debug/useless --home "$DEMO/home" do skill.read read-file
 ```
 
-The catalog below links to the 93 source files. The running device reads its installed copy. A catalog entry may describe work unavailable to a particular model, guest or profile. The [access rules](POLICY.md#allow-list) take precedence.
+The catalog below links to the signed skill sources. The running device reads its installed copy. A catalog entry may describe work unavailable to a particular model, guest or profile. The [access rules](POLICY.md#allow-list) take precedence.
 
 [Conversation](#start-a-conversation) · [Files](#find-and-manage-files) · [Diagnostics](#investigate-the-machine) · [Memory](#remember-and-schedule) · [Desktop](#use-the-desktop-and-network) · [Development](#manage-the-development-environment) · [Companion](#work-with-a-companion)
 
@@ -116,7 +116,7 @@ The catalog below links to the 93 source files. The running device reads its ins
 | Skill file | What the guidance covers |
 | --- | --- |
 | [`caller-auth`](../trusted/skills/caller-auth/SKILL.md) | Explain local enrollment and token management. Use the operator commands |
-| [`configure-llm`](../trusted/skills/configure-llm/SKILL.md) | Set a generic provider endpoint and model. Capture the key through the body |
+| [`configure-llm`](../trusted/skills/configure-llm/SKILL.md) | Set a [provider endpoint and model](LLM.md#configure-remote). Use the dedicated key prompt |
 | [`configure-claude`](../trusted/skills/configure-claude/SKILL.md) | Legacy skill name for external key setup. Check the configured endpoint |
 | [`frontier-status`](../trusted/skills/frontier-status/SKILL.md) | Check whether an enhancement key is configured |
 | [`use-frontier`](../trusted/skills/use-frontier/SKILL.md) | Describe optional external assistance under the development policy |

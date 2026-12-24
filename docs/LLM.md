@@ -15,7 +15,7 @@ An echo proves that a prompt reached the test driver. A live investigation also 
 
 Local image manifests pin the Qwen3-4B-Instruct-2507 GGUF. The Core image has no engine and no weights. Set `USELESS_CORE=1` on the ISO and Pi builders to package that Core image. Local builders still require the pinned pack. The [bench stub](../profiles/bench/llm.stub.json) is for fixtures.
 
-The manifest names a relative model file and its SHA-256. Keep the file under the trusted directory. Missing runtime settings default to a 2048-token context, 512 output tokens and four threads. [Driver implementation](../src/llm.rs)
+Local and stub manifests name a relative model file and its SHA-256. Keep that file under the trusted directory. Core uses an empty file path. Missing runtime settings default to a 2048-token context, 512 output tokens and four threads. [Driver implementation](../src/llm.rs)
 
 ## Modes
 
@@ -23,10 +23,10 @@ The manifest names a relative model file and its SHA-256. Keep the file under th
 | --- | --- | --- |
 | Core | `none` | Direct actions work. A reasoning request returns `inference_unavailable` until Remote is configured. |
 | Local | `llama.cpp` | Local pack and `llama-server`. |
-| Remote | `openai`, or Core/Local after `llm.configure` | OpenAI-compatible endpoint, model name, and optional key. |
-| Stub | `stub` | Host test driver. Not Core. |
+| Remote | `openai` or a permitted development build after `llm.configure` | OpenAI-compatible endpoint, model name and optional key. |
+| Stub | `stub` | Host test driver that echoes ordinary prompts. |
 
-Bench stays on `llama.cpp` and forbids remote inference. Selecting Remote cannot grant a host that policy denies.
+Bench stays on `llama.cpp` and forbids remote inference. On development, the [provider checks](../src/provider.rs) allow loopback test endpoints and check other hosts against the network allow list.
 
 ## Registered drivers
 
@@ -35,7 +35,25 @@ Bench stays on `llama.cpp` and forbids remote inference. Selecting Remote cannot
 - **`llama.cpp`** uses a local model. Boot checks for `llama-cli`. The resident owner starts `llama-server` with `--jinja` and checks its health. Direct completion can use the CLI when there is no resident server.
 - **`openai`** is the OpenAI-compatible remote driver. Development policy may use it as the signed primary driver. Bench excludes it.
 
-Configure Remote from the Device tab, from `do llm.configure`, from a Core Talk line such as `llm.configure {"mode":"remote",...}`, or through the resident agent's `configure-llm` skill. Named remote callers cannot configure the provider. Supply the endpoint and model name. Store the key with `secret.ask frontier` or the Device password field. The key stays in `secrets/frontier.key`. Status, history, and receipts never return it.
+## Configure Remote
+
+**Remote sends prompts and tool results to the chosen service.** Use a test workspace and check the destination before storing a key. The restricted bench profile excludes Remote. Named clients cannot change the provider.
+
+1. On a development device, open **Device** and choose **Remote**. Enter the provider's OpenAI-compatible base URL and model name. A loopback URL inside Docker points back to the container.
+2. Enter the key in the **API key** field if required. Click **Save**, then **Probe**. The probe sends a small request and can consume provider quota.
+3. Check the active mode, model and reasoning status. Start a new turn with a public test case and inspect the result. A successful probe only checks communication.
+
+For a CLI setup, replace the example endpoint and model first. Use a disposable [development home](LEARN.md#1-what-this-os-is). The first command stores settings. Keep the key out of its JSON.
+
+```sh
+target/debug/useless --home "$DEMO/home" do llm.configure \
+  --text '{"mode":"remote","endpoint":"https://api.example.com/v1","model":"example-model"}'
+target/debug/useless --home "$DEMO/home" do secret.ask frontier
+target/debug/useless --home "$DEMO/home" do llm.probe
+target/debug/useless --home "$DEMO/home" do llm.read
+```
+
+For Core Talk, enter `llm.configure` followed by the same JSON object without shell quoting. The [configuration skill](../trusted/skills/configure-llm/SKILL.md) describes the agent path. Keep keys in the dedicated password field or terminal prompt. `secrets/frontier.key` is separate from `provider.json`. Changing provider mode leaves the stored key on disk.
 
 Development policy may pin `llm.remote_endpoint`, `llm.remote_model`, `llm.input_classes`, `llm.timeout_s` and `llm.cost_budget`. A mismatch, a disallowed input class, or an exhausted budget fails closed.
 
@@ -45,7 +63,7 @@ A remote turn sends one native tool per allowed body action. If that list is lon
 
 ## Readiness
 
-Run `llm-status` for the installed driver, model name and hashes. To inspect the running service use the operator's `GET /api/status` field `model_state` or read `mind/model.state`. The first line is the state. A second line can explain it.
+Run `llm-status` for the installed driver, model name and hashes. Check `do llm.read` where permitted or the operator’s `GET /api/llm` for the active provider. A host with a signed stub manifest can still run a Remote conversation. To inspect the running service use the operator's `GET /api/status` field `model_state` or read `mind/model.state`. The first line is the state. A second line can explain it.
 
 | State | What to do |
 | --- | --- |

@@ -16,7 +16,7 @@ flowchart TB
   UI --> Owner
   RPC --> Owner
   subgraph Owner["Resident owner"]
-    History["Scoped history"] --> Model["Stub or local Qwen"]
+    History["Scoped history"] --> Model["Core · Local · Remote · Stub"]
     Model --> Request["Proposed action"]
   end
   Request --> Gate
@@ -53,7 +53,7 @@ flowchart LR
 2. `boot` checks state compatibility, validates the staged bundle and checks the selected driver. [Recovery](TRUSTED_SOURCE.md#recovery) can select a verified saved generation.
 3. The runtime backs up the existing vault, installs the chosen bytes and records the generation on a normal boot. Boot invalidates pending package approval, clears pending secret exchange and rotates the observation journal.
 4. It measures capacity, attempts memory unlock and requests a self-model. Boot success establishes an installed bundle. Check [model readiness](LLM.md#readiness) separately.
-5. `owner` starts the socket and model. A client can start the owner on demand. The service restores eligible guests and starts device monitoring and patrol.
+5. `owner` starts the socket and manages the selected inference mode. Core can serve direct actions without starting a model. A client can start the owner on demand. The service restores eligible guests and starts device monitoring and patrol.
 
 ## Action path
 
@@ -73,7 +73,7 @@ Under 256 MiB of free disk, backup, download and speech are limited even in the 
 
 ## LLM update path
 
-Use `sign` followed by `llm-update` for a model-only change. Changes to the prompt, skills or policy need a full boot. Check the installed hashes, then check the running model. See [driver updates](LLM.md#update-path).
+Use [provider configuration](LLM.md#configure-remote) for a remote endpoint or model name. Use `sign` followed by `llm-update` to replace a signed model pack. Changes to the prompt, skills or policy need a full boot. Check the installed hashes, then check the running model. See [driver updates](LLM.md#update-path).
 
 ## Privilege split
 
