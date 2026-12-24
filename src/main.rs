@@ -26,6 +26,11 @@ enum Command {
     SelfModel,
     LlmStatus,
     LlmUpdate,
+    Enroll {
+        callers: Vec<String>,
+        #[arg(long)]
+        revoke: Option<String>,
+    },
     Console,
     Owner,
     Web {
@@ -45,6 +50,13 @@ enum Command {
     GuestServe {
         name: String,
     },
+    Pending,
+    Approve {
+        id: String,
+    },
+    Reject {
+        id: String,
+    },
 }
 
 fn main() {
@@ -60,6 +72,15 @@ fn main() {
         Command::SelfModel => runtime.execute("self.read", None, None),
         Command::LlmStatus => runtime.llm_status(),
         Command::LlmUpdate => runtime.llm_update(),
+        Command::Enroll { callers, revoke } => {
+            if let Some(name) = revoke {
+                useless_os::auth::revoke_local(&runtime.home, &name)
+                    .map_err(useless_os::runtime::RuntimeError::Message)
+            } else {
+                useless_os::auth::enroll_local(&runtime.home, &callers)
+                    .map_err(useless_os::runtime::RuntimeError::Message)
+            }
+        }
         Command::Console => console::run(&runtime),
         Command::Owner => owner::run(runtime.clone()),
         Command::Web { listen } => {
@@ -81,6 +102,9 @@ fn main() {
             text,
         } => runtime.execute(&action, target.as_deref(), text.as_deref()),
         Command::GuestServe { name } => runtime.guest_serve(&name),
+        Command::Pending => runtime.pending_preview(),
+        Command::Approve { id } => runtime.approve_pending(&id),
+        Command::Reject { id } => runtime.reject_pending(&id),
     };
 
     match result {

@@ -11,6 +11,9 @@ pub const FRONTIER_OFF: &str =
     "This device is not connected to a bigger LLM. The local mind is answering.";
 pub const FRONTIER_ON: &str =
     "A bigger LLM is configured as an enhancement. The local mind stays in charge.";
+pub const REMOTE_ON: &str =
+    "A configured provider is answering. Direct actions stay on this device.";
+pub const CORE_ON: &str = "Reasoning is unavailable. Direct actions still work.";
 
 pub fn frontier_notice(ready: bool) -> &'static str {
     if ready {
@@ -20,18 +23,22 @@ pub fn frontier_notice(ready: bool) -> &'static str {
     }
 }
 
-pub fn hello(frontier_ready: bool, attached: &[String]) -> String {
-    hello_with_capacity(frontier_ready, attached, "")
+pub fn mode_notice(mode: &str, frontier_ready: bool) -> &'static str {
+    match mode {
+        "remote" => REMOTE_ON,
+        "core" => CORE_ON,
+        _ => frontier_notice(frontier_ready),
+    }
 }
 
-pub fn hello_with_capacity(
-    frontier_ready: bool,
-    attached: &[String],
-    capacity_notice: &str,
-) -> String {
+pub fn hello(frontier_ready: bool, attached: &[String]) -> String {
+    hello_with_capacity(frontier_notice(frontier_ready), attached, "")
+}
+
+pub fn hello_with_capacity(notice: &str, attached: &[String], capacity_notice: &str) -> String {
     let mut out = String::from(ART);
     out.push_str("\n\n");
-    out.push_str(frontier_notice(frontier_ready));
+    out.push_str(notice);
     if !capacity_notice.trim().is_empty() && capacity_notice.contains("limiting") {
         out.push('\n');
         out.push_str(capacity_notice.trim());

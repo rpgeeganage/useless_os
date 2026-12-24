@@ -18,13 +18,8 @@ jobs:
   publish:
     runs-on: ubuntu-latest
     steps:
-      - name: Free runner disk
-        run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL \
-            /usr/local/.ghcup /usr/share/swift /usr/share/miniconda /opt/microsoft /opt/google \
-            /usr/local/share/powershell /usr/local/share/chromium /usr/share/mysql
-          sudo docker system prune -af || true
-          df -h
+      - name: Check out the tree
+        uses: actions/checkout@v4
 
       - name: Download changelog
         uses: actions/download-artifact@v4
@@ -32,6 +27,35 @@ jobs:
           name: changelog
           run-id: ${{ inputs.run_id }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Download ARM64 assets for the manifest check
+        uses: actions/download-artifact@v4
+        with:
+          name: arm64
+          path: dist-check/arm64
+          run-id: ${{ inputs.run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Download x86_64 assets for the manifest check
+        uses: actions/download-artifact@v4
+        with:
+          name: amd64
+          path: dist-check/amd64
+          run-id: ${{ inputs.run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Download Pi assets for the manifest check
+        uses: actions/download-artifact@v4
+        with:
+          name: pi
+          path: dist-check/pi
+          run-id: ${{ inputs.run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Require complete release manifests
+        run: |
+          chmod +x scripts/check_release_manifest.py scripts/pack-asset.sh
+          python3 scripts/check_release_manifest.py dist-check --require --profile core
 
       - name: Create a draft GitHub release
         env:

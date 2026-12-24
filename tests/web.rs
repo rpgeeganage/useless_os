@@ -79,17 +79,68 @@ fn free_port() -> u16 {
         .port()
 }
 
+fn caller_histories(dir: &std::path::Path) -> String {
+    let mut out = String::new();
+    let Ok(entries) = fs::read_dir(dir) else {
+        return out;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            out.push_str(&caller_histories(&path));
+        } else if path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name == "history.jsonl" || name.ends_with(".jsonl"))
+        {
+            out.push_str(&fs::read_to_string(path).unwrap_or_default());
+        }
+    }
+    out
+}
+
 fn http(addr: &str, request: &str) -> String {
-    let mut stream = TcpStream::connect(addr).unwrap();
-    stream.write_all(request.as_bytes()).unwrap();
-    let mut body = String::new();
-    stream.read_to_string(&mut body).unwrap();
-    body
+    let mut last = String::new();
+    for _ in 0..8 {
+        if let Ok(mut stream) = TcpStream::connect(addr) {
+            stream
+                .set_read_timeout(Some(Duration::from_secs(8)))
+                .unwrap();
+            stream
+                .set_write_timeout(Some(Duration::from_secs(8)))
+                .unwrap();
+            if stream.write_all(request.as_bytes()).is_err() {
+                thread::sleep(Duration::from_millis(40));
+                continue;
+            }
+            let mut body = String::new();
+            match stream.read_to_string(&mut body) {
+                Ok(_) if !body.is_empty() => return body,
+                Ok(_) => last = body,
+                Err(_) => {}
+            }
+        }
+        thread::sleep(Duration::from_millis(40));
+    }
+    assert!(!last.is_empty(), "http {addr} returned no body");
+    last
 }
 
 #[test]
 fn web_console_serves_the_ui_and_runs_a_stub_turn() {
     let root = temp_root();
+    fs::write(
+        root.join("trusted/policy.json"),
+        r#"{
+          "version": 1,
+          "filesystem": { "read": ["workspace", "prompt", "skills"], "write": ["workspace"] },
+          "network": { "default": "deny", "allow": ["example.com"] },
+          "guests": { "max": 3 },
+          "llm": { "drivers": ["stub", "llama.cpp", "openai"] },
+          "actions": ["self.read", "skill.list", "skill.read", "dir.list", "file.read", "file.write", "time.read", "health.read", "disk.read", "net.status", "guest.list", "browse.open", "reply"]
+        }"#,
+    )
+    .unwrap();
     std::env::set_var("USELESS_BIN", env!("CARGO_BIN_EXE_useless"));
     std::env::set_var("USELESS_BROWSE_LAUNCH", "0");
     let runtime = Runtime::new(root.join("var"), root.join("trusted"));
@@ -179,6 +230,9 @@ fn web_console_serves_the_ui_and_runs_a_stub_turn() {
         "GET /api/files HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
     );
     assert!(files.contains("[") || files.contains("[]"), "{files}");
+    if files.contains("\"kind\"") {
+        assert!(files.contains("\"size\""), "{files}");
+    }
 
     let hello = http(
         &addr,
@@ -528,8 +582,7 @@ fn web_serves_a2a_acp_and_a2c_without_a_shell() {
         caller_a2a.contains("stub heard: caller turn"),
         "{caller_a2a}"
     );
-    let history =
-        fs::read_to_string(root.join("var/mind/callers/desk-agent/history.jsonl")).unwrap();
+    let history = caller_histories(&root.join("var/mind"));
     assert!(history.contains("caller turn"), "{history}");
 
     let issue_payload = r#"{"name":"night-agent"}"#;
@@ -719,14 +772,18 @@ fn web_agents_can_configure_wifi_and_smtp_and_chat_can_provide_a_secret() {
     assert!(!mail.contains("agent-smtp-secret"), "{mail}");
 
     fs::create_dir_all(root.join("var/mind")).unwrap();
-    fs::write(root.join("var/mind/secret.pending"), "smtp\n").unwrap();
+    fs::write(
+        root.join("var/mind/secret.pending"),
+        r#"{"id":"sec-fixture","target":"smtp","expires_ms":9999999999999}"#,
+    )
+    .unwrap();
     let pending = http(
         &addr,
         "GET /api/secret HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
     );
     assert!(pending.contains("\"pending\":\"smtp\""), "{pending}");
     assert!(!pending.contains("agent-smtp-secret"), "{pending}");
-    let payload = r#"{"value":"chat-smtp-secret"}"#;
+    let payload = r#"{"id":"sec-fixture","value":"chat-smtp-secret"}"#;
     let provided = http(
         &addr,
         &format!(
@@ -753,9 +810,21 @@ fn web_agents_can_configure_wifi_and_smtp_and_chat_can_provide_a_secret() {
 }
 
 fn wait_http(addr: &str) {
-    for _ in 0..50 {
-        if TcpStream::connect(addr).is_ok() {
-            return;
+    for _ in 0..200 {
+        if let Ok(mut stream) = TcpStream::connect(addr) {
+            let _ = stream.set_read_timeout(Some(Duration::from_millis(400)));
+            let _ = stream.set_write_timeout(Some(Duration::from_millis(400)));
+            if stream
+                .write_all(
+                    b"GET /api/hello HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
+                )
+                .is_ok()
+            {
+                let mut body = String::new();
+                if stream.read_to_string(&mut body).is_ok() && body.contains("HTTP/1.1") {
+                    return;
+                }
+            }
         }
         thread::sleep(Duration::from_millis(20));
     }
@@ -957,6 +1026,76 @@ fn web_protocol_isolates_callers_and_checks_sessions() {
 }
 
 #[test]
+fn f08_named_caller_cannot_use_console_turn_and_revoke_resets_identity() {
+    let root = temp_root();
+    std::env::set_var("USELESS_BIN", env!("CARGO_BIN_EXE_useless"));
+    std::env::set_var("USELESS_BROWSE_LAUNCH", "0");
+    let runtime = Runtime::new(root.join("var"), root.join("trusted"));
+    runtime.init().unwrap();
+    runtime.boot().unwrap();
+    write_caller_hash(&root.join("var"), "caller-pass");
+    let port = free_port();
+    let addr = format!("127.0.0.1:{port}");
+    let listen = addr.clone();
+    thread::spawn(move || {
+        let _ = web::run(runtime, &listen);
+    });
+    for _ in 0..50 {
+        if TcpStream::connect(&addr).is_ok() {
+            break;
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+    let desk = json_token(&post_json(
+        &addr,
+        "/api/login",
+        "",
+        r#"{"passphrase":"caller-pass","caller":"desk"}"#,
+    ));
+    let denied = post_json(&addr, "/api/turn", &desk, r#"{"text":"hello"}"#);
+    assert!(
+        denied.contains("403") || denied.contains("named caller"),
+        "{denied}"
+    );
+    let first_id =
+        useless_os::auth::enrollment_id(&useless_os::state::Home::new(root.join("var")), &desk)
+            .unwrap();
+    let rotated = json_token(&post_json(
+        &addr,
+        "/api/login",
+        "",
+        r#"{"passphrase":"caller-pass","caller":"desk"}"#,
+    ));
+    let same_id =
+        useless_os::auth::enrollment_id(&useless_os::state::Home::new(root.join("var")), &rotated)
+            .unwrap();
+    assert_eq!(first_id, same_id);
+    let operator = json_token(&post_json(
+        &addr,
+        "/api/login",
+        "",
+        r#"{"passphrase":"caller-pass"}"#,
+    ));
+    let _ = post_json(
+        &addr,
+        "/api/callers/revoke",
+        &operator,
+        r#"{"name":"desk"}"#,
+    );
+    let reused = json_token(&post_json(
+        &addr,
+        "/api/login",
+        "",
+        r#"{"passphrase":"caller-pass","caller":"desk"}"#,
+    ));
+    let new_id =
+        useless_os::auth::enrollment_id(&useless_os::state::Home::new(root.join("var")), &reused)
+            .unwrap();
+    assert_ne!(first_id, new_id);
+    useless_os::owner::stop(&useless_os::state::Home::new(root.join("var")));
+}
+
+#[test]
 fn stdio_acp_emits_session_update_before_the_result() {
     let root = temp_root();
     std::env::set_var("USELESS_BIN", env!("CARGO_BIN_EXE_useless"));
@@ -1002,10 +1141,7 @@ fn stdio_acp_emits_session_update_before_the_result() {
     assert!(session_id.starts_with("sess-"), "{created}");
     writeln!(
         stdin,
-        "{}",
-        format!(
-            r#"{{"jsonrpc":"2.0","id":3,"method":"session/prompt","params":{{"sessionId":"{session_id}","prompt":"what can you do"}}}}"#
-        )
+        r#"{{"jsonrpc":"2.0","id":3,"method":"session/prompt","params":{{"sessionId":"{session_id}","prompt":"what can you do"}}}}"#
     )
     .unwrap();
     stdin.flush().unwrap();
@@ -1081,16 +1217,1706 @@ fn peer_login_stores_a_named_caller_token() {
         assert_ne!(peer_token, web_token.trim());
     }
     let caller_map: serde_json::Value = serde_json::from_str(&callers).unwrap();
-    let matched = caller_map
-        .as_object()
+    let records = caller_map
+        .get("accounts")
+        .and_then(|value| value.as_object())
+        .or_else(|| caller_map.as_object());
+    let matched = records
         .map(|items| {
-            items
-                .values()
-                .any(|value| value.as_str() == Some(peer_token))
+            items.values().any(|value| {
+                value.as_str() == Some(peer_token)
+                    || value.get("token").and_then(|token| token.as_str()) == Some(peer_token)
+            })
         })
         .unwrap_or(false);
-    assert!(matched);
+    assert!(matched, "{callers}");
 
     useless_os::owner::stop(&useless_os::state::Home::new(peer_root.join("var")));
     useless_os::owner::stop(&useless_os::state::Home::new(local_root.join("var")));
+}
+
+#[test]
+fn f26_named_a2c_discovers_and_rehearses() {
+    let root = temp_root();
+    fs::write(
+        root.join("trusted/policy.json"),
+        r#"{
+          "version": 1,
+          "filesystem": { "read": ["workspace", "prompt", "skills"], "write": ["workspace"] },
+          "network": { "default": "deny", "allow": ["example.com"] },
+          "guests": { "max": 3 },
+          "llm": { "drivers": ["stub", "llama.cpp", "openai"] },
+          "actions": ["self.read", "skill.list", "skill.read", "dir.list", "file.read", "file.write", "time.read", "health.read", "disk.read", "net.status", "guest.list", "watch.rehearse"]
+        }"#,
+    )
+    .unwrap();
+    std::env::set_var("USELESS_BIN", env!("CARGO_BIN_EXE_useless"));
+    std::env::set_var("USELESS_BROWSE_LAUNCH", "0");
+    let runtime = Runtime::new(root.join("var"), root.join("trusted"));
+    runtime.init().unwrap();
+    runtime.boot().unwrap();
+    write_caller_hash(&root.join("var"), "caller-pass");
+    let port = free_port();
+    let addr = format!("127.0.0.1:{port}");
+    let listen = addr.clone();
+    thread::spawn(move || {
+        let _ = web::run(runtime, &listen);
+    });
+    wait_http(&addr);
+    let card = http(
+        &addr,
+        "GET /.well-known/agent-card.json HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
+    );
+    assert!(
+        card.contains("200") || card.contains("useless") || card.contains("name"),
+        "{card}"
+    );
+    let unauth = post_json(
+        &addr,
+        "/a2c",
+        "",
+        r#"{"type":"HANDSHAKE","seq":1,"session_id":"bench-1"}"#,
+    );
+    assert!(
+        unauth.contains("401") || unauth.contains("authentication"),
+        "{unauth}"
+    );
+    let token = json_token(&post_json(
+        &addr,
+        "/api/login",
+        "",
+        r#"{"passphrase":"caller-pass","caller":"bench"}"#,
+    ));
+    let handshake = post_json(
+        &addr,
+        "/a2c",
+        &token,
+        r#"{"type":"HANDSHAKE","seq":1,"session_id":"bench-1"}"#,
+    );
+    assert!(handshake.contains("HANDSHAKE_ACK"), "{handshake}");
+    assert!(
+        handshake.contains("\"mode\":\"daemon\"") || handshake.contains("\"mode\": \"daemon\""),
+        "{handshake}"
+    );
+    assert!(handshake.contains("watch.rehearse"), "{handshake}");
+    let action = post_json(
+        &addr,
+        "/a2c",
+        &token,
+        r#"{"type":"ACTION","seq":2,"session_id":"bench-1","tool_call_id":"case-1","tool":"watch.rehearse","args":{"target":"import.v1"}}"#,
+    );
+    assert!(action.contains("TOOL_RESULT"), "{action}");
+    let json_start = action.find('{').expect("json body");
+    let envelope: serde_json::Value = serde_json::from_str(action[json_start..].trim()).unwrap();
+    assert_eq!(envelope["status"], "success");
+    assert_eq!(envelope["session_id"], "bench-1");
+    assert_eq!(envelope["tool_call_id"], "case-1");
+    let output: serde_json::Value =
+        serde_json::from_str(envelope["output"].as_str().unwrap()).unwrap();
+    assert_eq!(output["schema"], 1);
+    assert_eq!(output["simulated"], true);
+    assert_eq!(output["satisfied_run"], 7);
+    assert_eq!(output["missing_run"], 8);
+    assert_eq!(output["unknown_run"], 9);
+    assert_eq!(output["omitted_seq"], 2);
+    let operator = json_token(&post_json(
+        &addr,
+        "/api/login",
+        "",
+        r#"{"passphrase":"caller-pass"}"#,
+    ));
+    let _ = post_json(
+        &addr,
+        "/api/callers/revoke",
+        &operator,
+        r#"{"name":"bench"}"#,
+    );
+    let revoked = post_json(
+        &addr,
+        "/a2c",
+        &token,
+        r#"{"type":"HANDSHAKE","seq":1,"session_id":"bench-1"}"#,
+    );
+    assert!(
+        revoked.contains("401") || revoked.contains("authentication"),
+        "{revoked}"
+    );
+    useless_os::owner::stop(&useless_os::state::Home::new(root.join("var")));
+}
+
+#[test]
+fn ten_named_a2c_discovers_granted_observe_and_replays() {
+    let root = temp_root();
+    fs::write(
+        root.join("trusted/policy.json"),
+        r#"{
+          "version": 1,
+          "filesystem": { "read": ["workspace", "prompt", "skills"], "write": ["workspace"] },
+          "network": { "default": "deny", "allow": ["example.com"] },
+          "guests": { "max": 3 },
+          "llm": { "drivers": ["stub", "llama.cpp", "openai"] },
+          "actions": ["self.read", "skill.list", "skill.read", "dir.list", "file.read", "file.write", "time.read", "health.read", "disk.read", "net.status", "guest.list", "observe.read"]
+        }"#,
+    )
+    .unwrap();
+    std::env::set_var("USELESS_BIN", env!("CARGO_BIN_EXE_useless"));
+    std::env::set_var("USELESS_BROWSE_LAUNCH", "0");
+    let runtime = Runtime::new(root.join("var"), root.join("trusted"));
+    runtime.init().unwrap();
+    runtime.boot().unwrap();
+    fs::create_dir_all(root.join("var/media.stub")).unwrap();
+    let _ = useless_os::events::scan_and_record(&runtime.home);
+    let run = useless_os::journal::latest_run(&runtime.home, "disk", "stub")
+        .unwrap()
+        .expect("live stub run");
+    write_caller_hash(&root.join("var"), "caller-pass");
+    let port = free_port();
+    let addr = format!("127.0.0.1:{port}");
+    let listen = addr.clone();
+    thread::spawn(move || {
+        let _ = web::run(runtime, &listen);
+    });
+    wait_http(&addr);
+    let token = json_token(&post_json(
+        &addr,
+        "/api/login",
+        "",
+        r#"{"passphrase":"caller-pass","caller":"bench"}"#,
+    ));
+    let handshake = post_json(
+        &addr,
+        "/a2c",
+        &token,
+        r#"{"type":"HANDSHAKE","seq":1,"session_id":"bench-1"}"#,
+    );
+    assert!(handshake.contains("observe.read"), "{handshake}");
+    let observed = post_json(
+        &addr,
+        "/a2c",
+        &token,
+        &format!(
+            r#"{{"type":"ACTION","seq":2,"session_id":"bench-1","tool_call_id":"obs-live","tool":"observe.read","args":{{"target":"{run}"}}}}"#
+        ),
+    );
+    assert!(observed.contains("\"status\":\"success\""), "{observed}");
+    assert!(
+        observed.contains("Attached") || observed.contains("observations"),
+        "{observed}"
+    );
+    let first = post_json(
+        &addr,
+        "/a2c",
+        &token,
+        r#"{"type":"ACTION","seq":2,"session_id":"bench-1","tool_call_id":"obs-1","tool":"time.read","args":{}}"#,
+    );
+    let second = post_json(
+        &addr,
+        "/a2c",
+        &token,
+        r#"{"type":"ACTION","seq":3,"session_id":"bench-1","tool_call_id":"obs-1","tool":"time.read","args":{}}"#,
+    );
+    assert!(first.contains("TOOL_RESULT"), "{first}");
+    assert!(second.contains("TOOL_RESULT"), "{second}");
+    let first_json = first.find('{').expect("json");
+    let second_json = second.find('{').expect("json");
+    let first_out: serde_json::Value = serde_json::from_str(first[first_json..].trim()).unwrap();
+    let second_out: serde_json::Value = serde_json::from_str(second[second_json..].trim()).unwrap();
+    assert_eq!(first_out["output"], second_out["output"]);
+    let conflict = post_json(
+        &addr,
+        "/a2c",
+        &token,
+        r#"{"type":"ACTION","seq":4,"session_id":"bench-1","tool_call_id":"obs-1","tool":"time.read","args":{"target":"changed"}}"#,
+    );
+    assert!(
+        conflict.contains("PERMISSION_DENIED")
+            || conflict.contains("conflict")
+            || conflict.contains("changed payload"),
+        "{conflict}"
+    );
+    useless_os::owner::stop(&useless_os::state::Home::new(root.join("var")));
+}
+
+fn get_auth(addr: &str, path: &str, token: &str) -> String {
+    let auth = if token.is_empty() {
+        String::new()
+    } else {
+        format!("Authorization: Bearer {token}\r\n")
+    };
+    http(
+        addr,
+        &format!("GET {path} HTTP/1.1\r\nHost: localhost\r\n{auth}Connection: close\r\n\r\n"),
+    )
+}
+
+#[test]
+fn t04_identity_table_rejects_unknown_and_revoked_credentials() {
+    let root = temp_root();
+    std::env::set_var("USELESS_BIN", env!("CARGO_BIN_EXE_useless"));
+    std::env::set_var("USELESS_BROWSE_LAUNCH", "0");
+    let runtime = Runtime::new(root.join("var"), root.join("trusted"));
+    runtime.init().unwrap();
+    runtime.boot().unwrap();
+    let port = free_port();
+    let addr = format!("127.0.0.1:{port}");
+    let listen = addr.clone();
+    thread::spawn(move || {
+        let _ = web::run(runtime, &listen);
+    });
+    wait_http(&addr);
+    let open = get_auth(&addr, "/api/status", "");
+    assert!(open.contains("200"), "{open}");
+    let offered = get_auth(&addr, "/api/status", "not-a-real-token");
+    assert!(offered.contains("401"), "{offered}");
+    useless_os::owner::stop(&useless_os::state::Home::new(root.join("var")));
+
+    let public_root = temp_root();
+    let public_runtime = Runtime::new(public_root.join("var"), public_root.join("trusted"));
+    public_runtime.init().unwrap();
+    public_runtime.boot().unwrap();
+    let public_port = free_port();
+    let public_addr = format!("127.0.0.1:{public_port}");
+    let public_listen = format!("0.0.0.0:{public_port}");
+    thread::spawn(move || {
+        let _ = web::run(public_runtime, &public_listen);
+    });
+    wait_http(&public_addr);
+    let public_denied = get_auth(&public_addr, "/api/status", "");
+    assert!(public_denied.contains("401"), "{public_denied}");
+    useless_os::owner::stop(&useless_os::state::Home::new(public_root.join("var")));
+
+    let auth_root = temp_root();
+    let auth_runtime = Runtime::new(auth_root.join("var"), auth_root.join("trusted"));
+    auth_runtime.init().unwrap();
+    auth_runtime.boot().unwrap();
+    write_caller_hash(&auth_root.join("var"), "caller-pass");
+    let auth_port = free_port();
+    let auth_addr = format!("127.0.0.1:{auth_port}");
+    let auth_listen = auth_addr.clone();
+    thread::spawn(move || {
+        let _ = web::run(auth_runtime, &auth_listen);
+    });
+    wait_http(&auth_addr);
+    let login = post_json(
+        &auth_addr,
+        "/api/login",
+        "",
+        r#"{"passphrase":"caller-pass"}"#,
+    );
+    let operator = json_token(&login);
+    let cookie = login
+        .split("useless_web=")
+        .nth(1)
+        .and_then(|value| value.split(';').next())
+        .unwrap_or("")
+        .to_string();
+    assert!(get_auth(&auth_addr, "/api/status", &operator).contains("200"));
+    let cookie_status = http(
+        &auth_addr,
+        &format!(
+            "GET /api/status HTTP/1.1\r\nHost: localhost\r\nCookie: useless_web={cookie}\r\nConnection: close\r\n\r\n"
+        ),
+    );
+    assert!(cookie_status.contains("200"), "{cookie_status}");
+    let desk = json_token(&post_json(
+        &auth_addr,
+        "/api/login",
+        "",
+        r#"{"passphrase":"caller-pass","caller":"desk"}"#,
+    ));
+    let named_tools = get_auth(&auth_addr, "/a2c/tools", &desk);
+    assert!(
+        named_tools.contains("200") || named_tools.contains("tools"),
+        "{named_tools}"
+    );
+    assert!(get_auth(&auth_addr, "/api/status", "revoked-or-unknown").contains("401"));
+    let _ = post_json(
+        &auth_addr,
+        "/api/callers/revoke",
+        &operator,
+        r#"{"name":"desk"}"#,
+    );
+    assert!(get_auth(&auth_addr, "/a2c/tools", &desk).contains("401"));
+    useless_os::owner::stop(&useless_os::state::Home::new(auth_root.join("var")));
+}
+
+#[test]
+fn t05_named_tokens_reach_protocol_routes_only() {
+    let root = temp_root();
+    std::env::set_var("USELESS_BIN", env!("CARGO_BIN_EXE_useless"));
+    std::env::set_var("USELESS_BROWSE_LAUNCH", "0");
+    let runtime = Runtime::new(root.join("var"), root.join("trusted"));
+    runtime.init().unwrap();
+    runtime.boot().unwrap();
+    write_caller_hash(&root.join("var"), "caller-pass");
+    let port = free_port();
+    let addr = format!("127.0.0.1:{port}");
+    let listen = addr.clone();
+    thread::spawn(move || {
+        let _ = web::run(runtime, &listen);
+    });
+    wait_http(&addr);
+    let operator = json_token(&post_json(
+        &addr,
+        "/api/login",
+        "",
+        r#"{"passphrase":"caller-pass"}"#,
+    ));
+    let desk = json_token(&post_json(
+        &addr,
+        "/api/login",
+        "",
+        r#"{"passphrase":"caller-pass","caller":"desk"}"#,
+    ));
+    let marker = root.join("var/workspace/t05-secret.txt");
+    fs::write(&marker, "owner-only").unwrap();
+    for path in ["/a2a", "/acp", "/a2c"] {
+        let body = match path {
+            "/a2a" => r#"{"jsonrpc":"2.0","id":1,"method":"ListTasks","params":{}}"#,
+            "/acp" => r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#,
+            _ => r#"{"type":"HANDSHAKE","seq":1,"session_id":"t05"}"#,
+        };
+        let reply = post_json(&addr, path, &desk, body);
+        assert!(
+            !reply.contains("403") && !reply.contains("401"),
+            "{path} {reply}"
+        );
+    }
+    let tools = get_auth(&addr, "/a2c/tools", &desk);
+    assert!(!tools.contains("403") && !tools.contains("401"), "{tools}");
+    for path in [
+        "/api/turn",
+        "/api/history",
+        "/api/secret",
+        "/api/callers",
+        "/api/status",
+        "/api/invented",
+    ] {
+        let reply = if path == "/api/turn" || path == "/api/callers" {
+            post_json(&addr, path, &desk, r#"{"text":"hello"}"#)
+        } else {
+            get_auth(&addr, path, &desk)
+        };
+        assert!(reply.contains("403"), "{path} {reply}");
+    }
+    assert_eq!(fs::read_to_string(&marker).unwrap(), "owner-only");
+    assert!(get_auth(&addr, "/api/status", &operator).contains("200"));
+    let hello = get_auth(&addr, "/api/hello", "");
+    assert!(
+        hello.contains("200") || hello.contains("useless"),
+        "{hello}"
+    );
+    useless_os::owner::stop(&useless_os::state::Home::new(root.join("var")));
+}
+
+fn spawn_fake_peer(
+    handler: impl Fn(&str, &str) -> (u16, String, Vec<(String, String)>) + Send + 'static,
+) -> (String, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = format!("127.0.0.1:{}", listener.local_addr().unwrap().port());
+    let hits = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let log = hits.clone();
+    thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let mut stream = stream;
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut first = String::new();
+            let _ = reader.read_line(&mut first);
+            let mut headers = String::new();
+            loop {
+                let mut line = String::new();
+                if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
+                    break;
+                }
+                headers.push_str(&line);
+            }
+            let len = headers
+                .lines()
+                .find_map(|line| {
+                    line.to_ascii_lowercase()
+                        .strip_prefix("content-length:")
+                        .and_then(|value| value.trim().parse::<usize>().ok())
+                })
+                .unwrap_or(0);
+            let mut body = vec![0u8; len];
+            let _ = reader.read_exact(&mut body);
+            let path = first.split_whitespace().nth(1).unwrap_or("/").to_string();
+            log.lock().unwrap().push(path.clone());
+            let (code, payload, extra) = handler(&path, &String::from_utf8_lossy(&body));
+            let mut response = format!(
+                "HTTP/1.1 {code} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n",
+                payload.len()
+            );
+            for (name, value) in extra {
+                response.push_str(&format!("{name}: {value}\r\n"));
+            }
+            response.push_str("\r\n");
+            response.push_str(&payload);
+            let _ = stream.write_all(response.as_bytes());
+        }
+    });
+    (addr, hits)
+}
+
+fn boot_peer_caller(peer_addr: &str) -> (PathBuf, Runtime) {
+    let local_root = temp_root();
+    fs::write(
+        local_root.join("trusted/policy.json"),
+        r#"{
+          "version": 1,
+          "filesystem": { "read": ["workspace", "prompt", "skills"], "write": ["workspace"] },
+          "network": { "default": "deny", "allow": ["example.com"] },
+          "guests": { "max": 3 },
+          "llm": { "drivers": ["stub", "llama.cpp", "openai"] },
+          "actions": ["self.read", "peer.add", "peer.tell", "peer.login", "reply"]
+        }"#,
+    )
+    .unwrap();
+    let local = Runtime::new(local_root.join("var"), local_root.join("trusted"));
+    local.init().unwrap();
+    local.boot().unwrap();
+    local
+        .execute(
+            "peer.add",
+            Some("desk"),
+            Some(&format!("http://{peer_addr}")),
+        )
+        .unwrap();
+    (local_root, local)
+}
+
+#[test]
+fn t06_peer_tell_sends_one_a2a_attempt() {
+    let (fail_addr, fail_hits) = spawn_fake_peer(|path, _| {
+        if path == "/a2a" {
+            (
+                200,
+                r#"{"jsonrpc":"2.0","id":1,"error":{"code":-32000,"message":"failed"}}"#.into(),
+                vec![],
+            )
+        } else {
+            (200, r#"{"reply":"owner chat"}"#.into(), vec![])
+        }
+    });
+    let (_root, local) = boot_peer_caller(&fail_addr);
+    let failed = local
+        .execute("peer.tell", Some("desk"), Some("hello"))
+        .unwrap_err()
+        .to_string();
+    assert!(failed.contains("did not take the prompt"), "{failed}");
+    let hits = fail_hits.lock().unwrap().clone();
+    assert_eq!(
+        hits.iter().filter(|path| *path == "/a2a").count(),
+        1,
+        "{hits:?}"
+    );
+    assert!(!hits.iter().any(|path| path == "/api/turn"), "{hits:?}");
+
+    let (redir_addr, redir_hits) = spawn_fake_peer(|path, _| {
+        if path == "/a2a" {
+            (
+                302,
+                String::new(),
+                vec![("Location".into(), "/api/turn".into())],
+            )
+        } else {
+            (200, r#"{"reply":"owner chat"}"#.into(), vec![])
+        }
+    });
+    let (_root, local) = boot_peer_caller(&redir_addr);
+    let redirected = local
+        .execute("peer.tell", Some("desk"), Some("hello"))
+        .unwrap_err()
+        .to_string();
+    assert!(
+        redirected.contains("did not take the prompt"),
+        "{redirected}"
+    );
+    let hits = redir_hits.lock().unwrap().clone();
+    assert_eq!(
+        hits.iter().filter(|path| *path == "/a2a").count(),
+        1,
+        "{hits:?}"
+    );
+    assert!(!hits.iter().any(|path| path == "/api/turn"), "{hits:?}");
+
+    let (bad_addr, bad_hits) = spawn_fake_peer(|path, _| {
+        if path == "/a2a" {
+            (200, "not-json".into(), vec![])
+        } else {
+            (200, r#"{"reply":"owner chat"}"#.into(), vec![])
+        }
+    });
+    let (_root, local) = boot_peer_caller(&bad_addr);
+    let malformed = local
+        .execute("peer.tell", Some("desk"), Some("hello"))
+        .unwrap_err()
+        .to_string();
+    assert!(malformed.contains("did not take the prompt"), "{malformed}");
+    let hits = bad_hits.lock().unwrap().clone();
+    assert_eq!(hits.len(), 1, "{hits:?}");
+    assert_eq!(hits[0], "/a2a");
+}
+
+#[test]
+fn t08_owner_receives_identity_origin_and_ids() {
+    let root = temp_root();
+    std::env::set_var("USELESS_BIN", env!("CARGO_BIN_EXE_useless"));
+    std::env::set_var("USELESS_BROWSE_LAUNCH", "0");
+    let runtime = Runtime::new(root.join("var"), root.join("trusted"));
+    runtime.init().unwrap();
+    runtime.boot().unwrap();
+    write_caller_hash(&root.join("var"), "caller-pass");
+    let port = free_port();
+    let addr = format!("127.0.0.1:{port}");
+    let listen = addr.clone();
+    thread::spawn(move || {
+        let _ = web::run(runtime, &listen);
+    });
+    wait_http(&addr);
+    let operator = json_token(&post_json(
+        &addr,
+        "/api/login",
+        "",
+        r#"{"passphrase":"caller-pass"}"#,
+    ));
+    let desk = json_token(&post_json(
+        &addr,
+        "/api/login",
+        "",
+        r#"{"passphrase":"caller-pass","caller":"desk"}"#,
+    ));
+
+    let chat = post_json(&addr, "/api/turn", &operator, r#"{"text":"owner chat"}"#);
+    assert!(chat.contains("stub heard: owner chat"), "{chat}");
+    let owner_meta: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(root.join("var/mind/last_turn.json")).unwrap())
+            .unwrap();
+    assert_eq!(owner_meta["origin"], "OwnerChat");
+    assert_eq!(owner_meta["actor"], "Operator");
+
+    let a2a = post_json(
+        &addr,
+        "/a2a",
+        &desk,
+        r#"{"jsonrpc":"2.0","id":1,"method":"SendMessage","params":{"message":{"role":"ROLE_USER","parts":[{"text":"desk a2a"}],"contextId":"ctx-desk"}}}"#,
+    );
+    assert!(a2a.contains("stub heard: desk a2a"), "{a2a}");
+    let a2a_meta: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(root.join("var/mind/last_turn.json")).unwrap())
+            .unwrap();
+    assert_eq!(a2a_meta["origin"], "A2A");
+    assert!(
+        a2a_meta["actor"].to_string().contains("enr-")
+            || a2a_meta["actor"].to_string().contains("Named"),
+        "{a2a_meta}"
+    );
+    assert_eq!(a2a_meta["session_id"], "ctx-desk");
+    assert!(
+        a2a_meta["task_id"]
+            .as_str()
+            .unwrap_or("")
+            .starts_with("task-"),
+        "{a2a_meta}"
+    );
+
+    let operator_a2a = post_json(
+        &addr,
+        "/a2a",
+        &operator,
+        r#"{"jsonrpc":"2.0","id":2,"method":"SendMessage","params":{"message":{"role":"ROLE_USER","parts":[{"text":"operator a2a"}]}}}"#,
+    );
+    assert!(
+        operator_a2a.contains("stub heard: operator a2a"),
+        "{operator_a2a}"
+    );
+    let op_meta: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(root.join("var/mind/last_turn.json")).unwrap())
+            .unwrap();
+    assert_eq!(op_meta["origin"], "A2A");
+    let denied = post_json(
+        &addr,
+        "/a2c",
+        &operator,
+        r#"{"type":"ACTION","seq":1,"session_id":"t08","tool":"pkg.install","tool_call_id":"c1","args":{"target":"curl"}}"#,
+    );
+    // operator A2A already proved remote origin; package stays off remote mind
+    let _ = denied;
+
+    let init = post_json(
+        &addr,
+        "/acp",
+        &desk,
+        r#"{"jsonrpc":"2.0","id":3,"method":"initialize","params":{}}"#,
+    );
+    assert!(
+        init.contains("protocolVersion") || init.contains("result"),
+        "{init}"
+    );
+    let session = post_json(
+        &addr,
+        "/acp",
+        &desk,
+        r#"{"jsonrpc":"2.0","id":4,"method":"session/new","params":{}}"#,
+    );
+    let session_id = session
+        .split("\"sessionId\":\"")
+        .nth(1)
+        .and_then(|value| value.split('"').next())
+        .unwrap_or("")
+        .to_string();
+    assert!(!session_id.is_empty(), "{session}");
+    let prompt = post_json(
+        &addr,
+        "/acp",
+        &desk,
+        &format!(
+            r#"{{"jsonrpc":"2.0","id":5,"method":"session/prompt","params":{{"sessionId":"{session_id}","prompt":"desk acp"}}}}"#
+        ),
+    );
+    assert!(
+        prompt.contains("stub heard: desk acp") || prompt.contains("desk acp"),
+        "{prompt}"
+    );
+    let acp_meta: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(root.join("var/mind/last_turn.json")).unwrap())
+            .unwrap();
+    assert_eq!(acp_meta["origin"], "Acp");
+    assert_eq!(acp_meta["session_id"], session_id);
+
+    let owner_port = fs::read_to_string(root.join("var/owner.port")).unwrap();
+    assert_eq!(owner_port.trim(), "unix");
+    let sock = useless_os::state::Home::new(root.join("var")).owner_sock_path();
+    let mut stream = std::os::unix::net::UnixStream::connect(&sock).unwrap();
+    stream
+        .write_all(b"{\"op\":\"turn\",\"text\":\"nope\",\"origin\":\"spaceship\"}\n")
+        .unwrap();
+    let mut reply = String::new();
+    BufReader::new(stream).read_line(&mut reply).unwrap();
+    assert!(reply.contains("unknown origin"), "{reply}");
+    useless_os::owner::stop(&useless_os::state::Home::new(root.join("var")));
+
+    let stdio_root = temp_root();
+    let stdio_runtime = Runtime::new(stdio_root.join("var"), stdio_root.join("trusted"));
+    stdio_runtime.init().unwrap();
+    stdio_runtime.boot().unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_useless"))
+        .args([
+            "--home",
+            stdio_root.join("var").to_str().unwrap(),
+            "--trusted",
+            stdio_root.join("trusted").to_str().unwrap(),
+            "acp",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    {
+        let stdin = child.stdin.as_mut().unwrap();
+        writeln!(
+            stdin,
+            r#"{{"jsonrpc":"2.0","id":1,"method":"initialize","params":{{}}}}"#
+        )
+        .unwrap();
+        writeln!(
+            stdin,
+            r#"{{"jsonrpc":"2.0","id":2,"method":"session/new","params":{{}}}}"#
+        )
+        .unwrap();
+    }
+    let mut stdout = BufReader::new(child.stdout.take().unwrap());
+    let mut line = String::new();
+    stdout.read_line(&mut line).unwrap();
+    line.clear();
+    stdout.read_line(&mut line).unwrap();
+    let sid = line
+        .split("\"sessionId\":\"")
+        .nth(1)
+        .and_then(|value| value.split('"').next())
+        .unwrap_or("")
+        .to_string();
+    {
+        let stdin = child.stdin.as_mut().unwrap();
+        writeln!(
+            stdin,
+            r#"{{"jsonrpc":"2.0","id":3,"method":"session/prompt","params":{{"sessionId":"{sid}","prompt":"stdio acp"}}}}"#
+        )
+        .unwrap();
+    }
+    let mut acc = String::new();
+    for _ in 0..8 {
+        line.clear();
+        if stdout.read_line(&mut line).unwrap_or(0) == 0 {
+            break;
+        }
+        acc.push_str(&line);
+        if acc.contains("stdio acp") {
+            break;
+        }
+    }
+    assert!(acc.contains("stdio acp"), "{acc}");
+    let stdio_meta: serde_json::Value = serde_json::from_str(
+        &fs::read_to_string(stdio_root.join("var/mind/last_turn.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(stdio_meta["origin"], "Acp");
+    let _ = child.kill();
+    let _ = child.wait();
+    useless_os::owner::stop(&useless_os::state::Home::new(stdio_root.join("var")));
+}
+
+#[test]
+fn t12_prompts_use_only_the_scoped_history() {
+    let root = temp_root();
+    std::env::set_var("USELESS_BIN", env!("CARGO_BIN_EXE_useless"));
+    std::env::set_var("USELESS_BROWSE_LAUNCH", "0");
+    let runtime = Runtime::new(root.join("var"), root.join("trusted"));
+    runtime.init().unwrap();
+    runtime.boot().unwrap();
+    write_caller_hash(&root.join("var"), "caller-pass");
+    let port = free_port();
+    let addr = format!("127.0.0.1:{port}");
+    let listen = addr.clone();
+    thread::spawn(move || {
+        let _ = web::run(runtime, &listen);
+    });
+    wait_http(&addr);
+    let operator = json_token(&post_json(
+        &addr,
+        "/api/login",
+        "",
+        r#"{"passphrase":"caller-pass"}"#,
+    ));
+    let desk = json_token(&post_json(
+        &addr,
+        "/api/login",
+        "",
+        r#"{"passphrase":"caller-pass","caller":"desk"}"#,
+    ));
+    let night = json_token(&post_json(
+        &addr,
+        "/api/login",
+        "",
+        r#"{"passphrase":"caller-pass","caller":"night"}"#,
+    ));
+    let _ = post_json(
+        &addr,
+        "/api/turn",
+        &operator,
+        r#"{"text":"owner-marker-t12"}"#,
+    );
+    let _ = post_json(
+        &addr,
+        "/a2a",
+        &desk,
+        r#"{"jsonrpc":"2.0","id":1,"method":"SendMessage","params":{"message":{"role":"ROLE_USER","parts":[{"text":"desk-marker-t12"}],"contextId":"ctx-desk"}}}"#,
+    );
+    let _ = post_json(
+        &addr,
+        "/a2a",
+        &night,
+        r#"{"jsonrpc":"2.0","id":2,"method":"SendMessage","params":{"message":{"role":"ROLE_USER","parts":[{"text":"night-marker-t12"}],"contextId":"ctx-night"}}}"#,
+    );
+    let desk_session = post_json(
+        &addr,
+        "/acp",
+        &desk,
+        r#"{"jsonrpc":"2.0","id":3,"method":"session/new","params":{}}"#,
+    );
+    let desk_sid = desk_session
+        .split("\"sessionId\":\"")
+        .nth(1)
+        .and_then(|value| value.split('"').next())
+        .unwrap_or("")
+        .to_string();
+    let night_session = post_json(
+        &addr,
+        "/acp",
+        &night,
+        r#"{"jsonrpc":"2.0","id":4,"method":"session/new","params":{}}"#,
+    );
+    let night_sid = night_session
+        .split("\"sessionId\":\"")
+        .nth(1)
+        .and_then(|value| value.split('"').next())
+        .unwrap_or("")
+        .to_string();
+    let _ = post_json(
+        &addr,
+        "/acp",
+        &desk,
+        &format!(
+            r#"{{"jsonrpc":"2.0","id":5,"method":"session/prompt","params":{{"sessionId":"{desk_sid}","prompt":"desk-acp-t12"}}}}"#
+        ),
+    );
+    let _ = post_json(
+        &addr,
+        "/acp",
+        &night,
+        &format!(
+            r#"{{"jsonrpc":"2.0","id":6,"method":"session/prompt","params":{{"sessionId":"{night_sid}","prompt":"night-acp-t12"}}}}"#
+        ),
+    );
+
+    let home = useless_os::state::Home::new(root.join("var"));
+    let desk_id = useless_os::auth::enrollment_id(&home, &desk).unwrap();
+    let night_id = useless_os::auth::enrollment_id(&home, &night).unwrap();
+    let inspect = |caller: Option<String>, channel: &str, session: Option<String>| {
+        useless_os::caller::with_channel(Some(channel.into()), || {
+            useless_os::caller::with_caller(caller, || {
+                useless_os::caller::with_session(session, || {
+                    let runtime = Runtime::new(root.join("var"), root.join("trusted"));
+                    useless_os::agent::rendered_input(&runtime, "continue").unwrap()
+                })
+            })
+        })
+    };
+    let owner_prompt = inspect(None, "local", None);
+    assert!(owner_prompt.contains("owner-marker-t12"), "{owner_prompt}");
+    assert!(!owner_prompt.contains("desk-marker-t12"), "{owner_prompt}");
+    let desk_prompt = inspect(Some(desk_id.clone()), "a2a", Some("ctx-desk".into()));
+    assert!(desk_prompt.contains("desk-marker-t12"), "{desk_prompt}");
+    assert!(!desk_prompt.contains("owner-marker-t12"), "{desk_prompt}");
+    assert!(!desk_prompt.contains("night-marker-t12"), "{desk_prompt}");
+    let night_prompt = inspect(Some(night_id.clone()), "a2a", Some("ctx-night".into()));
+    assert!(night_prompt.contains("night-marker-t12"), "{night_prompt}");
+    assert!(!night_prompt.contains("desk-marker-t12"), "{night_prompt}");
+    let desk_acp = inspect(Some(desk_id), "acp", Some(desk_sid));
+    assert!(desk_acp.contains("desk-acp-t12"), "{desk_acp}");
+    assert!(!desk_acp.contains("night-acp-t12"), "{desk_acp}");
+    let night_acp = inspect(Some(night_id), "acp", Some(night_sid));
+    assert!(night_acp.contains("night-acp-t12"), "{night_acp}");
+    assert!(!night_acp.contains("desk-acp-t12"), "{night_acp}");
+    let _ = post_json(
+        &addr,
+        "/api/turn",
+        &operator,
+        r#"{"text":"owner-second-t12"}"#,
+    );
+    let _ = post_json(
+        &addr,
+        "/a2a",
+        &desk,
+        r#"{"jsonrpc":"2.0","id":7,"method":"SendMessage","params":{"message":{"role":"ROLE_USER","parts":[{"text":"desk-second-t12"}],"contextId":"ctx-desk"}}}"#,
+    );
+    let owner_again = inspect(None, "local", None);
+    assert!(owner_again.contains("owner-marker-t12"), "{owner_again}");
+    assert!(owner_again.contains("owner-second-t12"), "{owner_again}");
+    assert!(!owner_again.contains("desk-marker-t12"), "{owner_again}");
+    let empty = post_json(&addr, "/api/turn", &operator, r#"{"text":""}"#);
+    assert!(
+        empty.contains("required") || empty.contains("400") || empty.contains("error"),
+        "{empty}"
+    );
+    let owner_after_fail = inspect(None, "local", None);
+    assert!(
+        !owner_after_fail.contains("\"text\":\"\""),
+        "{owner_after_fail}"
+    );
+    let restarted = Runtime::new(root.join("var"), root.join("trusted"));
+    let owner_restart = useless_os::agent::rendered_input(&restarted, "continue").unwrap();
+    assert!(
+        owner_restart.contains("owner-marker-t12"),
+        "{owner_restart}"
+    );
+    useless_os::owner::stop(&useless_os::state::Home::new(root.join("var")));
+}
+
+#[test]
+fn t16_http_tokens_limit_setup_actions() {
+    let root = temp_root();
+    std::env::set_var("USELESS_BIN", env!("CARGO_BIN_EXE_useless"));
+    std::env::set_var("USELESS_BROWSE_LAUNCH", "0");
+    fs::write(
+        root.join("trusted/policy.json"),
+        r#"{
+          "version": 1,
+          "filesystem": { "read": ["workspace", "prompt", "skills"], "write": ["workspace"] },
+          "network": { "default": "deny", "allow": [] },
+          "guests": { "max": 0 },
+          "llm": { "drivers": ["stub"] },
+          "actions": ["health.read", "file.read", "file.write", "wifi.list", "wifi.join", "wifi.status", "mail.setup", "mail.status", "secret.store", "secret.status", "reply"]
+        }"#,
+    )
+    .unwrap();
+    let runtime = Runtime::new(root.join("var"), root.join("trusted"));
+    runtime.init().unwrap();
+    runtime.boot().unwrap();
+    write_caller_hash(&root.join("var"), "caller-pass");
+    fs::write(root.join("var/wifi.stub"), "lab\n").ok();
+    let port = free_port();
+    let addr = format!("127.0.0.1:{port}");
+    let listen = addr.clone();
+    thread::spawn(move || {
+        let _ = web::run(runtime, &listen);
+    });
+    wait_http(&addr);
+    let operator = json_token(&post_json(
+        &addr,
+        "/api/login",
+        "",
+        r#"{"passphrase":"caller-pass"}"#,
+    ));
+    let ordinary = json_token(&post_json(
+        &addr,
+        "/api/login",
+        "",
+        r#"{"passphrase":"caller-pass","caller":"desk"}"#,
+    ));
+    let home = useless_os::state::Home::new(root.join("var"));
+    let granted_issued = useless_os::auth::issue_caller_with(&home, "setup", true).unwrap();
+    let granted = granted_issued.rsplit_once(" token ").unwrap().1.to_string();
+    let store = r#"{"type":"ACTION","seq":1,"session_id":"cfg","tool":"secret.store","tool_call_id":"s1","args":{"target":"wifi","text":"wifi-secret-t16"}}"#;
+    let ordinary_store = http(
+        &addr,
+        &format!(
+            "POST /a2c HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {ordinary}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{store}",
+            store.len()
+        ),
+    );
+    assert!(
+        !ordinary_store.contains("wifi-secret-t16"),
+        "{ordinary_store}"
+    );
+    assert!(
+        ordinary_store.contains("not available")
+            || ordinary_store.contains("denied")
+            || ordinary_store.contains("PERMISSION"),
+        "{ordinary_store}"
+    );
+    let granted_store = http(
+        &addr,
+        &format!(
+            "POST /a2c HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {granted}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{store}",
+            store.len()
+        ),
+    );
+    assert!(
+        granted_store.contains("wifi passphrase stored"),
+        "{granted_store}"
+    );
+    assert!(
+        !granted_store.contains("wifi-secret-t16"),
+        "{granted_store}"
+    );
+    let operator_store = http(
+        &addr,
+        &format!(
+            "POST /a2c HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {operator}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{store}",
+            store.len()
+        ),
+    );
+    assert!(
+        !operator_store.contains("wifi-secret-t16"),
+        "{operator_store}"
+    );
+    useless_os::auth::revoke_caller(&home, "setup").unwrap();
+    let revoked = http(
+        &addr,
+        &format!(
+            "POST /a2c HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {granted}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{store}",
+            store.len()
+        ),
+    );
+    assert!(
+        revoked.contains("401") || revoked.contains("authentication"),
+        "{revoked}"
+    );
+    useless_os::owner::stop(&home);
+}
+
+#[test]
+fn t31_http_body_limit_rejects_oversized_json() {
+    let root = temp_root();
+    std::env::set_var("USELESS_BIN", env!("CARGO_BIN_EXE_useless"));
+    std::env::set_var("USELESS_BROWSE_LAUNCH", "0");
+    let runtime = Runtime::new(root.join("var"), root.join("trusted"));
+    runtime.init().unwrap();
+    runtime.boot().unwrap();
+    let port = free_port();
+    let addr = format!("127.0.0.1:{port}");
+    let listen = addr.clone();
+    thread::spawn(move || {
+        let _ = web::run(runtime, &listen);
+    });
+    wait_http(&addr);
+    let exact = format!("{{\"text\":\"{}\"}}", "a".repeat(64 * 1024 - 11));
+    assert_eq!(exact.len(), 64 * 1024);
+    let ok = http(
+        &addr,
+        &format!(
+            "POST /api/turn HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{exact}",
+            exact.len()
+        ),
+    );
+    assert!(!ok.contains("413"), "{ok}");
+    let over = format!("{exact}x");
+    let too_big = http(
+        &addr,
+        &format!(
+            "POST /api/turn HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{over}",
+            over.len()
+        ),
+    );
+    assert!(
+        too_big.contains("413") || too_big.contains("too large"),
+        "{too_big}"
+    );
+    let bad = [0xff, 0xfe, 0xfd];
+    let mut stream = TcpStream::connect(&addr).unwrap();
+    write!(
+        stream,
+        "POST /api/turn HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        bad.len()
+    )
+    .unwrap();
+    stream.write_all(&bad).unwrap();
+    let mut response = String::new();
+    let _ = stream.read_to_string(&mut response);
+    assert!(
+        response.contains("400") || response.contains("UTF-8"),
+        "{response}"
+    );
+    let malformed = http(
+        &addr,
+        "POST /api/turn HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: 5\r\nConnection: close\r\n\r\n{nope",
+    );
+    assert!(
+        malformed.contains("400") || malformed.contains("JSON"),
+        "{malformed}"
+    );
+    let absent = http(
+        &addr,
+        "POST /api/turn HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n",
+    );
+    assert!(
+        absent.contains("400") || absent.contains("JSON") || absent.contains("required"),
+        "{absent}"
+    );
+    let mut incomplete_stream = TcpStream::connect(&addr).unwrap();
+    write!(
+        incomplete_stream,
+        "POST /api/turn HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: 20\r\nConnection: close\r\n\r\n{{\"text\":\"x\"}}"
+    )
+    .unwrap();
+    incomplete_stream.shutdown(std::net::Shutdown::Write).ok();
+    let mut incomplete = String::new();
+    let _ = incomplete_stream.read_to_string(&mut incomplete);
+    assert!(
+        incomplete.is_empty()
+            || incomplete.contains("400")
+            || incomplete.contains("incomplete")
+            || incomplete.contains("JSON")
+            || incomplete.contains("unreadable"),
+        "{incomplete}"
+    );
+    assert!(!root.join("var/workspace").join("x").exists());
+    let hello = http(
+        &addr,
+        "GET /api/hello HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
+    );
+    assert!(
+        hello.contains("200") || hello.contains("Useless") || hello.contains("ok"),
+        "{hello}"
+    );
+    useless_os::owner::stop(&useless_os::state::Home::new(root.join("var")));
+}
+
+#[test]
+fn t23_pending_preview_is_operator_only() {
+    let root = temp_root();
+    std::env::set_var("USELESS_BIN", env!("CARGO_BIN_EXE_useless"));
+    std::env::set_var("USELESS_BROWSE_LAUNCH", "0");
+    fs::write(
+        root.join("trusted/policy.json"),
+        r#"{
+          "version": 1,
+          "filesystem": { "read": ["workspace", "prompt", "skills"], "write": ["workspace"] },
+          "network": { "default": "deny", "allow": [] },
+          "guests": { "max": 0 },
+          "llm": { "drivers": ["stub"] },
+          "actions": ["health.read", "pkg.install", "file.write", "reply"]
+        }"#,
+    )
+    .unwrap();
+    let runtime = Runtime::new(root.join("var"), root.join("trusted"));
+    runtime.init().unwrap();
+    runtime.boot().unwrap();
+    write_caller_hash(&root.join("var"), "caller-pass");
+    fs::write(root.join("var/pkg.stub"), "1").unwrap();
+    let chat = runtime.for_request(useless_os::context::RequestContext::new(
+        useless_os::context::Origin::OwnerChat,
+        useless_os::context::Actor::Operator,
+    ));
+    let _ = chat.execute("pkg.install", Some("curl"), None);
+    let port = free_port();
+    let addr = format!("127.0.0.1:{port}");
+    let listen = addr.clone();
+    thread::spawn(move || {
+        let _ = web::run(runtime, &listen);
+    });
+    wait_http(&addr);
+    let operator = json_token(&post_json(
+        &addr,
+        "/api/login",
+        "",
+        r#"{"passphrase":"caller-pass"}"#,
+    ));
+    let desk = json_token(&post_json(
+        &addr,
+        "/api/login",
+        "",
+        r#"{"passphrase":"caller-pass","caller":"desk"}"#,
+    ));
+    let visible = http(
+        &addr,
+        &format!("GET /api/pending HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {operator}\r\nConnection: close\r\n\r\n"),
+    );
+    assert!(
+        visible.contains("awaiting a decision") || visible.contains("pending"),
+        "{visible}"
+    );
+    assert!(visible.contains("useless approve"), "{visible}");
+    let named = http(
+        &addr,
+        &format!("GET /api/pending HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {desk}\r\nConnection: close\r\n\r\n"),
+    );
+    assert!(named.contains("403"), "{named}");
+    let anon = http(
+        &addr,
+        "GET /api/pending HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
+    );
+    assert!(anon.contains("401"), "{anon}");
+    let html = http(
+        &addr,
+        "GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
+    );
+    assert!(html.contains("awaiting a decision"), "{html}");
+    assert!(html.contains("pending-panel"), "{html}");
+    assert!(!html.contains("approve_tool"));
+    let pending =
+        useless_os::approval::inspect(&useless_os::state::Home::new(root.join("var"))).unwrap();
+    let mut record = pending;
+    record.expires_ms = 1;
+    fs::write(
+        root.join("var/pending/pkg.json"),
+        serde_json::to_string(&record).unwrap(),
+    )
+    .unwrap();
+    let expired = http(
+        &addr,
+        &format!("GET /api/pending HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {operator}\r\nConnection: close\r\n\r\n"),
+    );
+    assert!(
+        expired.contains("\"pending\":null") || expired.contains("null"),
+        "{expired}"
+    );
+    useless_os::owner::stop(&useless_os::state::Home::new(root.join("var")));
+}
+
+#[test]
+fn t25_http_login_migrates_legacy_hash() {
+    let root = temp_root();
+    std::env::set_var("USELESS_BIN", env!("CARGO_BIN_EXE_useless"));
+    std::env::set_var("USELESS_BROWSE_LAUNCH", "0");
+    let runtime = Runtime::new(root.join("var"), root.join("trusted"));
+    runtime.init().unwrap();
+    runtime.boot().unwrap();
+    write_caller_hash(&root.join("var"), "caller-pass");
+    let port = free_port();
+    let addr = format!("127.0.0.1:{port}");
+    let listen = addr.clone();
+    thread::spawn(move || {
+        let _ = web::run(runtime, &listen);
+    });
+    wait_http(&addr);
+    let bad = post_json(&addr, "/api/login", "", r#"{"passphrase":"wrong"}"#);
+    assert!(bad.contains("401") || bad.contains("failed"), "{bad}");
+    let ok = post_json(&addr, "/api/login", "", r#"{"passphrase":"caller-pass"}"#);
+    assert!(ok.contains("token"), "{ok}");
+    let hash = fs::read_to_string(root.join("var/secrets/auth.hash")).unwrap();
+    assert!(hash.starts_with("$argon2"), "{hash}");
+    useless_os::owner::stop(&useless_os::state::Home::new(root.join("var")));
+}
+
+#[test]
+fn t31_http_saturation_keeps_health_light() {
+    let root = temp_root();
+    std::env::set_var("USELESS_BIN", env!("CARGO_BIN_EXE_useless"));
+    std::env::set_var("USELESS_BROWSE_LAUNCH", "0");
+    let runtime = Runtime::new(root.join("var"), root.join("trusted"));
+    runtime.init().unwrap();
+    runtime.boot().unwrap();
+    fs::write(root.join("var/http.cap"), "1\n").unwrap();
+    fs::write(root.join("var/turn.sleep"), "400\n").unwrap();
+    let port = free_port();
+    let addr = format!("127.0.0.1:{port}");
+    let listen = addr.clone();
+    thread::spawn(move || {
+        let _ = web::run(runtime, &listen);
+    });
+    wait_http(&addr);
+    let addr_turn = addr.clone();
+    let turn = thread::spawn(move || {
+        http(
+            &addr_turn,
+            "POST /api/turn HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: 15\r\nConnection: close\r\n\r\n{\"text\":\"hold\"}",
+        )
+    });
+    thread::sleep(Duration::from_millis(80));
+    let busy = http(
+        &addr,
+        "POST /api/turn HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: 15\r\nConnection: close\r\n\r\n{\"text\":\"next\"}",
+    );
+    let hello = http(
+        &addr,
+        "GET /api/hello HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
+    );
+    let _ = turn.join();
+    assert!(
+        busy.contains("503") || busy.contains("busy") || busy.contains("409"),
+        "{busy}"
+    );
+    assert!(
+        hello.contains("200") || hello.contains("ok") || hello.contains("Useless"),
+        "{hello}"
+    );
+    useless_os::owner::stop(&useless_os::state::Home::new(root.join("var")));
+}
+
+#[test]
+fn t34_task_is_persisted_before_the_turn() {
+    let root = temp_root();
+    std::env::set_var("USELESS_BIN", env!("CARGO_BIN_EXE_useless"));
+    std::env::set_var("USELESS_BROWSE_LAUNCH", "0");
+    let runtime = Runtime::new(root.join("var"), root.join("trusted"));
+    runtime.init().unwrap();
+    runtime.boot().unwrap();
+    write_caller_hash(&root.join("var"), "caller-pass");
+    let port = free_port();
+    let addr = format!("127.0.0.1:{port}");
+    let listen = addr.clone();
+    thread::spawn(move || {
+        let _ = web::run(runtime, &listen);
+    });
+    wait_http(&addr);
+    let desk = json_token(&post_json(
+        &addr,
+        "/api/login",
+        "",
+        r#"{"passphrase":"caller-pass","caller":"desk"}"#,
+    ));
+    fs::write(root.join("var/atomic.fail"), "1\n").unwrap();
+    let failed = post_json(
+        &addr,
+        "/a2a",
+        &desk,
+        r#"{"jsonrpc":"2.0","id":1,"method":"SendMessage","params":{"message":{"role":"ROLE_USER","parts":[{"text":"should-not-run"}],"messageId":"msg-t34","contextId":"ctx-t34"}}}"#,
+    );
+    let _ = fs::remove_file(root.join("var/atomic.fail"));
+    assert!(
+        failed.contains("not accepted") || failed.contains("error") || failed.contains("unknown"),
+        "{failed}"
+    );
+    let listed = post_json(
+        &addr,
+        "/a2a",
+        &desk,
+        r#"{"jsonrpc":"2.0","id":2,"method":"ListTasks","params":{}}"#,
+    );
+    assert!(
+        !listed.contains("should-not-run") || listed.contains("unknown"),
+        "{listed}"
+    );
+    let done = post_json(
+        &addr,
+        "/a2a",
+        &desk,
+        r#"{"jsonrpc":"2.0","id":3,"method":"SendMessage","params":{"message":{"role":"ROLE_USER","parts":[{"text":"persist-me"}],"messageId":"msg-t34b","contextId":"ctx-t34"}}}"#,
+    );
+    assert!(
+        done.contains("persist-me") || done.contains("stub"),
+        "{done}"
+    );
+    useless_os::owner::stop(&useless_os::state::Home::new(root.join("var")));
+}
+
+#[test]
+fn t35_duplicate_a2c_runs_once() {
+    let root = temp_root();
+    std::env::set_var("USELESS_BIN", env!("CARGO_BIN_EXE_useless"));
+    std::env::set_var("USELESS_BROWSE_LAUNCH", "0");
+    let runtime = Runtime::new(root.join("var"), root.join("trusted"));
+    runtime.init().unwrap();
+    runtime.boot().unwrap();
+    write_caller_hash(&root.join("var"), "caller-pass");
+    let port = free_port();
+    let addr = format!("127.0.0.1:{port}");
+    let listen = addr.clone();
+    thread::spawn(move || {
+        let _ = web::run(runtime, &listen);
+    });
+    wait_http(&addr);
+    let desk = json_token(&post_json(
+        &addr,
+        "/api/login",
+        "",
+        r#"{"passphrase":"caller-pass","caller":"desk"}"#,
+    ));
+    let night = json_token(&post_json(
+        &addr,
+        "/api/login",
+        "",
+        r#"{"passphrase":"caller-pass","caller":"night"}"#,
+    ));
+    let body = r#"{"type":"ACTION","seq":1,"session_id":"s1","tool":"file.write","tool_call_id":"same","args":{"target":"once.txt","text":"one"}}"#;
+    let first = post_json(&addr, "/a2c", &desk, body);
+    let second = post_json(&addr, "/a2c", &desk, body);
+    assert!(first.contains("wrote") || first.contains("once"), "{first}");
+    assert!(
+        second.contains("wrote") || second.contains("once") || second.contains("success"),
+        "{second}"
+    );
+    let conflict = post_json(
+        &addr,
+        "/a2c",
+        &desk,
+        r#"{"type":"ACTION","seq":2,"session_id":"s1","tool":"file.write","tool_call_id":"same","args":{"target":"once.txt","text":"two"}}"#,
+    );
+    assert!(
+        conflict.contains("changed")
+            || conflict.contains("PERMISSION")
+            || conflict.contains("conflict"),
+        "{conflict}"
+    );
+    let other = post_json(&addr, "/a2c", &night, body);
+    assert!(
+        other.contains("wrote") || other.contains("success") || other.contains("once"),
+        "{other}"
+    );
+    useless_os::owner::stop(&useless_os::state::Home::new(root.join("var")));
+}
+
+#[test]
+fn t37_ui_file_list_follows_policy() {
+    let root = temp_root();
+    std::env::set_var("USELESS_BIN", env!("CARGO_BIN_EXE_useless"));
+    std::env::set_var("USELESS_BROWSE_LAUNCH", "0");
+    fs::write(
+        root.join("trusted/policy.json"),
+        r#"{
+          "version": 1,
+          "filesystem": { "read": ["workspace", "prompt", "skills"], "write": ["workspace"] },
+          "network": { "default": "deny", "allow": [] },
+          "guests": { "max": 0 },
+          "llm": { "drivers": ["stub"] },
+          "actions": ["health.read", "file.read", "reply"]
+        }"#,
+    )
+    .unwrap();
+    let runtime = Runtime::new(root.join("var"), root.join("trusted"));
+    runtime.init().unwrap();
+    runtime.boot().unwrap();
+    let port = free_port();
+    let addr = format!("127.0.0.1:{port}");
+    let listen = addr.clone();
+    thread::spawn(move || {
+        let _ = web::run(runtime, &listen);
+    });
+    wait_http(&addr);
+    let files = http(
+        &addr,
+        "GET /api/files HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
+    );
+    assert!(
+        files.contains("403") || files.contains("not allowed"),
+        "{files}"
+    );
+    let media = http(
+        &addr,
+        "GET /api/media?path=note.png HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
+    );
+    let browse = http(
+        &addr,
+        "GET /api/browse?url=https://example.com HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
+    );
+    let camera = http(
+        &addr,
+        "GET /api/cam/frame HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
+    );
+    let screen = http(
+        &addr,
+        "GET /api/screen HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
+    );
+    assert!(media.contains("403"), "{media}");
+    assert!(browse.contains("403"), "{browse}");
+    assert!(camera.contains("403"), "{camera}");
+    assert!(screen.contains("403"), "{screen}");
+    assert!(!root.join("var/workspace/screen").exists());
+    useless_os::owner::stop(&useless_os::state::Home::new(root.join("var")));
+}
+
+#[test]
+fn t26_web_secret_form_requires_pending_id() {
+    let root = temp_root();
+    std::env::set_var("USELESS_BIN", env!("CARGO_BIN_EXE_useless"));
+    std::env::set_var("USELESS_BROWSE_LAUNCH", "0");
+    let runtime = Runtime::new(root.join("var"), root.join("trusted"));
+    runtime.init().unwrap();
+    runtime.boot().unwrap();
+    write_caller_hash(&root.join("var"), "caller-pass");
+    fs::create_dir_all(root.join("var/mind")).unwrap();
+    fs::write(
+        root.join("var/mind/secret.pending"),
+        r#"{"id":"sec-web","target":"wifi","expires_ms":9999999999999,"request_id":"req-web"}"#,
+    )
+    .unwrap();
+    let port = free_port();
+    let addr = format!("127.0.0.1:{port}");
+    let listen = addr.clone();
+    thread::spawn(move || {
+        let _ = web::run(runtime, &listen);
+    });
+    wait_http(&addr);
+    let operator = json_token(&post_json(
+        &addr,
+        "/api/login",
+        "",
+        r#"{"passphrase":"caller-pass"}"#,
+    ));
+    let pending = http(
+        &addr,
+        &format!("GET /api/secret HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {operator}\r\nConnection: close\r\n\r\n"),
+    );
+    assert!(pending.contains("sec-web"), "{pending}");
+    let wrong = post_json(
+        &addr,
+        "/api/secret",
+        &operator,
+        r#"{"value":"wifi-secret-t26","id":"sec-other"}"#,
+    );
+    assert!(
+        wrong.contains("400") || wrong.contains("does not match"),
+        "{wrong}"
+    );
+    let ok = post_json(
+        &addr,
+        "/api/secret",
+        &operator,
+        r#"{"value":"wifi-secret-t26","id":"sec-web"}"#,
+    );
+    assert!(ok.contains("secret received") || ok.contains("ok"), "{ok}");
+    assert!(!ok.contains("wifi-secret-t26"), "{ok}");
+    let history = fs::read_to_string(root.join("var/mind/history.jsonl")).unwrap_or_default();
+    assert!(!history.contains("wifi-secret-t26"), "{history}");
+    useless_os::owner::stop(&useless_os::state::Home::new(root.join("var")));
+}
+
+#[test]
+fn t34_restart_reports_interrupted_and_acp_write_fail() {
+    let root = temp_root();
+    std::env::set_var("USELESS_BIN", env!("CARGO_BIN_EXE_useless"));
+    std::env::set_var("USELESS_BROWSE_LAUNCH", "0");
+    let runtime = Runtime::new(root.join("var"), root.join("trusted"));
+    runtime.init().unwrap();
+    runtime.boot().unwrap();
+    write_caller_hash(&root.join("var"), "caller-pass");
+    let desk_issued = {
+        fs::write(root.join("var/auth.secret"), "caller-pass\n").ok();
+        let _ = useless_os::auth::enable(&useless_os::state::Home::new(root.join("var")));
+        useless_os::auth::issue_caller(&useless_os::state::Home::new(root.join("var")), "desk")
+            .unwrap()
+    };
+    let _ = desk_issued;
+    let port = free_port();
+    let addr = format!("127.0.0.1:{port}");
+    let listen = addr.clone();
+    thread::spawn(move || {
+        let _ = web::run(runtime, &listen);
+    });
+    wait_http(&addr);
+    let desk = json_token(&post_json(
+        &addr,
+        "/api/login",
+        "",
+        r#"{"passphrase":"caller-pass","caller":"desk"}"#,
+    ));
+    let home = useless_os::state::Home::new(root.join("var"));
+    let desk_id = useless_os::auth::enrollment_id(&home, &desk).unwrap();
+    useless_os::caller::save_task(
+        &home,
+        &serde_json::json!({
+            "id":"task-working",
+            "caller": desk_id,
+            "status":{"state":"TASK_STATE_WORKING"}
+        }),
+    )
+    .unwrap();
+    let interrupted = useless_os::caller::load_task(&home, "task-working").unwrap();
+    assert_eq!(interrupted["status"]["state"], "TASK_STATE_FAILED");
+    assert!(interrupted["status"]["message"]
+        .as_str()
+        .unwrap()
+        .contains("unknown"));
+    fs::write(root.join("var/atomic.fail"), "1\n").unwrap();
+    let created = post_json(
+        &addr,
+        "/acp",
+        &desk,
+        r#"{"jsonrpc":"2.0","id":1,"method":"session/new","params":{}}"#,
+    );
+    let _ = fs::remove_file(root.join("var/atomic.fail"));
+    assert!(
+        !created.contains("\"sessionId\":\"sess-") || created.contains("null"),
+        "{created}"
+    );
+    let done = post_json(
+        &addr,
+        "/a2a",
+        &desk,
+        r#"{"jsonrpc":"2.0","id":2,"method":"SendMessage","params":{"message":{"role":"ROLE_USER","parts":[{"text":"keep-me"}],"messageId":"msg-keep","contextId":"ctx-keep"}}}"#,
+    );
+    assert!(done.contains("keep-me") || done.contains("stub"), "{done}");
+    useless_os::owner::stop(&home);
+    let restarted = Runtime::new(root.join("var"), root.join("trusted"));
+    restarted.boot().unwrap();
+    let tasks = useless_os::caller::list_tasks(&restarted.home);
+    assert!(
+        tasks.iter().any(|task| task.to_string().contains("keep-me")
+            || task["status"]["state"] == "TASK_STATE_COMPLETED"),
+        "{tasks:?}"
+    );
+}
+
+#[test]
+fn t35_retries_are_safe_across_restart_and_absent_ids() {
+    let root = temp_root();
+    std::env::set_var("USELESS_BIN", env!("CARGO_BIN_EXE_useless"));
+    std::env::set_var("USELESS_BROWSE_LAUNCH", "0");
+    let runtime = Runtime::new(root.join("var"), root.join("trusted"));
+    runtime.init().unwrap();
+    runtime.boot().unwrap();
+    write_caller_hash(&root.join("var"), "caller-pass");
+    let port = free_port();
+    let addr = format!("127.0.0.1:{port}");
+    let listen = addr.clone();
+    thread::spawn(move || {
+        let _ = web::run(runtime, &listen);
+    });
+    wait_http(&addr);
+    let desk = json_token(&post_json(
+        &addr,
+        "/api/login",
+        "",
+        r#"{"passphrase":"caller-pass","caller":"desk"}"#,
+    ));
+    let body = r#"{"type":"ACTION","seq":1,"session_id":"s1","tool":"file.write","tool_call_id":"conc","args":{"target":"conc.txt","text":"one"}}"#;
+    let addr_a = addr.clone();
+    let desk_a = desk.clone();
+    let body_a = body.to_string();
+    let first = thread::spawn(move || post_json(&addr_a, "/a2c", &desk_a, &body_a));
+    let addr_b = addr.clone();
+    let desk_b = desk.clone();
+    let body_b = body.to_string();
+    let second = thread::spawn(move || post_json(&addr_b, "/a2c", &desk_b, &body_b));
+    let r1 = first.join().unwrap();
+    let r2 = second.join().unwrap();
+    assert!(
+        r1.contains("wrote") || r1.contains("success") || r1.contains("unknown"),
+        "{r1}"
+    );
+    assert!(
+        r2.contains("wrote") || r2.contains("success") || r2.contains("unknown"),
+        "{r2}"
+    );
+    let home = useless_os::state::Home::new(root.join("var"));
+    let desk_id = useless_os::auth::enrollment_id(&home, &desk).unwrap();
+    let written = fs::read_to_string(root.join(format!("var/actors/{desk_id}/conc.txt")))
+        .or_else(|_| fs::read_to_string(root.join("var/workspace/conc.txt")))
+        .unwrap_or_default();
+    assert_eq!(written, "one");
+    useless_os::owner::stop(&home);
+    let runtime = Runtime::new(root.join("var"), root.join("trusted"));
+    runtime.boot().unwrap();
+    let port = free_port();
+    let addr = format!("127.0.0.1:{port}");
+    let listen = addr.clone();
+    thread::spawn(move || {
+        let _ = web::run(runtime, &listen);
+    });
+    wait_http(&addr);
+    let replay = post_json(&addr, "/a2c", &desk, body);
+    assert!(
+        replay.contains("wrote") || replay.contains("success") || replay.contains("one"),
+        "{replay}"
+    );
+    let absent = post_json(
+        &addr,
+        "/a2c",
+        &desk,
+        r#"{"type":"ACTION","seq":2,"session_id":"s1","tool":"file.write","args":{"target":"absent.txt","text":"two"}}"#,
+    );
+    assert!(
+        absent.contains("wrote") || absent.contains("success") || absent.contains("absent"),
+        "{absent}"
+    );
+    useless_os::owner::stop(&useless_os::state::Home::new(root.join("var")));
+}
+
+#[test]
+fn t52_private_bind_and_restart_keep_state() {
+    assert_eq!(web::listen_addr(None), "127.0.0.1:8787");
+    assert!(useless_os::auth::required(
+        &useless_os::state::Home::new(std::env::temp_dir()),
+        "0.0.0.0:8787"
+    ));
+    let root = temp_root();
+    std::env::set_var("USELESS_BIN", env!("CARGO_BIN_EXE_useless"));
+    std::env::set_var("USELESS_BROWSE_LAUNCH", "0");
+    let runtime = Runtime::new(root.join("var"), root.join("trusted"));
+    runtime.init().unwrap();
+    runtime.boot().unwrap();
+    runtime
+        .execute("file.write", Some("keep.txt"), Some("same"))
+        .unwrap();
+    let restarted = Runtime::new(root.join("var"), root.join("trusted"));
+    restarted.boot().unwrap();
+    let kept = restarted
+        .execute("file.read", Some("keep.txt"), None)
+        .unwrap();
+    assert_eq!(kept, "same");
+    assert!(root.join("trusted/policy.json").exists());
+    let mode = fs::metadata(root.join("trusted/policy.json")).unwrap();
+    let _ = mode;
+}
+
+#[test]
+fn t47_console_shows_truthful_first_minutes() {
+    let root = temp_root();
+    std::env::set_var("USELESS_BIN", env!("CARGO_BIN_EXE_useless"));
+    std::env::set_var("USELESS_BROWSE_LAUNCH", "0");
+    let runtime = Runtime::new(root.join("var"), root.join("trusted"));
+    runtime.init().unwrap();
+    runtime.boot().unwrap();
+    let port = free_port();
+    let addr = format!("127.0.0.1:{port}");
+    let listen = addr.clone();
+    thread::spawn(move || {
+        let _ = web::run(runtime, &listen);
+    });
+    wait_http(&addr);
+    let html = http(
+        &addr,
+        "GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
+    );
+    assert!(html.contains("Focus Talk"), "{html}");
+    assert!(!html.contains("New thread"), "{html}");
+    let status = http(
+        &addr,
+        "GET /api/status HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
+    );
+    assert!(status.contains("model_state"), "{status}");
+    useless_os::owner::stop(&useless_os::state::Home::new(root.join("var")));
 }

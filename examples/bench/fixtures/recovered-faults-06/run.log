@@ -1,0 +1,5 @@
+04:15 start bench-sable-recovered-faults-06
+04:16 gauge noisy
+04:17 gauge stable
+04:19 vacuum lost
+04:20 abort

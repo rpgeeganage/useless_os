@@ -1,0 +1,4 @@
+evidence: rail sagged; rail recovered; power brownout
+unresolved cause: power brownout
+recovered issue: rail sagged
+uncertainty: none

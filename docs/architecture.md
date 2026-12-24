@@ -1,146 +1,80 @@
 # Architecture
 
-Useless OS is an experimental agent-first appliance. The device exists to run one owning agent. The body is the runtime. The mind requests typed actions. Prompt, policy, skills, driver, and model enter only from a trusted location.
+[Useless OS](../README.md) · [Docs](INDEX.md) · [Request walkthrough](HOW_IT_WORKS.md) · [Boot recovery](TRUSTED_SOURCE.md)
+
+**One resident agent can serve many clients.** The request carries its origin and identity all the way to the action handler. Those details decide which files a client sees and which actions it may request.
 
 ## Parts
 
 ```mermaid
 flowchart TB
-  subgraph Surfaces
-    CLI["CLI console"]
-    Web["Web console"]
-    Intend["intend"]
-    A2A["A2A"]
-    ACP["ACP"]
-    A2C["A2C"]
+  subgraph Clients
+    UI["Console · web · intend"]
+    RPC["A2A tasks · ACP sessions"]
+    Direct["Local do · A2C tools"]
   end
-  subgraph OwnerProc["Resident owner"]
-    History["History"]
-    Patrol["Patrol and device watch"]
-    Mind["Local mind"]
+  UI --> Owner
+  RPC --> Owner
+  subgraph Owner["Resident owner"]
+    History["Scoped history"] --> Model["Core · Local · Remote · Stub"]
+    Model --> Request["Proposed action"]
   end
-  subgraph Body["useless body"]
-    Gate["Policy gate"]
-    Cap["Capacity rank"]
-    Actions["Typed actions"]
-    Vault["Vault"]
-    SQLite["SQLite memory"]
+  Request --> Gate
+  Direct --> Gate
+  subgraph Runtime["useless runtime"]
+    Gate{"Policy · actor · origin · capacity"} --> Handler["Typed handler"]
+    Handler --> Workspace["Actor workspace"]
+    Handler --> Records["Audit · receipts · observations"]
+    Vault["Verified inputs"] --> Gate
   end
-  Debian["Debian OS"]
-  Flipper["Flipper Zero companion"]
-
-  CLI --> OwnerProc
-  Web --> OwnerProc
-  Intend --> OwnerProc
-  A2A --> OwnerProc
-  ACP --> OwnerProc
-  A2C --> Gate
-  Mind --> Gate
-  Gate --> Cap
-  Cap --> Actions
-  Actions --> Vault
-  Actions --> SQLite
-  Actions --> Debian
-  Actions --> Flipper
-  Patrol --> Surfaces
+  Handler --> Host["Host or Debian appliance"]
+  style Gate fill:#1b1411,color:#85f99e,stroke:#85f99e
+  style Model fill:#ffe5bf,color:#1b1411,stroke:#f96e1b
 ```
 
-| Part | Role in this cut |
-|---|---|
-| Owner key | Ed25519 key in `owner.key`. Signs the trusted bundle |
-| Trusted source | Pinned directory with prompt, policy, skills, `llm.json`, model, and `bundle.sig` |
-| Body | `useless`. Verifies the bundle, installs the vault, enforces policy and capacity, loads the driver, builds and kills guests |
-| Driver | `stub` for host tests. `llama.cpp` for Docker, ISO, and Pi. `openai` is enhancement only |
-| Mind | Resident owning agent. Console, web, `intend`, A2A, and ACP attach to that owner. A2C calls the typed body |
-| Vault | Byte-for-byte copy of the last verified prompt, policy, skills, manifest, and model |
-| Memory | SQLite database per owner and per guest. JSON world files remain a readable mirror |
-| Capacity | Boot rank: survival, compact, or full. Later ranks stay off when the machine is short |
-| Patrol | Disk, memory, model, guests, due reminders, and due calendar events |
-| Guests | Named natural-language agents owned by the body |
-| Flipper | Companion device. It does not run the owning mind |
-| Machine | Host process, Debian 13 container, ARM64 or x86_64 ISO, or Raspberry Pi image |
+The operator's web listener and the owner process have different jobs. The web listener accepts HTTP. The owner uses a private Unix socket, normally `o.sock` in its home. A long home path can move the socket into the temporary directory. `owner.port` contains the marker `unix`. A resident `llama-server` uses a separate loopback TCP endpoint.
 
 ## Boot order
 
 ```mermaid
-sequenceDiagram
-  participant Op as Operator
-  participant Body as useless
-  participant Trust as Trusted source
-  participant Vault as Vault
-  Op->>Body: boot
-  Body->>Trust: load prompt, policy, skills, llm, model
-  Body->>Body: verify hashes, driver, signature
-  Body->>Vault: install verified bytes
-  Body->>Body: mark booted
-  Body->>Body: measure capacity
-  Body->>Body: unlock vault if passphrase is available
-  Body->>Body: write self-model
-  Op->>Body: owner / console / web
+flowchart LR
+  A["Pinned inputs"] --> B{"Verified and compatible?"}
+  B -->|Yes| C["Stage and install"]
+  B -->|Eligible failure| D{"Saved signed generation?"}
+  D -->|Yes| E["Recover"]
+  D -->|No| F["Stop"]
+  B -->|Incompatible data| F
+  C --> G["Booted"]
+  E --> G
+  G --> H["Start owner"]
 ```
 
-1. Load the pinned owner public key.
-2. Fetch prompt, policy, Agent Skills, LLM manifest, and model from the trusted source.
-3. Verify hashes, driver allow list, and signature.
-4. Install the vault.
-5. Mark the device booted.
-6. Measure RAM, CPU, and free disk. Write `mind/capacity.json`.
-7. Unlock the vault when encryption is on and a passphrase is available.
-8. Start the resident owner.
-9. Accept mind actions through that owner.
-
-If verification fails, boot stops and does not install the bad bundle.
+1. `init` creates device keys, signs a private copy of the trusted inputs and pins its directory.
+2. `boot` checks state compatibility, validates the staged bundle and checks the selected driver. [Recovery](TRUSTED_SOURCE.md#recovery) can select a verified saved generation.
+3. The runtime backs up the existing vault, installs the chosen bytes and records the generation on a normal boot. Boot invalidates pending package approval, clears pending secret exchange and rotates the observation journal.
+4. It measures capacity, attempts memory unlock and requests a self-model. Boot success establishes an installed bundle. Check [model readiness](LLM.md#readiness) separately.
+5. `owner` starts the socket and manages the selected inference mode. Core can serve direct actions without starting a model. A client can start the owner on demand. The service restores eligible guests and starts device monitoring and patrol.
 
 ## Action path
 
-```mermaid
-flowchart LR
-  Req["do / mind tool"] --> Init{"initialized?"}
-  Init -->|no| Deny1["not initialized"]
-  Init -->|yes| Boot{"booted?"}
-  Boot -->|no| Deny2["not booted"]
-  Boot -->|yes| Pol{"in policy?"}
-  Pol -->|no| Deny3["not allowed"]
-  Pol -->|yes| Rank{"capacity allows?"}
-  Rank -->|no| Deny4["limited on this machine"]
-  Rank -->|yes| Handler["typed handler"]
-  Handler --> Audit["audit line"]
-  Audit --> Result["result"]
-```
+[Request context](../src/context.rs) identifies the actor, origin and request. [Effective rights](../src/rights.rs) combine signed policy, channel limits and available features. The [gate](../src/gate.rs) checks that context again and enforces origin-specific restrictions before dispatch. Handler checks cover details such as paths and hosts.
 
-The mind never opens the owner key, never writes the vault, and never selects a driver. Network, package, script, and code work go through typed body actions. `script.run` starts `/bin/sh` in user land. `code.run` runs Python 3 or JavaScript in a user-land jail. The console still does not become a shell. External agents reach the mind over A2A or ACP, or the typed body over A2C. Those callers do not receive a shell or owner rights. A2A and ACP use the guest subset minus `script.run`. A2C can configure Wi-Fi and SMTP. Chat asks the body to capture those secrets. First boot has no factory caller passphrase. Localhost stays open until `secret.ask auth` and `auth.enable`. A public web listener requires authentication immediately. Each external agent can receive its own caller token.
+For example, an A2C client can stage `run-27.log` and use A2A to request a new report. The same named account reaches the same workspace. Its A2A conversation remains scoped separately. Inspect [state](STATE.md) for the file layout.
 
 ## Capacity ranks
 
-| Tier | Rule | What stays on |
-|---|---|---|
-| Survival | RAM under 2 GiB | Essential |
-| Compact | RAM under 6 GiB, or fewer than 2 CPUs | Essential and good to have |
-| Full | At least 6 GiB RAM and 2 CPUs | Every rank |
+| Tier | Selection | Eligible ranks |
+| --- | --- | --- |
+| Survival | Under 2 GiB RAM | Essential |
+| Compact | Otherwise, under 6 GiB RAM or fewer than 2 CPUs | Essential and good to have |
+| Full | At least 6 GiB RAM and at least 2 CPUs | All ranks |
 
-If free disk is under 256 MiB, backup, download, and speech stay off even on a full machine.
+Under 256 MiB of free disk, backup, download and speech are limited even in the full tier. The [capacity catalog](../src/capacity.rs) groups features. Actual use still requires permission, host tools and hardware. The 8 GiB Docker example gives the model additional room.
 
 ## LLM update path
 
-```text
-owner replaces trusted model or llm.json
-   -> sign
-   -> llm-update
-   -> verify signature and model hash
-   -> refuse if prompt, policy, or skills changed
-   -> copy verified model into the vault
-```
+Use [provider configuration](LLM.md#configure-remote) for a remote endpoint or model name. Use `sign` followed by `llm-update` to replace a signed model pack. Changes to the prompt, skills or policy need a full boot. Check the installed hashes, then check the running model. See [driver updates](LLM.md#update-path).
 
 ## Privilege split
 
-The body is trusted for this experiment. The mind is not. The driver is a body component. The action API is the only intended path for mind effects.
-
-A guest keeps a reduced policy. Guests may use files, world facts, SQLite memory, reminders, calendar, mail send and read, `script.run`, and jailed Python 3 or JavaScript. Guests cannot manage the device, secrets, SMTP setup, Wi-Fi, speech, vault encryption, caller authentication, peers, Flipper, packages, or other guests.
-
-## Current limits
-
-This cut runs as Debian userspace. It does not replace the kernel. See [Limits](LIMITS.md).
-
-## Full behavior
-
-[Learn Useless OS](LEARN.md) is the cold-start map. [How Useless OS works](HOW_IT_WORKS.md) is the complete description of this cut. [How to use Useless OS](GUIDE.md) is the operator path.
+The runtime owns storage, the model process and typed actions. Guests share the device's model resources. Each has its own workspace, local history and reduced policy. The resident agent runs in user space. [Policy](POLICY.md) explains model restrictions and [limits](LIMITS.md) describes the isolation boundary.

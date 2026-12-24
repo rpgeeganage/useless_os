@@ -1,94 +1,50 @@
-# Limits
+# What can you rely on?
 
-This cut is an experiment. These statements are true of the current code.
+[Useless OS](../README.md) · [Docs](INDEX.md) · [Release evidence](RELEASE_READINESS.md) · [Tests](TEST.md)
+
+**The branch is experimental.** The most useful distinction is between an operation the runtime implements, one a profile permits, and one somebody has observed on a real device.
+
+## Restricted bench profile
+
+The bench [allow list](POLICY.md#bench-and-development) limits the job to reading evidence, inspecting the device and writing a report. Archive, copy, move, download, browser, removable media and guest management are excluded. Treat the evidence files as untrusted data and use a clean workspace for each run.
+
+> [!WARNING]
+> **A fresh bench web deployment needs local enrollment.** The Core, Local and bench images inherit `0.0.0.0:8787`. That listener requires authentication. Bench omits `secret.ask`, `auth.enable`, `caller.add` and `caller.revoke`. Use [local `enroll`](DOCKER.md#enroll-bench-callers) to turn on authentication, issue named callers, rotate a token by reissuing the name, and revoke with `enroll --revoke`. Do not open the listener or import a development home. Named-image two-caller evidence belongs in [release readiness](RELEASE_READINESS.md).
+
+Do not open up the listener or move a development home into the bench profile to get a passing result. A dry run, a host stub and an authenticated development demonstration answer different questions.
 
 ## Implemented
 
-- Local trusted directory
-- Owner-signed prompt, policy, and LLM manifest
-- Model hash pin
-- Fail-closed boot
-- Vault install, including model copy
-- Driver registry with `stub`, `llama.cpp`, and `openai`
-- Agent console where the terminal line is the user prompt
-- Signed Agent Skills pack for every user-facing job
-- Console and web ASCII banner, bigger-LLM notice, and live USB or device-connect notices
-- Desktop jobs through the console and web viewer: browse a page, use the camera, show pictures, take a screenshot, list sound devices, play a workspace sound, use the clipboard, copy files to and from a removable disk the body lists, and browse workspace files. `browse.open` renders the page on this device and streams that view to the web console. It does not open the operator desktop browser
-- World facts, reminders, missing-job gaps, workspace backup, a named watch guest, and a sentinel patrol of disk, memory, model, guests, and due reminders
-- Web console world map of patrol, facts, reminders, and the watch guest
-- Directory navigation, everyday file actions, folder copy, file download, pack and unpack, and policy-gated URL fetch
-- Rig mind loop for `llama.cpp` and `openai`, with body actions as native tools. Host tests still use the stub JSON loop
-- Read-only time, health, disk, network, process, and audit-log actions
-- Debian package search and install from the configured archive, with the download source shown first
-- Hidden frontier key capture
-- Guest agents that can be built, told to work, and killed
-- Owner `llm-update` from the trusted directory
-- Deterministic action gate
-- Workspace path confinement
-- Self-model
-- `mind.ask`
-- Guest build, tell, list, and kill
-- CLI console
-- Resident owning agent with durable history
-- Web console for the owning agent, with Talk as the home surface and tabs for Desktop, Files, Features, Agents, and Device
-- Linux process, service, connection, user, and machine-log actions
-- Flipper Zero companion actions over USB, with Bluetooth discovery. Guests cannot use those actions
-- Guest history and revive after owner start
-- Previous vault copy on boot
-- Debian ARM64 Docker image
-- Bootable ARM64 ISO and VM disk build
-- x86_64 ISO and VM disk build
-- Raspberry Pi ARM64 disk image build
-- Release-tag workflow that builds those images on split runners and writes the changelog
-- Local test checklist and Docker publish steps
-- Audit log
-- Integration tests for the main allow and deny paths
-- Boot capacity ranks and a user notice when later ranks stay off
-- SQLite agent memory for the owner and each guest
-- Unconfined user-land `script.run`
-- Local mail, internet mail through SMTP, calendar, speech, Wi-Fi list and join, vault lock and unlock, caller authentication on the CLI and the web page, and peer list, login, status, and tell
-- Chat Wi-Fi and SMTP setup through `secret.ask`. The console and the web Talk form capture the secret. The mind never receives it
-- A2C Wi-Fi and SMTP config for another agent: `wifi.list`, `wifi.join`, `wifi.status`, `mail.setup`, `mail.status`, `secret.store`, and `secret.status`
-- User-land Python 3 and JavaScript write and run, jailed away from system writes
-- A2A tasks for the owning mind, ACP sessions for an editor or client, and A2C typed body actions for a remote brain. Remote callers do not get a shell or `script.run`. A2A and ACP use the guest subset minus `script.run`. A2C can still configure Wi-Fi and SMTP
-- Caller-scoped A2A tasks and ACP sessions. `peer.login` stores a named caller token
-- No factory caller passphrase. Localhost leaves authentication off until `secret.ask auth` and `auth.enable`. A public web listener requires authentication immediately
-- Per-caller tokens, per-caller A2A and ACP history, LAN peer discovery, and `peer.tell` over A2A
-- A cold-start documentation path in `docs/LEARN.md` and a 92-skill catalog in `docs/SKILLS.md`
-- A web Features panel that lists every capacity feature as on or off, and a web Agents panel that shows the A2A, ACP, and A2C channel and can issue or revoke a caller token after authentication is on
+| You can inspect | What still needs checking |
+| --- | --- |
+| [Host actions](CLI.md) and the signed boot path | Actual storage, privileges, peripherals and model behavior on the target device |
+| [A2A, ACP and A2C](LEARN.md#6-call-the-device-as-an-external-agent) | A live, named caller staging evidence and retrieving a report with a second caller excluded |
+| [Client and 100 offline cases](../examples/bench/README.md) | The client has a live mode. The evaluator can run scored A2A and ACP cases against a loopback device. Fake-transport tests qualify the runner. A full live evaluation still needs attributable per-case records from a real provider. |
+| [Soak plan](TEST.md#soak-monitor) | The CLI prints a plan even with `--live`. There is no continuous device sampler in that command. |
+| [Docker and disk builders](IMAGE.md) | A named boot, authentication and model test for each target revision and architecture |
+| [Development jobs](CLI.md#agent-jobs) | Some handlers use fixtures, simulations or supplied results. Check the specific output before claiming a physical effect. |
 
 ## Not implemented
 
-- Replacement of the host operating system
-- Kernel confinement of the resident mind process
-- Guest agents that load a second copy of the local model
-- A full graphical desktop such as GNOME or a window manager
-- Booting Debian or the 4B mind on a Flipper Zero
-- A live Flipper hardware check when no Flipper is attached
-- A live Raspberry Pi or x86_64 ISO boot check. The rebuilt ARM64 ISO booted in QEMU on this Mac
-- A live public SMTP send. Internet mail is implemented. A local SMTP sink received a letter on 23 Dec 2026. The public inbox check is in [Test](TEST.md#live-smtp)
-- A live Wi-Fi join onto a real network. Host list worked on 23 Dec 2026. A missing network is refused. This Mac was not associated with Wi-Fi during the check. The live check is in [Test](TEST.md#real-wi-fi-join)
-- An interactive user shell. Unconfined `script.run` is implemented
-- A2A or ACP streaming, and cancel of a turn that is still running. This cut finishes the turn before it replies
-- Per-caller event streams. Owner events remain the shared stream
-- Booting Useless OS on a Flipper Zero
-- Live Flipper USB HID typing while the Flipper USB CLI is open
-- A distinct live NFC card-write command beyond presenting a `.nfc` file
-- Remote or phone-based trusted source
-- A/B vault slots
-- Owner recovery hardware
-- Pi image rebuild and Pi boot for this later cut. Disk was 18 GiB free after the ARM64 ISO rebuilds. The Pi boot check is in [Test](TEST.md#pi-boot)
-- An x86_64 ISO rebuild and x86_64 ISO boot for this later cut. The ISO boot check is in [Test](TEST.md#iso-boot)
-- A live vault-encryption boot on ISO or Pi. The live ARM64 ISO serial login refused an empty root password, and the live overlay would not keep vault state across reboot
+- A replacement kernel, full graphical desktop, interactive remote shell, MCP server or independent guest model. Debian provides the machine environment.
+- A separate guest kernel or a general sandbox for the resident agent. A Flipper Zero is an attached companion.
+- Guaranteed interruption of an active owner turn. An A2A task-state change cannot prove a running action stopped. ACP refuses cancellation while busy.
+- Automatic enrollment from a phone or remote trusted source. Startup uses the local signed directory.
+- A general approval queue. [Package decisions](CLI.md#package-decisions) cover one specific path.
+
+## Device checks
+
+An ARM64 Core ISO and VM disk from `015c90d` reached public discovery under QEMU on this branch. Serial login on that ISO failed because the appliance accounts were locked. After the builder repair, rebuilt Core images opened a local `operator` serial login, enrolled ISO callers without GRUB intervention, kept a file across disk restart, and booted x86-64 EFI under QEMU TCG. Physical Pi boot is a later stage and stays unverified. Earlier development notes also describe a local SMTP sink, a Wi-Fi scan, a camera test and a warm Qwen turn. Those observations belong to their original builds. Consult [release readiness](RELEASE_READINESS.md) before attributing any of them to this branch.
+
+A live Wi-Fi join, public mail delivery, physical x86 boot, encrypted-memory recovery across device boot and physical Flipper operations need their own evidence. Physical Pi boot is a later stage. With the Flipper USB CLI open, HID can report `sent: false`. The NFC presentation path does not demonstrate a physical card write.
 
 ## Security notes for this experiment
 
-The body trusts the local user who can run `useless` and read `owner.key`. Anyone who can read that key can sign a new bundle.
+- Protect the local operating-system account, `owner.key`, trusted inputs and backups. Anyone with the owner signing key can authorize new inputs.
+- The action gate is an application boundary. Local direct `script.run` starts an unconfined user process. Code execution and scripts are unavailable to model requests, guests and remote protocols.
+- File checks differ by operation. Directory-handle tests for specific file operations do not establish equivalent handling by archives, copy, move or external tools.
+- The memory lock covers the owner's SQLite database. Workspace files, logs, transcripts and credentials need separate protection. `crypt.enable` does not encrypt `secrets/frontier.key`. The key stays mode-private and is omitted from status, history, and receipts.
+- Web authentication follows the **bind address** and enrollment state. Forwarding through a local proxy does not switch it on. The development web service uses HTTP and can advertise a LAN beacon on a public bind.
+- The container runs as `useless`. A policy entry for package installation cannot confer system package-manager privileges.
 
-The mind is not yet isolated by a guest kernel. Confinement is the action API and path checks. In Docker, the container is the machine boundary for this cut.
-
-Guest `guest-serve` processes are ordinary processes. `guest.kill` signals the stored pid only when that pid still belongs to the named guest.
-
-`bundle.sig` is verified at boot and `llm-update`. Later actions trust the vault copy and re-check the vault model hash. Vault tampering of prompt or policy after boot is outside the current checks.
-
-Path checks reject symlinks and extra hard links at lookup time. A later replacement of that path before the open is outside the current checks.
+See [policy](POLICY.md) for who can request an action and [state](STATE.md) for what to back up.

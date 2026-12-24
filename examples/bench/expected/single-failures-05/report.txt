@@ -1,0 +1,4 @@
+evidence: 07:33 heater overshoot
+unresolved cause: heater overshoot
+recovered issue: none
+uncertainty: none

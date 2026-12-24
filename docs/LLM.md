@@ -1,67 +1,85 @@
-# LLM drivers
+# Which model is answering?
 
-The mind is a model loaded by a driver. The body owns driver selection and model bytes.
+[Useless OS](../README.md) · [Docs](INDEX.md) · [Build the image](DOCKER.md) · [Signed inputs](TRUSTED_SOURCE.md)
 
-```mermaid
-flowchart LR
-  Turn["Owner turn"] --> Local{"signed driver"}
-  Local -->|stub| Stub["Host stub"]
-  Local -->|llama.cpp| Llama["Resident llama-server or llama-cli"]
-  Llama --> Enhance{"mind.enhance and key stored?"}
-  Enhance -->|yes| Frontier["openai enhancement"]
-  Enhance -->|no| Llama
-```
+An echo proves that a prompt reached the test driver. A live investigation also needs a configured provider and a report you can read back. Check the [run 27 walkthrough](../examples/bench/README.md) for the difference.
 
 ## Manifest
 
-`llm.json` is part of the trusted source:
+| Manifest | Selected driver | Context | Max tokens | Threads |
+| --- | --- | ---: | ---: | ---: |
+| [Development host](../trusted/llm.json) | `stub` | 8192 | 512 | 4 |
+| [Development image](../image/llm.json) | `llama.cpp` | 32768 | 512 | 4 |
+| [Core image](../image/llm.core.json) | `none` | 8192 | 512 | 4 |
+| [Bench image](../profiles/bench/llm.json) | `llama.cpp` | 16384 | 512 | 4 |
 
-```json
-{
-  "version": 1,
-  "driver": "llama.cpp",
-  "model": {
-    "name": "Qwen3-4B-Instruct-2507",
-    "file": "models/mind.gguf",
-    "sha256": "<64 hex chars>"
-  },
-  "runtime": {
-    "context": 16384,
-    "max_tokens": 512,
-    "threads": 4
-  }
-}
-```
+Local image manifests pin the Qwen3-4B-Instruct-2507 GGUF. The Core image has no engine and no weights. Set `USELESS_CORE=1` on the ISO and Pi builders to package that Core image. Local builders still require the pinned pack. The [bench stub](../profiles/bench/llm.stub.json) is for fixtures.
 
-The Docker, ISO, and Pi manifests use context `16384` and `max_tokens` `512`, so the local mind can hold the skill catalog and a turn. The host stub manifest can stay smaller. If `runtime` is omitted, the body defaults to context `2048`, `max_tokens` `512`, and `4` threads.
+Local and stub manifests name a relative model file and its SHA-256. Keep that file under the trusted directory. Core uses an empty file path. Missing runtime settings default to a 2048-token context, 512 output tokens and four threads. [Driver implementation](../src/llm.rs)
 
-`file` must be a relative path inside the trusted directory. Symlinks, hard links, absolute paths, and `..` are rejected. `sha256` must match the file bytes.
+## Modes
+
+| Mode | Signed driver | Reasoning |
+| --- | --- | --- |
+| Core | `none` | Direct actions work. A reasoning request returns `inference_unavailable` until Remote is configured. |
+| Local | `llama.cpp` | Local pack and `llama-server`. |
+| Remote | `openai` or a permitted development build after `llm.configure` | OpenAI-compatible endpoint, model name and optional key. |
+| Stub | `stub` | Host test driver that echoes ordinary prompts. |
+
+Bench stays on `llama.cpp` and forbids remote inference. On development, the [provider checks](../src/provider.rs) allow loopback test endpoints and check other hosts against the network allow list.
 
 ## Registered drivers
 
-| Name | Binary | Use |
-|---|---|---|
-| `stub` | none | Host development and tests |
-| `llama.cpp` | `llama-server` when resident, otherwise `llama-cli` | Docker appliance and real local inference |
-| `openai` | `curl` | Enhancement only. Called by `mind.enhance` after a stored key. It does not replace the local mind |
+- **`none`** is Core. Boot does not require a model file or `llama-cli`.
+- **`stub`** lets host tests exercise prompts and storage without running a live model. Use direct actions for repeatable results.
+- **`llama.cpp`** uses a local model. Boot checks for `llama-cli`. The resident owner starts `llama-server` with `--jinja` and checks its health. Direct completion can use the CLI when there is no resident server.
+- **`openai`** is the OpenAI-compatible remote driver. Development policy may use it as the signed primary driver. Bench excludes it.
 
-Policy `llm.drivers` is the allow list. The signed manifest must name a registered driver that policy allows.
+## Configure Remote
+
+**Remote sends prompts and tool results to the chosen service.** Use a test workspace and check the destination before storing a key. The restricted bench profile excludes Remote. Named clients cannot change the provider.
+
+1. On a development device, open **Device** and choose **Remote**. Enter the provider's OpenAI-compatible base URL and model name. A loopback URL inside Docker points back to the container.
+2. Enter the key in the **API key** field if required. Click **Save**, then **Probe**. The probe sends a small request and can consume provider quota.
+3. Check the active mode, model and reasoning status. Start a new turn with a public test case and inspect the result. A successful probe only checks communication.
+
+For a CLI setup, replace the example endpoint and model first. Use a disposable [development home](LEARN.md#1-what-this-os-is). The first command stores settings. Keep the key out of its JSON.
+
+```sh
+target/debug/useless --home "$DEMO/home" do llm.configure \
+  --text '{"mode":"remote","endpoint":"https://api.example.com/v1","model":"example-model"}'
+target/debug/useless --home "$DEMO/home" do secret.ask frontier
+target/debug/useless --home "$DEMO/home" do llm.probe
+target/debug/useless --home "$DEMO/home" do llm.read
+```
+
+For Core Talk, enter `llm.configure` followed by the same JSON object without shell quoting. The [configuration skill](../trusted/skills/configure-llm/SKILL.md) describes the agent path. Keep keys in the dedicated password field or terminal prompt. `secrets/frontier.key` is separate from `provider.json`. Changing provider mode leaves the stored key on disk.
+
+Development policy may pin `llm.remote_endpoint`, `llm.remote_model`, `llm.input_classes`, `llm.timeout_s` and `llm.cost_budget`. A mismatch, a disallowed input class, or an exhausted budget fails closed.
+
+A public endpoint without a stored key fails closed unless the operator marks the provider keyless. Loopback test endpoints may omit a key.
+
+A remote turn sends one native tool per allowed body action. If that list is longer than 128, the turn sends one `body` dispatcher instead. The dispatcher accepts an allowed action name, plus optional target and text. Bench stays under that limit and keeps one native tool per action. Policy still decides each call. A remote turn uses at least 1024 output tokens so a report write is not cut off by the signed 512-token pack limit. A mind turn may use up to 16 tool rounds.
+
+## Readiness
+
+Run `llm-status` for the installed driver, model name and hashes. Check `do llm.read` where permitted or the operator’s `GET /api/llm` for the active provider. A host with a signed stub manifest can still run a Remote conversation. To inspect the running service use the operator's `GET /api/status` field `model_state` or read `mind/model.state`. The first line is the state. A second line can explain it.
+
+| State | What to do |
+| --- | --- |
+| `Starting` | Wait for loading and health checks. |
+| `Ready` | Run a small real task and retrieve its output. Record the driver and device alongside it. A configured Remote provider also reports Ready. |
+| `Degraded` | Check the reason, binaries and owner log before retrying. A failed probe can leave this state. |
+| `Unavailable` | Core has no provider. Direct actions continue. Configure Remote if policy allows it. |
+| `Stub` | Use the host checks. Record inference as untested. |
+
+The [model supervisor](../src/model.rs) tracks the resident child. A responsive web server or the presence of `owner.port` alone does not establish readiness.
 
 ## Update path
 
-1. Place the new model file in the trusted directory.
-2. Edit `llm.json` with the new driver, name, path, and hash.
-3. Run `useless sign`.
-4. Run `useless llm-update` if prompt, policy, and skills are unchanged.
-5. Run `useless boot` if prompt, policy, or skills also changed.
+1. Stop active turns. Back up the [home and pinned directory](STATE.md#backup-and-restore).
+2. Put the new model in the pinned directory. Review `llm.json`, including its relative file name and expected digest.
+3. Run `sign` for that home. Use `llm-update` when only model inputs changed. Use `boot` when the prompt, skills or policy also changed.
+4. Compare installed hashes and restart the owner to load the chosen model. Check readiness and retrieve a new report before attributing a result to it.
 
-The body copies the verified model into the vault. Later `mind.ask` calls use the vault copy.
-
-## What the mind can do
-
-- `llm.read` reports the loaded driver and hashes.
-- `mind.ask --text "..."` asks the driver.
-- The console and `intend` send the user prompt to the agent. On `llama.cpp` and `openai`, Rig runs that turn and the body actions are native tools. Host tests use the stub driver.
-- The resident `llama-server` starts with `--jinja`.
-
-The mind cannot write `llm.json`, replace weights, or choose a driver.
+The model-only update stages the signed pack, checks the driver, runs `self.read`, then activates. A failed health probe or disposable task restores the previous vault. Remote endpoint and model changes use `llm.configure` and do not rewrite the signed pack. An active turn keeps the provider revision it started with. A later save applies to the next turn.

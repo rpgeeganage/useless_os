@@ -1,0 +1,3 @@
+gas on
+ignition confirmed
+flame stable

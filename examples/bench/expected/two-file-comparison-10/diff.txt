@@ -1,0 +1,1 @@
+difference: operator Lee signed start versus operator Ng signed abort

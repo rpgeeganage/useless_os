@@ -8,8 +8,19 @@ use std::time::{Duration, Instant};
 
 const PINS: &[&str] = &["PA7", "PA6", "PA4", "PB3", "PB2", "PC3", "PC1", "PC0"];
 const IR_PROTOCOLS: &[&str] = &[
-    "NEC", "NECext", "NEC42", "NEC42ext", "Samsung32", "RC6", "RC5", "RC5X", "SIRC", "SIRC15",
-    "SIRC20", "Kaseikyo", "RCA",
+    "NEC",
+    "NECext",
+    "NEC42",
+    "NEC42ext",
+    "Samsung32",
+    "RC6",
+    "RC5",
+    "RC5X",
+    "SIRC",
+    "SIRC15",
+    "SIRC20",
+    "Kaseikyo",
+    "RCA",
 ];
 const IR_REMOTES: &[&str] = &["tv", "audio", "ac", "projector"];
 const BUTTONS: &[&str] = &["up", "down", "left", "right", "back", "ok"];
@@ -66,7 +77,11 @@ pub fn storage(home: &Home, target: Option<&str>) -> Result<String, String> {
         ));
     }
     let port = usb_port(home)?;
-    let listing = cli(&port, &format!("storage list {path}"), Duration::from_secs(5))?;
+    let listing = cli(
+        &port,
+        &format!("storage list {path}"),
+        Duration::from_secs(5),
+    )?;
     Ok(format!(
         "{{\n  \"path\": {},\n  \"listing\": {}\n}}",
         json_str(&path),
@@ -104,7 +119,10 @@ pub fn gpio(home: &Home, target: Option<&str>, text: Option<&str>) -> Result<Str
 
 pub fn nfc_read(home: &Home) -> Result<String, String> {
     if stub_enabled(home) {
-        return Ok("{\n  \"protocol\": \"ISO14443-3A\",\n  \"uid\": \"04 AABBCCDD\",\n  \"stub\": true\n}".into());
+        return Ok(
+            "{\n  \"protocol\": \"ISO14443-3A\",\n  \"uid\": \"04 AABBCCDD\",\n  \"stub\": true\n}"
+                .into(),
+        );
     }
     let port = usb_port(home)?;
     let _ = cli(&port, "nfc", Duration::from_secs(4))?;
@@ -151,7 +169,9 @@ pub fn ir(home: &Home, target: Option<&str>, text: Option<&str>) -> Result<Strin
     match mode.as_str() {
         "rx" => {
             if stub_enabled(home) {
-                return Ok("{\n  \"mode\": \"rx\",\n  \"protocol\": \"NEC\",\n  \"stub\": true\n}".into());
+                return Ok(
+                    "{\n  \"mode\": \"rx\",\n  \"protocol\": \"NEC\",\n  \"stub\": true\n}".into(),
+                );
             }
             let port = usb_port(home)?;
             let reply = cli_interrupt(&port, "ir rx", Duration::from_secs(4))?;
@@ -161,7 +181,9 @@ pub fn ir(home: &Home, target: Option<&str>, text: Option<&str>) -> Result<Strin
             ))
         }
         "tx" => {
-            let payload = text.ok_or_else(|| "ir tx needs protocol address command, or remote signal".to_string())?;
+            let payload = text.ok_or_else(|| {
+                "ir tx needs protocol address command, or remote signal".to_string()
+            })?;
             let command = ir_tx_command(payload)?;
             if stub_enabled(home) {
                 return Ok(format!(
@@ -202,7 +224,9 @@ pub fn subghz(home: &Home, target: Option<&str>, text: Option<&str>) -> Result<S
             ))
         }
         "tx" => {
-            let path = flipper_path(text.ok_or_else(|| "subghz tx needs a Flipper file path".to_string())?)?;
+            let path = flipper_path(
+                text.ok_or_else(|| "subghz tx needs a Flipper file path".to_string())?,
+            )?;
             if stub_enabled(home) {
                 return Ok(format!(
                     "{{\n  \"mode\": \"tx\",\n  \"path\": {},\n  \"stub\": true\n}}",
@@ -260,7 +284,7 @@ pub fn console(home: &Home, target: Option<&str>, text: Option<&str>) -> Result<
                 state.reply = format!("stub heard: {prompt}");
             } else if let Ok(port) = usb_port(home) {
                 let _ = cli(&port, "input dump", Duration::from_secs(2));
-                state.reply = format!("shown on host; Flipper buttons can answer");
+                state.reply = "shown on host; Flipper buttons can answer".to_string();
             } else {
                 state.reply = "no Flipper USB link; host console kept the prompt".into();
             }
@@ -273,9 +297,21 @@ pub fn console(home: &Home, target: Option<&str>, text: Option<&str>) -> Result<
             }
             if !stub_enabled(home) {
                 if let Ok(port) = usb_port(home) {
-                    let _ = cli(&port, &format!("input send {button} press"), Duration::from_secs(2));
-                    let _ = cli(&port, &format!("input send {button} short"), Duration::from_secs(2));
-                    let _ = cli(&port, &format!("input send {button} release"), Duration::from_secs(2));
+                    let _ = cli(
+                        &port,
+                        &format!("input send {button} press"),
+                        Duration::from_secs(2),
+                    );
+                    let _ = cli(
+                        &port,
+                        &format!("input send {button} short"),
+                        Duration::from_secs(2),
+                    );
+                    let _ = cli(
+                        &port,
+                        &format!("input send {button} release"),
+                        Duration::from_secs(2),
+                    );
                 }
             }
             state.reply = format!("button {button}");
@@ -381,14 +417,11 @@ fn usb_port(home: &Home) -> Result<String, String> {
             return Ok(port);
         }
     }
+    let _ = home;
     usb_ports()
         .into_iter()
         .next()
         .ok_or_else(|| "no Flipper USB serial port is attached".into())
-        .and_then(|port| {
-            let _ = home;
-            Ok(port)
-        })
 }
 
 fn usb_ports() -> Vec<String> {
@@ -430,7 +463,9 @@ fn is_usb_flipper_name(name: &str) -> bool {
 
 fn bluetooth_names() -> Vec<String> {
     let output = if cfg!(target_os = "macos") {
-        Command::new("system_profiler").arg("SPBluetoothDataType").output()
+        Command::new("system_profiler")
+            .arg("SPBluetoothDataType")
+            .output()
     } else {
         Command::new("bluetoothctl").arg("devices").output()
     };
@@ -546,7 +581,8 @@ fn ir_tx_command(payload: &str) -> Result<String, String> {
     if parts.len() == 2 && IR_REMOTES.contains(&parts[0]) && safe_token(parts[1]) {
         return Ok(format!("ir universal {} {}", parts[0], parts[1]));
     }
-    if parts.len() == 3 && IR_PROTOCOLS.contains(&parts[0]) && is_hex(parts[1]) && is_hex(parts[2]) {
+    if parts.len() == 3 && IR_PROTOCOLS.contains(&parts[0]) && is_hex(parts[1]) && is_hex(parts[2])
+    {
         return Ok(format!("ir tx {} {} {}", parts[0], parts[1], parts[2]));
     }
     Err("ir tx text must be '<protocol> <address-hex> <command-hex>' or '<tv|audio|ac|projector> <signal>'".into())

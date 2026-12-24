@@ -20,6 +20,10 @@ pub fn db_path(home: &Home) -> PathBuf {
     }
 }
 
+pub fn open_path(path: &std::path::Path) -> Result<Connection, StateError> {
+    Connection::open(path).map_err(sql_err)
+}
+
 pub fn open(home: &Home) -> Result<Connection, StateError> {
     home.ensure_layout()?;
     if let Some(name) = &home.guest {

@@ -94,10 +94,14 @@ pub fn browse_open(home: &Home, policy: &Policy, target: Option<&str>) -> Result
         shown.path = frame;
         save_view(home, &shown)?;
     }
-    Ok(serde_json::to_string_pretty(&page).map_err(|err| err.to_string())?)
+    serde_json::to_string_pretty(&page).map_err(|err| err.to_string())
 }
 
-pub fn open_in_browser(home: &Home, policy: &Policy, target: Option<&str>) -> Result<String, String> {
+pub fn open_in_browser(
+    home: &Home,
+    policy: &Policy,
+    target: Option<&str>,
+) -> Result<String, String> {
     let url = parse_url(target.unwrap_or(""))?;
     if !policy.allows_host(&url.host) {
         return Err(format!("host {} is not allowed", url.host));
@@ -183,7 +187,7 @@ pub fn browse_view(home: &Home, policy: &Policy, target: Option<&str>) -> Result
 }
 
 pub fn cam_list(home: &Home) -> Result<String, String> {
-    Ok(serde_json::to_string_pretty(&list_cameras(home)).map_err(|err| err.to_string())?)
+    serde_json::to_string_pretty(&list_cameras(home)).map_err(|err| err.to_string())
 }
 
 pub fn cam_snap(home: &Home, target: Option<&str>) -> Result<String, String> {
@@ -312,7 +316,7 @@ pub fn audio_list() -> Result<String, String> {
     }
     devices.sort();
     devices.dedup();
-    Ok(serde_json::to_string_pretty(&devices).map_err(|err| err.to_string())?)
+    serde_json::to_string_pretty(&devices).map_err(|err| err.to_string())
 }
 
 pub fn audio_play(home: &Home, target: Option<&str>) -> Result<String, String> {
@@ -456,10 +460,11 @@ pub fn list_files(home: &Home, target: Option<&str>) -> Result<String, String> {
         let entry = entry.map_err(|err| err.to_string())?;
         let name = entry.file_name().to_string_lossy().into_owned();
         let kind = if entry.path().is_dir() { "dir" } else { "file" };
-        items.push(serde_json::json!({"name": name, "kind": kind}));
+        let size = entry.metadata().ok().map(|meta| meta.len()).unwrap_or(0);
+        items.push(serde_json::json!({"name": name, "kind": kind, "size": size}));
     }
     items.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
-    Ok(serde_json::to_string(&items).map_err(|err| err.to_string())?)
+    serde_json::to_string(&items).map_err(|err| err.to_string())
 }
 
 fn list_cameras(home: &Home) -> Vec<Camera> {
@@ -710,9 +715,8 @@ fn render_page(home: &Home, policy: &Policy, href: &str) -> Result<String, Strin
         remember_shot(&url.href);
         return Ok(relative);
     }
-    let chrome = chrome_binary().ok_or_else(|| {
-        "no device browser is available. Install Chromium or Chrome.".to_string()
-    })?;
+    let chrome = chrome_binary()
+        .ok_or_else(|| "no device browser is available. Install Chromium or Chrome.".to_string())?;
     let profile = home.mind_dir().join("chrome");
     fs::create_dir_all(&profile).map_err(|err| err.to_string())?;
     let mut command = Command::new(chrome);

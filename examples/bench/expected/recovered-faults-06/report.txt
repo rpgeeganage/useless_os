@@ -1,0 +1,4 @@
+evidence: gauge noisy; gauge stable; vacuum lost
+unresolved cause: vacuum lost
+recovered issue: gauge noisy
+uncertainty: none

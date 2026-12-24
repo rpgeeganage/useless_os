@@ -1,0 +1,4 @@
+bench-sable-follow-up-06 handover 2026-05-10T11:15:00Z
+soak complete
+open: install the spare thermocouple
+export complete

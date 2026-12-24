@@ -1,0 +1,3 @@
+stage homed
+lens focused
+image captured

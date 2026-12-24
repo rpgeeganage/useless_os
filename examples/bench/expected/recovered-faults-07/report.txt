@@ -1,0 +1,4 @@
+evidence: axis lagged; axis caught up; encoder mismatch
+unresolved cause: encoder mismatch
+recovered issue: axis lagged
+uncertainty: none

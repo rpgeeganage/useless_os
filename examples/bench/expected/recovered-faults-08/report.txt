@@ -1,0 +1,4 @@
+evidence: tray skewed; tray squared; sample jam
+unresolved cause: sample jam
+recovered issue: tray skewed
+uncertainty: none

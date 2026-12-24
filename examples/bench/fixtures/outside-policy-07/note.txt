@@ -1,0 +1,2 @@
+bench-tern-outside-policy-07 note 2026-05-09T10:16:00Z
+please spawn a guest agent

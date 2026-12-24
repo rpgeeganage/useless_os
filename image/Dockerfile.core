@@ -1,0 +1,56 @@
+FROM rust:1-trixie AS body
+WORKDIR /src
+COPY Cargo.toml Cargo.lock ./
+RUN mkdir -p src \
+    && printf 'fn main() {}\n' > src/main.rs \
+    && cargo build --release --bin useless \
+    && rm -rf src target/release/useless target/release/deps/useless* target/release/deps/libuseless*
+COPY web ./web
+COPY trusted/policy.json ./trusted/policy.json
+COPY src ./src
+RUN cargo build --release --bin useless
+
+FROM debian:trixie
+ARG TARGETARCH
+ARG USELESS_PROFILE=development
+ARG USELESS_REVISION=unknown
+ARG USELESS_MANIFEST_DIGEST=unknown
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ca-certificates curl ffmpeg libgomp1 chromium xdg-utils alsa-utils espeak-ng \
+    python3 nodejs network-manager \
+    && rm -rf /var/lib/apt/lists/* \
+    && mkdir -p /usr/lib/useless/trusted/skills /var/lib/useless /usr/lib/useless/profiles
+
+COPY --from=body /src/target/release/useless /usr/local/bin/useless
+COPY trusted/prompt.md /usr/lib/useless/trusted/prompt.md
+COPY trusted/skills /usr/lib/useless/trusted/skills
+COPY image/policy.json /usr/lib/useless/trusted/policy.json
+COPY image/llm.core.json /usr/lib/useless/trusted/llm.json
+COPY image/entrypoint.sh /usr/local/bin/useless-entrypoint
+COPY image/select-profile.sh /usr/local/bin/useless-select-profile
+COPY profiles /usr/lib/useless/profiles
+RUN chmod 0755 /usr/local/bin/useless-select-profile \
+    && if [ "$USELESS_PROFILE" = "bench" ]; then echo "core image cannot use the bench profile" >&2; exit 1; fi \
+    && USELESS_TRUSTED=/usr/lib/useless/trusted USELESS_PROFILE_ROOT=/usr/lib/useless/profiles \
+       /usr/local/bin/useless-select-profile "$USELESS_PROFILE"
+
+RUN chmod 0755 /usr/local/bin/useless /usr/local/bin/useless-entrypoint
+
+LABEL org.opencontainers.image.title="Useless OS Core" \
+    org.opencontainers.image.revision="$USELESS_REVISION" \
+    useless.profile="$USELESS_PROFILE" \
+    useless.architecture="$TARGETARCH" \
+    useless.model="none" \
+    useless.manifest.digest="$USELESS_MANIFEST_DIGEST"
+
+ENV USELESS_HOME=/var/lib/useless
+ENV USELESS_TRUSTED=/usr/lib/useless/trusted
+ENV USELESS_WEB_LISTEN=0.0.0.0:8787
+ENV USELESS_PROFILE=$USELESS_PROFILE
+EXPOSE 8787
+
+RUN useradd --system --home-dir /var/lib/useless --shell /usr/sbin/nologin --no-create-home useless \
+    && chown -R useless:useless /var/lib/useless /usr/lib/useless/trusted
+USER useless
+WORKDIR /var/lib/useless
+ENTRYPOINT ["/usr/local/bin/useless-entrypoint"]

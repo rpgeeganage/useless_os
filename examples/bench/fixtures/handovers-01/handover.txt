@@ -1,0 +1,4 @@
+bench-kestrel-handovers-01 handover 2026-05-01T02:10:00Z
+calibration complete
+open: replace the blue USB cable
+backup complete

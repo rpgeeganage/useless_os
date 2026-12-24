@@ -25,11 +25,19 @@ pub fn turn(
     if utterance.is_empty() {
         return Err(RuntimeError::Message("user prompt is required".into()));
     }
+    let _pin = crate::provider::pin_turn(&runtime.home);
     let bundle = runtime.current_bundle()?;
     let system = agent_system(runtime, &bundle)?;
     let history = crate::mind::working_set(history);
     let prompt = render_prompt(&history, utterance);
-    if bundle.llm.driver != "stub" {
+    let mode = crate::provider::active_mode(&runtime.home, &bundle);
+    if mode == "core" {
+        if let Some(reply) = core_direct(runtime, utterance)? {
+            return Ok(reply);
+        }
+        return Err(RuntimeError::Message("inference_unavailable".into()));
+    }
+    if bundle.llm.driver != "stub" || mode == "remote" {
         return crate::harness::turn(runtime, &system, &prompt);
     }
     let mut prompt = prompt;
@@ -101,15 +109,37 @@ fn agent_system(runtime: &Runtime, bundle: &Bundle) -> Result<String, RuntimeErr
     };
     let catalog = crate::skills::catalog(&bundle.skills);
     let remote_allowed;
+    let guest_allowed;
     let allowed = if home.guest.is_some() {
-        "skill.list, skill.read, dir.pwd, dir.list, dir.chdir, dir.make, dir.delete, dir.copy, file.read, file.write, file.append, file.delete, file.copy, file.move, file.find, file.stat, file.pack, file.unpack, file.download, net.fetch, browse.open, media.show, net.status, net.conn, time.read, health.read, disk.read, proc.list, svc.list, svc.status, world.read, world.write, world.find, world.forget, remind.set, remind.list, remind.cancel, capacity.read, memory.read, memory.write, memory.find, memory.forget, script.run, code.write, code.run, calendar.add, calendar.list, calendar.cancel, mail.send, mail.list, mail.read, mail.delete, self.read, prompt.read, llm.read, reply"
+        let mut actions = crate::rights::advertised(
+            home,
+            &bundle.policy,
+            crate::rights::Actor::Guest,
+            runtime.context.origin,
+        );
+        actions.push("reply".into());
+        guest_allowed = actions.join(", ");
+        guest_allowed.as_str()
     } else if runtime.remote_mind() {
-        let mut actions = crate::caller::mind_actions(&bundle.policy);
+        let mut actions = crate::rights::advertised(
+            home,
+            &bundle.policy,
+            crate::rights::Actor::RemoteMind,
+            runtime.context.origin,
+        );
         actions.push("reply".into());
         remote_allowed = actions.join(", ");
         remote_allowed.as_str()
     } else {
-        "skill.list, skill.read, dir.pwd, dir.list, dir.chdir, dir.make, dir.delete, dir.copy, file.read, file.write, file.append, file.delete, file.copy, file.move, file.find, file.stat, file.pack, file.unpack, file.download, net.fetch, browse.open, media.show, cam.list, cam.snap, screen.snap, audio.list, audio.play, clip.read, clip.write, net.status, net.conn, time.read, health.read, disk.read, proc.list, svc.list, svc.status, user.list, sys.log, log.read, pkg.search, pkg.install, world.read, world.write, world.find, world.forget, world.backup, gap.record, remind.set, remind.list, remind.cancel, patrol.read, media.list, media.copy_in, media.copy_out, watch.set, watch.read, capacity.read, memory.read, memory.write, memory.find, memory.forget, script.run, code.write, code.run, calendar.add, calendar.list, calendar.cancel, mail.setup, mail.status, mail.send, mail.list, mail.read, mail.delete, wifi.list, wifi.join, wifi.status, speech.speak, speech.listen, crypt.enable, crypt.status, crypt.unlock, auth.enable, auth.status, caller.add, caller.list, caller.revoke, peer.add, peer.list, peer.scan, peer.ping, peer.login, peer.tell, peer.status, self.read, prompt.read, llm.read, mind.enhance, secret.ask, secret.status, guest.build, guest.tell, guest.list, guest.kill, flipper.list, flipper.status, flipper.storage, flipper.gpio, flipper.nfc.read, flipper.nfc.write, flipper.ir, flipper.subghz, flipper.hid, flipper.console, usb.list, event.list, reply"
+        let mut actions = crate::rights::advertised(
+            home,
+            &bundle.policy,
+            crate::rights::Actor::Owner,
+            runtime.context.origin,
+        );
+        actions.push("reply".into());
+        remote_allowed = actions.join(", ");
+        remote_allowed.as_str()
     };
     Ok(format!(
         "USELESS_AGENT\n{}\n\n{role}\n\
@@ -128,6 +158,13 @@ Skill catalog:\n{catalog}",
     ))
 }
 
+pub fn rendered_input(runtime: &Runtime, utterance: &str) -> Result<String, RuntimeError> {
+    let bundle = runtime.current_bundle()?;
+    let system = agent_system(runtime, &bundle)?;
+    let history = crate::mind::working_set(&crate::mind::load_history(&runtime.home)?);
+    Ok(format!("{system}\n{}", render_prompt(&history, utterance)))
+}
+
 fn render_prompt(history: &[String], utterance: &str) -> String {
     if history.is_empty() {
         return utterance.to_string();
@@ -136,6 +173,28 @@ fn render_prompt(history: &[String], utterance: &str) -> String {
         "Previous turns:\n{}\n\nCurrent user prompt:\n{utterance}",
         history.join("\n")
     )
+}
+
+fn core_direct(runtime: &Runtime, utterance: &str) -> Result<Option<String>, RuntimeError> {
+    let text = utterance.strip_prefix("do ").unwrap_or(utterance).trim();
+    let mut words = text.splitn(3, char::is_whitespace);
+    let Some(action) = words.next() else {
+        return Ok(None);
+    };
+    if !action.contains('.') {
+        return Ok(None);
+    }
+    let bundle = runtime.current_bundle()?;
+    if !bundle.policy.allows(action) {
+        return Ok(None);
+    }
+    let remainder = text[action.len()..].trim();
+    if remainder.starts_with('{') || remainder.starts_with('[') {
+        return Ok(Some(runtime.execute(action, None, Some(remainder))?));
+    }
+    let target = words.next();
+    let rest = words.next();
+    Ok(Some(runtime.execute(action, target, rest)?))
 }
 
 fn parse_model_action(raw: &str) -> Option<Intent> {

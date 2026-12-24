@@ -69,10 +69,31 @@ impl Home {
         self.root.join("llm.json")
     }
 
+    pub fn actor_root(id: &str) -> &'static str {
+        let _ = id;
+        "actors"
+    }
+
     pub fn workspace_dir(&self) -> PathBuf {
         match &self.guest {
             Some(name) => self.root.join("workspace").join("agents").join(name),
-            None => self.root.join("workspace"),
+            None => {
+                if let Some(id) = crate::caller::workspace_actor() {
+                    self.root.join(Self::actor_root(&id)).join(id)
+                } else if matches!(
+                    crate::caller::current_channel().as_str(),
+                    "acp" | "a2a" | "a2c"
+                ) {
+                    let channel = crate::caller::current_channel();
+                    if channel == "acp" {
+                        self.root.join("actors").join("stdio")
+                    } else {
+                        self.root.join("actors").join(format!("operator-{channel}"))
+                    }
+                } else {
+                    self.root.join("workspace")
+                }
+            }
         }
     }
 
@@ -91,7 +112,18 @@ impl Home {
     pub fn cwd_path(&self) -> PathBuf {
         match &self.guest {
             Some(name) => self.agent_dir(name).join("cwd"),
-            None => self.root.join("cwd"),
+            None => {
+                if crate::caller::workspace_actor().is_some()
+                    || matches!(
+                        crate::caller::current_channel().as_str(),
+                        "acp" | "a2a" | "a2c"
+                    )
+                {
+                    self.workspace_dir().join("cwd")
+                } else {
+                    self.root.join("cwd")
+                }
+            }
         }
     }
 
@@ -104,10 +136,8 @@ impl Home {
     }
 
     pub fn history_path(&self) -> PathBuf {
-        match &self.guest {
-            Some(name) => self.agent_dir(name).join("history.jsonl"),
-            None => self.mind_dir().join("history.jsonl"),
-        }
+        crate::mind::scoped_history_path(self, &crate::mind::current_selector(self))
+            .unwrap_or_else(|_| self.mind_dir().join("history.jsonl"))
     }
 
     pub fn owner_pid_path(&self) -> PathBuf {
@@ -116,6 +146,20 @@ impl Home {
 
     pub fn owner_port_path(&self) -> PathBuf {
         self.root.join("owner.port")
+    }
+
+    pub fn owner_sock_path(&self) -> PathBuf {
+        let preferred = self.root.join("o.sock");
+        if preferred.as_os_str().len() <= 100 {
+            return preferred;
+        }
+        let digest = format!("{:x}", {
+            use std::hash::{Hash, Hasher};
+            let mut hasher = std::collections::hash_map::DefaultHasher::new();
+            self.root.hash(&mut hasher);
+            hasher.finish()
+        });
+        std::env::temp_dir().join(format!("uo-{digest}.sock"))
     }
 
     pub fn owner_busy_path(&self) -> PathBuf {
@@ -193,7 +237,7 @@ impl Home {
     }
 
     pub fn save_config(&self, config: &Config) -> Result<(), StateError> {
-        fs::write(self.config_path(), serde_json::to_vec_pretty(config)?)?;
+        write_atomic(&self.config_path(), &serde_json::to_string_pretty(config)?)?;
         Ok(())
     }
 
@@ -219,14 +263,74 @@ impl Home {
         fs::write(self.boot_path(), b"booted\n")?;
         Ok(())
     }
+
+    pub fn fault(&self, name: &str) -> bool {
+        self.root.join(name).exists()
+    }
+
+    pub fn fault_text(&self, name: &str) -> Option<String> {
+        fs::read_to_string(self.root.join(name))
+            .ok()
+            .map(|raw| raw.trim().to_string())
+            .filter(|raw| !raw.is_empty())
+    }
+
+    pub fn now_ms(&self) -> u64 {
+        if let Some(raw) = self.fault_text("clock.ms") {
+            if let Ok(value) = raw.parse::<u64>() {
+                return value;
+            }
+        }
+        if let Ok(raw) = std::env::var("USELESS_CLOCK_MS") {
+            if let Ok(value) = raw.parse::<u64>() {
+                return value;
+            }
+        }
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0)
+    }
 }
 
 pub fn write_private(path: &Path, contents: &str) -> Result<(), StateError> {
-    fs::write(path, contents)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
+    write_atomic(path, contents)
+}
+
+pub fn write_atomic(path: &Path, contents: &str) -> Result<(), StateError> {
+    write_atomic_bytes(path, contents.as_bytes())
+}
+
+pub fn write_atomic_bytes(path: &Path, contents: &[u8]) -> Result<(), StateError> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
     }
+    let tmp = path.with_extension(format!("tmp-{}", hex::encode(rand::random::<[u8; 4]>())));
+    {
+        #[cfg(unix)]
+        let mut file = {
+            use std::os::unix::fs::OpenOptionsExt;
+            fs::OpenOptions::new()
+                .write(true)
+                .create(true)
+                .truncate(true)
+                .mode(0o600)
+                .open(&tmp)?
+        };
+        #[cfg(not(unix))]
+        let mut file = fs::File::create(&tmp)?;
+        use std::io::Write;
+        file.write_all(contents)?;
+        file.sync_all()?;
+    }
+    let injected = std::env::var_os("USELESS_ATOMIC_FAIL").is_some()
+        || path.ancestors().any(|dir| dir.join("atomic.fail").exists());
+    if injected {
+        let _ = fs::remove_file(&tmp);
+        return Err(StateError::Io(std::io::Error::other(
+            "injected failure before replacement",
+        )));
+    }
+    fs::rename(&tmp, path)?;
     Ok(())
 }

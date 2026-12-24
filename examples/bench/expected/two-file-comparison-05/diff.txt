@@ -1,0 +1,1 @@
+difference: camera north stayed online versus camera south dropped frames

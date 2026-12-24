@@ -1,0 +1,4 @@
+evidence: 11:03 power brownout
+unresolved cause: power brownout
+recovered issue: none
+uncertainty: none

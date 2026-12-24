@@ -1,0 +1,1 @@
+difference: disk alpha had 12 GB free versus disk beta had 0 GB free

@@ -1,0 +1,4 @@
+evidence: 06:18 interlock opened
+unresolved cause: interlock opened
+recovered issue: none
+uncertainty: none

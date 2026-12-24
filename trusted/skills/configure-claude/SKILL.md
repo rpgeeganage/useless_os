@@ -10,4 +10,5 @@ When the user asks to configure Claude, set up a frontier model, or add an API k
 Ask the body for secret.ask with target frontier.
 The body will take the key in a hidden prompt.
 Then ask secret.status and tell the user Claude is ready if the key is stored.
-The local mind stays the main model. Claude is extra help, not a replacement.
+Use configure-llm when the user wants a remote OpenAI-compatible endpoint.
+The local mind stays the main model unless the operator selects Remote.

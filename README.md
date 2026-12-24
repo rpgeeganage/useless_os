@@ -5,81 +5,97 @@
 <p align="center"><strong>The dog sleeps. The machine remembers.</strong></p>
 
 <p align="center">
-  <a href="#try-it-locally">Try it locally</a> ·
-  <a href="#run-qwen-in-docker">Run Qwen in Docker</a> ·
-  <a href="#connect-an-agent">Connect an agent</a> ·
-  <a href="docs/INDEX.md">Documentation</a>
+  <a href="#investigate-a-failed-bench-test">Try the bench case</a> ·
+  <a href="#try-the-development-host">Boot locally</a> ·
+  <a href="#boot-without-a-model">Try Core</a> ·
+  <a href="#run-qwen-in-docker">Run Qwen</a> ·
+  <a href="docs/INDEX.md">Docs</a> ·
+  <a href="docs/RELEASE_READINESS.md">Release status</a>
 </p>
 
-**Useless OS is an experimental Debian appliance that gives an AI agent its own computer.** Talk to the resident agent from a terminal or browser, send it a job from your editor, or let another agent call it over the network.
+**Useless OS gives an AI agent its own Debian computer.** Ask it why a test failed. It can read the log, write a report, and leave a file for the next shift to check. The local runtime decides which actions the agent can take.
 
-The agent can keep notes between boots, run a browser on the device, and give a guest agent a job. Each time it asks to do something, the `useless` runtime checks the caller's permissions, the signed policy, and the machine's capacity.
+> **Experimental · `v0.1.0` branch.** The [release decision](docs/RELEASE_READINESS.md) is **HOLD**. The [`v0.0.3` tag](https://github.com/rpgeeganage/useless_os/tree/v0.0.3) describes an earlier build.
 
-## Try it locally
+## Investigate a failed bench test
 
-Hide the dog treats. Boot the device again. See if it remembers.
+The camera dropped out. Seven minutes into the run, the bench stopped. Would you replace the camera?
 
-From a fresh checkout on macOS or Linux with Cargo installed, run the following in the repository root. The host uses a stub that echoes prompts, so this example calls the memory actions directly with `do`. It needs no model download or API key.
-
-```sh
-cargo run --quiet -- init
-cargo run --quiet -- boot
-cargo run --quiet -- do memory.write treats --text "Top shelf, behind the oats."
-
-cargo run --quiet -- boot
-cargo run --quiet -- do memory.find oats
+```text
+02:10 start
+02:11 temperature OK
+02:12 camera disconnected
+02:13 camera restored
+02:14 calibration PASS
+02:16 disk full while saving
+02:17 abort
 ```
 
-The write prints `remembered treats`. After the second boot, searching for `oats` finds the original `treats` note and its timestamp.
+The camera recovered. **The disk filled while saving** and the log shows no recovery before the abort. Compare [run 27](examples/bench/run-27.log) with [run 28](examples/bench/missing-28.log), where the honest answer is **unknown**.
 
-Run `init` only once. The host keeps its state in `var/`.
+From the repository root, preview how a client would stage the log and read back the report. Then check the 100 evaluation cases. Both commands run offline with Python 3.12.
+
+```sh
+python3 examples/bench/client.py --dry-run
+python3 scripts/bench_eval.py --dry-run
+```
+
+These commands check the fixtures and print a request plan. The [reference report](examples/bench/expected/report-27.txt) is the answer key. For a live run, choose a [permitted model](docs/LLM.md#modes), start in a fresh workspace and retrieve the actual report. [Walk through the case →](examples/bench/README.md)
+
+## Try the development host
+
+Hide the dog treats. Boot again. See if the machine remembers.
+
+On macOS or Linux with Cargo installed, use a disposable copy of the signing inputs. Keep this terminal open for the rest of the example.
+
+```sh
+cargo build --locked
+DEMO=$(mktemp -d)
+cp -R trusted "$DEMO/trusted"
+target/debug/useless --home "$DEMO/home" --trusted "$DEMO/trusted" init
+target/debug/useless --home "$DEMO/home" boot
+target/debug/useless --home "$DEMO/home" do memory.write treats --text "Top shelf, behind the oats."
+target/debug/useless --home "$DEMO/home" boot
+target/debug/useless --home "$DEMO/home" do memory.find oats
+```
+
+The write prints `remembered treats`. The search finds it by the word `oats` after a second boot. The host uses a stub that echoes prompts. Here `do` calls the memory actions directly, so you can try real storage without downloading a model.
 
 ### Open the console
 
-Run `cargo run -- web` and open [127.0.0.1:8787](http://127.0.0.1:8787). Start in **Talk**, check **Features** to see what this machine can run, or open **Agents** to connect another client.
+```sh
+target/debug/useless --home "$DEMO/home" web --listen 127.0.0.1:8787
+```
+
+Open [the console](http://127.0.0.1:8787). **Talk** starts a conversation, **Features** shows what the hardware can run, and **Agents** lists the protocols. [Operator guide](docs/GUIDE.md) · [Commands](docs/CLI.md) · [Stop the demo](docs/GUIDE.md#11-stop-and-reset)
 
 > [!IMPORTANT]
-> There is no factory passphrase. Localhost starts with authentication off. A public listener requires authentication immediately. Follow the [first passphrase guide](docs/LEARN.md#2-initial-passphrases) to set one with `secret.ask auth` and `auth.enable`. Keep passwords and API keys out of chat.
+> There is no factory passphrase. A fresh loopback listener allows local development access. Other bind addresses require authentication immediately. [Enroll locally](docs/LEARN.md#2-initial-passphrases) before forwarding traffic, including through a local reverse proxy.
 
-<details>
-<summary>More things to try from the terminal</summary>
+## Boot without a model
 
-| Command | What it does |
-| --- | --- |
-| `cargo run -- do skill.list` | List the signed skills available to the agent |
-| `cargo run -- do capacity.read` | See which features the device disabled at boot and why |
-| `cargo run -- intend "What can you do?"` | Send one prompt to the resident agent |
-| `cargo run -- console` | Start an interactive session. Type `quit` to leave |
-| `cargo test` | Run the host test suite |
+**Core** starts with no model download. [Build the Core image](docs/DOCKER.md#build-core), then ask the machine how much disk space it has.
 
-</details>
+```sh
+docker run --rm --platform linux/arm64 useless-os:core do disk.read
+```
+
+Core can run a named action immediately. Ask for a natural-language diagnosis and it returns `inference_unavailable` until you [connect a provider](docs/LLM.md#configure-remote). For on-device reasoning, use the local image below.
 
 ## Run Qwen in Docker
 
-To give the agent jobs in plain language, run the ARM64 appliance. It loads **Qwen3 4B** locally through `llama.cpp`. An optional [external model](docs/LLM.md) can help when you configure a key.
-
-Download the model once. The Docker build checks its SHA-256 hash.
+The Local image runs Qwen3 4B with `llama.cpp`. [Download the model and build the image](docs/DOCKER.md#build) before running the development console.
 
 ```sh
-mkdir -p image/cache
-curl -fL -o image/cache/mind.gguf \
-  https://huggingface.co/unsloth/Qwen3-4B-Instruct-2507-GGUF/resolve/main/Qwen3-4B-Instruct-2507-Q4_K_M.gguf
-
-docker build --platform linux/arm64 -f image/Dockerfile -t useless-os:cli .
 docker run --rm -it --platform linux/arm64 --memory 8g useless-os:cli
 ```
 
-Try these prompts in the appliance console.
+This example discards state on exit. For another visit, [keep the home and its signed inputs together](docs/DOCKER.md#storage-and-cold-start).
 
-| Ask the agent | What to look for |
+| Choose a profile | What you get |
 | --- | --- |
-| “Remember that the treats are behind the oats.” | Ask where you put them a few turns later. |
-| “Open `https://example.com`” | The device renders the page. The web console can stream its view. |
-| “Build a guest agent that keeps notes.” | Ask which guests are running, then send the new guest a task. |
-
-Give Docker at least 8 GiB of memory for the full feature set. Boot reports any limits caused by memory, CPU, or disk space. The example above discards container state on exit. To keep it, add `-v useless-state:/var/lib/useless` before the image name in `docker run`.
-
-See the [Docker guide](docs/DOCKER.md) for the web console and the [image guide](docs/IMAGE.md) for ISO, VM, and Raspberry Pi builds.
+| [Development](profiles/README.md) | Try the host stub, Core, local Qwen or a configured remote provider. Explore memory, guests and operator tools. |
+| [Bench](profiles/bench/policy.json) | Explicit image build. Twelve actions for inspecting the device, reading evidence and writing reports. No guests or outbound fetches. [Enroll two callers locally](docs/DOCKER.md#enroll-bench-callers) before the network trial. |
 
 ## How a request runs
 
@@ -95,9 +111,7 @@ flowchart LR
   style gate fill:#1b1411,stroke:#85f99e,color:#85f99e
 ```
 
-At boot, the runtime verifies the signed prompt, skills, policy, and model manifest. A skill tells the agent how to approach a job. The runtime decides whether to allow each action and records the outcome in the audit log.
-
-Between requests, the resident agent checks disk space, memory, model health, guests, reminders, and calendar events. The web console's world map shows what it sees.
+The agent reads signed [skills](docs/SKILLS.md) for guidance. The runtime checks who made the request, which actions the [policy](docs/POLICY.md) allows, and whether the device has capacity. [Follow a single request →](docs/HOW_IT_WORKS.md)
 
 ## Connect an agent
 
@@ -107,32 +121,21 @@ With the web console running, discover the device from a second terminal.
 curl -fsS http://127.0.0.1:8787/.well-known/agent-card.json
 ```
 
-| Interface | Use it to | Access |
-| --- | --- | --- |
-| **A2A** · `/a2a` | Give the resident agent a task | Guest actions except `script.run` |
-| **ACP** · `/acp` or `useless acp` | Keep a session open from an editor | Same restrictions as A2A, including over stdio |
-| **A2C** · `/a2c` | Request an action directly, bypassing the model | Reduced actions plus Wi-Fi and SMTP setup |
-| **Operator** · console, web, `intend`, `do` | Work on the device locally or through the operator UI | Full owner policy |
+| Interface | Use it for |
+| --- | --- |
+| **A2A** · `/a2a` | Ask the resident agent to investigate the log. Retrieve the task by ID. |
+| **ACP** · `/acp` or `useless acp` | Keep a conversation open from an editor. |
+| **A2C** · `/a2c` | Stage a file or retrieve the report directly with a named action. |
 
-A caller token can see only that caller's tasks and sessions. The operator token can see them all. `peer.login` stores a named caller token. A2A and ACP finish a turn before replying. Streaming and mid-turn cancellation are unavailable.
-
-[Try the protocol examples](docs/LEARN.md#6-call-the-device-as-an-external-agent) · [Read the access policy](docs/POLICY.md)
-
-## Know the limits
-
-Debian provides the operating system. The console takes prompts. Remote callers have no interactive shell, MCP, or `script.run` access. Local guests have their own policy and cannot install packages, manage secrets, configure Wi-Fi, or control peers or Flipper devices.
-
-The resident agent has no kernel isolation. Where policy permits it, `script.run` runs an unconfined user-land script. Treat the appliance as an experiment. Review the [current limits](docs/LIMITS.md) before giving it access to real devices or data.
-
-Host tests use the stub. Local Qwen jobs, public SMTP delivery, a real Wi-Fi join, and Pi or x86 boot each need [separate checks](docs/TEST.md).
+Use the same named enrollment to stage, investigate and retrieve. A second enrollment gets a separate workspace. [Protocol examples](docs/LEARN.md#6-call-the-device-as-an-external-agent) · [Access rules](docs/POLICY.md#caller-routes)
 
 ## Explore the project
 
-| Start here | Go deeper |
+| I want to… | Start here |
 | --- | --- |
-| [First boot](docs/LEARN.md) · [Operator guide](docs/GUIDE.md) | [Commands and actions](docs/CLI.md) · [Skills](docs/SKILLS.md) |
-| [How it works](docs/HOW_IT_WORKS.md) · [Architecture](docs/architecture.md) | [Trusted source](docs/TRUSTED_SOURCE.md) · [State](docs/STATE.md) |
-| [Test guide](docs/TEST.md) · [Live checks](docs/TEST.md#4-live-smtp-real-wi-fi-join-and-iso-and-pi-boot) | [Development plan](docs/DEVELOPMENT_PLAN.md) · [All documentation](docs/INDEX.md) |
+| Understand boot, memory and recovery | [Architecture](docs/architecture.md) · [State](docs/STATE.md) · [Trust](docs/TRUSTED_SOURCE.md) |
+| Build a device | [Models](docs/LLM.md) · [Docker](docs/DOCKER.md) · [ISO, VM and Pi](docs/IMAGE.md) |
+| Evaluate the project | [Tests](docs/TEST.md) · [Limits](docs/LIMITS.md) · [Pilot](docs/PILOT.md) · [Evidence](docs/RELEASE_READINESS.md) |
 
 ## License
 

@@ -1,0 +1,4 @@
+evidence: flow dipped; flow recovered; filter clogged
+unresolved cause: filter clogged
+recovered issue: flow dipped
+uncertainty: none

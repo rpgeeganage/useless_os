@@ -129,6 +129,7 @@ pub fn record_baseline(home: &Home) -> Result<(), StateError> {
     home.ensure_layout()?;
     let devices = scan(home);
     fs::write(snapshot_path(home), serde_json::to_vec_pretty(&devices)?)?;
+    let _ = crate::journal::sync_stub_sources(home, &devices);
     Ok(())
 }
 
@@ -156,8 +157,11 @@ pub fn scan_and_record(home: &Home) -> Result<Vec<DeviceEvent>, StateError> {
                 &notice,
             )?);
         }
+        crate::agentjob::on_device_left(home, &device.name);
     }
     fs::write(snapshot_path(home), serde_json::to_vec_pretty(&current)?)?;
+    let _ = crate::journal::sync_stub_sources(home, &current);
+    crate::agentjob::on_devices(home, &current);
     Ok(fresh)
 }
 

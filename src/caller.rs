@@ -7,9 +7,37 @@ use std::sync::Mutex;
 
 thread_local! {
     static CALLER: RefCell<Option<String>> = const { RefCell::new(None) };
-    static REMOTE_BODY: RefCell<bool> = const { RefCell::new(false) };
-    static REMOTE_MIND: RefCell<bool> = const { RefCell::new(false) };
+    static CHANNEL: RefCell<Option<String>> = const { RefCell::new(None) };
+    static ORIGIN: RefCell<Option<crate::context::Origin>> = const { RefCell::new(None) };
+    static SESSION: RefCell<Option<String>> = const { RefCell::new(None) };
+    static PROVISIONING: RefCell<bool> = const { RefCell::new(false) };
+    static REQUEST: RefCell<Option<String>> = const { RefCell::new(None) };
+    static WORKSPACE: RefCell<Option<String>> = const { RefCell::new(None) };
+    static DEADLINE: RefCell<Option<std::time::Instant>> = const { RefCell::new(None) };
 }
+
+const REMOTE_PRIVATE: &[&str] = &[
+    "memory.read",
+    "memory.write",
+    "memory.find",
+    "memory.forget",
+    "world.read",
+    "world.write",
+    "world.find",
+    "world.forget",
+    "remind.set",
+    "remind.list",
+    "remind.cancel",
+    "calendar.add",
+    "calendar.list",
+    "calendar.cancel",
+    "mail.send",
+    "mail.list",
+    "mail.read",
+    "mail.delete",
+    "browse.open",
+    "media.show",
+];
 
 const REMOTE_CONFIG: &[&str] = &[
     "wifi.list",
@@ -19,12 +47,14 @@ const REMOTE_CONFIG: &[&str] = &[
     "mail.status",
     "secret.store",
     "secret.status",
+    "watch.rehearse",
+    "llm.read",
 ];
 
 pub fn with_caller<T>(name: Option<String>, work: impl FnOnce() -> T) -> T {
-    CALLER.with(|slot| *slot.borrow_mut() = name);
+    let previous = CALLER.with(|slot| slot.replace(name));
     let result = work();
-    CALLER.with(|slot| *slot.borrow_mut() = None);
+    CALLER.with(|slot| *slot.borrow_mut() = previous);
     result
 }
 
@@ -32,43 +62,106 @@ pub fn current_caller() -> Option<String> {
     CALLER.with(|slot| slot.borrow().clone())
 }
 
-pub fn with_remote_body<T>(work: impl FnOnce() -> T) -> T {
-    REMOTE_BODY.with(|slot| *slot.borrow_mut() = true);
+pub fn with_workspace<T>(id: Option<String>, work: impl FnOnce() -> T) -> T {
+    let previous = WORKSPACE.with(|slot| slot.replace(id));
     let result = work();
-    REMOTE_BODY.with(|slot| *slot.borrow_mut() = false);
+    WORKSPACE.with(|slot| *slot.borrow_mut() = previous);
     result
 }
 
-pub fn remote_body() -> bool {
-    REMOTE_BODY.with(|slot| *slot.borrow())
+pub fn workspace_actor() -> Option<String> {
+    current_caller().or_else(|| WORKSPACE.with(|slot| slot.borrow().clone()))
 }
 
-pub fn with_remote_mind<T>(work: impl FnOnce() -> T) -> T {
-    REMOTE_MIND.with(|slot| *slot.borrow_mut() = true);
+pub fn with_channel<T>(channel: Option<String>, work: impl FnOnce() -> T) -> T {
+    let previous = CHANNEL.with(|slot| slot.replace(channel));
     let result = work();
-    REMOTE_MIND.with(|slot| *slot.borrow_mut() = false);
+    CHANNEL.with(|slot| *slot.borrow_mut() = previous);
     result
 }
 
-pub fn remote_mind() -> bool {
-    REMOTE_MIND.with(|slot| *slot.borrow())
+pub fn current_channel() -> String {
+    CHANNEL
+        .with(|slot| slot.borrow().clone())
+        .unwrap_or_else(|| "local".into())
 }
 
-pub fn record_turn(home: &crate::state::Home, user: &str, reply: &str) {
-    let Some(name) = current_caller() else {
-        return;
-    };
-    let dir = home.mind_dir().join("callers").join(name);
-    let _ = fs::create_dir_all(&dir);
-    let line = serde_json::json!({ "user": user, "agent": reply });
-    let _ = fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(dir.join("history.jsonl"))
-        .and_then(|mut file| {
-            use std::io::Write;
-            writeln!(file, "{line}")
-        });
+pub fn with_origin<T>(origin: crate::context::Origin, work: impl FnOnce() -> T) -> T {
+    let previous = ORIGIN.with(|slot| slot.replace(Some(origin)));
+    let result = work();
+    ORIGIN.with(|slot| *slot.borrow_mut() = previous);
+    result
+}
+
+pub fn current_origin() -> Option<crate::context::Origin> {
+    ORIGIN.with(|slot| *slot.borrow())
+}
+
+pub fn with_session<T>(session: Option<String>, work: impl FnOnce() -> T) -> T {
+    let previous = SESSION.with(|slot| slot.replace(session));
+    let result = work();
+    SESSION.with(|slot| *slot.borrow_mut() = previous);
+    result
+}
+
+pub fn current_session() -> Option<String> {
+    SESSION.with(|slot| slot.borrow().clone())
+}
+
+pub fn with_provisioning<T>(granted: bool, work: impl FnOnce() -> T) -> T {
+    let previous = PROVISIONING.with(|slot| slot.replace(granted));
+    let result = work();
+    PROVISIONING.with(|slot| *slot.borrow_mut() = previous);
+    result
+}
+
+pub fn with_request<T>(id: Option<String>, work: impl FnOnce() -> T) -> T {
+    let previous = REQUEST.with(|slot| slot.replace(id));
+    let result = work();
+    REQUEST.with(|slot| *slot.borrow_mut() = previous);
+    result
+}
+
+pub fn with_deadline<T>(deadline: Option<std::time::Instant>, work: impl FnOnce() -> T) -> T {
+    let previous = DEADLINE.with(|slot| slot.replace(deadline));
+    let result = work();
+    DEADLINE.with(|slot| *slot.borrow_mut() = previous);
+    result
+}
+
+pub fn deadline_expired() -> bool {
+    DEADLINE.with(|slot| {
+        slot.borrow()
+            .is_some_and(|deadline| std::time::Instant::now() > deadline)
+    })
+}
+
+pub fn current_request() -> Option<String> {
+    REQUEST.with(|slot| slot.borrow().clone())
+}
+
+pub fn provisioning_granted() -> bool {
+    if current_caller().is_none() {
+        return true;
+    }
+    PROVISIONING.with(|slot| *slot.borrow())
+}
+
+fn needs_provisioning(action: &str) -> bool {
+    matches!(
+        action,
+        "wifi.join"
+            | "wifi.list"
+            | "wifi.status"
+            | "mail.setup"
+            | "mail.status"
+            | "secret.store"
+            | "secret.status"
+    )
+}
+
+pub fn record_turn(_home: &crate::state::Home, _user: &str, _reply: &str) {
+    // History is written by mind::append_turn into the scoped caller record.
 }
 
 static TASKS: Mutex<Vec<Value>> = Mutex::new(Vec::new());
@@ -78,9 +171,24 @@ pub fn reduced_actions(policy: &Policy) -> Vec<String> {
         .guest_subset()
         .actions
         .into_iter()
-        .filter(|action| action != "script.run")
+        .filter(|action| {
+            action != "script.run"
+                && policy.allows(action)
+                && !REMOTE_PRIVATE.iter().any(|private| private == action)
+        })
         .collect();
     for extra in REMOTE_CONFIG {
+        if *extra == "watch.rehearse" && crate::caller::current_caller().is_none() {
+            continue;
+        }
+        if needs_provisioning(extra) && !provisioning_granted() {
+            continue;
+        }
+        if policy.allows(extra) && !actions.iter().any(|item| item == extra) {
+            actions.push((*extra).into());
+        }
+    }
+    for extra in crate::agentjob::ACTIONS {
         if policy.allows(extra) && !actions.iter().any(|item| item == extra) {
             actions.push((*extra).into());
         }
@@ -93,12 +201,22 @@ pub fn allows(policy: &Policy, action: &str) -> bool {
 }
 
 pub fn mind_actions(policy: &Policy) -> Vec<String> {
-    policy
+    let mut actions: Vec<String> = policy
         .guest_subset()
         .actions
         .into_iter()
-        .filter(|action| action != "script.run" && policy.allows(action))
-        .collect()
+        .filter(|action| {
+            action != "script.run"
+                && policy.allows(action)
+                && !REMOTE_PRIVATE.iter().any(|private| private == action)
+        })
+        .collect();
+    for extra in crate::agentjob::ACTIONS {
+        if policy.allows(extra) && !actions.iter().any(|item| item == extra) {
+            actions.push((*extra).into());
+        }
+    }
+    actions
 }
 
 pub fn mind_allows(policy: &Policy, action: &str) -> bool {
@@ -151,9 +269,9 @@ pub fn save_task(home: &crate::state::Home, task: &Value) -> Result<(), String> 
     if !safe_id(id) {
         return Err("task id is invalid".into());
     }
-    fs::write(
-        dir.join(format!("{id}.json")),
-        serde_json::to_vec_pretty(task).map_err(|err| err.to_string())?,
+    crate::state::write_atomic_bytes(
+        &dir.join(format!("{id}.json")),
+        &serde_json::to_vec_pretty(task).map_err(|err| err.to_string())?,
     )
     .map_err(|err| err.to_string())?;
     let mut tasks = TASKS.lock().map_err(|err| err.to_string())?;
@@ -168,7 +286,18 @@ pub fn load_task(home: &crate::state::Home, id: &str) -> Result<Value, String> {
     }
     let path = home.mind_dir().join("a2a").join(format!("{id}.json"));
     let raw = fs::read_to_string(path).map_err(|_| format!("task {id} was not found"))?;
-    serde_json::from_str(&raw).map_err(|err| err.to_string())
+    let mut task: Value = serde_json::from_str(&raw).map_err(|err| err.to_string())?;
+    let state = task
+        .pointer("/status/state")
+        .and_then(|value| value.as_str())
+        .unwrap_or("");
+    if state == "TASK_STATE_WORKING" {
+        task["status"] = json!({
+            "state": "TASK_STATE_FAILED",
+            "message": "interrupted with outcome unknown"
+        });
+    }
+    Ok(task)
 }
 
 pub fn list_tasks(home: &crate::state::Home) -> Vec<Value> {
@@ -275,5 +404,23 @@ mod tests {
         assert!(!actions.iter().any(|item| item == "wifi.join"));
         assert!(!actions.iter().any(|item| item == "pkg.install"));
         assert!(!mind_allows(&policy, "script.run"));
+    }
+
+    #[test]
+    fn remote_mind_list_keeps_granted_agent_jobs() {
+        let policy: Policy = serde_json::from_str(
+            r#"{
+              "version": 1,
+              "filesystem": { "read": ["workspace"], "write": ["workspace"] },
+              "network": { "default": "deny", "allow": [] },
+              "guests": { "max": 1 },
+              "actions": ["health.read", "file.read", "observe.read", "handover.offer"]
+            }"#,
+        )
+        .unwrap();
+        let actions = mind_actions(&policy);
+        assert!(actions.iter().any(|item| item == "observe.read"));
+        assert!(actions.iter().any(|item| item == "handover.offer"));
+        assert!(!actions.iter().any(|item| item == "script.run"));
     }
 }

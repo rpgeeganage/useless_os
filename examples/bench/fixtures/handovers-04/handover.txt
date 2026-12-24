@@ -1,0 +1,4 @@
+bench-otter-handovers-04 handover 2026-05-01T02:13:00Z
+self-test complete
+open: replace fuse F3 on rail B
+archive complete

@@ -1,0 +1,3 @@
+pump primed
+flow confirmed
+dose started

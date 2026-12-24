@@ -52,7 +52,10 @@ pub fn agent_card_for(runtime: &Runtime, base: &str, auth_required: bool) -> Val
             "auth_required": auth_required,
             "model": bundle.as_ref().map(|item| item.llm.model.name.clone()),
             "driver": bundle.as_ref().map(|item| item.llm.driver.clone()),
-            "capacity": crate::capacity::notice(&runtime.home)
+            "capacity": crate::capacity::notice(&runtime.home),
+            "mode": bundle.as_ref().map(|item| crate::provider::active_mode(&runtime.home, item)),
+            "reasoning": bundle.as_ref().map(|item| crate::provider::status(&runtime.home, item)["reasoning"].clone()),
+            "direct_actions": bundle.as_ref().map(|item| item.policy.actions.clone())
         }
     })
 }
@@ -76,6 +79,8 @@ pub fn handle(runtime: &Runtime, body: &str) -> Value {
         "GetTask" | "tasks/get" => get_task(runtime, id, &params),
         "ListTasks" | "tasks/list" => list_tasks(runtime, id),
         "CancelTask" | "tasks/cancel" => cancel_task(runtime, id, &params),
+        "handover/offer" | "HandoverOffer" => handover_offer(runtime, id, &params),
+        "handover/accept" | "HandoverAccept" => handover_accept(runtime, id, &params),
         _ => caller::jsonrpc_err(id, -32601, "method not found"),
     }
 }
@@ -104,21 +109,77 @@ fn send_message(runtime: &Runtime, id: Value, params: &Value) -> Value {
     if text.trim().is_empty() {
         return caller::jsonrpc_err(id, -32602, "message text is required");
     }
+    let caller_id = caller::current_caller().unwrap_or_else(|| "owner".into());
+    let message_id = message
+        .get("messageId")
+        .and_then(|value| value.as_str())
+        .unwrap_or("")
+        .to_string();
+    if let Some(stored) =
+        crate::agentjob::recall_op(&runtime.home, &caller_id, "a2a", &message_id, text.trim())
+    {
+        if stored.contains("\"state\":\"conflict\"") {
+            return caller::jsonrpc_err(id, -32009, "operation id reused with a changed payload");
+        }
+        if stored.contains("\"state\":\"unknown\"") {
+            return caller::jsonrpc_err(id, -32010, "operation outcome is unknown");
+        }
+        if let Ok(value) = serde_json::from_str::<Value>(&stored) {
+            return caller::jsonrpc_ok(id, value);
+        }
+    }
+    if let Err(stored) =
+        crate::agentjob::claim_op(&runtime.home, &caller_id, "a2a", &message_id, text.trim())
+    {
+        if stored.contains("\"state\":\"conflict\"") {
+            return caller::jsonrpc_err(id, -32009, "operation id reused with a changed payload");
+        }
+        return caller::jsonrpc_err(id, -32010, "operation outcome is unknown");
+    }
     let task_id = caller::new_id("task");
     let context_id = message
         .get("contextId")
         .and_then(|value| value.as_str())
         .map(|value| value.to_string())
         .unwrap_or_else(|| caller::new_id("ctx"));
+    if let Some(previous) = crate::job::unverified_successor(&runtime.home, &context_id) {
+        return caller::jsonrpc_err(
+            id,
+            -32012,
+            &format!("previous task {previous} has no verified deliverable"),
+        );
+    }
+    let started = std::time::SystemTime::now();
+    let _ = crate::job::bind(&runtime.home, &task_id, text.trim(), started);
     let user = json!({
-        "messageId": caller::new_id("msg"),
+        "messageId": if message_id.is_empty() { caller::new_id("msg") } else { message_id.clone() },
         "role": "ROLE_USER",
         "parts": [{ "text": text }],
         "contextId": context_id
     });
-    match crate::owner::turn_remote(runtime, text.trim(), caller::current_caller()) {
+    let working = json!({
+        "id": task_id,
+        "contextId": context_id,
+        "status": { "state": "TASK_STATE_WORKING" },
+        "history": [user.clone()],
+        "caller": caller::current_caller()
+    });
+    if let Err(err) = caller::save_task(&runtime.home, &working) {
+        return caller::jsonrpc_err(id, -32011, &format!("task was not accepted: {err}"));
+    }
+    match crate::caller::with_channel(Some("a2a".into()), || {
+        crate::owner::turn_remote_ids(
+            runtime,
+            text.trim(),
+            caller::current_caller(),
+            Some(task_id.clone()),
+            Some(context_id.clone()),
+        )
+    }) {
         Ok(reply) => {
             caller::record_turn(&runtime.home, text.trim(), &reply);
+            let workspace = runtime.home.workspace_dir();
+            let job = crate::job::check(&runtime.home, &task_id, &workspace, text.trim());
             let agent = json!({
                 "messageId": caller::new_id("msg"),
                 "role": "ROLE_AGENT",
@@ -134,22 +195,52 @@ fn send_message(runtime: &Runtime, id: Value, params: &Value) -> Value {
                     "artifactId": caller::new_id("art"),
                     "parts": [{ "text": reply }]
                 }],
-                "caller": caller::current_caller()
+                "caller": caller::current_caller(),
+                "job": job
             });
-            let _ = caller::save_task(&runtime.home, &task);
-            caller::jsonrpc_ok(id, json!({ "task": task }))
+            if let Err(err) = caller::save_task(&runtime.home, &task) {
+                return caller::jsonrpc_err(id, -32011, &format!("task outcome unknown: {err}"));
+            }
+            let result = json!({ "task": task });
+            crate::agentjob::store_op(
+                &runtime.home,
+                &caller_id,
+                "a2a",
+                &message_id,
+                text.trim(),
+                &result.to_string(),
+            );
+            caller::jsonrpc_ok(id, result)
         }
         Err(err) => {
             caller::record_turn(&runtime.home, text.trim(), &err.to_string());
+            let workspace = runtime.home.workspace_dir();
+            let job = crate::job::check(&runtime.home, &task_id, &workspace, text.trim());
             let task = json!({
                 "id": task_id,
                 "contextId": context_id,
                 "status": { "state": "TASK_STATE_FAILED", "message": err.to_string() },
                 "history": [user],
-                "caller": caller::current_caller()
+                "caller": caller::current_caller(),
+                "job": job
             });
-            let _ = caller::save_task(&runtime.home, &task);
-            caller::jsonrpc_ok(id, json!({ "task": task }))
+            if let Err(save_err) = caller::save_task(&runtime.home, &task) {
+                return caller::jsonrpc_err(
+                    id,
+                    -32011,
+                    &format!("task outcome unknown: {save_err}"),
+                );
+            }
+            let result = json!({ "task": task });
+            crate::agentjob::store_op(
+                &runtime.home,
+                &caller_id,
+                "a2a",
+                &message_id,
+                text.trim(),
+                &result.to_string(),
+            );
+            caller::jsonrpc_ok(id, result)
         }
     }
 }
@@ -195,6 +286,54 @@ fn cancel_task(runtime: &Runtime, id: Value, params: &Value) -> Value {
             caller::jsonrpc_ok(id, json!({ "task": task }))
         }
         Err(err) => caller::jsonrpc_err(id, -32001, &err),
+    }
+}
+
+fn handover_offer(runtime: &Runtime, id: Value, params: &Value) -> Value {
+    let recipient = params
+        .get("to_actor")
+        .or_else(|| params.get("recipient"))
+        .and_then(|value| value.as_str())
+        .unwrap_or("");
+    if recipient.is_empty() {
+        return caller::jsonrpc_err(id, -32602, "recipient is required");
+    }
+    match crate::agentjob::protocol_execute(
+        runtime,
+        crate::context::Origin::A2A,
+        "handover.offer",
+        Some(recipient),
+        None,
+    ) {
+        Ok(output) => caller::jsonrpc_ok(
+            id,
+            serde_json::from_str(&output).unwrap_or(json!({ "output": output })),
+        ),
+        Err(err) => caller::jsonrpc_err(id, -32003, &err),
+    }
+}
+
+fn handover_accept(runtime: &Runtime, id: Value, params: &Value) -> Value {
+    let handover_id = params
+        .get("handover_id")
+        .or_else(|| params.get("id"))
+        .and_then(|value| value.as_str())
+        .unwrap_or("");
+    if handover_id.is_empty() {
+        return caller::jsonrpc_err(id, -32602, "handover id is required");
+    }
+    match crate::agentjob::protocol_execute(
+        runtime,
+        crate::context::Origin::A2A,
+        "handover.accept",
+        Some(handover_id),
+        None,
+    ) {
+        Ok(output) => caller::jsonrpc_ok(
+            id,
+            serde_json::from_str(&output).unwrap_or(json!({ "output": output })),
+        ),
+        Err(err) => caller::jsonrpc_err(id, -32003, &err),
     }
 }
 

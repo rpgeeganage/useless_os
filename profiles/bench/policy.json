@@ -1,0 +1,31 @@
+{
+  "version": 1,
+  "filesystem": {
+    "read": ["workspace", "prompt", "skills"],
+    "write": ["workspace"]
+  },
+  "network": {
+    "default": "deny",
+    "allow": []
+  },
+  "guests": {
+    "max": 0
+  },
+  "llm": {
+    "drivers": ["llama.cpp"]
+  },
+  "actions": [
+    "self.read",
+    "skill.list",
+    "skill.read",
+    "dir.pwd",
+    "dir.list",
+    "file.read",
+    "file.stat",
+    "file.write",
+    "health.read",
+    "disk.read",
+    "time.read",
+    "capacity.read"
+  ]
+}

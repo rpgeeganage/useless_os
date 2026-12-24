@@ -1,0 +1,4 @@
+evidence: 04:22 coolant pump seized
+unresolved cause: coolant pump seized
+recovered issue: none
+uncertainty: none

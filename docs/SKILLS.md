@@ -1,104 +1,150 @@
-# Skills
+# Find a skill
 
-Useless OS ships a signed Agent Skills pack. Each skill is `trusted/skills/<name>/SKILL.md` with `name` and `description` frontmatter. The mind sees this catalog, then loads one full skill with `skill.read`. A skill is advice. Policy still decides whether a body action runs.
+[Useless OS](../README.md) · [Docs](INDEX.md) · [Actions](CLI.md#do) · [Policy](POLICY.md)
 
-This cut has **92** skills.
+**A skill is a recipe the agent can read.** An action is something the runtime can do. The name `read-file` opens the recipe with `skill.read`. The action `file.read` opens the actual file.
 
-Start with `help`, `who-are-you`, `talk`, and `rules`. If no skill covers a real job, the mind can use `missing-job`, `run-script`, or `run-code`.
+Try this in the [development demo](LEARN.md#1-what-this-os-is).
 
-| Skill | When the mind uses it |
-|---|---|
-| `add-to-file` | Appends text to a file. Use when the user wants to add or append text. |
-| `ask-agent` | Sends work to a named guest agent. Use when the user wants an agent to do something. |
-| `backup-workspace` | Packs the workspace into a backup archive. Use when the user wants to keep a copy of their files. |
-| `browse-web` | Opens a web page on this device and shows it in the viewer. Use when the user asks to browse, visit, go to a site, or open a web page. |
-| `build-agent` | Builds a guest agent for a job. Use when the user says build an agent, make an agent, or create a helper. |
-| `calendar` | Adds, lists, or cancels calendar events. Use when the user talks about a meeting, appointment, or a later time. |
-| `caller-auth` | Turns caller authentication on, issues a caller token, or reports its state. Use when the user wants the console or web page to ask for a passphrase, or wants a token for another agent. |
-| `cancel-reminder` | Cancels one reminder. Use when the user no longer wants a reminder. |
-| `cannot-do` | Refuses a shell, unrestricted network, mounts, user changes, policy changes, or the owner key. Use when the user asks for work this device will not do. |
-| `capacity-notice` | Explains which features this machine can run. Use when the user asks why something is limited or what this machine can do. |
-| `cleanup` | Deletes only the files the user named. Use when the user wants to clean up. |
-| `configure-claude` | Stores a Claude API key through the body without exposing it. Use when the user asks to configure Claude, set up a frontier model, or add an API key. |
-| `connected-devices` | Shows USB devices, disks, and other hardware that just connected. Use when the user asks what is plugged in, or agrees to see a newly connected device. |
-| `connections` | Reports current network connections. Use when the user asks what the device is connected to or which connections are open. |
-| `copy-file` | Copies a file to a new name. Use when the user wants a copy. |
-| `copy-folder` | Copies a folder and everything in it. Use when the user wants a copy of a folder. |
-| `copy-from-disk` | Copies a file or folder from a removable disk into the workspace. Use when the user wants something from a plugged disk. |
-| `copy-to-disk` | Copies a workspace file or folder onto a removable disk. Use when the user wants to put something on a plugged disk. |
-| `delete-file` | Deletes a named file. Use when the user wants to delete or remove a file. |
-| `delete-folder` | Removes an empty folder. Use when the user wants to delete an empty folder. |
-| `denied` | Explains a denied body action in plain language. Use when the body returns an error. |
-| `desktop` | Explains desktop jobs such as browsing, camera, pictures, files, sound, clipboard, and screenshots. Use when the user asks to use the computer like a desktop. |
-| `device-status` | Summarizes device health, guests, disk, memory, time, patrol, and frontier readiness. Use when the user asks if the device is okay or wants status. |
-| `disk-space` | Reports free disk space. Use when the user asks how much space is left or if the disk is full. |
-| `download-file` | Downloads a file from an http or https URL into the workspace. Use when the user asks to download, save, or get a file from the web. |
-| `encrypt-vault` | Turns vault encryption on, reports its state, or unlocks it. Use when the user wants the device memory encrypted. |
-| `fetch-url` | Fetches an http or https page through the body. Use when the user asks to get, fetch, or open a URL. |
-| `file-info` | Reports whether a path is a file or folder, its size, and when it changed. Use when the user asks about a file's size, type, or details. |
-| `find-file` | Finds files by name. Use when the user wants to find or search for a file. |
-| `flipper-console` | Shows a short prompt on the Flipper remote console and reads the last reply or button. Use when the user wants to talk through the Flipper screen or press a Flipper button. |
-| `flipper-files` | Lists files on an attached Flipper Zero SD card. Use when the user asks what is on the Flipper or wants Flipper storage. |
-| `flipper-gpio` | Reads or sets a Flipper Zero GPIO pin. Use when the user asks to read a Flipper pin or set a Flipper GPIO pin high or low. |
-| `flipper-hid` | Types text through an attached Flipper Zero USB HID link. Use when the user asks the Flipper to type a short text. |
-| `flipper-ir` | Receives or sends infrared with an attached Flipper Zero. Use when the user asks to read an IR remote or send an IR command. |
-| `flipper-nfc` | Reads an NFC tag with an attached Flipper Zero, or presents a .nfc file from the Flipper. Use when the user asks to read NFC or write or emulate an NFC file on the Flipper. |
-| `flipper-status` | Finds an attached Flipper Zero and reports its USB, Bluetooth, firmware, and power state. Use when the user asks about a Flipper, whether it is connected, or its battery. |
-| `flipper-subghz` | Receives or sends Sub-GHz radio with an attached Flipper Zero. Use when the user asks to listen on Sub-GHz or transmit a saved Flipper Sub-GHz file. |
-| `folder-size` | Reports how large a folder is. Use when the user asks how big a folder is or what is taking space. |
-| `forget-world` | Deletes one durable world fact. Use when the user asks the device to forget something it remembered. |
-| `frontier-status` | Reports whether a frontier key is stored. Use when the user asks if Claude is set up. |
-| `help` | Explains what Useless OS can do in ordinary language. Use when the user asks for help, what the device can do, or how this works. |
-| `home` | Returns to the home folder. Use when the user wants home, the start folder, or to go back. |
-| `join-wifi` | Lists nearby Wi-Fi networks and joins one. Use when the user wants wireless network access. |
-| `list-agents` | Lists guest agents and their jobs. Use when the user asks which agents exist. |
-| `list-audio` | Lists speakers and microphones. Use when the user asks about sound devices, speakers, or the microphone. |
-| `list-files` | Lists files in the current folder. Use when the user asks to list, show files, or see what is here. |
-| `list-processes` | Lists machine processes and guest agents. Use when the user asks what is running on the machine or which programs are alive. |
-| `list-reminders` | Lists reminders the device is keeping. Use when the user asks what reminders are set. |
-| `list-users` | Lists the user accounts on this machine. Use when the user asks who has an account or which users exist. |
-| `listen-speech` | Listens for a short spoken phrase. Use when the user wants the device to hear them. |
-| `machine-log` | Shows recent machine log lines. Use when the user asks what the machine logged or why something failed at the system level. |
-| `make-folder` | Creates a folder. Use when the user wants a new folder. |
-| `memory-status` | Reports memory and load. Use when the user asks if the device is slow, how much memory is left, or about load. |
-| `missing-job` | Handles a real user job that has no matching skill. Use when the user asks for valid work the catalog cannot do. |
-| `move-file` | Renames or moves a file. Use when the user wants to rename or move a file. |
-| `network-status` | Reports whether the device network looks connected. Use when the user asks if the internet or network is working, or for the device name on the network. |
-| `notes` | Keeps and reads user notes. Use when the user wants to save or see notes. |
-| `open-folder` | Opens a named folder. Use when the user wants to open or go into a folder. |
-| `pack-folder` | Packs a folder into an archive. Use when the user wants to pack, zip, compress, or bundle a folder. |
-| `patrol-status` | Reads the latest sentinel patrol of disk, memory, model, guests, and due reminders. Use when the user asks if anything needs attention. |
-| `peer-device` | Finds, adds, lists, or talks to another Useless OS device. Use when the user wants to manage a peer machine or scan the local network. |
-| `play-sound` | Plays a sound file from the workspace. Use when the user wants to hear a saved sound. |
-| `read-file` | Reads a file and shows its contents. Use when the user wants to read, open, or show a file. |
-| `recall-memory` | Reads or searches agent memory. Use when the user asks what you remember. |
-| `recall-world` | Reads or searches durable world facts. Use when the user asks what the device remembers. |
-| `recent-events` | Shows recent device actions. Use when the user asks what just happened, for recent events, or for the activity log. |
-| `remember-memory` | Stores agent memory in the device database. Use when the user wants you to keep a note, person, or preference. |
-| `remember-world` | Stores a durable world fact such as a person, place, or preference. Use when the user wants the device to remember something beyond this chat. |
-| `rules` | Reads and explains the device rules. Use when the user asks what you are allowed to do. |
-| `run-code` | Writes and runs a Python 3 or JavaScript program in the workspace. Use when no skill covers a real job and the user wants the device to build that missing work. |
-| `run-script` | Runs a workspace script or a short user-land command. Use when the user wants a job done by a script because no other skill covers it. |
-| `save-page` | Fetches a web page and saves it to a file. Use when the user wants to keep a page. |
-| `send-mail` | Sends and reads device mail, including internet mail. Use when the user wants to send, read, or delete a message. |
-| `service-status` | Reports machine services and whether a named service is active. Use when the user asks about a service, daemon, or whether something is started. |
-| `set-reminder` | Sets a reminder that the device will notice when it is due. Use when the user wants to be reminded later. |
-| `show-image` | Shows a workspace image in the desktop viewer. Use when the user asks to open, show, or look at a picture. |
-| `small-world` | Explains the living world of this device: memory, reminders, patrol, disks, and guests. Use when the user asks how this world works. |
-| `speak-aloud` | Speaks a short message aloud. Use when the user wants the device to say something. |
-| `stop-agent` | Stops a guest agent. Use when the user wants to stop, kill, or remove an agent. |
-| `take-screenshot` | Captures the current screen. Use when the user asks for a screenshot or to capture the display. |
-| `talk` | Keeps replies short and non-technical. Use on every user-facing answer. |
-| `unpack-folder` | Unpacks an archive into a folder. Use when the user wants to unpack, unzip, or extract an archive. |
-| `use-camera` | Lists cameras and takes a picture. Use when the user asks to use the webcam, take a photo, or see the camera. |
-| `use-clipboard` | Reads or writes the device clipboard. Use when the user wants to copy or paste text through the clipboard. |
-| `use-frontier` | Asks the frontier model only for hard work. Use when the local mind cannot finish the job and a frontier key is stored. |
-| `want-package` | Finds a Debian package from a trusted archive, shows the download source, and installs it after the user agrees. Use when the user wants a package or tool such as curl, wget, or another named program. |
-| `watch-world` | Names a guest as the world watcher, or reads what the watcher has seen. Use when the user wants an agent to watch the device. |
-| `what-is-running` | Lists the owning body and guest agents that are running. Use when the user asks what is running or which agents are alive. |
-| `what-time` | Reports the device date and time. Use when the user asks what time it is, today's date, or the clock. |
-| `where-am-i` | Reports the current folder. Use when the user asks where they are. |
-| `who-are-you` | Explains that this device has its own mind. Use when the user asks who you are. |
-| `write-file` | Creates or replaces a file. Use when the user wants to write, save, or create a file. |
+```sh
+target/debug/useless --home "$DEMO/home" do skill.list
+target/debug/useless --home "$DEMO/home" do skill.read read-file
+```
 
-A cold start, including the first passphrase, is in [Learn Useless OS](LEARN.md). Typed actions are in [CLI](CLI.md).
+The catalog below links to the signed skill sources. The running device reads its installed copy. A catalog entry may describe work unavailable to a particular model, guest or profile. The [access rules](POLICY.md#allow-list) take precedence.
+
+[Conversation](#start-a-conversation) · [Files](#find-and-manage-files) · [Diagnostics](#investigate-the-machine) · [Memory](#remember-and-schedule) · [Desktop](#use-the-desktop-and-network) · [Development](#manage-the-development-environment) · [Companion](#work-with-a-companion)
+
+### Start a conversation
+
+| Skill file | What the guidance covers |
+| --- | --- |
+| [`help`](../trusted/skills/help/SKILL.md) | Explains what Useless OS can do in ordinary language |
+| [`who-are-you`](../trusted/skills/who-are-you/SKILL.md) | Explains that this device has its own mind |
+| [`talk`](../trusted/skills/talk/SKILL.md) | Keep replies short and non-technical |
+| [`rules`](../trusted/skills/rules/SKILL.md) | Review the device rules |
+| [`denied`](../trusted/skills/denied/SKILL.md) | Explain an action refusal |
+| [`cannot-do`](../trusted/skills/cannot-do/SKILL.md) | Explain why the requested operation is unavailable |
+| [`missing-job`](../trusted/skills/missing-job/SKILL.md) | Record a missing capability or explain a permitted alternative |
+| [`capacity-notice`](../trusted/skills/capacity-notice/SKILL.md) | Explains which features this machine can run |
+| [`device-status`](../trusted/skills/device-status/SKILL.md) | Summarizes device health, guests, disk, memory, time, patrol, and frontier readiness |
+| [`what-time`](../trusted/skills/what-time/SKILL.md) | Reports the device date and time |
+
+### Find and manage files
+
+| Skill file | What the guidance covers |
+| --- | --- |
+| [`home`](../trusted/skills/home/SKILL.md) | Returns to the home folder |
+| [`where-am-i`](../trusted/skills/where-am-i/SKILL.md) | Reports the current folder |
+| [`list-files`](../trusted/skills/list-files/SKILL.md) | Lists files in the current folder |
+| [`open-folder`](../trusted/skills/open-folder/SKILL.md) | Opens a named folder |
+| [`make-folder`](../trusted/skills/make-folder/SKILL.md) | Creates a folder |
+| [`read-file`](../trusted/skills/read-file/SKILL.md) | Reads a file and shows its contents |
+| [`write-file`](../trusted/skills/write-file/SKILL.md) | Write a new file. Overwriting from a model request requires approval |
+| [`add-to-file`](../trusted/skills/add-to-file/SKILL.md) | Appends text to a file |
+| [`file-info`](../trusted/skills/file-info/SKILL.md) | Reports whether a path is a file or folder, its size, and when it changed |
+| [`find-file`](../trusted/skills/find-file/SKILL.md) | Finds files by name |
+| [`folder-size`](../trusted/skills/folder-size/SKILL.md) | Reports how large a folder is |
+| [`copy-file`](../trusted/skills/copy-file/SKILL.md) | Copies a file to a new name |
+| [`copy-folder`](../trusted/skills/copy-folder/SKILL.md) | Copies a folder and everything in it |
+| [`move-file`](../trusted/skills/move-file/SKILL.md) | Renames or moves a file |
+| [`delete-file`](../trusted/skills/delete-file/SKILL.md) | Deletes a named file |
+| [`delete-folder`](../trusted/skills/delete-folder/SKILL.md) | Removes an empty folder |
+| [`cleanup`](../trusted/skills/cleanup/SKILL.md) | Deletes only the files the user named |
+| [`pack-folder`](../trusted/skills/pack-folder/SKILL.md) | Packs a folder into an archive |
+| [`unpack-folder`](../trusted/skills/unpack-folder/SKILL.md) | Unpacks an archive into a folder |
+| [`backup-workspace`](../trusted/skills/backup-workspace/SKILL.md) | Packs the workspace into a backup archive |
+
+### Investigate the machine
+
+| Skill file | What the guidance covers |
+| --- | --- |
+| [`connections`](../trusted/skills/connections/SKILL.md) | Reports current network connections |
+| [`network-status`](../trusted/skills/network-status/SKILL.md) | Reports whether the device network looks connected |
+| [`list-processes`](../trusted/skills/list-processes/SKILL.md) | Inspect active processes and guest records |
+| [`what-is-running`](../trusted/skills/what-is-running/SKILL.md) | List owner and guest processes |
+| [`list-users`](../trusted/skills/list-users/SKILL.md) | Lists the user accounts on this machine |
+| [`service-status`](../trusted/skills/service-status/SKILL.md) | Reports machine services and whether a named service is active |
+| [`machine-log`](../trusted/skills/machine-log/SKILL.md) | Shows recent machine log lines |
+| [`disk-space`](../trusted/skills/disk-space/SKILL.md) | Reports free disk space |
+| [`memory-status`](../trusted/skills/memory-status/SKILL.md) | Reports memory and load |
+| [`recent-events`](../trusted/skills/recent-events/SKILL.md) | Shows recent device actions |
+| [`connected-devices`](../trusted/skills/connected-devices/SKILL.md) | Shows USB devices, disks, and other hardware that just connected |
+| [`patrol-status`](../trusted/skills/patrol-status/SKILL.md) | Reads the latest sentinel patrol of disk, memory, model, guests, and due reminders |
+
+### Remember and schedule
+
+| Skill file | What the guidance covers |
+| --- | --- |
+| [`notes`](../trusted/skills/notes/SKILL.md) | Keeps and reads user notes |
+| [`recall-memory`](../trusted/skills/recall-memory/SKILL.md) | Reads or searches agent memory |
+| [`remember-memory`](../trusted/skills/remember-memory/SKILL.md) | Stores agent memory in the device database |
+| [`small-world`](../trusted/skills/small-world/SKILL.md) | Explain device facts, reminders, patrol, disks and guests |
+| [`recall-world`](../trusted/skills/recall-world/SKILL.md) | Reads or searches durable world facts |
+| [`remember-world`](../trusted/skills/remember-world/SKILL.md) | Stores a durable world fact such as a person, place, or preference |
+| [`forget-world`](../trusted/skills/forget-world/SKILL.md) | Deletes one durable world fact |
+| [`list-reminders`](../trusted/skills/list-reminders/SKILL.md) | Lists reminders the device is keeping |
+| [`set-reminder`](../trusted/skills/set-reminder/SKILL.md) | Sets a reminder that the device will notice when it is due |
+| [`cancel-reminder`](../trusted/skills/cancel-reminder/SKILL.md) | Cancels one reminder |
+| [`calendar`](../trusted/skills/calendar/SKILL.md) | Adds, lists, or cancels calendar events |
+| [`send-mail`](../trusted/skills/send-mail/SKILL.md) | Sends and reads device mail, including internet mail |
+
+### Use the desktop and network
+
+| Skill file | What the guidance covers |
+| --- | --- |
+| [`desktop`](../trusted/skills/desktop/SKILL.md) | Explains desktop jobs such as browsing, camera, pictures, files, sound, clipboard, and screenshots |
+| [`browse-web`](../trusted/skills/browse-web/SKILL.md) | Opens a web page on this device and shows it in the viewer |
+| [`fetch-url`](../trusted/skills/fetch-url/SKILL.md) | Fetches an http or https page through the body |
+| [`download-file`](../trusted/skills/download-file/SKILL.md) | Downloads a file from an http or https URL into the workspace |
+| [`save-page`](../trusted/skills/save-page/SKILL.md) | Fetches a web page and saves it to a file |
+| [`show-image`](../trusted/skills/show-image/SKILL.md) | Shows a workspace image in the desktop viewer |
+| [`take-screenshot`](../trusted/skills/take-screenshot/SKILL.md) | Captures the current screen |
+| [`use-camera`](../trusted/skills/use-camera/SKILL.md) | Lists cameras and takes a picture |
+| [`list-audio`](../trusted/skills/list-audio/SKILL.md) | Lists speakers and microphones |
+| [`play-sound`](../trusted/skills/play-sound/SKILL.md) | Plays a sound file from the workspace |
+| [`listen-speech`](../trusted/skills/listen-speech/SKILL.md) | Listens for a short spoken phrase |
+| [`speak-aloud`](../trusted/skills/speak-aloud/SKILL.md) | Speaks a short message aloud |
+| [`use-clipboard`](../trusted/skills/use-clipboard/SKILL.md) | Reads or writes the device clipboard |
+| [`copy-from-disk`](../trusted/skills/copy-from-disk/SKILL.md) | Copies a file or folder from a removable disk into the workspace |
+| [`copy-to-disk`](../trusted/skills/copy-to-disk/SKILL.md) | Copies a workspace file or folder onto a removable disk |
+| [`join-wifi`](../trusted/skills/join-wifi/SKILL.md) | Lists nearby Wi-Fi networks and joins one |
+| [`peer-device`](../trusted/skills/peer-device/SKILL.md) | Finds, adds, lists, or talks to another Useless OS device |
+
+### Manage the development environment
+
+| Skill file | What the guidance covers |
+| --- | --- |
+| [`caller-auth`](../trusted/skills/caller-auth/SKILL.md) | Explain local enrollment and token management. Use the operator commands |
+| [`configure-llm`](../trusted/skills/configure-llm/SKILL.md) | Set a [provider endpoint and model](LLM.md#configure-remote). Use the dedicated key prompt |
+| [`configure-claude`](../trusted/skills/configure-claude/SKILL.md) | Legacy skill name for external key setup. Check the configured endpoint |
+| [`frontier-status`](../trusted/skills/frontier-status/SKILL.md) | Check whether an enhancement key is configured |
+| [`use-frontier`](../trusted/skills/use-frontier/SKILL.md) | Describe optional external assistance under the development policy |
+| [`encrypt-vault`](../trusted/skills/encrypt-vault/SKILL.md) | Explain the owner memory lock |
+| [`want-package`](../trusted/skills/want-package/SKILL.md) | Find a package and show its source. Follow the local package decision process |
+| [`run-code`](../trusted/skills/run-code/SKILL.md) | Describe workspace Python or JavaScript. Only direct local operators can run code |
+| [`run-script`](../trusted/skills/run-script/SKILL.md) | Explain local operator scripts. Model requests cannot execute them |
+| [`build-agent`](../trusted/skills/build-agent/SKILL.md) | Describe a guest's job. Creation from a model request requires approval |
+| [`list-agents`](../trusted/skills/list-agents/SKILL.md) | Lists guest agents and their jobs |
+| [`ask-agent`](../trusted/skills/ask-agent/SKILL.md) | Sends work to a named guest agent |
+| [`stop-agent`](../trusted/skills/stop-agent/SKILL.md) | Stops a guest agent |
+| [`watch-world`](../trusted/skills/watch-world/SKILL.md) | Names a guest as the world watcher, or reads what the watcher has seen |
+
+### Work with a companion
+
+| Skill file | What the guidance covers |
+| --- | --- |
+| [`flipper-status`](../trusted/skills/flipper-status/SKILL.md) | Finds an attached Flipper Zero and reports its USB, Bluetooth, firmware, and power state |
+| [`flipper-files`](../trusted/skills/flipper-files/SKILL.md) | Lists files on an attached Flipper Zero SD card |
+| [`flipper-console`](../trusted/skills/flipper-console/SKILL.md) | Shows a short prompt on the Flipper remote console and reads the last reply or button |
+| [`flipper-gpio`](../trusted/skills/flipper-gpio/SKILL.md) | Reads or sets a Flipper Zero GPIO pin |
+| [`flipper-hid`](../trusted/skills/flipper-hid/SKILL.md) | Explain the companion's USB HID path and hardware limitations |
+| [`flipper-ir`](../trusted/skills/flipper-ir/SKILL.md) | Receives or sends infrared with an attached Flipper Zero |
+| [`flipper-nfc`](../trusted/skills/flipper-nfc/SKILL.md) | Read a tag or present a stored NFC file |
+| [`flipper-subghz`](../trusted/skills/flipper-subghz/SKILL.md) | Receives or sends Sub-GHz radio with an attached Flipper Zero |
+
+## Maintaining the catalog
+
+Each directory contains `SKILL.md` with a matching `name` and a `description` in its frontmatter. The [loader](../src/skills.rs) validates the pack. Supporting files, including any `check.json` companion, also enter the signed bytes. Review changes to those files as runtime changes. Follow the [signing guide](TRUSTED_SOURCE.md) before testing an updated pack.
+
+After adding or renaming a skill, check the table against the folders using the [documentation checks](TEST.md#documentation-checks).

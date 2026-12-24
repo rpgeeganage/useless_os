@@ -1,0 +1,4 @@
+evidence: 08:41 vacuum lost
+unresolved cause: vacuum lost
+recovered issue: none
+uncertainty: none

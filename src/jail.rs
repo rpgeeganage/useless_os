@@ -30,13 +30,13 @@ pub fn confine(
     #[cfg(target_os = "macos")]
     {
         wrap_macos(command, &workspace, interpreter, &home_root)?;
-        return Ok(());
+        Ok(())
     }
     #[cfg(target_os = "linux")]
     {
         apply_linux(command, workspace, home_root)?;
         let _ = interpreter;
-        return Ok(());
+        Ok(())
     }
     #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     {
@@ -268,6 +268,7 @@ fn mount_call(
     }
 }
 
+#[cfg(target_os = "macos")]
 fn sandbox_path(path: &Path) -> String {
     path.display().to_string().replace('"', "")
 }

@@ -33,17 +33,44 @@ pub fn execute(
     home: &Home,
     bundle: &Bundle,
     request: Request<'_>,
-    remote_mind: bool,
+    context: &crate::context::RequestContext,
 ) -> Result<String, GateError> {
     if !home.is_booted() {
         return Err(GateError::State(StateError::NotBooted));
     }
-    if remote_mind && !crate::caller::mind_allows(&bundle.policy, request.action) {
-        audit(
+    if crate::caller::deadline_expired() {
+        return Err(GateError::Denied(
+            "the turn deadline expired before a new effect".into(),
+        ));
+    }
+    if model_execution_denied(context, request.action) {
+        audit_record(
             home,
             request.action,
             "deny",
-            "action not available to a remote caller",
+            "not_available",
+            context,
+            &bundle.policy_hash,
+            0,
+        )?;
+        return Err(GateError::Denied(format!(
+            "{} is not available to a model request",
+            request.action
+        )));
+    }
+    let remote_mind = context.remote_mind();
+    let handover_body = matches!(request.action, "handover.offer" | "handover.accept")
+        && crate::caller::allows(&bundle.policy, request.action);
+    if remote_mind && !crate::caller::mind_allows(&bundle.policy, request.action) && !handover_body
+    {
+        audit_record(
+            home,
+            request.action,
+            "deny",
+            "not_available",
+            context,
+            &bundle.policy_hash,
+            0,
         )?;
         return Err(GateError::Denied(format!(
             "{} is not available to a remote caller",
@@ -51,7 +78,15 @@ pub fn execute(
         )));
     }
     if !bundle.policy.allows(request.action) {
-        audit(home, request.action, "deny", "action not in policy")?;
+        audit_record(
+            home,
+            request.action,
+            "deny",
+            "not_in_policy",
+            context,
+            &bundle.policy_hash,
+            0,
+        )?;
         if crate::skills::find(&bundle.skills, request.action).is_some() {
             return Err(GateError::Denied(format!(
                 "{} is a skill, not a body action. Request skill.read with that name.",
@@ -64,14 +99,92 @@ pub fn execute(
         )));
     }
     if let Err(reason) = crate::capacity::allows(home, request.action) {
-        audit(home, request.action, "deny", &reason)?;
+        audit_record(
+            home,
+            request.action,
+            "deny",
+            "capacity",
+            context,
+            &bundle.policy_hash,
+            0,
+        )?;
         return Err(GateError::Denied(reason));
     }
+    let actor = crate::rights::actor_for(
+        home,
+        context.remote_body()
+            || crate::caller::current_origin() == Some(crate::context::Origin::A2c),
+        remote_mind,
+    );
+    if !crate::rights::allows(home, &bundle.policy, actor, request.action) {
+        let denial = crate::rights::deny_reason(home, &bundle.policy, actor, request.action);
+        audit_record(
+            home,
+            request.action,
+            "deny",
+            &denial.code,
+            context,
+            &bundle.policy_hash,
+            0,
+        )?;
+        return Err(GateError::Denied(format!(
+            "{} denied ({})",
+            request.action, denial.code
+        )));
+    }
 
+    let request_id = context.request_id.clone();
+    let actor_id = crate::caller::current_caller().unwrap_or_else(|| match &context.actor {
+        crate::context::Actor::Named(id) => id.clone(),
+        crate::context::Actor::Guest(name) => name.clone(),
+        _ => "owner".into(),
+    });
+    let started = std::time::Instant::now();
+    if state_change(request.action) {
+        audit_record(
+            home,
+            request.action,
+            "start",
+            "ok",
+            context,
+            &bundle.policy_hash,
+            0,
+        )?;
+    }
+    crate::receipt::start_with_task(
+        home,
+        &request_id,
+        &actor_id,
+        &crate::caller::current_channel(),
+        request.action,
+        bundle.policy.version,
+        context.task_id.clone(),
+    )
+    .map_err(|err| GateError::Denied(format!("audit start failed: {err}")))?;
+
+    if let Err(reason) = model_decision(home, context, request.action, request.target) {
+        let code = if reason.contains("approval") {
+            "approval_required"
+        } else {
+            "denied"
+        };
+        audit_record(
+            home,
+            request.action,
+            "deny",
+            code,
+            context,
+            &bundle.policy_hash,
+            started.elapsed().as_millis() as u64,
+        )?;
+        return Err(GateError::Denied(reason));
+    }
     let result = match request.action {
-        "self.read" => read_self(home, bundle),
+        "self.read" => read_self(home, bundle, context),
         "prompt.read" => read_prompt(home, &bundle.policy),
         "llm.read" => read_llm(home, bundle),
+        "llm.configure" => configure_llm(home, bundle, context, request.text),
+        "llm.probe" => probe_llm(home, bundle, context),
         "mind.ask" => ask_mind(home, bundle, request.text),
         "mind.enhance" => enhance_mind(home, bundle, request.text),
         "file.read" => read_file(home, &bundle.policy, request.target),
@@ -89,7 +202,7 @@ pub fn execute(
         "dir.delete" => delete_dir(home, &bundle.policy, request.target),
         "dir.copy" => copy_dir(home, &bundle.policy, request.target, request.text),
         "skill.list" => list_skills(bundle, &bundle.policy),
-        "skill.read" => read_skill(bundle, &bundle.policy, request.target),
+        "skill.read" => read_skill(home, bundle, &bundle.policy, request.target, request.text),
         "secret.ask" => ask_secret(home, request.target),
         "secret.store" => crate::secret::store_remote(home, request.target, request.text)
             .map_err(GateError::Denied),
@@ -106,6 +219,10 @@ pub fn execute(
         "user.list" => list_users(home),
         "sys.log" => read_machine_log(home, request.target),
         "log.read" => read_log(home, request.target),
+        "watch.rehearse" => {
+            crate::rehearse::rehearse_json(request.target.unwrap_or(""), request.text)
+                .map_err(GateError::Denied)
+        }
         "file.stat" => stat_file(home, &bundle.policy, request.target),
         "file.pack" => pack_file(home, &bundle.policy, request.target, request.text),
         "file.unpack" => unpack_file(home, &bundle.policy, request.target, request.text),
@@ -113,7 +230,7 @@ pub fn execute(
         "pkg.install" => install_package(home, &bundle.policy, request.target),
         "guest.spawn" => build_guest(home, &bundle.policy, request.target, request.text),
         "guest.build" => build_guest(home, &bundle.policy, request.target, request.text),
-        "guest.tell" => tell_guest(home, request.target, request.text),
+        "guest.tell" => tell_guest(home, request.target, request.text, context),
         "guest.list" => list_guests(home),
         "guest.kill" => kill_guest(home, request.target),
         "flipper.list" => flipper_call(home, || crate::flipper::list(home)),
@@ -170,7 +287,18 @@ pub fn execute(
         "patrol.read" => owner_world(home, || crate::patrol::read(home)),
         "media.list" => owner_world(home, || crate::media::list(home)),
         "media.copy_in" => owner_world(home, || {
-            crate::media::copy_in(home, request.target, request.text)
+            let devices = crate::events::scan(home);
+            let _ = crate::journal::sync_stub_sources(home, &devices);
+            let copied = crate::media::copy_in(home, request.target, request.text)?;
+            if let (Some(target), Some(dest_name)) = (request.target, request.text) {
+                if let (Ok(source), Ok(dest)) = (
+                    crate::media::source_file(home, target),
+                    crate::media::dest_file(home, dest_name),
+                ) {
+                    let _ = crate::journal::verify_open_stub_copy(home, &source, &dest);
+                }
+            }
+            Ok(copied)
         }),
         "media.copy_out" => owner_world(home, || {
             crate::media::copy_out(home, request.target, request.text)
@@ -246,18 +374,95 @@ pub fn execute(
             crate::peer::tell(home, request.target, request.text)
         }),
         "peer.status" => owner_world(home, || crate::peer::status(home, request.target)),
+        action if crate::agentjob::handles(action) => {
+            crate::agentjob::dispatch(home, action, request.target, request.text)
+                .map_err(GateError::Denied)
+        }
         other => Err(GateError::Denied(format!("unknown action {other}"))),
     };
 
+    let elapsed = started.elapsed().as_millis() as u64;
     match &result {
-        Ok(_) => audit(home, request.action, "allow", "")?,
-        Err(GateError::Denied(reason)) => audit(home, request.action, "deny", reason)?,
-        Err(_) => audit(home, request.action, "error", "runtime error")?,
+        Ok(_) => audit_record(
+            home,
+            request.action,
+            "allow",
+            "ok",
+            context,
+            &bundle.policy_hash,
+            elapsed,
+        )?,
+        Err(GateError::Denied(_)) => audit_record(
+            home,
+            request.action,
+            "deny",
+            "denied",
+            context,
+            &bundle.policy_hash,
+            elapsed,
+        )?,
+        Err(_) => audit_record(
+            home,
+            request.action,
+            "error",
+            "handler_error",
+            context,
+            &bundle.policy_hash,
+            elapsed,
+        )?,
+    }
+    let status = match &result {
+        Ok(_) if request.action == "file.read" => "verified",
+        Ok(_) => "applied",
+        Err(GateError::Denied(_)) => "denied",
+        Err(_) => "unknown",
+    };
+    let reason = match &result {
+        Ok(_) => "",
+        Err(GateError::Denied(reason)) => reason.as_str(),
+        Err(_) => "runtime error",
+    };
+    if crate::receipt::finish(crate::receipt::Finish {
+        home,
+        request_id: &request_id,
+        actor_id: &actor_id,
+        origin: &crate::caller::current_channel(),
+        action: request.action,
+        policy_version: bundle.policy.version,
+        status,
+        reason,
+        output_ref: request
+            .target
+            .filter(|_| result.is_ok())
+            .map(|value| value.to_string()),
+        duration_ms: started.elapsed().as_millis() as u64,
+        task_id: context.task_id.clone(),
+    })
+    .is_err()
+        && result.is_ok()
+    {
+        return Err(GateError::Denied(
+            "effect unknown after receipt write failure".into(),
+        ));
     }
     result
 }
 
-fn read_self(home: &Home, bundle: &Bundle) -> Result<String, GateError> {
+fn read_self(
+    home: &Home,
+    bundle: &Bundle,
+    context: &crate::context::RequestContext,
+) -> Result<String, GateError> {
+    if context.remote_mind() || context.remote_body() {
+        let actor = crate::rights::actor_for(home, context.remote_body(), context.remote_mind());
+        let rights = crate::rights::effective(home, &bundle.policy, actor).allowed_actions;
+        return Ok(serde_json::json!({
+            "rights": rights,
+            "model": bundle.llm.model.name,
+            "capacity": crate::capacity::notice(home),
+        })
+        .to_string());
+    }
     let guests = refresh_guests(home)?;
     let model = SelfModel {
         device: "Useless OS".into(),
@@ -319,6 +524,18 @@ fn read_prompt(home: &Home, policy: &Policy) -> Result<String, GateError> {
     if !policy.can_read("prompt") {
         return Err(GateError::Denied("prompt read is not allowed".into()));
     }
+    if crate::caller::current_caller().is_some()
+        || matches!(
+            crate::caller::current_origin(),
+            Some(
+                crate::context::Origin::A2A
+                    | crate::context::Origin::Acp
+                    | crate::context::Origin::A2c
+            )
+        )
+    {
+        return Ok("prompt metadata is withheld from remote callers".into());
+    }
     Ok(fs::read_to_string(home.vault_dir().join("prompt.md"))?)
 }
 
@@ -330,7 +547,51 @@ fn read_llm(home: &Home, bundle: &Bundle) -> Result<String, GateError> {
         manifest_hash: bundle.llm_hash.clone(),
     };
     fs::write(home.llm_state_path(), serde_json::to_vec_pretty(&state)?)?;
-    Ok(serde_json::to_string_pretty(&state)?)
+    let mut value = serde_json::to_value(&state)?;
+    if let Some(object) = value.as_object_mut() {
+        let status = crate::provider::status(home, bundle);
+        object.insert("provider".into(), status);
+    }
+    Ok(serde_json::to_string_pretty(&value)?)
+}
+
+fn configure_llm(
+    home: &Home,
+    bundle: &Bundle,
+    context: &crate::context::RequestContext,
+    text: Option<&str>,
+) -> Result<String, GateError> {
+    deny_remote_provider_admin(context)?;
+    let saved = crate::provider::configure(home, bundle, text).map_err(GateError::Denied)?;
+    crate::model::refresh_from_provider(home);
+    Ok(saved)
+}
+
+fn probe_llm(
+    home: &Home,
+    bundle: &Bundle,
+    context: &crate::context::RequestContext,
+) -> Result<String, GateError> {
+    deny_remote_provider_admin(context)?;
+    match crate::provider::probe(home, bundle) {
+        Ok(result) => {
+            crate::model::refresh_from_provider(home);
+            Ok(result)
+        }
+        Err(err) => {
+            crate::model::write_status(home, crate::model::Status::Degraded, &err);
+            Err(GateError::Denied(err))
+        }
+    }
+}
+
+fn deny_remote_provider_admin(context: &crate::context::RequestContext) -> Result<(), GateError> {
+    if matches!(context.actor, crate::context::Actor::Named(_)) {
+        return Err(GateError::Denied(
+            "named callers cannot configure the provider".into(),
+        ));
+    }
+    Ok(())
 }
 
 fn enhance_mind(home: &Home, bundle: &Bundle, text: Option<&str>) -> Result<String, GateError> {
@@ -392,7 +653,9 @@ fn append_file(
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
-    let mut file = OpenOptions::new().create(true).append(true).open(&path)?;
+    let relative = workspace_relative(home, target)?;
+    let mut file = crate::paths::open_append(&home.workspace_dir(), Path::new(&relative))
+        .map_err(GateError::Denied)?;
     file.write_all(text.unwrap_or("").as_bytes())?;
     Ok(format!("updated {}", target.unwrap_or("")))
 }
@@ -649,13 +912,32 @@ fn list_skills(bundle: &Bundle, policy: &Policy) -> Result<String, GateError> {
     Ok(crate::skills::catalog(&bundle.skills))
 }
 
-fn read_skill(bundle: &Bundle, policy: &Policy, target: Option<&str>) -> Result<String, GateError> {
+fn read_skill(
+    home: &Home,
+    bundle: &Bundle,
+    policy: &Policy,
+    target: Option<&str>,
+    text: Option<&str>,
+) -> Result<String, GateError> {
     if !policy.can_read("skills") {
         return Err(GateError::Denied("skill read is not allowed".into()));
     }
     let name = target.ok_or_else(|| GateError::Denied("skill name is required".into()))?;
     let skill = crate::skills::find(&bundle.skills, name)
         .ok_or_else(|| GateError::Denied(format!("skill {name} was not found")))?;
+    let companion = home
+        .vault_dir()
+        .join("skills")
+        .join(name)
+        .join("check.json");
+    if companion.is_file() {
+        let check = crate::skillcheck::load(&companion).map_err(GateError::Denied)?;
+        let bound = crate::skillcheck::bind(home, name, &check, text).map_err(GateError::Denied)?;
+        return Ok(format!(
+            "{}\ncheck:{} max_tools:{}\nskill_ref:{} loaded:{}",
+            skill.body, check.check, check.max_tools, bound.skill_ref, bound.loaded
+        ));
+    }
     Ok(skill.body.clone())
 }
 
@@ -675,6 +957,7 @@ fn ask_secret(home: &Home, target: Option<&str>) -> Result<String, GateError> {
     match name {
         "frontier" => {
             crate::state::write_private(&home.frontier_key_path(), key.trim())?;
+            crate::model::refresh_from_provider(home);
             Ok("frontier key stored".into())
         }
         "wifi" => {
@@ -734,6 +1017,21 @@ pub fn complete_with_driver(
             bundle.llm.driver
         )));
     }
+    if crate::provider::active_mode(home, bundle) == "remote" {
+        crate::provider::remote_ready(home, bundle).map_err(GateError::Denied)?;
+        let _lock = ModelLock::acquire(home)?;
+        return Ok(llm::openai_complete_with(
+            home,
+            system,
+            user,
+            crate::provider::timeout_s(home),
+            &crate::provider::endpoint(home, bundle),
+            &crate::provider::model_name(home, bundle),
+        )?);
+    }
+    if llm::core_driver(&bundle.llm.driver) {
+        return Err(GateError::Denied("inference_unavailable".into()));
+    }
     let model_path = if llm::remote_driver(&bundle.llm.driver) {
         home.vault_dir()
     } else {
@@ -790,8 +1088,27 @@ fn read_file(home: &Home, policy: &Policy, target: Option<&str>) -> Result<Strin
     if !policy.can_read("workspace") {
         return Err(GateError::Denied("workspace read is not allowed".into()));
     }
+    let relative = workspace_relative(home, target)?;
+    let mut file = crate::paths::open_read(&home.workspace_dir(), Path::new(&relative))
+        .map_err(GateError::Denied)?;
+    let mut text = String::new();
+    use std::io::Read;
+    file.read_to_string(&mut text)?;
+    Ok(text)
+}
+
+fn workspace_relative(home: &Home, target: Option<&str>) -> Result<String, GateError> {
     let path = workspace_path(home, target)?;
-    Ok(fs::read_to_string(path)?)
+    path.strip_prefix(home.workspace_dir())
+        .map(|value| {
+            let text = value.to_string_lossy().replace('\\', "/");
+            if text.is_empty() {
+                ".".into()
+            } else {
+                text
+            }
+        })
+        .map_err(|_| GateError::Denied("path escapes the workspace".into()))
 }
 
 fn write_file(
@@ -807,7 +1124,18 @@ fn write_file(
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
-    fs::write(&path, text.unwrap_or(""))?;
+    let relative = workspace_relative(home, target)?;
+    let mut file = match crate::paths::open_write_new(&home.workspace_dir(), Path::new(&relative)) {
+        Ok(file) => file,
+        Err(_) if path.exists() => {
+            crate::paths::open_write(&home.workspace_dir(), Path::new(&relative))
+                .map_err(GateError::Denied)?
+        }
+        Err(err) => return Err(GateError::Denied(err)),
+    };
+    file.write_all(text.unwrap_or("").as_bytes())?;
+    let read_ok = policy.can_read("workspace");
+    let _ = crate::skillcheck::after_write(home, &path, text.unwrap_or(""), read_ok);
     Ok(format!("wrote {}", target.unwrap_or("")))
 }
 
@@ -840,6 +1168,9 @@ fn build_guest(
     if alive >= policy.guests.max {
         return Err(GateError::Denied("guest limit reached".into()));
     }
+    if policy.guest_subset().actions.is_empty() {
+        return Err(GateError::Denied("guest has no effective actions".into()));
+    }
 
     let agent_dir = home.agent_dir(name);
     let work_dir = home.root.join("workspace").join("agents").join(name);
@@ -854,8 +1185,7 @@ fn build_guest(
 Your job: {job}\n\
 You work only in your own folder. Home is that folder.\n\
 You ask the body for typed actions. You do not ask for an interactive shell.\n\
-You may ask the body to run a workspace script.\n\
-You cannot build other agents, store secrets, change policy, search or install packages, read the device log, or kill guests.\n\
+You cannot run scripts or code. You cannot build other agents, store secrets, change policy, search or install packages, read the device log, or kill guests.\n\
 The owning mind can ask you to work. The body can kill you.\n"
         ),
     )?;
@@ -888,7 +1218,12 @@ The owning mind can ask you to work. The body can kill you.\n"
     Ok(format!("built {name} pid {}", child.id()))
 }
 
-fn tell_guest(home: &Home, target: Option<&str>, text: Option<&str>) -> Result<String, GateError> {
+fn tell_guest(
+    home: &Home,
+    target: Option<&str>,
+    text: Option<&str>,
+    context: &crate::context::RequestContext,
+) -> Result<String, GateError> {
     if home.guest.is_some() {
         return Err(GateError::Denied(
             "a guest cannot command another agent".into(),
@@ -909,7 +1244,14 @@ fn tell_guest(home: &Home, target: Option<&str>, text: Option<&str>) -> Result<S
     }
     let guest_home = Home::for_guest(&home.root, name);
     guest_home.ensure_layout()?;
-    let guest_runtime = crate::runtime::Runtime::from_home(guest_home.clone(), home.root.clone());
+    let guest_runtime = crate::runtime::Runtime::from_home(guest_home.clone(), home.root.clone())
+        .for_request(
+            crate::context::RequestContext::new(
+                crate::context::Origin::Guest,
+                crate::context::Actor::Guest(name.to_string()),
+            )
+            .with_parent(context.request_id.clone()),
+        );
     let history = crate::mind::working_set(
         &crate::mind::load_history(&guest_home)
             .map_err(|err| GateError::Denied(err.to_string()))?,
@@ -955,7 +1297,29 @@ fn valid_guest_name(name: &str) -> bool {
 
 fn list_guests(home: &Home) -> Result<String, GateError> {
     let guests = refresh_guests(home)?;
-    Ok(serde_json::to_string_pretty(&guests)?)
+    let policy = load_vault_bundle(home)?.policy;
+    let mut rows = Vec::new();
+    for guest in guests {
+        let guest_home = Home::for_guest(&home.root, &guest.name);
+        let actions = crate::rights::effective(
+            &guest_home,
+            &policy.guest_subset(),
+            crate::rights::Actor::Guest,
+        )
+        .allowed_actions;
+        let timed_out =
+            guest.stopped && !guest.alive || home.agent_dir(&guest.name).join("timeout").exists();
+        let limits = crate::guestlimit::summary(&guest.name, actions, timed_out);
+        rows.push(serde_json::json!({
+            "name": guest.name,
+            "pid": guest.pid,
+            "alive": guest.alive,
+            "job": guest.job,
+            "stopped": guest.stopped,
+            "limits": limits,
+        }));
+    }
+    Ok(serde_json::to_string_pretty(&rows)?)
 }
 
 fn kill_guest(home: &Home, target: Option<&str>) -> Result<String, GateError> {
@@ -1327,6 +1691,16 @@ fn install_package(
         ));
     }
     let name = target.ok_or_else(|| GateError::Denied("package name is required".into()))?;
+    if home.root.join("pkg.stub").exists() {
+        let path = home.root.join("pkg.effects");
+        let count = fs::read_to_string(&path)
+            .ok()
+            .and_then(|raw| raw.trim().parse::<u32>().ok())
+            .unwrap_or(0)
+            + 1;
+        fs::write(&path, format!("{count}\n"))?;
+        return Ok(format!("installed {name} from stub"));
+    }
     let preview = crate::pkg::install(policy, name).map_err(GateError::Denied)?;
     Ok(serde_json::to_string_pretty(&preview)?)
 }
@@ -1426,15 +1800,252 @@ fn relative_cwd(home: &Home, path: &Path) -> Result<String, GateError> {
     Ok(relative.to_string_lossy().replace('\\', "/"))
 }
 
-fn audit(home: &Home, action: &str, decision: &str, detail: &str) -> Result<(), GateError> {
+fn model_decision(
+    home: &Home,
+    context: &crate::context::RequestContext,
+    action: &str,
+    target: Option<&str>,
+) -> Result<(), String> {
+    if matches!(
+        context.origin,
+        crate::context::Origin::Direct
+            | crate::context::Origin::System
+            | crate::context::Origin::A2c
+    ) {
+        return Ok(());
+    }
+    if crate::agentjob::handles(action) || action == "watch.rehearse" {
+        return Ok(());
+    }
+    if matches!(
+        action,
+        "caller.add"
+            | "caller.list"
+            | "caller.revoke"
+            | "auth.enable"
+            | "secret.store"
+            | "script.run"
+            | "code.run"
+            | "code.write"
+    ) {
+        return Err(format!("{action} is direct-operator only"));
+    }
+    if matches!(action, "llm.configure" | "llm.probe")
+        && matches!(context.actor, crate::context::Actor::Named(_))
+    {
+        return Err("named callers cannot configure the provider".into());
+    }
+    if matches!(action, "llm.configure" | "llm.probe")
+        && matches!(
+            context.origin,
+            crate::context::Origin::OwnerChat | crate::context::Origin::Direct
+        )
+    {
+        return Ok(());
+    }
+    if action == "secret.ask"
+        && !crate::secret::surface_mode()
+        && !matches!(context.origin, crate::context::Origin::Direct)
+    {
+        return Err("secret.ask is direct-operator only".into());
+    }
+    if action == "file.write" {
+        if let Ok(path) = workspace_path(home, target) {
+            if path.exists() {
+                return Err(
+                    "{\"status\":\"approval_required\",\"action\":\"file.write\"}".to_string(),
+                );
+            }
+        }
+        return Ok(());
+    }
+    if action == "pkg.install" && matches!(context.origin, crate::context::Origin::OwnerChat) {
+        let name = target.unwrap_or("").trim();
+        if name.is_empty() {
+            return Err("package name is required".into());
+        }
+        let actor = match &context.actor {
+            crate::context::Actor::Named(id) => id.clone(),
+            _ => "owner".into(),
+        };
+        let policy_hash = load_vault_bundle(home)
+            .map(|bundle| bundle.policy_hash)
+            .unwrap_or_default();
+        let pending = crate::approval::create(
+            home,
+            &context.request_id,
+            &actor,
+            name,
+            if home.root.join("pkg.stub").exists() {
+                "stub"
+            } else {
+                "Debian"
+            },
+            "1.0",
+            &policy_hash,
+        )?;
+        return Err(format!(
+            "{{\"status\":\"approval_required\",\"action\":\"pkg.install\",\"pending_id\":\"{}\",\"package\":\"{}\",\"version\":\"{}\",\"archive\":\"{}\"}}",
+            pending.id, pending.package, pending.version, pending.archive
+        ));
+    }
+    if matches!(
+        action,
+        "pkg.install"
+            | "file.delete"
+            | "file.move"
+            | "dir.delete"
+            | "mail.send"
+            | "mail.delete"
+            | "wifi.join"
+            | "net.fetch"
+            | "browse.open"
+            | "media.show"
+            | "peer.tell"
+            | "guest.build"
+            | "guest.spawn"
+            | "guest.kill"
+            | "guest.tell"
+            | "cam.snap"
+            | "screen.snap"
+            | "audio.play"
+    ) {
+        return Err(format!(
+            "{{\"status\":\"approval_required\",\"action\":\"{action}\"}}"
+        ));
+    }
+    if action.ends_with(".read")
+        || action.ends_with(".list")
+        || action.ends_with(".find")
+        || action.ends_with(".status")
+        || action.ends_with(".pwd")
+        || matches!(
+            action,
+            "dir.chdir"
+                | "dir.make"
+                | "file.append"
+                | "file.stat"
+                | "skill.read"
+                | "self.read"
+                | "prompt.read"
+                | "mind.ask"
+                | "health.read"
+                | "time.read"
+                | "capacity.read"
+                | "disk.read"
+        )
+    {
+        return Ok(());
+    }
+    if matches!(
+        action,
+        "file.copy"
+            | "file.pack"
+            | "file.unpack"
+            | "file.download"
+            | "dir.copy"
+            | "memory.write"
+            | "memory.forget"
+            | "world.write"
+            | "world.forget"
+            | "remind.set"
+            | "remind.cancel"
+            | "calendar.add"
+            | "calendar.cancel"
+            | "pkg.search"
+    ) {
+        return Ok(());
+    }
+    Err(format!("{action} is not classified for a model request"))
+}
+
+fn model_execution_denied(context: &crate::context::RequestContext, action: &str) -> bool {
+    if action != "script.run" && action != "code.run" {
+        return false;
+    }
+    !matches!(context.origin, crate::context::Origin::Direct)
+}
+
+fn reason_code(detail: &str) -> &'static str {
+    match detail {
+        "ok" => "ok",
+        "denied" => "denied",
+        "not_available" => "not_available",
+        "not_in_policy" => "not_in_policy",
+        "capacity" => "capacity",
+        "channel" => "channel",
+        "guest_ceiling" => "guest_ceiling",
+        "handler_error" => "handler_error",
+        "approval_required" => "approval_required",
+        "provisioning" => "provisioning",
+        _ => "denied",
+    }
+}
+
+fn state_change(action: &str) -> bool {
+    action.ends_with(".write")
+        || action.ends_with(".append")
+        || action.ends_with(".delete")
+        || action.ends_with(".install")
+        || action.ends_with(".join")
+        || matches!(
+            action,
+            "file.copy"
+                | "file.move"
+                | "file.pack"
+                | "file.unpack"
+                | "dir.make"
+                | "dir.copy"
+                | "guest.build"
+                | "guest.spawn"
+                | "guest.kill"
+                | "secret.store"
+                | "mail.send"
+                | "mail.setup"
+        )
+}
+
+fn audit_record(
+    home: &Home,
+    action: &str,
+    decision: &str,
+    detail: &str,
+    context: &crate::context::RequestContext,
+    policy_hash: &str,
+    elapsed_ms: u64,
+) -> Result<(), GateError> {
+    if home.root.join("audit.fail").exists() || std::env::var_os("USELESS_AUDIT_FAIL").is_some() {
+        return Err(GateError::Denied("audit write failed".into()));
+    }
     let mut file = OpenOptions::new()
         .create(true)
         .append(true)
         .open(home.audit_path())?;
+    let actor = crate::caller::current_caller().unwrap_or_else(|| match &context.actor {
+        crate::context::Actor::Named(id) => id.clone(),
+        crate::context::Actor::Guest(name) => name.clone(),
+        _ => "owner".into(),
+    });
+    let utc_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
+    let reason = reason_code(detail);
     let line = serde_json::json!({
+        "version": 2,
+        "utc_ms": utc_ms,
+        "request_id": context.request_id,
+        "parent_request_id": context.parent_request_id,
+        "actor_id": actor,
+        "origin": format!("{:?}", context.origin).to_ascii_lowercase(),
+        "task_id": context.task_id,
         "action": action,
         "decision": decision,
-        "detail": detail,
+        "status": decision,
+        "reason": reason,
+        "detail": reason,
+        "policy_hash": policy_hash,
+        "elapsed_ms": elapsed_ms,
     });
     writeln!(file, "{line}")?;
     Ok(())
@@ -1452,13 +2063,14 @@ pub fn install_vault(home: &Home, bundle: &Bundle, trusted_dir: &Path) -> Result
 
 pub fn install_llm(home: &Home, bundle: &Bundle, trusted_dir: &Path) -> Result<(), GateError> {
     fs::write(home.vault_dir().join("llm.json"), &bundle.llm_raw)?;
-    if !llm::remote_driver(&bundle.llm.driver) {
+    if !llm::weightless_driver(&bundle.llm.driver) {
         let source = llm::verify_model(trusted_dir, &bundle.llm)?;
         let dest = llm::confined_model_path(&home.vault_dir(), &bundle.llm.model.file)?;
         if let Some(parent) = dest.parent() {
             fs::create_dir_all(parent)?;
         }
         fs::copy(&source, &dest)?;
+        llm::forget_hash_cache(&dest);
         let copied = llm::hash_file(&dest)?;
         if copied != bundle.model_hash {
             return Err(GateError::Denied(

@@ -1,267 +1,297 @@
-# CLI
+# CLI and action catalog
 
-The binary is `useless`. Operator steps are in [How to use Useless OS](GUIDE.md). From the repository root:
+[Useless OS](../README.md) · [Docs](INDEX.md) · [First boot](LEARN.md) · [Permissions](POLICY.md) · [Skills](SKILLS.md)
 
-```sh
-cargo run -- <command>
+**Use `intend` for a prompt and `do` for a specific operation.** A host stub echoes a prompt. A direct action such as `do file.read run-27.log` reads an actual file in the active workspace.
+
+[Commands](#commands) · [Package decisions](#package-decisions) · [Action arguments](#do) · [Agent jobs](#agent-jobs) · [Output](#action-output) · [Exit codes](#exit-codes)
+
+From the repository root, run `cargo build --locked` once. The examples use `target/debug/useless`. An installed appliance uses `useless`. Place global flags **before** the command.
+
+```text
+useless [--home DIR] [--trusted DIR] COMMAND
+useless [--home DIR] do ACTION [TARGET] [--text TEXT]
 ```
 
-Global flags must appear before the command if you override defaults:
-
-```sh
-cargo run -- --home var --trusted trusted boot
-```
-
-| Flag | Default | Used by |
-|---|---|---|
-| `--home` | `var` | All commands, as the state directory |
-| `--trusted` | `trusted` | `init` only. Later commands use the path pinned in `config.json` |
+| Flag | Default | Meaning |
+| --- | --- | --- |
+| `--home` | `var` | Device state. Use the same home for the whole session. |
+| `--trusted` | `trusted` | Signing inputs for `init`. Later commands use the path in `config.json`. |
 
 ## Commands
 
-### `init`
+| Command | When to use it |
+| --- | --- |
+| `init` | Create a key, sign the inputs and pin their directory. Refuses an initialized home. Run once per [private input copy](TRUSTED_SOURCE.md). |
+| `sign` | Review first. This replaces the signature on the pinned inputs and prints `signed <hash>`. |
+| `boot` | Verify and install a generation. Look for `booted` or `recovered` and check the hash. A failure may stop boot. |
+| `status` | Show the installed bundle hash. Inspect `mind/recovery.json` for the boot decision. |
+| `self-model` | Same as `do self.read`, subject to policy. |
+| `llm-status` | Show the installed driver, model and hashes. See [readiness](LLM.md#readiness) for the live process. |
+| `llm-update` | Stage a newly signed model pack, health-check it, run a disposable `self.read`, then activate. A failed candidate leaves the previous generation. Changes to prompt, policy or skills require `boot`. |
+| `enroll [CALLER...]` | [Local enrollment](DOCKER.md#enroll-bench-callers). First use requires a passphrase. Prints `name:token` for each caller. Reissuing a name rotates that token. |
+| `enroll --revoke NAME` | Local revoke. Removes one named caller without adding `caller.revoke` to the bench allow list. |
+| `owner` | Start the resident owner on a private Unix socket. The normal clients can start it on demand. |
+| `console` | Open the owner prompt. Enter `quit` or `exit` to leave. When enrolled, enter the caller passphrase at the prompt. |
+| `web [--listen HOST:PORT]` | Serve the web console and agent APIs. The flag overrides `USELESS_WEB_LISTEN`, then the host default is `127.0.0.1:8787`. |
+| `acp` | Speak newline-delimited JSON-RPC on stdio under the remote model restrictions. |
+| `intend "PROMPT"` | Request one owner turn with history. |
+| `do ACTION [TARGET] [--text TEXT]` | Submit a typed action. No model turn is needed to select it. |
+| `guest-serve NAME` | Internal guest process started by the runtime. |
+| `pending` | Inspect the current local package decision as JSON. |
+| `approve ID` | Claim a matching pending package request once and attempt installation. |
+| `reject ID` | Refuse the matching package request. |
 
-Creates state, owner key, signature, and config. Verifies the model hash and driver before signing.
+### Package decisions
 
-Success output:
-
-```text
-initialized
-```
-
-Fails if the home is already initialized.
-
-### `sign`
-
-Re-verifies the pinned trusted directory and re-signs it with `owner.key`.
-
-Success output:
-
-```text
-signed <bundle_hash>
-```
-
-### `boot`
-
-Verifies the trusted bundle and model, installs the vault, measures capacity, and writes the self-model.
-
-Success output when every feature rank stays on:
-
-```text
-booted <bundle_hash>
-```
-
-If later ranks stay off, boot also prints the capacity notice:
-
-```text
-booted <bundle_hash>
-I am limiting these features, since this machine does not have enough capacity: ...
-```
-
-### `status`
-
-Requires init and a previous boot. Before init it fails with `device is not initialized`. After init and before boot it fails with `device is not booted`. On success it prints:
-
-```text
-booted <bundle_hash>
-```
-
-### `self-model`
-
-Requires boot. Same as `do self.read`.
-
-### `llm-status`
-
-Requires boot. Prints the vault driver, model name, model hash, and manifest hash.
-
-### `llm-update`
-
-Owner command. Requires boot. Re-verifies the trusted source and installs a new driver or model when prompt, policy, and skills are unchanged.
-
-Success output:
-
-```text
-updated <driver> <model_hash>
-```
-
-### `console`
-
-Requires boot. Opens the agent terminal. The console prints the Useless OS ASCII banner, the bigger-LLM notice, the capacity notice when features are limited, and any already attached device. If caller authentication is on, the console asks for the passphrase first. Device attach and detach notices appear while the console stays open. Each line is the user prompt. `quit` and `exit` close the console. The console attaches to the resident owner.
-
-### `owner`
-
-Requires boot. Starts the resident owning agent on localhost. Writes `owner.pid` and `owner.port`. Console, web, and `intend` start this process if it is not already running.
-
-### `acp`
+An owner-chat request for `pkg.install` can return `approval_required` with a `pending_id`. In the [development demo](LEARN.md#1-what-this-os-is), inspect the record from a separate terminal with the same `DEMO` path.
 
 ```sh
-useless acp
+target/debug/useless --home "$DEMO/home" pending
 ```
 
-Requires boot. Speaks the Agent Client Protocol as newline-delimited JSON-RPC on stdio. An editor or client can initialize a session and send prompts to the owning mind. The command does not advertise a terminal. Prompts go to the owner. The mind may still ask the body for typed actions.
+Review the package with `do pkg.search NAME` and check the source separately. The pending record's version field is a placeholder in this implementation. It does not verify a specific Debian version. Choose **one** of `approve ID` or `reject ID` with the printed ID. A claim expires after 120 seconds. Boot invalidates pending decisions. Installation can still fail after a claim.
 
-### `web`
+Other actions can return `approval_required` without a pending ID. The package commands cannot authorize those. Local `do pkg.install` takes the direct operator path.
+
+### do
+
+These tables describe the development policy's action names. The [bench list](POLICY.md#bench-and-development) is much shorter. A dash means the argument is unused. Availability depends on [caller, origin and policy](POLICY.md), hardware and capacity. Never paste a real credential into a shell command or transcript.
+
+#### Identity, model and skills
+
+| Action | Target | `--text` | Effect |
+| --- | --- | --- | --- |
+| `self.read` | — | — | Returns and writes the self-model |
+| `prompt.read` | — | — | Returns vault prompt text if policy allows reading `prompt` |
+| `llm.read` | — | — | Returns driver, model name, hashes, and redacted provider status |
+| `llm.configure` | — | JSON with mode, endpoint, model | Sets the [provider](LLM.md#configure-remote). Supply keys separately. Named clients cannot change it. |
+| `llm.probe` | — | — | Calls the configured provider with a disposable prompt |
+| `mind.ask` | — | user text | Requests a direct completion from the selected driver. |
+| `mind.enhance` | — | hard task | Development operator can request external assistance with a configured key. |
+| `skill.list` | — | — | Returns the skill catalog of `name` and `description` |
+| `skill.read` | skill name | — | Returns one vault `SKILL.md` |
+
+#### Files and directories
+
+| Action | Target | `--text` | Effect |
+| --- | --- | --- | --- |
+| `file.read` | relative workspace path | — | Reads a workspace file |
+| `file.write` | relative workspace path | file contents, default empty | Creates or writes a file. Model requests to overwrite an existing file require approval. |
+| `file.append` | relative workspace path | text to add | Appends to a workspace file |
+| `file.delete` | relative workspace path | — | Deletes a workspace file |
+| `file.copy` | source path | destination path | Copies a workspace file |
+| `file.move` | source path | destination path | Moves a workspace file |
+| `file.find` | search text | — | Finds workspace names that contain the text |
+| `file.download` | http or https URL | optional workspace name | Downloads a file into the workspace if the host is allowed |
+| `file.stat` | relative workspace path | — | Returns file or folder kind, size, and modified time |
+| `file.pack` | folder path | archive name | Packs a workspace folder into a `.tar.gz` archive |
+| `file.unpack` | archive path | optional destination folder | Unpacks a workspace archive after rejecting links and escaping paths |
+| `dir.pwd` | — | — | Prints the session directory, `/` at home |
+| `dir.list` | optional path | — | Lists names in the session directory or the given path |
+| `dir.chdir` | path, `home`, or `~` | — | Changes the session directory inside the workspace |
+| `dir.make` | path | — | Creates a workspace folder |
+| `dir.delete` | path | — | Deletes an empty workspace folder |
+| `dir.copy` | folder path | destination folder | Copies a workspace folder and its contents |
+
+#### Network and machine facts
+
+| Action | Target | `--text` | Effect |
+| --- | --- | --- | --- |
+| `net.fetch` | http or https URL | — | Fetches the URL with `curl` if the host is allowed. Browse and download also keep cookies in `mind/cookies.txt` |
+| `net.status` | — | — | Returns hostname, default-route flag, and interface states |
+| `net.conn` | — | — | Returns current network connections when the host exposes them |
+| `svc.list` | — | — | Returns machine services when systemd is available |
+| `svc.status` | service name | — | Returns whether that service is active |
+| `user.list` | — | — | Returns user names and ids |
+| `sys.log` | optional count | — | Returns recent machine log lines |
+| `time.read` | — | — | Returns Unix time and UTC |
+| `health.read` | — | — | Returns hostname, OS, load, CPU count, memory, and uptime when the host exposes them |
+| `disk.read` | optional folder | — | Returns filesystem free space and workspace or folder size |
+| `proc.list` | — | — | Returns the body role, guest records, and machine processes |
+| `log.read` | optional count | — | Returns recent audit lines |
+
+#### Packages, credentials and guests
+
+| Action | Target | `--text` | Effect |
+| --- | --- | --- | --- |
+| `pkg.search` | package name | — | Looks up a Debian package and returns version, sources, and download URIs |
+| `pkg.install` | package name | — | Package-manager privileges required. Review [package decisions](#package-decisions). |
+| `secret.ask` | `frontier`, `wifi`, `vault`, `auth`, or `smtp` | — | Direct hidden prompt. Defaults to `frontier`. Keep the value out of chat. |
+| `secret.store` | `wifi` or `smtp` | secret value | A2C only. Named callers need provisioning. |
+| `secret.status` | — | — | JSON flags for stored secrets. Values are never returned |
+| `guest.spawn` / `guest.build` | guest name | job text | Builds a guest agent and starts `guest-serve` |
+| `guest.tell` | guest name | message | Asks a running guest to do work and returns its reply |
+| `guest.list` | — | — | Returns guest records |
+| `guest.kill` | guest name | — | Sends `SIGTERM` only if the stored pid is still that guest |
+
+#### Companion and device events
+
+| Action | Target | `--text` | Effect |
+| --- | --- | --- | --- |
+| `flipper.list` | — | — | Lists USB and Bluetooth Flipper devices |
+| `flipper.status` | — | — | Returns Flipper device, power, and Bluetooth facts |
+| `flipper.storage` | optional `/ext` or `/int` path | — | Lists Flipper storage |
+| `flipper.gpio` | pin name | `read`, `in`, `out`, `set 0`, or `set 1` | Reads or sets one Flipper GPIO pin |
+| `flipper.nfc.read` | — | — | Scans an NFC tag with the Flipper |
+| `flipper.nfc.write` | Flipper `.nfc` path | `emulate` or `write` | Presents a `.nfc` file from the Flipper field. Live `write` and `emulate` both use that present path |
+| `flipper.ir` | `rx` or `tx` | send text when target is `tx` | Receives or sends infrared |
+| `flipper.subghz` | `rx` or `tx` | frequency or Flipper file path | Receives or sends Sub-GHz from a saved Flipper file |
+| `flipper.hid` | — | text to type | Accepts a short string for Flipper USB HID. The stub types it. A live Flipper with USB CLI open returns `sent: false` and asks to switch to USB HID |
+| `flipper.console` | `show`, `press`, or `read` | prompt or button | Stores the remote prompt in `mind/flipper-console.json`. A live show also dumps Flipper buttons |
+| `usb.list` | — | — | Lists USB and companion devices. |
+| `event.list` | — | — | Lists recorded attach, detach, and network notices |
+
+#### Desktop and media
+
+| Action | Target | `--text` | Effect |
+| --- | --- | --- | --- |
+| `browse.open` | URL or site name | — | Normalizes a site name such as `google` to `https`, fetches title, text, and links for the mind, renders the page on this device, and sets the viewer. It does not open the operator desktop browser |
+| `cam.list` | — | — | Lists cameras |
+| `cam.snap` | optional camera name | — | Saves a JPEG under `workspace/camera/` |
+| `media.show` | workspace image path | — | Shows a workspace image in the viewer |
+| `screen.snap` | — | — | Saves a screenshot under `workspace/screen/` |
+| `audio.list` | — | — | Lists sound devices |
+| `audio.play` | workspace sound path | — | Plays a workspace sound |
+| `clip.read` | — | — | Reads the clipboard |
+| `clip.write` | — | clipboard text | Writes the clipboard |
+
+#### Facts, reminders and patrol
+
+| Action | Target | `--text` | Effect |
+| --- | --- | --- | --- |
+| `world.read` | optional fact name | — | Reads one world fact or the whole world |
+| `world.write` | fact name | fact text | Stores a durable world fact |
+| `world.find` | search text | — | Finds world facts by name or text |
+| `world.forget` | fact name | — | Deletes one world fact |
+| `world.backup` | — | — | Packs the workspace into `backups/backup-<unix>.tar.gz` |
+| `gap.record` | missing job | what was tried | Records a job the catalog cannot do |
+| `remind.set` | reminder name | time then message | Sets a reminder. Time is Unix, minutes, or `10s`, `5m`, `1h` |
+| `remind.list` | — | — | Lists reminders |
+| `remind.cancel` | reminder name | — | Cancels a reminder |
+| `patrol.read` | — | — | Returns the latest sentinel patrol |
+| `media.list` | — | — | Lists removable disks the body can see |
+| `media.copy_in` | `disk/path` | workspace destination | Copies from a removable disk into the workspace |
+| `media.copy_out` | workspace path | `disk/path` | Copies from the workspace onto a removable disk |
+| `watch.set` | guest name, or empty to clear | — | Names a guest as the watcher. Notices are logged. The body does not start a guest turn |
+| `watch.read` | — | — | Returns the watch guest and recent watch notices |
+
+#### Capacity, memory and local programs
+
+| Action | Target | `--text` | Effect |
+| --- | --- | --- | --- |
+| `capacity.read` | — | — | Returns the boot capacity rank, limited features, and the user notice |
+| `memory.read` | optional memory name | — | Reads one SQLite memory or the whole memory list |
+| `memory.write` | memory name | memory text | Stores agent memory in SQLite |
+| `memory.find` | search text | — | Finds memories by name or text |
+| `memory.forget` | memory name | — | Deletes one memory |
+| `script.run` | workspace script or `inline` | command or script args | Direct local operator only. Runs an unconfined user process. |
+| `code.write` | `.py` or `.js` file | program text | Direct local operator only. Writes a program into the workspace. |
+| `code.run` | `.py` or `.js` file | optional args | Direct local operator only. Applies platform-specific write restrictions. |
+
+#### Calendar, mail and connectivity
+
+| Action | Target | `--text` | Effect |
+| --- | --- | --- | --- |
+| `calendar.add` | event name | time then title | Adds a calendar event |
+| `calendar.list` | — | — | Lists calendar events |
+| `calendar.cancel` | event name | — | Cancels a calendar event |
+| `mail.setup` | SMTP host, or `smtp://` / `smtps://` URL | user and from address | Stores internet mail settings |
+| `mail.status` | — | — | Reports SMTP host, user, from address, and whether a password is stored |
+| `mail.send` | recipient | subject and body | Sends local device mail, or internet mail when the recipient contains `@` |
+| `mail.list` | — | — | Lists local mail |
+| `mail.read` | mail id | — | Reads one local message |
+| `mail.delete` | mail id | — | Deletes one local message |
+| `wifi.list` | — | — | Lists Wi-Fi networks |
+| `wifi.join` | network name | — | Joins a Wi-Fi network |
+| `wifi.status` | — | — | Reports the Wi-Fi manager, current network, and whether a passphrase is stored |
+| `speech.speak` | — | words to say | Speaks a short message |
+| `speech.listen` | — | — | Listens for a short phrase |
+
+#### Memory lock, authentication and peers
+
+| Action | Target | `--text` | Effect |
+| --- | --- | --- | --- |
+| `crypt.enable` | — | — | Seals the owner memory database. |
+| `crypt.status` | — | — | Reports the owner memory lock configuration. |
+| `crypt.unlock` | — | — | Unlocks the owner memory database. |
+| `auth.enable` | — | — | Turns caller authentication on |
+| `auth.status` | — | — | Reports caller authentication |
+| `caller.add` | caller name | — | Issues or rotates a caller token after authentication is enabled. |
+| `caller.list` | — | — | Lists caller names |
+| `caller.revoke` | caller name | — | Revokes a caller token |
+| `peer.add` | peer name | http or https address | Adds a peer device |
+| `peer.list` | — | — | Lists peer devices |
+| `peer.scan` | — | — | Lists Useless OS devices advertised on the local network |
+| `peer.ping` | peer name | — | Checks a peer device |
+| `peer.login` | peer name | peer passphrase | Logs into a peer as a named caller and stores that caller token |
+| `peer.tell` | peer name | prompt | Requests a peer turn using the stored credential. |
+| `peer.status` | peer name | — | Reads a peer hello |
+
+### Agent jobs
+
+These development actions come from [agentjob.rs](../src/agentjob.rs). For a JSON argument, pass one quoted string to `--text`. Start with a simulation in a booted development home.
 
 ```sh
-useless web [--listen 127.0.0.1:8787]
+target/debug/useless --home "$DEMO/home" do job.preview \
+  --text '[{"action":"file.write","path":"report.txt","text":"checked"}]'
 ```
 
-Requires boot. Serves the owning-agent web console. The default listen address is `127.0.0.1:8787`, or `USELESS_WEB_LISTEN` when that variable is set. Talk is the home surface: a monospace transcript and a bottom `>` prompt. Desktop, Files, Features, Agents, and Device are tabs. On a wide screen Talk stays visible. The page shows the bigger-LLM notice, the capacity notice when features are limited, and live device events in Talk. Features lists which capacity features are on. Agents shows the A2A, ACP, and A2C doors and can issue or revoke a caller token after authentication is on. Browse, Camera, and Screen open pages, the webcam, and screenshots in the Desktop tab. Each submitted line is a user prompt sent to the resident owner. The page is not a shell.
+Inspect the preview ID. The preview stores a plan and leaves the report unwritten. A separate grant is required to apply it. The current apply handler targets `report.txt`.
 
-If caller authentication is required, the page asks for the passphrase, posts it to `/api/login`, and then keeps a `useless_web` session cookie. Later API calls also accept a `Bearer` token. A login body may include `caller` to receive a separate caller token. The same listener serves the A2A card at `/.well-known/agent-card.json`, JSON-RPC at `/a2a` and `/acp`, and A2C at `/a2c`. First boot has no factory passphrase. Localhost stays open until authentication is enabled. A listen address that is not localhost requires authentication immediately. The card, `/api/hello`, `/api/login`, and `/logo.svg` stay public. See [Learn Useless OS](LEARN.md) and [How Useless OS works](HOW_IT_WORKS.md).
+| Action | Target | `--text` and result |
+| --- | --- | --- |
+| `observe.read` | Run ID | Page options such as `{"after_seq":0,"limit":20}`. Returns observations and coverage. |
+| `observe.eval` | Run ID | Optional rule JSON in `--text`. Evaluate the observed sequence against the supplied rule, or a taught rule when `--text` is omitted. Insufficient training can yield `Unknown`. |
+| `run.compare` | Reference run ID | Candidate run ID. Compare recorded samples. |
+| `question.ask` | Question ID | JSON with `event_a`, `event_b` and Unix `expires_at`. |
+| `question.read` | Question ID | Read the question after processing events. |
+| `question.cancel` | Question ID | Cancel the caller's question. |
+| `bind.register` | Device alias | Optional recipient. Defaults to the actor. |
+| `bind.arrive` | Alias | Check arrival against device events. |
+| `bind.ack` | Alias | JSON with `arrival_id` and `cursor`. |
+| `job.preview` | — | JSON array of planned actions. Returns a simulated preview. |
+| `job.apply` | Preview ID | Optional matching content. Check the decision and read back the file. |
+| `job.decision` | Decision ID | Retrieve the caller's recorded decision. |
+| `receipt.read` | Request ID | Look up the receipt for a runtime request. |
+| `job.replay` | Run ID | `gap` or `move_detach` edits a replay of the samples. |
+| `fixture.save` | — | JSON with `claim`, `camera_at` and `disk_at`. Save a local correction fixture. |
+| `mind.audition` | — | Simulated comparison with `current_latency`, `candidate_latency` and `writes_report`. |
+| `watch.bind` | Watch ID | Register a watch. |
+| `watch.status` | — | Read watch state. |
+| `watch.revoke` | Watch ID | Revoke a watch. |
+| `job.submit` | Operation ID | Payload for the resumable job record. |
+| `capacity.survive` | — | Simulate resource loss with optional `ram_kb`, `disk_free` and `model`. |
+| `job.classify` | Optional run ID | Classify available run evidence. Inspect the simulation flag. |
+| `job.compat` | — | Compatibility assessment. Accepts `version`, `has_media`, `example_ok` and `refusal_ok`. |
+| `upgrade.rank` | — | JSON such as `{"candidate":["camera"]}` ranks candidates against recorded gaps. |
+| `support.ask` | Peer ID | Inspect the local support decision and grant limits. |
+| `value.report` | — | JSON with baseline, verified work and costs. Supplied figures are estimates. |
+| `fact.choose` | — | JSON with `candidates` and evidence flags for a fact decision. |
+| `statement.open` | Statement ID | JSON with `batch`, `original` and `status`. |
+| `statement.apply` | Statement ID | JSON with `batch`, `evidence_id` and `late`. |
+| `statement.poll` | Statement ID | Numeric cursor to read subsequent changes. |
+| `handover.offer` | Recipient actor ID | Create an offer and return its handover ID. |
+| `handover.accept` | Handover ID | Accept as the intended recipient. |
+| `guest.replace` | Optional `rollback` | Evaluate labeled runs. `revoke` withholds the switch grant. |
+| `batch.ask` | Peer ID | JSON with `batch_ref`, `request_id` and `expiry`. Uses a local peer fixture. |
+| `guest.summary` | Guest ID | Inspect guest status and history summary. |
+| `boot.recovery` | — | Read the last boot recovery outcome. |
 
-### `guest-serve`
-
-```sh
-useless guest-serve <name>
-```
-
-Internal command. `guest.build` starts this loop. A guest waits for `guest.tell`, runs one agent turn, and writes the reply. Do not start it by hand unless you are recovering a guest.
-
-### `intend`
-
-```sh
-useless intend "goto my home folder"
-```
-
-Requires boot. Sends one user prompt to the resident owner. The owner keeps history across `intend` calls.
-
-### `do`
-
-```sh
-useless do <ACTION> [TARGET] [--text TEXT]
-```
-
-| Action | Target | `--text` |
-|---|---|---|
-| `self.read` | no | no |
-| `prompt.read` | no | no |
-| `llm.read` | no | no |
-| `mind.ask` | no | user text |
-| `mind.enhance` | no | hard task |
-| `skill.list` | no | no |
-| `skill.read` | skill name | no |
-| `file.read` | relative workspace path | no |
-| `file.write` | relative workspace path | file contents, default empty |
-| `file.append` | relative workspace path | text to add |
-| `file.delete` | relative workspace path | no |
-| `file.copy` | source path | destination path |
-| `file.move` | source path | destination path |
-| `file.find` | search text | no |
-| `file.download` | http or https URL | optional workspace name |
-| `file.stat` | relative workspace path | no |
-| `file.pack` | folder path | archive name |
-| `file.unpack` | archive path | optional destination folder |
-| `dir.pwd` | no | no |
-| `dir.list` | optional path | no |
-| `dir.chdir` | path, `home`, or `~` | no |
-| `dir.make` | path | no |
-| `dir.delete` | path | no |
-| `dir.copy` | folder path | destination folder |
-| `net.fetch` | http or https URL | no |
-| `net.status` | no | no |
-| `net.conn` | no | no |
-| `svc.list` | no | no |
-| `svc.status` | service name | no |
-| `user.list` | no | no |
-| `sys.log` | optional count | no |
-| `time.read` | no | no |
-| `health.read` | no | no |
-| `disk.read` | optional folder | no |
-| `proc.list` | no | no |
-| `log.read` | optional count | no |
-| `pkg.search` | package name | no |
-| `pkg.install` | package name | no |
-| `secret.ask` | `frontier`, `wifi`, `vault`, `auth`, or `smtp` | no |
-| `secret.store` | `wifi` or `smtp` | secret value. Remote A2C only |
-| `secret.status` | no | no |
-| `guest.spawn` / `guest.build` | guest name | job text |
-| `guest.tell` | guest name | message |
-| `guest.list` | no | no |
-| `guest.kill` | guest name | no |
-| `flipper.list` | no | no |
-| `flipper.status` | no | no |
-| `flipper.storage` | optional `/ext` or `/int` path | no |
-| `flipper.gpio` | pin name | `read`, `in`, `out`, `set 0`, or `set 1` |
-| `flipper.nfc.read` | no | no |
-| `flipper.nfc.write` | Flipper `.nfc` path | `emulate` or `write` |
-| `flipper.ir` | `rx` or `tx` | send text when target is `tx` |
-| `flipper.subghz` | `rx` or `tx` | frequency or Flipper file path |
-| `flipper.hid` | no | text to type |
-| `flipper.console` | `show`, `press`, or `read` | prompt or button |
-| `usb.list` | no | no |
-| `event.list` | no | no |
-| `browse.open` | URL or site name | no |
-| `cam.list` | no | no |
-| `cam.snap` | optional camera name | no |
-| `media.show` | workspace image path | no |
-| `screen.snap` | no | no |
-| `audio.list` | no | no |
-| `audio.play` | workspace sound path | no |
-| `clip.read` | no | no |
-| `clip.write` | no | clipboard text |
-| `world.read` | optional fact name | no |
-| `world.write` | fact name | fact text |
-| `world.find` | search text | no |
-| `world.forget` | fact name | no |
-| `world.backup` | no | no |
-| `gap.record` | missing job | what was tried |
-| `remind.set` | reminder name | time then message |
-| `remind.list` | no | no |
-| `remind.cancel` | reminder name | no |
-| `patrol.read` | no | no |
-| `media.list` | no | no |
-| `media.copy_in` | `disk/path` | workspace destination |
-| `media.copy_out` | workspace path | `disk/path` |
-| `watch.set` | guest name, or empty to clear | no |
-| `watch.read` | no | no |
-| `capacity.read` | no | no |
-| `memory.read` | optional memory name | no |
-| `memory.write` | memory name | memory text |
-| `memory.find` | search text | no |
-| `memory.forget` | memory name | no |
-| `script.run` | workspace script or `inline` | command or script args |
-| `code.write` | `.py` or `.js` file | program text |
-| `code.run` | `.py` or `.js` file | optional args |
-| `calendar.add` | event name | time then title |
-| `calendar.list` | no | no |
-| `calendar.cancel` | event name | no |
-| `mail.setup` | SMTP host, or `smtp://` / `smtps://` URL | user and from address |
-| `mail.status` | no | no |
-| `mail.send` | recipient | subject and body |
-| `mail.list` | no | no |
-| `mail.read` | mail id | no |
-| `mail.delete` | mail id | no |
-| `wifi.list` | no | no |
-| `wifi.join` | network name | no |
-| `wifi.status` | no | no |
-| `speech.speak` | no | words to say |
-| `speech.listen` | no | no |
-| `crypt.enable` | no | no |
-| `crypt.status` | no | no |
-| `crypt.unlock` | no | no |
-| `auth.enable` | no | no |
-| `auth.status` | no | no |
-| `caller.add` | caller name | no |
-| `caller.list` | no | no |
-| `caller.revoke` | caller name | no |
-| `peer.add` | peer name | http or https address |
-| `peer.list` | no | no |
-| `peer.scan` | no | no |
-| `peer.ping` | peer name | no |
-| `peer.login` | peer name | peer passphrase. Stores a named caller token |
-| `peer.tell` | peer name | prompt |
-| `peer.status` | peer name | no |
-
-Guests keep a reduced allow list. They may use files, world facts, SQLite memory, reminders, calendar, mail send and read, `script.run`, and jailed `code.write` and `code.run`. They are denied every `flipper.*` action, `usb.list`, `event.list`, `cam.list`, `cam.snap`, `screen.snap`, `audio.list`, `audio.play`, `clip.read`, `clip.write`, `world.backup`, `gap.record`, `patrol.read`, `media.list`, `media.copy_in`, `media.copy_out`, `watch.set`, `watch.read`, `mail.setup`, packages, secrets, Wi-Fi, speech, vault encryption, caller authentication, peer devices, and guest management.
+`watch.rehearse` is a separate opt-in handler. Neither default development policy grants it.
 
 ## Action output
+
+<details>
+<summary>Look up representative success messages and JSON responses</summary>
 
 | Action | Success stdout |
 |---|---|
 | `self.read` | Pretty-printed self-model JSON |
 | `prompt.read` | Vault prompt text |
-| `llm.read` | Pretty-printed LLM state JSON |
+| `llm.read` | Pretty-printed LLM state JSON, including redacted provider status |
+| `llm.configure` | Redacted provider status JSON |
+| `llm.probe` | Probe result JSON. The key is never returned |
 | `mind.ask` | Driver reply text |
 | `file.read` | File contents |
 | `file.write` | `wrote <relative-path>` |
@@ -298,7 +328,7 @@ Guests keep a reduced allow list. They may use files, world facts, SQLite memory
 | `flipper.storage` | Pretty-printed Flipper storage JSON |
 | `flipper.gpio` | Pretty-printed GPIO JSON |
 | `flipper.nfc.read` | Pretty-printed NFC scan JSON |
-| `flipper.nfc.write` | Pretty-printed NFC write JSON |
+| `flipper.nfc.write` | NFC presentation response |
 | `flipper.ir` | Pretty-printed IR JSON |
 | `flipper.subghz` | Pretty-printed Sub-GHz JSON |
 | `flipper.hid` | Pretty-printed HID JSON |
@@ -337,12 +367,14 @@ Guests keep a reduced allow list. They may use files, world facts, SQLite memory
 | `peer.scan` | Pretty-printed LAN beacon list |
 | `peer.ping` | `peer <name> is reachable` |
 
+</details>
+
 ## Help
 
 ```sh
-cargo run -- --help
-cargo run -- help
-cargo run -- do --help
+cargo run --locked -- --help
+cargo run --locked -- help
+cargo run --locked -- do --help
 ```
 
 `-h` and `--help` print help and exit 0.

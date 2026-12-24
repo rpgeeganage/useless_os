@@ -1,0 +1,4 @@
+evidence: probe lifted; probe seated; coolant pump seized
+unresolved cause: coolant pump seized
+recovered issue: probe lifted
+uncertainty: none
