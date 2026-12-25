@@ -266,6 +266,11 @@ pub(crate) fn execute_with_decision(
         "guest.tell" => tell_guest(home, request.target, request.text, context),
         "guest.list" => list_guests(home),
         "guest.kill" => kill_guest(home, request.target),
+        "agent.deploy" | "agent.list" | "agent.status" | "agent.stop" | "agent.restart"
+        | "agent.remove" | "agent.logs" => {
+            crate::deploy::execute(home, request.action, request.target, request.text)
+                .map_err(GateError::Denied)
+        }
         "flipper.list" => flipper_call(home, || crate::flipper::list(home)),
         "flipper.status" => flipper_call(home, || crate::flipper::status(home)),
         "flipper.storage" => flipper_call(home, || crate::flipper::storage(home, request.target)),
@@ -1939,6 +1944,10 @@ fn model_decision(
             | "guest.spawn"
             | "guest.kill"
             | "guest.tell"
+            | "agent.deploy"
+            | "agent.stop"
+            | "agent.restart"
+            | "agent.remove"
             | "cam.snap"
             | "screen.snap"
             | "audio.play"
@@ -1966,6 +1975,9 @@ fn model_decision(
                 | "time.read"
                 | "capacity.read"
                 | "disk.read"
+                | "agent.list"
+                | "agent.status"
+                | "agent.logs"
         )
     {
         return Ok(());
@@ -2032,6 +2044,10 @@ fn state_change(action: &str) -> bool {
                 | "guest.build"
                 | "guest.spawn"
                 | "guest.kill"
+                | "agent.deploy"
+                | "agent.stop"
+                | "agent.restart"
+                | "agent.remove"
                 | "secret.store"
                 | "mail.send"
                 | "mail.setup"

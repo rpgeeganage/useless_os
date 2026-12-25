@@ -99,6 +99,22 @@ const SPECS: &[CapabilitySpec] = &[
         limitation: Some("This capability is Debian-family specific and package installation needs policy approval."),
     },
     CapabilitySpec {
+        name: "agent.deployments",
+        description: "Prepare, start, inspect, stop, and remove agent runtimes from staged artifacts.",
+        effect: "read_write",
+        actions: &[
+            "agent.deploy",
+            "agent.list",
+            "agent.status",
+            "agent.stop",
+            "agent.restart",
+            "agent.remove",
+            "agent.logs",
+        ],
+        backend: "local_process_supervisor",
+        limitation: Some("The runtime must be staged below deployments/artifacts and is launched without a shell. Managed remote SaaS deployment is not included."),
+    },
+    CapabilitySpec {
         name: "jobs",
         description: "Preview, submit, resume and inspect durable agent jobs.",
         effect: "read_write",
@@ -263,6 +279,7 @@ mod tests {
         assert_eq!(for_action("file.read"), "storage.files");
         assert_eq!(for_action("health.read"), "system.health");
         assert_eq!(for_action("pkg.search"), "packages.debian");
+        assert_eq!(for_action("agent.deploy"), "agent.deployments");
         assert_eq!(for_action("unknown.action"), "extension.action");
     }
 

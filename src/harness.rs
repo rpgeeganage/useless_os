@@ -450,7 +450,10 @@ pub fn tool_schema(action: &str) -> serde_json::Value {
         | "guest.kill" | "media.show" | "audio.play" | "world.find" | "world.forget"
         | "remind.cancel" | "memory.find" | "memory.forget" | "calendar.cancel" | "mail.read"
         | "mail.delete" | "wifi.join" | "caller.add" | "caller.revoke" | "peer.ping"
-        | "peer.status" => schema_target(true, "Required path, name, or identifier"),
+        | "peer.status" | "agent.status" | "agent.stop" | "agent.restart" | "agent.remove" => {
+            schema_target(true, "Required deployment name or identifier")
+        }
+        "agent.list" => schema_none(),
         "dir.list" | "disk.read" | "sys.log" | "log.read" | "flipper.storage" | "cam.snap"
         | "world.read" | "memory.read" => schema_target(false, "Optional path, name, or count"),
         "file.write" => schema_target_text(
@@ -461,11 +464,21 @@ pub fn tool_schema(action: &str) -> serde_json::Value {
         ),
         "file.append" | "guest.spawn" | "guest.build" | "guest.tell" | "world.write"
         | "memory.write" | "gap.record" | "file.copy" | "file.move" | "dir.copy" | "file.pack"
-        | "peer.add" | "peer.login" | "peer.tell" => schema_target_text(
+        | "peer.add" | "peer.login" | "peer.tell" | "agent.deploy" => schema_target_text(
             true,
             true,
             "Required target for this action",
-            "Required text for this action",
+            if action == "agent.deploy" {
+                "Deployment manifest JSON with kind agent or service. The command must be staged under deployments/artifacts/<name>. Optional architecture must match this host."
+            } else {
+                "Required text for this action"
+            },
+        ),
+        "agent.logs" => schema_target_text(
+            true,
+            false,
+            "Required deployment name",
+            "Optional stream name: stdout or stderr",
         ),
         "file.download" | "file.unpack" | "net.fetch" | "browse.open" | "secret.ask"
         | "remind.set" | "calendar.add" | "mail.send" | "code.run" => schema_target_text(

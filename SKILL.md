@@ -29,3 +29,7 @@ Keep the scope of approval narrow. Image preparation alone grants no permission 
 5. For exit 0 with `ready_for_work: true`, report the verified actions, workspace result, retained file if any, evaluation status and inference limits. Use [evaluation](skills/evaluation/SKILL.md) for reports or event pages. Use [upgrade](skills/upgrade/SKILL.md) only on request.
 
 A working direct tool does not establish model quality, persistence after reboot or isolation from other callers. State what remains unverified. For the human side of the handoff, see [operator setup](docs/AGENT_SETUP.md).
+
+## Deploy an agent runtime
+
+When the operator or another agent hands you an agent or service deployment request, read [agent deployment](skills/agent-deployment/SKILL.md). The skill accepts a typed manifest, validates the requested kind and architecture, then uses `agent.deployments` for lifecycle and logs. It works for a Useless OS instance on a small Debian device, Raspberry Pi or Debian cloud VM when the artifact matches the host. A `service` is a local SaaS component, not a remote managed SaaS provisioner. Do not present this as OpenClaw support, a package installer or a malware sandbox. The current implementation launches a direct staged executable without a shell and does not yet verify, isolate or update artifacts.

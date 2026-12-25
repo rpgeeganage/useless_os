@@ -1,7 +1,11 @@
 # OpenClaw on Debian Useless OS
 
-This is the first real OpenClaw integration path. OpenClaw remains the agent
-runtime. Useless OS remains the Debian computer and policy boundary.
+**Status:** experimental integration on current `main`. It is not included in the published `v0.1.2` release.
+
+This is the OpenClaw integration path. OpenClaw remains the agent runtime.
+Useless OS remains the Debian computer and policy boundary. The generic agent
+deployment API can supervise a staged runtime, but it does not install or
+configure OpenClaw for you.
 
 ```text
 OpenClaw Gateway -> MCP stdio bridge -> Useless OS A2C -> Debian capabilities
@@ -64,7 +68,9 @@ The detailed integration notes are in
 
 ## Scope and limitation
 
-This integration runs OpenClaw as a separate non-root Linux service or
-container on the same machine or private Docker network. It does not bundle
-OpenClaw into the Useless OS image. It does not certify arbitrary OpenClaw
-skills as safe. Debian is the supported Useless OS target for this demo.
+This bridge integration runs OpenClaw as a separate non-root Linux service or
+container on the same machine or private Docker network. The optional generic
+deployment API can launch a runtime from a staged executable, but it does not
+bundle OpenClaw into the Useless OS image, download it, configure it, or certify
+arbitrary OpenClaw skills as safe. Debian is the supported Useless OS target
+for this demo.

@@ -23,6 +23,7 @@ pub mod context;
 pub mod correction;
 pub mod crypt;
 pub mod delegate;
+pub mod deploy;
 pub mod desktop;
 pub mod difference;
 pub mod discover;

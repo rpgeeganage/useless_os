@@ -2,7 +2,7 @@
 
 [Useless OS](../README.md) · [Docs](INDEX.md) · [Release evidence](RELEASE_READINESS.md) · [Tests](TEST.md)
 
-**The branch is experimental.** The most useful distinction is between an operation the runtime implements, one a profile permits, and one somebody has observed on a real device.
+**The project is experimental.** The most useful distinction is between an operation the runtime implements, one a profile permits, and one somebody has observed on a real device.
 
 ## Restricted bench profile
 
@@ -50,7 +50,7 @@ A human reviewer should see two denied attempts and an explicit gap after 09:15.
 
 ## Device checks
 
-An ARM64 Core ISO and VM disk from `015c90d` reached public discovery under QEMU on this branch. Serial login on that ISO failed because the appliance accounts were locked. After the builder repair, rebuilt Core images opened a local `operator` serial login, enrolled ISO callers without GRUB intervention, kept a file across disk restart, and booted x86-64 EFI under QEMU TCG. Physical Pi boot is a later stage and stays unverified. Earlier development notes also describe a local SMTP sink, a Wi-Fi scan, a camera test and a warm Qwen turn. Those observations belong to their original builds. Consult [the verification record](RELEASE_READINESS.md) before attributing any of them to this branch.
+An ARM64 Core ISO and VM disk from `015c90d` reached public discovery under QEMU. Serial login on that ISO failed because the appliance accounts were locked. After the builder repair, rebuilt Core images opened a local `operator` serial login, enrolled ISO callers without GRUB intervention, kept a file across disk restart, and booted x86-64 EFI under QEMU TCG. Physical Pi boot is a later stage and stays unverified. Earlier development notes also describe a local SMTP sink, a Wi-Fi scan, a camera test and a warm Qwen turn. Those observations belong to their original builds. Consult [the verification record](RELEASE_READINESS.md) before attributing any of them to a current checkout.
 
 A live Wi-Fi join, public mail delivery, physical x86 boot, encrypted-memory recovery across device boot and physical Flipper operations need their own evidence. Physical Pi boot is a later stage. With the Flipper USB CLI open, HID can report `sent: false`. The NFC presentation path does not demonstrate a physical card write.
 

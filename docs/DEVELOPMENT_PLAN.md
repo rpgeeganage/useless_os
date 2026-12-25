@@ -48,7 +48,7 @@ Local `enroll` can authenticate a fresh bench home without opening the listener.
 
 ## Status
 
-### How this branch got here
+### How the project got here
 
 | Revision | Change worth tracing |
 | --- | --- |
