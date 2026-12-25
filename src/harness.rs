@@ -469,7 +469,7 @@ pub fn tool_schema(action: &str) -> serde_json::Value {
             true,
             "Required target for this action",
             if action == "agent.deploy" {
-                "Deployment manifest JSON. The command must be staged under deployments/artifacts/<name>."
+                "Deployment manifest JSON with kind agent or service. The command must be staged under deployments/artifacts/<name>. Optional architecture must match this host."
             } else {
                 "Required text for this action"
             },

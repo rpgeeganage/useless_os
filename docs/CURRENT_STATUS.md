@@ -18,7 +18,7 @@ The published release does not contain the newer Debian capability contract or t
 
 ## Current main work
 
-The current branch adds a typed A2C capability catalog for Debian devices, an experimental OpenClaw MCP bridge and an experimental agent deployment lifecycle. The bridge forwards approved capabilities through the authenticated A2C protocol. The deployment lifecycle can supervise a reviewed executable staged under the device deployment root. Neither feature runs a shell, installs OpenClaw from the network or certifies third-party skills.
+The current branch adds a typed A2C capability catalog for Debian devices, an experimental OpenClaw MCP bridge and an experimental agent deployment lifecycle. The bridge forwards approved capabilities through the authenticated A2C protocol. The deployment lifecycle can supervise a reviewed executable staged under the device deployment root, including on a matching Raspberry Pi or Debian cloud host. Neither feature runs a shell, installs OpenClaw from the network or certifies third-party skills.
 
 The useful proof for this work is a read, a write, a readback and a trace showing the approved tool calls. A live OpenClaw Gateway run on your target configuration still needs to be performed. The earlier peer trial used a development stub and should not be described as a release-level OpenClaw certification.
 
@@ -28,6 +28,7 @@ The useful proof for this work is a read, a write, a readback and a trace showin
 - The repository contains Docker, bootable-image and agent setup guides with verification steps.
 - The capability API advertises the actions available to the caller and applies the device policy before execution.
 - The deployment API can start, inspect, stop, restart and collect logs from a staged runtime without requiring the agent to learn host process commands.
+- The deployment skill can accept a handoff from another agent for an `agent` or local `service` manifest, with an optional architecture check for small devices and cloud VMs.
 - Local evaluation data collection is opt-in. It stays on the device until an operator exports it.
 - QEMU evidence exists for the recorded images. Physical Raspberry Pi hardware remains unverified.
 
@@ -37,6 +38,7 @@ The useful proof for this work is a read, a write, a readback and a trace showin
 - Universal operating-system support. Debian is the supported target for the current capability work.
 - A malware sandbox or a security guarantee for arbitrary files, plugins or agent skills.
 - Artifact download, signature verification, resource limits and sandboxing for deployed runtimes.
+- A managed cloud or hosted SaaS adapter. `service` currently means a local component supervised on the Useless OS computer.
 - A claim that a model is accurate, autonomous or safe because it can call a capability.
 - A live end-to-end OpenClaw result for every gateway, channel and plugin combination.
 

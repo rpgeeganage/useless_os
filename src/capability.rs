@@ -112,7 +112,7 @@ const SPECS: &[CapabilitySpec] = &[
             "agent.logs",
         ],
         backend: "local_process_supervisor",
-        limitation: Some("The runtime must be staged below deployments/artifacts and is launched without a shell."),
+        limitation: Some("The runtime must be staged below deployments/artifacts and is launched without a shell. Managed remote SaaS deployment is not included."),
     },
     CapabilitySpec {
         name: "jobs",

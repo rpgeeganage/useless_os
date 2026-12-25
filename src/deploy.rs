@@ -19,6 +19,14 @@ const MAX_LOG_BYTES: usize = 32 * 1024;
 pub struct DeploymentManifest {
     pub name: String,
     pub runtime: String,
+    /// `agent` is an interactive or worker runtime. `service` is a long-lived
+    /// application component. Both are supervised locally by the same backend.
+    #[serde(default = "default_kind")]
+    pub kind: String,
+    /// Optional target architecture such as `arm64`/`aarch64` or
+    /// `amd64`/`x86_64`. A supplied value must match this Useless OS host.
+    #[serde(default)]
+    pub architecture: Option<String>,
     #[serde(default)]
     pub version: Option<String>,
     pub command: String,
@@ -36,6 +44,10 @@ pub struct DeploymentManifest {
 struct DeploymentStatus {
     name: String,
     runtime: String,
+    #[serde(default = "default_kind")]
+    kind: String,
+    #[serde(default)]
+    architecture: Option<String>,
     state: String,
     pid: Option<u32>,
     command: String,
@@ -45,6 +57,10 @@ struct DeploymentStatus {
 
 fn default_start() -> bool {
     true
+}
+
+fn default_kind() -> String {
+    "agent".into()
 }
 
 pub fn execute(
@@ -74,6 +90,8 @@ fn deploy(home: &Home, target: Option<&str>, text: Option<&str>) -> Result<Strin
         return Err("manifest name must match the deployment target".into());
     }
     validate_runtime(&manifest.runtime)?;
+    validate_kind(&manifest.kind)?;
+    validate_architecture(manifest.architecture.as_deref())?;
     let command = resolve_command(home, name, &manifest.command)?;
     let workspace = resolve_workspace(home, name, manifest.workspace.as_deref())?;
     fs::create_dir_all(&workspace).map_err(|err| err.to_string())?;
@@ -95,6 +113,8 @@ fn deploy(home: &Home, target: Option<&str>, text: Option<&str>) -> Result<Strin
             &DeploymentStatus {
                 name: name.into(),
                 runtime: manifest.runtime.clone(),
+                kind: manifest.kind.clone(),
+                architecture: current_architecture(manifest.architecture.as_deref()),
                 state: "running".into(),
                 pid: Some(pid),
                 command: command.to_string_lossy().into_owned(),
@@ -109,6 +129,8 @@ fn deploy(home: &Home, target: Option<&str>, text: Option<&str>) -> Result<Strin
             &DeploymentStatus {
                 name: name.into(),
                 runtime: manifest.runtime,
+                kind: manifest.kind,
+                architecture: current_architecture(manifest.architecture.as_deref()),
                 state: "prepared".into(),
                 pid: None,
                 command: command.to_string_lossy().into_owned(),
@@ -176,6 +198,9 @@ fn restart(home: &Home, target: Option<&str>) -> Result<String, String> {
     validate_name(name)?;
     let dir = instance_dir(home, name);
     let manifest: DeploymentManifest = read_json(&dir.join("manifest.json"))?;
+    validate_runtime(&manifest.runtime)?;
+    validate_kind(&manifest.kind)?;
+    validate_architecture(manifest.architecture.as_deref())?;
     let command = resolve_command(home, name, &manifest.command)?;
     let workspace = resolve_workspace(home, name, manifest.workspace.as_deref())?;
     stop(home, Some(name))?;
@@ -185,6 +210,8 @@ fn restart(home: &Home, target: Option<&str>) -> Result<String, String> {
         &DeploymentStatus {
             name: name.into(),
             runtime: manifest.runtime,
+            kind: manifest.kind,
+            architecture: current_architecture(manifest.architecture.as_deref()),
             state: "running".into(),
             pid: Some(pid),
             command: command.to_string_lossy().into_owned(),
@@ -366,6 +393,45 @@ fn validate_runtime(runtime: &str) -> Result<(), String> {
     Ok(())
 }
 
+fn validate_kind(kind: &str) -> Result<(), String> {
+    if !matches!(kind, "agent" | "service") {
+        return Err("deployment kind must be either agent or service".into());
+    }
+    Ok(())
+}
+
+fn normalize_architecture(architecture: &str) -> String {
+    match architecture.trim().to_ascii_lowercase().as_str() {
+        "aarch64" | "arm64" => "arm64".into(),
+        "x86_64" | "amd64" => "amd64".into(),
+        "armv7" | "armv7l" | "armhf" => "armv7".into(),
+        "i686" | "x86" => "x86".into(),
+        value => value.into(),
+    }
+}
+
+fn current_architecture(requested: Option<&str>) -> Option<String> {
+    requested.map(|_| normalize_architecture(std::env::consts::ARCH))
+}
+
+fn validate_architecture(requested: Option<&str>) -> Result<(), String> {
+    let Some(requested) = requested else {
+        return Ok(());
+    };
+    if requested.trim().is_empty() {
+        return Err("deployment architecture cannot be empty".into());
+    }
+    let expected = normalize_architecture(requested);
+    let actual = normalize_architecture(std::env::consts::ARCH);
+    if expected != actual {
+        return Err(format!(
+            "deployment architecture {requested} does not match this host ({})",
+            std::env::consts::ARCH
+        ));
+    }
+    Ok(())
+}
+
 fn instances_dir(home: &Home) -> PathBuf {
     home.root.join("deployments").join("instances")
 }
@@ -432,7 +498,7 @@ mod tests {
         fs::create_dir_all(artifact.parent().unwrap()).unwrap();
         fs::write(&artifact, b"#!/bin/sh\necho ready\nsleep 2\n").unwrap();
         fs::set_permissions(&artifact, fs::Permissions::from_mode(0o755)).unwrap();
-        let manifest = serde_json::json!({"name":"demo","runtime":"test","command":"runtime"});
+        let manifest = serde_json::json!({"name":"demo","kind":"service","runtime":"test","architecture":std::env::consts::ARCH,"command":"runtime"});
         let result = execute(
             &home,
             "agent.deploy",
@@ -444,5 +510,34 @@ mod tests {
         let listed = execute(&home, "agent.list", None, None).unwrap();
         assert!(listed.contains("\"name\": \"demo\""));
         let _ = execute(&home, "agent.stop", Some("demo"), None);
+    }
+
+    #[test]
+    fn rejects_unknown_kinds_and_other_architectures() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = Home::new(dir.path());
+        let unknown_kind = serde_json::json!({
+            "name":"demo","kind":"saas","runtime":"test","command":"runtime"
+        });
+        let error = execute(
+            &home,
+            "agent.deploy",
+            Some("demo"),
+            Some(&unknown_kind.to_string()),
+        )
+        .unwrap_err();
+        assert!(error.contains("kind must be either agent or service"));
+
+        let wrong_arch = serde_json::json!({
+            "name":"demo","runtime":"test","architecture":"definitely-not-this-host","command":"runtime"
+        });
+        let error = execute(
+            &home,
+            "agent.deploy",
+            Some("demo"),
+            Some(&wrong_arch.to_string()),
+        )
+        .unwrap_err();
+        assert!(error.contains("does not match this host"));
     }
 }

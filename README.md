@@ -20,7 +20,7 @@
 
 Agents discover a typed capability contract before they act. The contract describes the target scope and exposes operations such as `storage.files`, `system.health` and `jobs` without asking the agent to learn Debian commands. This capability contract is current `main` work after the published `v0.1.2` release. See the [current status](docs/CURRENT_STATUS.md), [Debian agent API](docs/DEBIAN_AGENT_API.md) and [coding-agent handover plan](docs/AGENT_CAPABILITY_PLAN.md).
 
-The same boundary now includes an experimental [agent deployment API](docs/AGENT_DEPLOYMENT.md). An agent can ask the computer to start, inspect, stop and collect logs from a reviewed runtime artifact without learning `systemd`, Docker or host-specific process commands. The artifact is still staged by an operator, and it is not verified or sandboxed by this first implementation.
+The same boundary now includes an experimental [agent deployment API](docs/AGENT_DEPLOYMENT.md). An agent, or another skill handing it a request, can ask the computer to start, inspect, stop and collect logs from a reviewed agent or local service artifact without learning `systemd`, Docker or host-specific process commands. The contract is designed for small Debian devices such as Raspberry Pi as well as Debian cloud VMs, provided the artifact matches the host architecture. The artifact is still staged by an operator, and it is not verified or sandboxed by this first implementation. A managed remote SaaS deployment still needs a provider adapter.
 
 ## Why give an agent a computer?
 

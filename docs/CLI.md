@@ -131,7 +131,7 @@ These tables describe the development policy's action names. The [bench list](PO
 
 | Action | Target | `--text` | Effect |
 | --- | --- | --- | --- |
-| `agent.deploy` | deployment name | manifest JSON | Starts a staged executable without a shell |
+| `agent.deploy` | deployment name | manifest JSON | Starts a staged `agent` or local `service` executable without a shell. Optional `architecture` must match the host. |
 | `agent.list` | — | — | Lists deployment records |
 | `agent.status` | deployment name | — | Returns deployment state and pid |
 | `agent.stop` | deployment name | — | Sends `SIGTERM` to the recorded runtime |
