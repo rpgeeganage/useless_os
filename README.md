@@ -18,7 +18,7 @@
 
 **Useless OS gives an AI agent a Debian computer of its own.** It can keep files and memory between sessions, use a local model or a configured provider, and answer requests from other agents. You choose which actions the device permits.
 
-Agents discover a typed capability contract before they act. The contract describes the target scope and exposes operations such as `storage.files`, `system.health` and `jobs` without asking the agent to learn Debian commands. See the [Debian agent API](docs/DEBIAN_AGENT_API.md) and the [coding-agent handover plan](docs/AGENT_CAPABILITY_PLAN.md).
+Agents discover a typed capability contract before they act. The contract describes the target scope and exposes operations such as `storage.files`, `system.health` and `jobs` without asking the agent to learn Debian commands. This capability contract is current `main` work after the published `v0.1.2` release. See the [current status](docs/CURRENT_STATUS.md), [Debian agent API](docs/DEBIAN_AGENT_API.md) and [coding-agent handover plan](docs/AGENT_CAPABILITY_PLAN.md).
 
 ## Why give an agent a computer?
 
@@ -44,7 +44,7 @@ You [approve the request on the device](docs/AGENT_SETUP.md#approve-on-the-devic
 
 ## Quickstart
 
-Clone the project, then use the same branch as this page. Both examples run from the repository root without a model or API key.
+Clone the project and use a reviewed checkout. The published release and current `main` work have different feature sets. Both examples run from the repository root without a model or API key.
 
 ```sh
 git clone https://github.com/rpgeeganage/useless_os.git
@@ -125,7 +125,7 @@ Use the same named account across protocols to keep access to its files. Try the
 
 For an editor conversation, use **ACP** over `/acp` or `useless acp`. [Protocol examples](docs/LEARN.md#6-call-the-device-as-an-external-agent) · [Trace a request](docs/HOW_IT_WORKS.md) · [Caller permissions](docs/POLICY.md#caller-routes)
 
-**OpenClaw integration.** The repository includes an MCP bridge that lets a real OpenClaw Gateway discover and call the approved Useless OS A2C capabilities on a Debian device. The earlier peer trial used a development stub and checked messaging and authentication. The new [OpenClaw on Debian guide](docs/OPENCLAW.md) describes the real tool-bridge demo and its proof requirements.
+**OpenClaw integration.** Current `main` includes an experimental MCP bridge that lets an OpenClaw Gateway discover and call approved Useless OS A2C capabilities on a Debian device. The bridge has local protocol tests. The earlier peer trial used a development stub and checked messaging and authentication. A live Gateway run on your target configuration remains an evaluation task. The [OpenClaw on Debian guide](docs/OPENCLAW.md) defines the required file readback and tool trace.
 
 ## Why did the test stop?
 

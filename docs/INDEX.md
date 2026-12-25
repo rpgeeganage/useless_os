@@ -4,7 +4,7 @@
 
 # Useless OS documentation
 
-[Home](../README.md) · [Quickstart](../README.md#quickstart) · [Debian agent API](DEBIAN_AGENT_API.md) · [OpenClaw demo](OPENCLAW.md) · [Evaluation guide](EVALUATION.md) · [Recorded results](RELEASE_READINESS.md)
+[Home](../README.md) · [Quickstart](../README.md#quickstart) · [Current status](CURRENT_STATUS.md) · [Debian agent API](DEBIAN_AGENT_API.md) · [OpenClaw demo](OPENCLAW.md) · [Evaluation guide](EVALUATION.md) · [Recorded results](RELEASE_READINESS.md)
 
 ## What is Useless OS?
 

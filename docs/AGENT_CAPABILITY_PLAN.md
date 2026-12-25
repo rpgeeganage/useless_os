@@ -8,7 +8,7 @@ Make Useless OS expose a stable computer interface to agents. Agents should use 
 
 The first implementation target is the Debian appliance and Debian-based Linux containers.
 
-## Already implemented on this branch
+## Already implemented in the current capability work
 
 1. `src/capability.rs` defines contract version `1.0`.
 2. A2C `/a2c/tools` now reports target scope, platform, distribution, architecture and support level.
@@ -120,7 +120,7 @@ cargo test --locked
 - Do not make an agent parse `apt`, `systemctl`, `journalctl`, `nmcli` or `/proc` output.
 - Do not report a capability as available when its backend is missing.
 - Do not silently treat a Docker container as the host.
-- Do not add Windows support in this branch.
+- Do not add Windows support while completing this plan.
 - Do not change policy defaults just to make a test pass.
 - Do not remove the existing A2C action names.
 
@@ -137,4 +137,4 @@ The work is complete when all of these are true:
 
 ## Product boundary
 
-This branch proves the computer abstraction. Software-factory orchestration, agent swarms, multi-tenancy and Windows support are separate projects. Do not add them while completing this plan.
+This capability work proves the computer abstraction. Software-factory orchestration, agent swarms, multi-tenancy and Windows support are separate projects. Do not add them while completing this plan.

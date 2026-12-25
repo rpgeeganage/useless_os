@@ -69,7 +69,7 @@ The target scope is part of every discovery response. A Docker deployment normal
 - Service inspection requires a service manager visible to the target.
 - Machine logs require journal or syslog access.
 - A container cannot inspect the host unless the deployment deliberately grants that scope.
-- Windows and broad cross-platform parity are outside this branch.
+- Windows and broad cross-platform parity are outside the current support scope.
 
 ## Security boundary
 

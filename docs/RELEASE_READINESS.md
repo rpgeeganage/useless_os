@@ -1,8 +1,20 @@
-# Verification record
+# Verification record and historical evidence
 
-[Useless OS](../README.md) · [Docs](INDEX.md) · [Tests](TEST.md) · [Open work](DEVELOPMENT_PLAN.md) · [Pilot](PILOT.md)
+[Useless OS](../README.md) · [Docs](INDEX.md) · [Current status](CURRENT_STATUS.md) · [Tests](TEST.md) · [Open work](DEVELOPMENT_PLAN.md) · [Pilot](PILOT.md)
+
+> **Read this page as an evidence ledger, not a blanket release certification.** The published release is `v0.1.2` at [`27e9463`](https://github.com/rpgeeganage/useless_os/commit/27e94634ea52e6bbce4450ea54895198a9dcc119). Current `main` contains later capability and OpenClaw work. Results below belong to the revision, profile and environment named in each row. Run [CURRENT_STATUS.md](CURRENT_STATUS.md), [TEST.md](TEST.md) and [EVALUATION.md](EVALUATION.md) for a claim about a different checkout.
 
 **What has been tested?** Each result belongs to the listed build, profile and environment. Use the [evaluation guide](EVALUATION.md) to run a check when it suits you. Start with [host checks](#code), [model trials](#live-model) or [device and OpenClaw tests](#device).
+
+## Current track
+
+| Track | Truth to use |
+| --- | --- |
+| Published release | `v0.1.2`, released from `27e9463` |
+| Current `main` | Adds the Debian capability contract and experimental OpenClaw bridge after `v0.1.2` |
+| Live OpenClaw | No blanket certification. Follow `OPENCLAW.md` on the target configuration and retain the trace and readback |
+| Physical Raspberry Pi | Unverified |
+| Model quality | Must be measured with the evaluation guide. Runtime and capability tests do not establish model quality |
 
 ## Original review baseline
 
