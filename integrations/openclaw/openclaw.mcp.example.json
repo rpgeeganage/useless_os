@@ -1,0 +1,14 @@
+{
+  "mcp": {
+    "servers": {
+      "useless-os": {
+        "command": "python3",
+        "args": ["/opt/useless-os/integrations/openclaw/mcp_server.py"],
+        "env": {
+          "USELESS_OS_URL": "http://127.0.0.1:8787",
+          "USELESS_OS_TOKEN_FILE": "/run/secrets/useless_os_agent"
+        }
+      }
+    }
+  }
+}

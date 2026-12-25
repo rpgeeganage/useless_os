@@ -4,7 +4,7 @@
 
 # Useless OS documentation
 
-[Home](../README.md) · [Quickstart](../README.md#quickstart) · [Evaluation guide](EVALUATION.md) · [Recorded results](RELEASE_READINESS.md)
+[Home](../README.md) · [Quickstart](../README.md#quickstart) · [Debian agent API](DEBIAN_AGENT_API.md) · [OpenClaw demo](OPENCLAW.md) · [Evaluation guide](EVALUATION.md) · [Recorded results](RELEASE_READINESS.md)
 
 ## What is Useless OS?
 
@@ -22,7 +22,7 @@ The work can stay next to the equipment and data. A client can disconnect and la
 | Let an agent set itself up | [Agent skill](../SKILL.md) · [Operator steps](AGENT_SETUP.md) | Approve one named workspace and verify live tools and file readback. |
 | Ask an agent for an image | [Image requests](AGENT_SETUP.md#prepare-an-image) · [Build details](IMAGE.md) | Choose a verified release download, GHCR pull, Docker build or bootable disk build. |
 | Review a security alert | [Fictional sign-in log](LIMITS.md#review-a-security-alert) | Check that the report distinguishes denied attempts from unknown outcomes. |
-| Connect an agent | [Protocol examples](LEARN.md#6-call-the-device-as-an-external-agent) | Discover the device, call a tool and inspect a task by ID. [OpenClaw trial](RELEASE_READINESS.md#device) |
+| Connect an agent | [Protocol examples](LEARN.md#6-call-the-device-as-an-external-agent) | Discover the device, call a tool and inspect a task by ID. [OpenClaw on Debian](OPENCLAW.md) |
 | Delegate an investigation | [Example investigation](../README.md#why-did-the-test-stop) | Compare a sample log with its expected report. A second log omits the cause. |
 | Build an appliance | [Profiles](../profiles/README.md) · [Docker](DOCKER.md) · [ISO, VM and Pi](IMAGE.md) | Check the installed driver, policy, build revision and boot evidence. |
 
@@ -42,6 +42,7 @@ To give a second agent read-only access, [issue an evaluator token](EVAL_API.md)
 | Back up the device or change signed inputs | [State and backup](STATE.md) · [Trusted source](TRUSTED_SOURCE.md) |
 | Select a model or diagnose readiness | [Drivers and providers](LLM.md) · [Current limits](LIMITS.md) |
 | Follow a request through the code | [Request walkthrough](HOW_IT_WORKS.md) · [Architecture](architecture.md) |
+| Give a coding agent a bounded implementation task | [Capability handover plan](AGENT_CAPABILITY_PLAN.md) · [Debian agent API](DEBIAN_AGENT_API.md) |
 | Review a change | [Test guide](TEST.md) · [Recorded results](RELEASE_READINESS.md) · [Development plan](DEVELOPMENT_PLAN.md) |
 
 ## Terms used in the guides

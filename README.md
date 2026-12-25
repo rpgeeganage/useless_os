@@ -18,6 +18,8 @@
 
 **Useless OS gives an AI agent a Debian computer of its own.** It can keep files and memory between sessions, use a local model or a configured provider, and answer requests from other agents. You choose which actions the device permits.
 
+Agents discover a typed capability contract before they act. The contract describes the target scope and exposes operations such as `storage.files`, `system.health` and `jobs` without asking the agent to learn Debian commands. See the [Debian agent API](docs/DEBIAN_AGENT_API.md) and the [coding-agent handover plan](docs/AGENT_CAPABILITY_PLAN.md).
+
 ## Why give an agent a computer?
 
 A developer can close their laptop while a test runs in the lab. The logs stay on the test rig, where a resident agent can read them. Other agents can ask that machine for a measurement, an investigation or a saved report.
@@ -123,7 +125,7 @@ Use the same named account across protocols to keep access to its files. Try the
 
 For an editor conversation, use **ACP** over `/acp` or `useless acp`. [Protocol examples](docs/LEARN.md#6-call-the-device-as-an-external-agent) · [Trace a request](docs/HOW_IT_WORKS.md) · [Caller permissions](docs/POLICY.md#caller-routes)
 
-**Tested with OpenClaw.** OpenClaw `2026.12.19` sent an A2A message to a development device. The stub echoed the prompt and returned a completed task. An unauthenticated request returned HTTP 401. This trial checked messaging and authentication. [See the peer trial](docs/RELEASE_READINESS.md#device).
+**OpenClaw integration.** The repository includes an MCP bridge that lets a real OpenClaw Gateway discover and call the approved Useless OS A2C capabilities on a Debian device. The earlier peer trial used a development stub and checked messaging and authentication. The new [OpenClaw on Debian guide](docs/OPENCLAW.md) describes the real tool-bridge demo and its proof requirements.
 
 ## Why did the test stop?
 
