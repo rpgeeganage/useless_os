@@ -4,7 +4,7 @@
 
 # Useless OS documentation
 
-[Home](../README.md) · [Quickstart](../README.md#quickstart) · [Debian agent API](DEBIAN_AGENT_API.md) · [Evaluation guide](EVALUATION.md) · [Recorded results](RELEASE_READINESS.md)
+[Home](../README.md) · [Quickstart](../README.md#quickstart) · [Debian agent API](DEBIAN_AGENT_API.md) · [OpenClaw demo](OPENCLAW.md) · [Evaluation guide](EVALUATION.md) · [Recorded results](RELEASE_READINESS.md)
 
 ## What is Useless OS?
 
@@ -20,7 +20,7 @@ The work can stay next to the equipment and data. A client can disconnect and la
 | --- | --- | --- |
 | Inspect the device | [First boot](../README.md#try-the-development-host) | Read free space and find a note after another boot. |
 | Let an agent set itself up | [Agent skill](../SKILL.md) · [Operator steps](AGENT_SETUP.md) | Approve one named workspace and verify live tools and file readback. |
-| Connect an agent | [Protocol examples](LEARN.md#6-call-the-device-as-an-external-agent) | Discover the device, call a tool and inspect a task by ID. [OpenClaw trial](RELEASE_READINESS.md#device) |
+| Connect an agent | [Protocol examples](LEARN.md#6-call-the-device-as-an-external-agent) | Discover the device, call a tool and inspect a task by ID. [OpenClaw on Debian](OPENCLAW.md) |
 | Delegate an investigation | [Example investigation](../README.md#why-did-the-test-stop) | Compare a sample log with its expected report. A second log omits the cause. |
 | Build an appliance | [Profiles](../profiles/README.md) · [Docker](DOCKER.md) · [ISO, VM and Pi](IMAGE.md) | Check the installed driver, policy, build revision and boot evidence. |
 

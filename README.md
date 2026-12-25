@@ -123,7 +123,7 @@ Use the same named account across protocols to keep access to its files. Try the
 
 For an editor conversation, use **ACP** over `/acp` or `useless acp`. [Protocol examples](docs/LEARN.md#6-call-the-device-as-an-external-agent) · [Trace a request](docs/HOW_IT_WORKS.md) · [Caller permissions](docs/POLICY.md#caller-routes)
 
-**Tested with OpenClaw.** OpenClaw `2026.12.19` sent an A2A message to a development device. The stub echoed the prompt and returned a completed task. An unauthenticated request returned HTTP 401. This trial checked messaging and authentication. [See the peer trial](docs/RELEASE_READINESS.md#device).
+**OpenClaw integration.** The repository includes an MCP bridge that lets a real OpenClaw Gateway discover and call the approved Useless OS A2C capabilities on a Debian device. The earlier peer trial used a development stub and checked messaging and authentication. The new [OpenClaw on Debian guide](docs/OPENCLAW.md) describes the real tool-bridge demo and its proof requirements.
 
 ## Why did the test stop?
 

@@ -1,0 +1,70 @@
+# OpenClaw on Debian Useless OS
+
+This is the first real OpenClaw integration path. OpenClaw remains the agent
+runtime. Useless OS remains the Debian computer and policy boundary.
+
+```text
+OpenClaw Gateway -> MCP stdio bridge -> Useless OS A2C -> Debian capabilities
+```
+
+The bridge is [`integrations/openclaw/mcp_server.py`](../integrations/openclaw/mcp_server.py).
+It fetches the authorized catalog from `GET /a2c/tools`, maps each advertised
+action to an MCP tool, and forwards calls through the authenticated A2C
+handshake and action protocol. It does not execute a shell and does not expose
+actions that the Useless OS caller cannot use.
+
+## What this proves
+
+The demo proves that a real OpenClaw Gateway can use Useless OS as its Debian
+computer through typed capabilities. A successful chat response is insufficient
+evidence. Read the resulting file back from Useless OS and inspect the tool
+trace.
+
+Suggested first request:
+
+> Read `run-27.log` through Useless OS, explain the stopping cause, and write
+> `openclaw-report.txt` in the workspace. Do not use shell access.
+
+The expected proof has a `file.read` call, a `file.write` call, a successful
+readback of `openclaw-report.txt`, and no shell or arbitrary command call.
+
+## Setup
+
+1. Start a Debian Useless OS device and its web listener. Use the [Docker
+   guide](DOCKER.md) or a bootable Debian image.
+2. Enroll a named caller with only the actions required for the demo. Keep the
+   token in a file readable only by the OpenClaw account.
+3. Check the bridge against the live device.
+
+```sh
+chmod 600 /path/to/useless-os-agent.token
+USELESS_OS_URL=http://127.0.0.1:8787 \
+USELESS_OS_TOKEN_FILE=/path/to/useless-os-agent.token \
+python3 integrations/openclaw/mcp_server.py --check
+```
+
+4. Merge [`integrations/openclaw/openclaw.mcp.example.json`](../integrations/openclaw/openclaw.mcp.example.json)
+   into the OpenClaw configuration. Change the bridge path to an absolute path
+   on the machine that runs the Gateway.
+5. Reload the OpenClaw Gateway and confirm the discovered tools have names such
+   as `useless_os__file_read` and `useless_os__health_read`.
+
+The detailed integration notes are in
+[`integrations/openclaw/README.md`](../integrations/openclaw/README.md).
+
+## Security boundary
+
+- Useless OS filters the A2C catalog before OpenClaw sees it.
+- The bridge uses a named caller token and inherits its policy.
+- Denied and unavailable actions remain explicit errors.
+- The token is never placed in prompts or tool results.
+- Keep OpenClaw on loopback or a private network during evaluation.
+- Review OpenClaw channels, plugins and sandbox settings before connecting
+  external users.
+
+## Scope and limitation
+
+This integration runs OpenClaw as a separate non-root Linux service or
+container on the same machine or private Docker network. It does not bundle
+OpenClaw into the Useless OS image. It does not certify arbitrary OpenClaw
+skills as safe. Debian is the supported Useless OS target for this demo.
