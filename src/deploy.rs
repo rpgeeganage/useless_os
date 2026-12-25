@@ -28,8 +28,6 @@ pub struct DeploymentManifest {
     pub env: BTreeMap<String, String>,
     #[serde(default)]
     pub workspace: Option<String>,
-    #[serde(default)]
-    pub capabilities: Vec<String>,
     #[serde(default = "default_start")]
     pub start: bool,
 }

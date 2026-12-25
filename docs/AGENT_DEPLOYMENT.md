@@ -50,7 +50,7 @@ Boot a development device first, then submit a manifest.
 
 ```sh
 target/debug/useless --home "$DEMO/home" do agent.deploy researcher --text \
-  '{"name":"researcher","runtime":"example-worker","version":"0.1.0","command":"agent","args":[],"env":{},"capabilities":[],"start":true}'
+  '{"name":"researcher","runtime":"example-worker","version":"0.1.0","command":"agent","args":[],"env":{},"start":true}'
 
 target/debug/useless --home "$DEMO/home" do agent.status researcher
 target/debug/useless --home "$DEMO/home" do agent.logs researcher --text stdout
