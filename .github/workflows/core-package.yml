@@ -1,0 +1,55 @@
+name: Publish verified Core container index
+
+on:
+  push:
+    branches: ['package/v*.*.*']
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: core-package
+  cancel-in-progress: false
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Test publication rules without touching the registry
+        run: python3 -B -m unittest discover -s tests -p test_core_index.py
+      - name: Resolve the latest published release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="${GITHUB_REF_NAME#package/}"
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          test "$tag" = "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq '.tag_name')"
+          test "$(gh release view "$tag" --json assets --jq '[.assets[].name | select(. == "SHA256SUMS")] | length')" = 1
+          revision="$(git rev-parse "refs/tags/$tag^{commit}")"
+          git merge-base --is-ancestor "$revision" HEAD
+          echo "RELEASE_TAG=$tag" >> "$GITHUB_ENV"
+          echo "RELEASE_REVISION=$revision" >> "$GITHUB_ENV"
+      - name: Check both published Core images and attach the package description
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -B scripts/publish_core_index.py
+      - name: Confirm Docker resolves both architectures
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          echo "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          for tag in "$RELEASE_TAG" latest; do
+            docker buildx imagetools inspect "ghcr.io/${GITHUB_REPOSITORY,,}:$tag" --raw |
+              jq -e --arg revision "$RELEASE_REVISION" '
+                .annotations["org.opencontainers.image.revision"] == $revision and
+                (.annotations["org.opencontainers.image.description"] | contains("agent-native")) and
+                ([.manifests[].platform | .os + "/" + .architecture] | sort == ["linux/amd64", "linux/arm64"])'
+          done
