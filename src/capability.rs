@@ -120,7 +120,7 @@ const SPECS: &[CapabilitySpec] = &[
 pub fn for_action(action: &str) -> &'static str {
     SPECS
         .iter()
-        .find(|spec| spec.actions.iter().any(|candidate| *candidate == action))
+        .find(|spec| spec.actions.contains(&action))
         .map(|spec| spec.name)
         .unwrap_or("extension.action")
 }
@@ -274,7 +274,7 @@ mod tests {
         );
         let value = describe(
             &runtime,
-            &vec![
+            &[
                 "file.read".into(),
                 "health.read".into(),
                 "pkg.search".into(),
