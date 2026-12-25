@@ -40,6 +40,8 @@ Point your agent at [SKILL.md](SKILL.md) in a checkout you trust. Give it your d
 
 You [approve the request on the device](docs/AGENT_SETUP.md#approve-on-the-device). The agent keeps its credentials on its own machine. It can also [review its own work](skills/evaluation/SKILL.md) if you opt in.
 
+**Need the image first?** In this checkout, [ask your agent to prepare one](docs/AGENT_SETUP.md#prepare-an-image). It can [download and verify a Core release](skills/download-release/SKILL.md), [pull from GHCR](skills/pull-core/SKILL.md), [build a Docker image](skills/build-docker/SKILL.md) or [package an ISO, VM or Pi disk](skills/build-images/SKILL.md). These client guides were added after v0.1.2. You decide when to run the image.
+
 ## Quickstart
 
 Clone the project, then use the same branch as this page. Both examples run from the repository root without a model or API key.

@@ -16,4 +16,4 @@ python3 -B scripts/agent_setup.py docker --profile scout --revision "$REVISION" 
 
 Record the returned container, image ID, volume names and URL. Wait for boot, then [connect](../connection/SKILL.md). A running container alone does not prove a working device. The helper rechecks a matching running container. Stop on any mismatch or orphaned volume. Never remove, repurpose or reinitialize state.
 
-Core runs direct tools without model weights. For other builds see [Docker](../../docs/DOCKER.md) and [standalone installation](../../docs/IMAGE.md). Leave disk imaging, public exposure and model configuration to the operator.
+Core runs direct tools without model weights. For image-only requests, choose [Docker build](../build-docker/SKILL.md), [bootable image build](../build-images/SKILL.md), [registry pull](../pull-core/SKILL.md) or [release download](../download-release/SKILL.md) instead of provisioning. Leave disk flashing, public exposure and model configuration to the operator.

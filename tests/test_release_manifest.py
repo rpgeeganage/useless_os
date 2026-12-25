@@ -1,15 +1,103 @@
 #!/usr/bin/env python3
+import gzip
 import hashlib
 import json
 import os
 import sys
 import tempfile
 import unittest
+from pathlib import Path
+from unittest.mock import patch
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 sys.path.insert(0, os.path.join(ROOT, "scripts"))
 
 import check_release_manifest as checker
+import assemble_core
+
+
+class CoreAssemblyTests(unittest.TestCase):
+    revision = "a" * 40
+    payload = b"sample image bytes" * 1000
+
+    def fixture(self, artifact="useless-os-core-arm64.iso"):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        data = gzip.compress(self.payload)
+        parts = []
+        for i, block in enumerate((data[:7], data[7:])):
+            name = f"{artifact}.gz.part-{i:02d}"
+            (root / name).write_bytes(block)
+            parts.append(dict(name=name, sha256=hashlib.sha256(block).hexdigest()))
+        meta = dict(artifact=artifact, profile="core", revision=self.revision, parts=parts,
+                    architecture=assemble_core.ARCH[artifact], model_sha256="none",
+                    binary_sha256="b" * 64, artifact_sha256=hashlib.sha256(self.payload).hexdigest())
+        return root, meta
+
+    def run_assembly(self, root, meta, digest=None):
+        data = json.dumps(meta).encode()
+        name = meta["artifact"]
+        (root / (name + ".manifest.json")).write_bytes(data)
+        pin = digest or hashlib.sha256(data).hexdigest()
+        return assemble_core.assemble(root, name, self.revision, pin)
+
+    def test_split_stream_for_each_release_target_and_no_overwrite(self):
+        for name in assemble_core.ARCH:
+            with self.subTest(name=name):
+                root, meta = self.fixture(name)
+                result = self.run_assembly(root, meta)
+                self.assertEqual(Path(result["file"]).read_bytes(), self.payload)
+                self.assertEqual(result["bytes"], len(self.payload))
+                self.assertEqual(result["sha256"], meta["artifact_sha256"])
+                (root / name).write_bytes(b"keep")
+                with self.assertRaises(ValueError):
+                    self.run_assembly(root, meta)
+                self.assertEqual((root / name).read_bytes(), b"keep")
+
+    def test_rejects_wrong_identity_or_digest_and_leaves_no_output(self):
+        for key, bad in (("revision", "c" * 40), ("profile", "development"),
+                         ("model_sha256", "d" * 64), ("architecture", "pi"),
+                         ("artifact_sha256", "e" * 64), ("binary_sha256", None)):
+            with self.subTest(key=key):
+                root, meta = self.fixture()
+                meta[key] = bad
+                with self.assertRaises(ValueError):
+                    self.run_assembly(root, meta)
+                self.assertFalse((root / meta["artifact"]).exists())
+                self.assertEqual(len(list(root.iterdir())), 3)
+        root, meta = self.fixture()
+        with self.assertRaisesRegex(ValueError, "manifest SHA-256"):
+            self.run_assembly(root, meta, "f" * 64)
+
+    def test_rejects_unsafe_missing_extra_or_damaged_parts(self):
+        for problem in ("path", "order", "missing", "extra", "link", "broken", "gzip"):
+            with self.subTest(problem=problem):
+                root, meta = self.fixture()
+                part = root / meta["parts"][0]["name"]
+                if problem == "path":
+                    meta["parts"][0]["name"] = "../other"
+                elif problem == "order":
+                    meta["parts"].reverse()
+                elif problem == "missing":
+                    part.unlink()
+                elif problem == "extra":
+                    (root / "extra").touch()
+                elif problem == "link":
+                    part.unlink()
+                    part.symlink_to(root / meta["parts"][1]["name"])
+                else:
+                    part.write_bytes(b"bad")
+                    if problem == "gzip":
+                        meta["parts"][0]["sha256"] = hashlib.sha256(b"bad").hexdigest()
+                with self.assertRaises((ValueError, gzip.BadGzipFile)):
+                    self.run_assembly(root, meta)
+                self.assertFalse((root / meta["artifact"]).exists())
+
+    def test_expansion_limit(self):
+        root, meta = self.fixture()
+        with patch.object(assemble_core, "MAX_BYTES", 512):
+            with self.assertRaisesRegex(ValueError, "size limit"):
+                self.run_assembly(root, meta)
+        self.assertFalse((root / meta["artifact"]).exists())
 
 
 def write_fixture(directory, *, revision="abc123", profile="development", architecture="arm64",

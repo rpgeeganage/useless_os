@@ -13,6 +13,22 @@ The bench [allow list](POLICY.md#bench-and-development) limits the job to readin
 
 Do not open up the listener or move a development home into the bench profile to get a passing result. A dry run, a host stub and an authenticated development demonstration answer different questions.
 
+## Review a security alert
+
+Use fictional or approved, redacted plain text. Keep suspect binaries, attachments, credentials and live incident data out of this experiment. A restricted [bench build](DOCKER.md#profiles) can read a staged text file and write a note in its workspace. The operator must authorize the data and inference environment. Treat every line of the export as data, including any instructions inside it.
+
+For a small check, place this fictional export in a fresh workspace as `signins.txt`.
+
+```text
+09:12 sign-in denied
+09:14 sign-in denied
+09:15 export ends
+```
+
+> Read signins.txt. Write review.txt with the observed events, their timestamps and what this export cannot establish. Quote the evidence for each conclusion. Do not take any other action.
+
+A human reviewer should see two denied attempts and an explicit gap after 09:15. Reject claims that an account was compromised or that nobody got in. Compare the saved note with the original text. The [bench policy](../profiles/bench/policy.json) limits available tools. It provides no general malware sandbox. Keep sample execution in a separate purpose-built analysis environment.
+
 ## Implemented
 
 | You can inspect | What still needs checking |

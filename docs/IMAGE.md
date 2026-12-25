@@ -15,6 +15,8 @@
 
 The table omits the common `useless-os:` prefix. A standalone `useless-os:bench` tag is outside those lookups. The following builds target **development**. Check the [profile guide](../profiles/README.md) before attributing a result to bench.
 
+An external agent can [build the files from source](../skills/build-images/SKILL.md) or [download a single verified Core artifact](../skills/download-release/SKILL.md). Start with the [operator guide](AGENT_SETUP.md#prepare-an-image). Both routes stop before flashing or booting.
+
 ## 1. Build the appliance image
 
 After boot, the [standalone evaluation guide](EVAL_API.md#standalone-machine) covers exporting results and issuing a read-only token from the operator console.

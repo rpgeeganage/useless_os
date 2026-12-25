@@ -9,7 +9,6 @@ on:
 
 permissions:
   contents: read
-  actions: write
 
 env:
   CARGO_INCREMENTAL: 0

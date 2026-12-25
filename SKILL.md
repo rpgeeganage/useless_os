@@ -1,11 +1,26 @@
 ---
 name: useless-os
-description: Set up and verify a Useless OS computer for an external agent. Use for first connection, local Docker installation, pairing a named workspace, collecting self-evaluations, reconnecting or planning an upgrade.
+description: Set up a Useless OS computer or prepare its images. Use for Docker builds, GHCR pulls, ISO, VM or Raspberry Pi images, verified release downloads, pairing, evaluation, recovery and upgrades.
 ---
 
 # Get a computer for this agent
 
-Run from a reviewed checkout containing [the helper](scripts/agent_setup.py) with Python 3.12+ on Linux or macOS. Use the same revision for these instructions and the helper. This skill runs on the client before it has access to the device. Leave the device's [signed skills](docs/SKILLS.md) alone.
+Run on the client from a reviewed checkout with Python 3.12+ on Linux or macOS. Keep instructions and [helper](scripts/agent_setup.py) at the same revision. Leave the device's [signed skills](docs/SKILLS.md) alone.
+
+## Prepare an image
+
+For an image request, choose one route and stop after the requested artifact is verified. Confirm the target architecture and whether the operator wants a prebuilt Core image or a source build. Keep the release revision separate from the client checkout revision.
+
+| Requested result | Follow |
+| --- | --- |
+| Download a Core ISO, raw VM or Pi disk, or Docker archive from GitHub Releases | [download-release](skills/download-release/SKILL.md) |
+| Pull a published Core image from the GitHub Container Registry | [pull-core](skills/pull-core/SKILL.md) |
+| Build a Core, Local or bench Docker image from source | [build-docker](skills/build-docker/SKILL.md) |
+| Build a live ISO and VM disk, or a Raspberry Pi disk | [build-images](skills/build-images/SKILL.md) |
+
+Keep the scope of approval narrow. Image preparation alone grants no permission to boot, flash media, expose ports, replace state, publish images or pair a caller. For a plan, show the route, prerequisites, disk use and approval points without running it.
+
+## Connect or provision a computer
 
 1. Run `python3 -B scripts/agent_setup.py plan`. Prefer the operator's existing URL. If none was supplied and local Docker provisioning is authorized, follow [installation](skills/installation/SKILL.md). Never scan the network or silently create a replacement device.
 2. Follow [connection](skills/connection/SKILL.md). Pick one stable profile per agent and computer. Add `--probe` for a requested file check and `--evaluation` only when the operator wants self-evaluation.
