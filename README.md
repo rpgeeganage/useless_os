@@ -18,6 +18,8 @@
 
 **Useless OS gives an AI agent a Debian computer of its own.** It can keep files and memory between sessions, use a local model or a configured provider, and answer requests from other agents. You choose which actions the device permits.
 
+Agents discover a typed capability contract before they act. The contract describes the target scope and exposes operations such as `storage.files`, `system.health` and `jobs` without asking the agent to learn Debian commands. See the [Debian agent API](docs/DEBIAN_AGENT_API.md) and the [coding-agent handover plan](docs/AGENT_CAPABILITY_PLAN.md).
+
 ## Why give an agent a computer?
 
 A developer can close their laptop while a test runs in the lab. The logs stay on the test rig, where a resident agent can read them. Other agents can ask that machine for a measurement, an investigation or a saved report.

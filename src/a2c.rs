@@ -18,8 +18,9 @@ pub fn tools(runtime: &Runtime) -> Value {
     .into_iter()
     .map(|name| {
         json!({
-            "name": name,
-            "description": tool_help(&name),
+                "name": name,
+                "capability": crate::capability::for_action(&name),
+                "description": tool_help(&name),
             "args_schema": crate::harness::tool_schema(&name),
             "output": "string",
             "effect": effect_of(&name),
@@ -28,9 +29,17 @@ pub fn tools(runtime: &Runtime) -> Value {
         })
     })
     .collect::<Vec<_>>();
+    let advertised_actions = tools
+        .iter()
+        .filter_map(|tool| tool.get("name").and_then(Value::as_str).map(str::to_string))
+        .collect::<Vec<_>>();
+    let capability_info = crate::capability::describe(runtime, &advertised_actions);
     json!({
         "protocol_version": PROTOCOL,
         "role": "body",
+        "capability_contract": crate::capability::CONTRACT_VERSION,
+        "target": capability_info["target"].clone(),
+        "capabilities": capability_info["capabilities"].clone(),
         "tools": tools,
         "client_info": { "name": "useless-os", "version": env!("CARGO_PKG_VERSION") }
     })
@@ -77,6 +86,12 @@ fn handshake(runtime: &Runtime, parsed: &Value, seq: u64) -> Value {
         "session_id": session_id,
         "protocol_version": PROTOCOL,
         "role": "body",
+        "capability_contract": advertised
+            .get("capability_contract")
+            .cloned()
+            .unwrap_or(json!(crate::capability::CONTRACT_VERSION)),
+        "target": advertised.get("target").cloned().unwrap_or(json!({})),
+        "agent_capabilities": advertised.get("capabilities").cloned().unwrap_or(json!([])),
         "device_id": device_id(runtime),
         "mode": "daemon",
         "yolo_mode": false,

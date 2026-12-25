@@ -4,7 +4,7 @@
 
 # Useless OS documentation
 
-[Home](../README.md) · [Quickstart](../README.md#quickstart) · [Evaluation guide](EVALUATION.md) · [Recorded results](RELEASE_READINESS.md)
+[Home](../README.md) · [Quickstart](../README.md#quickstart) · [Debian agent API](DEBIAN_AGENT_API.md) · [Evaluation guide](EVALUATION.md) · [Recorded results](RELEASE_READINESS.md)
 
 ## What is Useless OS?
 
@@ -40,6 +40,7 @@ To give a second agent read-only access, [issue an evaluator token](EVAL_API.md)
 | Back up the device or change signed inputs | [State and backup](STATE.md) · [Trusted source](TRUSTED_SOURCE.md) |
 | Select a model or diagnose readiness | [Drivers and providers](LLM.md) · [Current limits](LIMITS.md) |
 | Follow a request through the code | [Request walkthrough](HOW_IT_WORKS.md) · [Architecture](architecture.md) |
+| Give a coding agent a bounded implementation task | [Capability handover plan](AGENT_CAPABILITY_PLAN.md) · [Debian agent API](DEBIAN_AGENT_API.md) |
 | Review a change | [Test guide](TEST.md) · [Recorded results](RELEASE_READINESS.md) · [Development plan](DEVELOPMENT_PLAN.md) |
 
 ## Terms used in the guides

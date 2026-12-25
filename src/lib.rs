@@ -15,6 +15,7 @@ pub mod borrow;
 pub mod bundle;
 pub mod calendar;
 pub mod caller;
+pub mod capability;
 pub mod capacity;
 pub mod code;
 pub mod console;
