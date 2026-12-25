@@ -6,6 +6,8 @@
 
 **Connecting from outside the device?** Start with the repository's [setup skill](../SKILL.md) and [operator guide](AGENT_SETUP.md). That skill runs on the client before pairing. Only the signed device skills below are installed by boot and available through `skill.read`.
 
+**Need a computer first?** The [client image guides](AGENT_SETUP.md#prepare-an-image) cover source builds, GHCR pulls and verified GitHub release downloads. The device’s `download-file` transfers a file on a running computer. Use the client for release selection and verification.
+
 Try this in the [development demo](LEARN.md#1-what-this-os-is).
 
 ```sh

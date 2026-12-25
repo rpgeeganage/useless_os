@@ -10,6 +10,29 @@ Give the agent a trusted checkout of this revision and tell it which operations 
 
 For a new computer, explicitly authorize the [local Docker build](../skills/installation/SKILL.md) and give the agent the reviewed Git commit ID. An agent with Docker access can control the host. Keep untrusted agents on a separate client with access only to the device's protected web endpoint.
 
+## Prepare an image
+
+Use the [top-level skill](../SKILL.md) from a reviewed checkout containing the guides below. They were added to the client after v0.1.2 and can prepare an older Core release. Keep the client revision and the requested release commit separate. The [device skill pack](SKILLS.md) stays unchanged.
+
+| Ask for | The agent follows | What you get |
+| --- | --- | --- |
+| A prebuilt live ISO, VM disk, Pi disk or Docker archive | [download-release](../skills/download-release/SKILL.md) | One local Core file checked against its manifest and part hashes |
+| A published Docker image | [pull-core](../skills/pull-core/SKILL.md) | A local Core image pinned by GHCR digest, with platform and labels checked |
+| A Docker image from source | [build-docker](../skills/build-docker/SKILL.md) | A local Core, Local or bench image at a reviewed commit |
+| Bootable files from source | [build-images](../skills/build-images/SKILL.md) | Core or Local EFI ISO and VM disk, or an ARM64 Pi disk |
+
+For a download, try this prompt in the newer checkout.
+
+> Read SKILL.md. Download only the Core ARM64 live ISO from rpgeeganage/useless_os v0.1.2. I expect commit `27e94634ea52e6bbce4450ea54895198a9dcc119`. Check the release metadata, verify the parts and assembled file, then report its path, size and SHA-256. Stop before mounting or booting.
+
+For a build, start with a plan.
+
+> Read SKILL.md. Plan a Core amd64 ISO and VM disk build from this checkout. Show the source commit, Docker tags, disk requirements and privileged steps. Wait for approval before downloading or building.
+
+Downloads use the GitHub CLI and the [offline assembler](../scripts/assemble_core.py). It verifies a single artifact with a 16 GiB limit each for compressed and expanded data. A checksum match establishes agreement with the chosen metadata. Check publisher identity and the expected commit separately. Report boot, persistence and hardware checks only when performed.
+
+The image skills guide the client through existing tools. The `docker` subcommand below still provisions only a fresh Core build from a commit. Running an image requires separate authorization. ISO and Pi builders need privileged Docker on an isolated build host. Physical Pi boot remains unverified.
+
 ## Choose the computer
 
 The [client helper](../scripts/agent_setup.py) uses the Python 3.12+ standard library on Linux or macOS. Run it from the checkout root. `plan` checks for the CLI, Git revision, host architecture and a local Docker engine. It creates no device.

@@ -6,6 +6,8 @@
 
 For an agent-led setup, use the [setup helper](AGENT_SETUP.md#choose-the-computer). It builds Core at a reviewed commit, checks the image and starts a loopback container with a home and a trusted volume. The operator approves pairing locally.
 
+For an image only, use the [source build](../skills/build-docker/SKILL.md), [GHCR pull](../skills/pull-core/SKILL.md) or [release archive](../skills/download-release/SKILL.md) client skill. See [how to request one](AGENT_SETUP.md#prepare-an-image). The published images are Core. Local and bench need a source build and a verified model.
+
 ## Build
 
 For Local or bench, download the pinned Qwen3 4B model from the repository root. For Core, [skip this download](#build-core). The GGUF is outside Git. If you already have `image/cache/mind.gguf`, skip the download and verify the existing file.
