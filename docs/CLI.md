@@ -127,6 +127,18 @@ These tables describe the development policy's action names. The [bench list](PO
 | `guest.list` | — | — | Returns guest records |
 | `guest.kill` | guest name | — | Sends `SIGTERM` only if the stored pid is still that guest |
 
+#### Agent runtime deployments
+
+| Action | Target | `--text` | Effect |
+| --- | --- | --- | --- |
+| `agent.deploy` | deployment name | manifest JSON | Starts a staged executable without a shell |
+| `agent.list` | — | — | Lists deployment records |
+| `agent.status` | deployment name | — | Returns deployment state and pid |
+| `agent.stop` | deployment name | — | Sends `SIGTERM` to the recorded runtime |
+| `agent.restart` | deployment name | — | Restarts the saved manifest |
+| `agent.remove` | deployment name | — | Stops and removes the deployment record |
+| `agent.logs` | deployment name | `stdout` or `stderr` | Reads captured runtime output |
+
 #### Companion and device events
 
 | Action | Target | `--text` | Effect |
@@ -325,6 +337,13 @@ Inspect the preview ID. The preview stores a plan and leaves the report unwritte
 | `guest.tell` | Guest reply text |
 | `guest.list` | Pretty-printed guest JSON |
 | `guest.kill` | `killed <name>` |
+| `agent.deploy` | `deployed <name> pid <pid>` or `prepared <name>` |
+| `agent.list` | Pretty-printed deployment JSON |
+| `agent.status` | Pretty-printed deployment state JSON |
+| `agent.stop` | `stopped <name>` |
+| `agent.restart` | `restarted <name> pid <pid>` |
+| `agent.remove` | `removed <name>` |
+| `agent.logs` | Captured stdout or stderr text |
 | `flipper.list` | Pretty-printed Flipper device JSON |
 | `flipper.status` | Pretty-printed Flipper status JSON |
 | `flipper.storage` | Pretty-printed Flipper storage JSON |

@@ -51,6 +51,7 @@ Example shape:
 | `system.health` | Read health, time, disk and capacity facts | `health.read`, `time.read`, `disk.read`, `capacity.read` |
 | `network.status` | Inspect interfaces, route state and connections | `net.status`, `net.conn` |
 | `packages.debian` | Search or install Debian-family packages | `pkg.search`, `pkg.install` |
+| `agent.deployments` | Launch and supervise staged agent runtimes | `agent.deploy`, `agent.list`, `agent.status`, `agent.stop`, `agent.restart`, `agent.remove`, `agent.logs` |
 | `jobs` | Submit and inspect durable work | `job.*` |
 
 The action names remain available for compatibility. The canonical capability names are the contract that new agents should use in their reasoning and skill instructions.
@@ -70,6 +71,7 @@ The target scope is part of every discovery response. A Docker deployment normal
 - Machine logs require journal or syslog access.
 - A container cannot inspect the host unless the deployment deliberately grants that scope.
 - Windows and broad cross-platform parity are outside the current support scope.
+- Deployment artifacts must be staged below the device deployment root. The current implementation does not verify, sandbox or update those artifacts.
 
 ## Security boundary
 

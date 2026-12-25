@@ -18,7 +18,7 @@ The published release does not contain the newer Debian capability contract or t
 
 ## Current main work
 
-The current branch adds a typed A2C capability catalog for Debian devices and an experimental OpenClaw MCP bridge. The bridge forwards approved capabilities through the authenticated A2C protocol. It does not run a shell, install OpenClaw into the image or certify third-party skills.
+The current branch adds a typed A2C capability catalog for Debian devices, an experimental OpenClaw MCP bridge and an experimental agent deployment lifecycle. The bridge forwards approved capabilities through the authenticated A2C protocol. The deployment lifecycle can supervise a reviewed executable staged under the device deployment root. Neither feature runs a shell, installs OpenClaw from the network or certifies third-party skills.
 
 The useful proof for this work is a read, a write, a readback and a trace showing the approved tool calls. A live OpenClaw Gateway run on your target configuration still needs to be performed. The earlier peer trial used a development stub and should not be described as a release-level OpenClaw certification.
 
@@ -27,6 +27,7 @@ The useful proof for this work is a read, a write, a readback and a trace showin
 - The Rust runtime, CLI and web listener have automated checks in the repository.
 - The repository contains Docker, bootable-image and agent setup guides with verification steps.
 - The capability API advertises the actions available to the caller and applies the device policy before execution.
+- The deployment API can start, inspect, stop, restart and collect logs from a staged runtime without requiring the agent to learn host process commands.
 - Local evaluation data collection is opt-in. It stays on the device until an operator exports it.
 - QEMU evidence exists for the recorded images. Physical Raspberry Pi hardware remains unverified.
 
@@ -35,6 +36,7 @@ The useful proof for this work is a read, a write, a readback and a trace showin
 - A general-purpose cloud service or hosted multi-tenant control plane.
 - Universal operating-system support. Debian is the supported target for the current capability work.
 - A malware sandbox or a security guarantee for arbitrary files, plugins or agent skills.
+- Artifact download, signature verification, resource limits and sandboxing for deployed runtimes.
 - A claim that a model is accurate, autonomous or safe because it can call a capability.
 - A live end-to-end OpenClaw result for every gateway, channel and plugin combination.
 
@@ -44,4 +46,3 @@ The useful proof for this work is a read, a write, a readback and a trace showin
 2. Run the relevant steps in [TEST.md](TEST.md) and [EVALUATION.md](EVALUATION.md).
 3. For OpenClaw, follow [OPENCLAW.md](OPENCLAW.md) and save the tool trace plus file readback.
 4. Compare the result with [RELEASE_READINESS.md](RELEASE_READINESS.md). That page contains historical evidence and must not be read as a blanket certification of every checkout.
-

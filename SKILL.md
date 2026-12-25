@@ -29,3 +29,7 @@ Keep the scope of approval narrow. Image preparation alone grants no permission 
 5. For exit 0 with `ready_for_work: true`, report the verified actions, workspace result, retained file if any, evaluation status and inference limits. Use [evaluation](skills/evaluation/SKILL.md) for reports or event pages. Use [upgrade](skills/upgrade/SKILL.md) only on request.
 
 A working direct tool does not establish model quality, persistence after reboot or isolation from other callers. State what remains unverified. For the human side of the handoff, see [operator setup](docs/AGENT_SETUP.md).
+
+## Deploy an agent runtime
+
+When the operator wants another agent runtime to run on the computer, read [agent deployment](skills/agent-deployment/SKILL.md). The runtime must be staged and reviewed under the device deployment root. Use the typed `agent.deployments` actions for lifecycle and logs. Do not present this as OpenClaw support, a package installer or a malware sandbox. The current implementation launches a direct executable without a shell and does not yet verify, isolate or update artifacts.
