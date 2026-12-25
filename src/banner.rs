@@ -12,7 +12,7 @@ pub const FRONTIER_OFF: &str =
 pub const FRONTIER_ON: &str =
     "A bigger LLM is configured as an enhancement. The local mind stays in charge.";
 pub const REMOTE_ON: &str =
-    "A configured provider is answering. Direct actions stay on this device.";
+    "Remote mode selected. Check the provider before sending prompts or tool results.";
 pub const CORE_ON: &str = "Reasoning is unavailable. Direct actions still work.";
 
 pub fn frontier_notice(ready: bool) -> &'static str {
@@ -27,7 +27,9 @@ pub fn mode_notice(mode: &str, frontier_ready: bool) -> &'static str {
     match mode {
         "remote" => REMOTE_ON,
         "core" => CORE_ON,
-        _ => frontier_notice(frontier_ready),
+        "stub" => "Stub / Test only. Ordinary prompts are echoed without a model.",
+        "local" => frontier_notice(frontier_ready),
+        _ => "Inference mode unknown. Check the device status.",
     }
 }
 

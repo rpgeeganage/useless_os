@@ -27,11 +27,24 @@ python3 -B -m unittest discover -s tests -p 'test_bench*.py'
 python3 -B -m unittest discover -s tests -p 'test_release_manifest.py'
 python3 -B -m unittest discover -s tests -p 'test_docs.py'
 python3 -B -m unittest discover -s tests -p 'test_agent_setup.py'
+python3 -B -m unittest discover -s tests -p 'test_openclaw_mcp.py'
 python3 -B scripts/check_docs.py
 python3 -B scripts/bench_soak.py --dry-run
 python3 -B scripts/bench_eval.py --dry-run
 python3 -B examples/bench/client.py --dry-run
 ```
+
+### Check the web console
+
+The [browser test](../tests/console.cjs) opens a disposable loopback device with the stub driver. It checks all six views at five widths, reads a sample file, checks a missing report and simulates a provider key failure. It uses synthetic credentials and intercepts provider writes. Linux CI runs it with Node and Chrome. For a local run set `CHROME_BIN` to your Chrome executable.
+
+```sh
+cargo build --locked
+npm install --prefix target/console-tools --no-audit --ignore-scripts --no-package-lock playwright-core@1.66.1
+NODE_PATH="$PWD/target/console-tools/node_modules" CHROME_BIN="$(command -v google-chrome)" node tests/console.cjs
+```
+
+Inspect `target/console-checks/` for layout regressions. The stub cannot establish model quality. The OpenClaw unit tests cover the bridge locally. A live Gateway needs its [own check](OPENCLAW.md).
 
 ### Narrow down a failing test
 

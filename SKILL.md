@@ -32,4 +32,4 @@ A working direct tool does not establish model quality, persistence after reboot
 
 ## Deploy an agent runtime
 
-When the operator or another agent hands you an agent or service deployment request, read [agent deployment](skills/agent-deployment/SKILL.md). The skill accepts a typed manifest, validates the requested kind and architecture, then uses `agent.deployments` for lifecycle and logs. It works for a Useless OS instance on a small Debian device, Raspberry Pi or Debian cloud VM when the artifact matches the host. A `service` is a local SaaS component, not a remote managed SaaS provisioner. Do not present this as OpenClaw support, a package installer or a malware sandbox. The current implementation launches a direct staged executable without a shell and does not yet verify, isolate or update artifacts.
+For an agent or local service request, follow the [deployment handoff](skills/agent-deployment/SKILL.md). Check the target and permissions first. Current A2C callers cannot launch deployments. Prepare the request for the operator and stop. Execution requires a reviewed, staged executable on the device and authorized local access.

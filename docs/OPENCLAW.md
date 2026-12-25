@@ -19,10 +19,10 @@ actions that the Useless OS caller cannot use.
 
 ## What this proves
 
-The demo proves that a real OpenClaw Gateway can use Useless OS as its Debian
+The test checks whether a real OpenClaw Gateway can use Useless OS as its Debian
 computer through typed capabilities. A successful chat response is insufficient
 evidence. Read the resulting file back from Useless OS and inspect the tool
-trace.
+trace. Local bridge tests and the earlier stub trial do not establish a live Gateway result.
 
 Suggested first request:
 

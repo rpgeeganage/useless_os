@@ -18,9 +18,10 @@ The work can stay next to the equipment and data. A client can disconnect and la
 
 | Goal | Try it | What you can check |
 | --- | --- | --- |
+| Inspect the operator console | [Web console](GUIDE.md#web-console) | Check profile, inference, A2C permissions and the operator’s files. |
 | Inspect the device | [First boot](../README.md#try-the-development-host) | Read free space and find a note after another boot. |
 | Let an agent set itself up | [Agent skill](../SKILL.md) · [Operator steps](AGENT_SETUP.md) | Approve one named workspace and verify live tools and file readback. |
-| Hand off and deploy an agent or service | [Deployment API](AGENT_DEPLOYMENT.md) · [Deployment skill](../skills/agent-deployment/SKILL.md) | Hand a typed request to Useless OS, launch a reviewed executable without a shell, inspect status and collect logs. |
+| Hand off a local agent or service | [Deployment API](AGENT_DEPLOYMENT.md) · [Deployment skill](../skills/agent-deployment/SKILL.md) | Prepare a manifest. An authorized local operator stages the executable, starts it and checks status and logs. |
 | Ask an agent for an image | [Image requests](AGENT_SETUP.md#prepare-an-image) · [Build details](IMAGE.md) | Choose a verified release download, GHCR pull, Docker build or bootable disk build. |
 | Review a security alert | [Fictional sign-in log](LIMITS.md#review-a-security-alert) | Check that the report distinguishes denied attempts from unknown outcomes. |
 | Connect an agent | [Protocol examples](LEARN.md#6-call-the-device-as-an-external-agent) | Discover the device, call a tool and inspect a task by ID. [OpenClaw on Debian](OPENCLAW.md) |

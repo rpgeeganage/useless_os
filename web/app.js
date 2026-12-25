@@ -1,71 +1,59 @@
-const transcript = document.getElementById("transcript");
-const promptBox = document.getElementById("prompt");
-const sendBtn = document.getElementById("send");
-const statusLine = document.getElementById("status-line");
-const statusText = document.getElementById("status-text");
-const deviceState = document.getElementById("device-state");
-const ownerMeta = document.getElementById("owner-meta");
-const guests = document.getElementById("guest-list");
-const guestCount = document.getElementById("guest-count");
-const sessionList = document.getElementById("session-list");
-const sessionCount = document.getElementById("session-count");
-const showMore = document.getElementById("show-more");
-const fileList = document.getElementById("file-list");
-const fileCount = document.getElementById("file-count");
-const worldList = document.getElementById("world-list");
-const worldMeta = document.getElementById("world-meta");
-const featuresList = document.getElementById("features-list");
-const featuresMeta = document.getElementById("features-meta");
-const featuresBoard = document.getElementById("features-board");
-const agentsList = document.getElementById("agents-list");
-const agentsMeta = document.getElementById("agents-meta");
-const agentsBoard = document.getElementById("agents-board");
-const callerForm = document.getElementById("caller-form");
-const callerName = document.getElementById("caller-name");
-const callerToken = document.getElementById("caller-token");
-const viewer = document.getElementById("viewer");
-const viewerTitle = document.getElementById("viewer-title");
-const browseForm = document.getElementById("browse-form");
-const browseUrl = document.getElementById("browse-url");
-const browseFrame = document.getElementById("browse-frame");
-const viewerImage = document.getElementById("viewer-image");
-const viewerText = document.getElementById("viewer-text");
-let viewKey = "";
-let cameraLive = 0;
-let browseLive = 0;
-let filesPath = "";
+"use strict";
 
-let busy = false;
-let waitStarted = 0;
-let waitTimer = 0;
-let sessionTurns = [];
-let showAllTurns = false;
-let modelLabel = "mind";
-let eventSeq = 0;
-let unlocked = false;
-let consoleStarted = false;
+const get = id => document.getElementById(id);
+const transcript = get("transcript");
+const promptBox = get("prompt");
+const fileList = get("file-list");
+const secretForm = get("secret-form");
+const providerForm = get("provider-form");
+const tabs = Array.from(document.querySelectorAll(".tab"));
 let currentTab = "talk";
 let toolTab = "files";
-let tabSync = true;
-const TABS = ["talk", "desktop", "files", "features", "agents", "device"];
-let apiCredentials = "same-origin";
-const nativeFetch = window.fetch.bind(window);
+let unlocked = false;
+let credentials = "same-origin";
+let lastSeen = "";
+let sending = false;
+let deviceBusy = false;
+let eventSeq = 0;
+let sessionTurns = [];
+let showAllTurns = false;
 
-function apiFetch(url, init) {
-  const next = Object.assign({}, init);
-  if (!next.credentials) next.credentials = apiCredentials;
-  return nativeFetch(url, next);
+// The session owns all in-flight work. On authentication loss discard the
+// entire protected document, including deferred responses and credentials.
+const session = new AbortController();
+async function request(url, body) {
+  const response = await fetch(url, {
+    credentials, cache: "no-store", signal: session.signal,
+    ...(body === undefined ? {} : {
+      method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify(body)
+    })
+  });
+  if (response.status === 401 && unlocked) {
+    unlocked = false;
+    session.abort();
+    stopViewer();
+    document.body.classList.add("locked");
+    document.querySelector(".shell").remove();
+    location.reload();
+    throw new Error("Sign in required");
+  }
+  const data = await response.json();
+  if (!response.ok || data.error) {
+    const error = new Error(data.error || "Request failed");
+    error.status = response.status;
+    throw error;
+  }
+  return data;
 }
-const banner = document.getElementById("banner");
-const loginForm = document.getElementById("login");
-const passphraseBox = document.getElementById("passphrase");
-const loginError = document.getElementById("login-error");
-const secretForm = document.getElementById("secret-form");
-const secretLabel = document.getElementById("secret-label");
-const secretValue = document.getElementById("secret-value");
-let secretPending = "";
-let secretPendingId = "";
-let secretProvided = false;
+
+function label(id, text) {
+  if (get(id).textContent !== text) get(id).textContent = text;
+}
+
+function errorText(error, fallback) {
+  return error.status ? error.message : fallback;
+}
 
 function escapeHtml(value) {
   return String(value)
@@ -76,11 +64,13 @@ function escapeHtml(value) {
 }
 
 function renderMarkdown(value) {
-  let html = escapeHtml(value);
-  html = html.replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noreferrer">$1</a>');
-  html = html.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
-  html = html.replace(/`([^`]+)`/g, "<code>$1</code>");
-  return html;
+  // Process each token once. Never run formatting substitutions inside HTML attributes.
+  const tokens = /`([^`\n]+)`|\*\*([^*\n]+)\*\*|\[([^\]\n]+)\]\((https?:\/\/[^)\s]+)\)/g;
+  return escapeHtml(value).replace(tokens, (_, code, strong, label, url) => {
+    if (code) return "<code>" + code + "</code>";
+    if (strong) return "<strong>" + strong + "</strong>";
+    return '<a href="' + url + '" target="_blank" rel="noreferrer">' + label + '</a>';
+  });
 }
 
 function utcStamp(withSeconds) {
@@ -89,13 +79,6 @@ function utcStamp(withSeconds) {
   const mm = String(now.getUTCMinutes()).padStart(2, "0");
   const ss = String(now.getUTCSeconds()).padStart(2, "0");
   return withSeconds ? `${hh}:${mm}:${ss}` : `${hh}:${mm} UTC`;
-}
-
-function shortModel(name) {
-  const raw = String(name || "mind");
-  if (/qwen3-4b/i.test(raw)) return "Qwen3 4B";
-  if (/stub/i.test(raw)) return "stub";
-  return raw;
 }
 
 function formatBytes(size) {
@@ -142,667 +125,498 @@ function addLine(role, text, isError, stamp) {
   }
   body.append(head, node);
   wrap.append(icon, body);
+  const following = transcript.scrollHeight - transcript.scrollTop - transcript.clientHeight < 40;
   transcript.append(wrap);
-  transcript.scrollTop = transcript.scrollHeight;
+  if (following || role === "user" || stamp === "") transcript.scrollTop = transcript.scrollHeight;
+  else document.getElementById("new-messages").hidden = false;
 }
 
-function setStatus(kind, text) {
-  statusLine.className = `status-line ${kind}`;
-  statusText.textContent = text;
-  const online = document.getElementById("online-state");
-  deviceState.textContent = kind === "busy" ? "Device thinking" : kind === "error" ? "Device offline" : "Device online";
-  ownerMeta.textContent = kind === "busy" ? "thinking" : kind === "error" ? "offline" : "ready";
-  if (online) {
-    online.classList.toggle("busy", kind === "busy");
-    online.classList.toggle("offline", kind === "error");
+function setStatus() {
+  get("send").disabled = sending || deviceBusy || !unlocked;
+  get("status-line").className = "status-line" + (sending || deviceBusy ? " busy" : "");
+  label("status-text", sending ? "Waiting for a reply…" : deviceBusy ? "Resident agent busy" : "Operator workspace");
+}
+
+function connection(online) {
+  if (online) lastSeen = utcStamp(true) + " UTC";
+  get("online-state").classList.toggle("offline", !online);
+  label("device-state", online ? "Device online" : lastSeen ? "Last seen " + lastSeen : "Connecting");
+}
+
+function inference(provider, state) {
+  const ready = provider.reasoning?.available === true;
+  switch (provider.mode) {
+    case "stub": return ["Stub / Test only", "The test driver echoes prompts. Explore Features to see the device’s permitted actions."];
+    case "core": return ["Core / Unavailable", "Direct actions still work. Try disk.read here. Reasoning needs a provider (inference_unavailable)."];
+    case "remote": return [ready ? "Remote / Configured" : "Remote / Unavailable",
+      (ready ? "" : (provider.reasoning?.reason || "Check provider settings") + ". ") +
+      "Remote sends prompts and tool results to the configured endpoint."];
+    case "local": return ["Local / " + (ready && state === "Ready" ? "Ready" :
+      ["Starting", "Degraded", "Unavailable"].includes(state) ? state : "Unknown"),
+      "Local inference uses the model installed on this device."];
+    default: return ["Unknown", "Check the active provider in Device."];
   }
 }
 
-function setBusy(next) {
-  busy = next;
-  sendBtn.disabled = next;
-  if (next) {
-    if (!waitStarted) waitStarted = Date.now();
-    const elapsed = Math.max(0, Math.round((Date.now() - waitStarted) / 1000));
-    setStatus("busy", `thinking · ${elapsed}s · ${modelLabel}`);
-    if (!waitTimer) {
-      waitTimer = setInterval(() => {
-        if (!busy) return;
-        const seconds = Math.max(0, Math.round((Date.now() - waitStarted) / 1000));
-        setStatus("busy", `thinking · ${seconds}s · ${modelLabel}`);
-      }, 1000);
-    }
-  } else {
-    waitStarted = 0;
-    if (waitTimer) {
-      clearInterval(waitTimer);
-      waitTimer = 0;
-    }
-    setStatus("ready", `ready · ${modelLabel}`);
+let statusRevision = 0;
+async function refreshStatus() {
+  const revision = ++statusRevision;
+  try {
+    const data = await request("/api/status");
+    if (revision !== statusRevision || !unlocked) return;
+    if (!data.booted) throw new Error("No active bundle");
+    connection(true);
+    const profile = data.profile || "Unknown";
+    const provider = data.provider || {};
+    const [mode, explanation] = inference(provider, data.model_state);
+    const model = provider.mode === "core" ? "None" : provider.model || "Unknown";
+    label("device-name", data.health?.hostname || "This device");
+    get("device-name").title = get("device-name").textContent;
+    label("profile-name", profile);
+    label("device-profile", profile);
+    label("inference-state", mode);
+    label("model-name", model);
+    label("mode-note", explanation);
+    label("phone-meta", profile + " · " + mode);
+    document.body.dataset.mode = provider.mode || "unknown";
+    label("talk-title", data.bench ? "Bench investigation" : "Talk");
+    get("bench-hint").hidden = !data.bench;
+    deviceBusy = data.busy === true;
+    setStatus();
+    fillProvider(provider);
+    label("evaluation", data.evaluation_enabled === true ? "Collection on · Records stay on this device until exported." :
+      data.evaluation_enabled === false ? "Collection off · Use the local eval command to opt in." : "Collection status unavailable");
+    const guests = Array.isArray(data.guests) ? data.guests : data.guests?.guests;
+    label("guest-count", guests ? String(guests.length) : "");
+    records("guest-list", (guests || []).map(g => [g.name, g.alive ? "Running" : "Stopped"]),
+      guests ? "No guest agents" : "Guest list unavailable");
+    tickClock();
+  } catch {
+    if (revision === statusRevision && unlocked) connection(false);
   }
 }
 
-function historyLines(turns) {
-  const lines = [];
-  (turns || []).forEach((turn) => {
-    String(turn || "")
-      .split(/\n(?=user: |agent: )/)
-      .forEach((line) => {
-        if (line.trim()) lines.push(line);
-      });
-  });
-  return lines;
-}
-
-function sessionPrompts() {
-  return historyLines(sessionTurns)
-    .filter((line) => line.startsWith("user: "))
-    .slice()
-    .reverse();
+function records(id, rows, empty = "") {
+  const list = get(id);
+  const key = JSON.stringify([rows, empty]);
+  if (list.renderKey === key) return;
+  list.renderKey = key;
+  list.replaceChildren(...(rows.length ? rows : [[empty, ""]]).map(([name, meta]) => {
+    const row = document.createElement("li");
+    const value = document.createElement("span");
+    value.textContent = meta;
+    row.append(name || "", value);
+    return row;
+  }));
 }
 
 function renderSession() {
-  const prompts = sessionPrompts();
-  sessionCount.textContent = String(prompts.length);
-  const visible = showAllTurns ? prompts : prompts.slice(0, 6);
-  sessionList.innerHTML = visible.length
-    ? visible
-        .map((line) => {
-          const text = line.slice(6);
-          return `<li><button type="button"><span class="child-name">${escapeHtml(text)}</span><span class="child-meta">turn</span></button></li>`;
-        })
-        .join("")
-    : `<li><button type="button" disabled><span class="child-name">No turns yet</span><span class="child-meta">idle</span></button></li>`;
-  showMore.hidden = prompts.length <= 6;
-  showMore.textContent = showAllTurns ? "Show less" : "Show more";
+  const prompts = sessionTurns.filter(line => line.startsWith("user: ")).reverse();
+  label("session-count", String(prompts.length));
+  records("session-list", (showAllTurns ? prompts : prompts.slice(0, 6)).map(line => [line.slice(6), ""]), "No turns yet");
+  get("show-more").hidden = prompts.length <= 6;
+  label("show-more", showAllTurns ? "Show less" : "Show more");
 }
 
-function guestRecords(data) {
-  if (Array.isArray(data)) return data;
-  if (Array.isArray(data?.guests)) return data.guests;
-  return [];
-}
-
-function showLogin(message) {
-  unlocked = false;
-  document.body.classList.add("locked");
-  loginForm.hidden = false;
-  if (message) {
-    loginError.hidden = false;
-    loginError.textContent = message;
-  } else {
-    loginError.hidden = true;
-    loginError.textContent = "";
-  }
-  passphraseBox.focus();
-}
-
-function hideLogin() {
-  document.body.classList.remove("locked");
-  loginForm.hidden = true;
-  loginError.hidden = true;
-  loginError.textContent = "";
-  passphraseBox.value = "";
-}
-
-async function tokenWorks() {
-  try {
-    const res = await apiFetch("/api/status");
-    return res.ok;
-  } catch (err) {
-    return false;
-  }
-}
-
-async function refreshPending() {
-  if (!unlocked) return;
-  const panel = document.getElementById("pending-panel");
-  if (!panel) return;
-  try {
-    const res = await apiFetch("/api/pending");
-    if (!res.ok) {
-      panel.hidden = true;
-      return;
-    }
-    const data = await res.json();
-    if (!data.pending) {
-      panel.hidden = true;
-      return;
-    }
-    panel.hidden = false;
-    document.getElementById("pending-label").textContent = data.label || "awaiting a decision";
-    document.getElementById("pending-package").textContent = data.pending.package || "";
-    document.getElementById("pending-version").textContent = data.pending.version || "";
-    document.getElementById("pending-archive").textContent = data.pending.archive || "";
-    document.getElementById("pending-status").textContent = data.pending.status || "";
-    const commands = data.commands || {};
-    document.getElementById("pending-commands").textContent = [commands.inspect, commands.approve, commands.reject]
-      .filter(Boolean)
-      .join(" · ");
-  } catch (err) {
-    panel.hidden = true;
-  }
-}
-
-async function refreshStatus() {
-  if (!unlocked) return;
-  refreshPending();
-  try {
-    const res = await apiFetch("/api/status");
-    if (res.status === 401) {
-      showLogin("caller authentication is required");
-      return;
-    }
-    const data = await res.json();
-    const provider = data.provider || {};
-    const reasoning = provider.reasoning || {};
-    modelLabel = shortModel(provider.model || data.model) || "mind";
-    const modelState = String(data.model_state || "Starting");
-    const modeLabel = data.mode === "core" ? "Core" : data.mode === "remote" ? "Remote" : data.mode === "stub" || data.driver === "stub" ? "Stub" : "Local";
-    const ready = reasoning.available === true || (reasoning.available == null && /ready|stub/i.test(modelState));
-    const inference = `${modeLabel} / ${data.busy ? "Busy" : ready ? "Ready" : (reasoning.reason || modelState)}`;
-    fillProvider(provider);
-    const profile = data.bench ? "Bench" : "Development";
-    const host = data.health && data.health.hostname ? data.health.hostname : "this device";
-    const deviceName = document.getElementById("device-name");
-    if (deviceName) deviceName.textContent = host;
-    const profileFlag = document.getElementById("profile-flag");
-    if (profileFlag) profileFlag.textContent = data.bench ? "BENCH" : "LIVE";
-    const profileName = document.getElementById("profile-name");
-    if (profileName) profileName.textContent = profile;
-    const inferenceState = document.getElementById("inference-state");
-    if (inferenceState) inferenceState.textContent = inference;
-    const modelName = document.getElementById("model-name");
-    if (modelName) modelName.textContent = modelLabel;
-    const phoneMeta = document.getElementById("phone-meta");
-    if (phoneMeta) phoneMeta.textContent = `${profile}  ·  ${inference}`;
-    const phoneFoot = document.getElementById("phone-foot");
-    if (phoneFoot) phoneFoot.textContent = `${utcStamp(false)}  ·  ${modelLabel}`;
-    const talkTitle = document.getElementById("talk-title");
-    if (talkTitle) talkTitle.textContent = data.bench ? "Bench investigation" : "Talk";
-    deviceState.textContent = data.busy ? "Device thinking" : "Device online";
-    ownerMeta.textContent = data.busy ? "thinking" : modelState.toLowerCase();
-    const hint = document.getElementById("bench-hint");
-    if (hint) hint.hidden = !data.bench;
-    if (data.frontier_notice && data.frontier_notice !== lastFrontierNotice) {
-      lastFrontierNotice = data.frontier_notice;
-      addLine("status", data.frontier_notice);
-    }
-    if (!busy) setBusy(Boolean(data.busy));
-    const list = guestRecords(data.guests);
-    guestCount.textContent = String(list.length);
-    guests.innerHTML = list.length
-      ? list
-          .map((guest) => {
-            const name = guest.name || "guest";
-            const state = guest.alive ? "alive" : "stopped";
-            return `<li><button type="button"><span class="child-name">${escapeHtml(name)}</span><span class="child-meta">${escapeHtml(state)}</span></button></li>`;
-          })
-          .join("")
-      : `<li><button type="button" disabled><span class="child-name">No guest agents</span><span class="child-meta">none</span></button></li>`;
-  } catch (err) {
-    setStatus("error", "offline");
-  }
-}
-
-async function refreshSecret() {
-  if (!unlocked) return;
-  try {
-    const res = await apiFetch("/api/secret");
-    if (res.status === 401) {
-      showLogin("caller authentication is required");
-      return;
-    }
-    const data = await res.json();
-    if (data.pending) {
-      if (secretProvided && secretPending === data.pending) {
-        secretForm.hidden = true;
-        return;
-      }
-      secretProvided = false;
-      secretPending = data.pending;
-      secretPendingId = data.id || "";
-      secretLabel.textContent = `The body needs the ${data.label || "secret"}. It stays with the body.`;
-      secretForm.hidden = false;
-      setTab("talk");
-      secretValue.focus();
-    } else {
-      secretForm.hidden = true;
-      secretPending = "";
-      secretPendingId = "";
-      secretProvided = false;
-    }
-  } catch (err) {
-    /* keep the last form state */
-  }
-}
-
-async function sendTurn(text) {
-  const line = text.trim();
-  if (!line || !unlocked) return;
-  if (busy) {
-    promptBox.value = text;
-    return;
-  }
-  addLine("user", line);
-  sessionTurns.push(`user: ${line}`);
-  renderSession();
-  setTab("talk");
-  setBusy(true);
-  try {
-    const res = await apiFetch("/api/turn", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text: line }),
-    });
-    if (res.status === 401) {
-      showLogin("caller authentication is required");
-      return;
-    }
-    const data = await res.json();
-    if (!res.ok) {
-      addLine("agent", data.error || "the mind could not answer", true);
-    } else {
-      addLine("agent", data.reply);
-      sessionTurns.push(`agent: ${data.reply}`);
-      renderSession();
-      const beforeView = viewKey;
-      await refreshView();
-      await checkClaimedFiles(data.reply);
-      refreshFiles();
-      if (viewKey && viewKey !== beforeView) setTab("desktop");
-    }
-  } catch (err) {
-    addLine("agent", "the web console lost the device", true);
-  } finally {
-    setBusy(false);
-    promptBox.focus();
-    refreshStatus();
-  }
-}
-
-document.getElementById("composer").addEventListener("submit", (event) => {
-  event.preventDefault();
-  const text = promptBox.value;
-  promptBox.value = "";
-  growPrompt();
-  sendTurn(text);
-});
-
-function growPrompt() {
-  promptBox.style.height = "auto";
-  promptBox.style.height = `${Math.min(promptBox.scrollHeight, 140)}px`;
-}
-
-promptBox.addEventListener("input", growPrompt);
-
-promptBox.addEventListener("keydown", (event) => {
-  if (event.key === "Enter" && !event.shiftKey) {
-    event.preventDefault();
-    document.getElementById("composer").requestSubmit();
-  }
-});
-
-document.getElementById("new-thread").addEventListener("click", () => {
-  setTab("talk");
-  promptBox.focus();
-});
-
-secretForm.addEventListener("submit", async (event) => {
-  event.preventDefault();
-  const value = secretValue.value;
-  secretValue.value = "";
-  if (!value.trim()) return;
-  try {
-    const res = await apiFetch("/api/secret", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ value, id: secretPendingId }),
-    });
-    if (res.status === 401) {
-      showLogin("caller authentication is required");
-      return;
-    }
-    secretForm.hidden = true;
-    secretProvided = true;
-  } catch (err) {
-    addLine("agent", "the body could not store that secret", true);
-  }
-});
-
-let providerDirty = false;
-let providerProbeHold = false;
-let lastFrontierNotice = "";
-
-function fillProvider(provider) {
-  const status = document.getElementById("provider-status");
-  const mode = document.getElementById("provider-mode");
-  const endpoint = document.getElementById("provider-endpoint");
-  const model = document.getElementById("provider-model");
-  if (!providerDirty) {
-    if (mode && provider.mode) mode.value = provider.mode;
-    if (endpoint && document.activeElement !== endpoint) endpoint.value = provider.endpoint || "";
-    if (model && document.activeElement !== model) model.value = provider.model || "";
-  }
-  if (status && !providerProbeHold) {
-    const key = provider.key_configured ? "Key configured" : "Key not configured";
-    const reason = provider.reasoning && provider.reasoning.reason ? provider.reasoning.reason : "";
-    status.textContent = reason ? `${key} · ${reason}` : key;
-  }
-}
-
-const providerForm = document.getElementById("provider-form");
-if (providerForm) {
-  providerForm.addEventListener("input", () => {
-    providerDirty = true;
-  });
-  providerForm.addEventListener("change", () => {
-    providerDirty = true;
-  });
-  providerForm.addEventListener("submit", async (event) => {
-    event.preventDefault();
-    const key = document.getElementById("provider-key");
-    const mode = document.getElementById("provider-mode").value;
-    const endpoint = document.getElementById("provider-endpoint").value.trim();
-    const model = document.getElementById("provider-model").value.trim();
-    const body = { mode };
-    if (endpoint) body.endpoint = endpoint;
-    if (model) body.model = model;
-    try {
-      const res = await apiFetch("/api/llm", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
-      });
-      if (res.status === 401) {
-        showLogin("caller authentication is required");
-        return;
-      }
-      const data = await res.json();
-      if (!res.ok) {
-        setStatus("error", data.error || "provider was not saved");
-        return;
-      }
-      if (key && key.value.trim()) {
-        await apiFetch("/api/secret", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ target: "frontier", value: key.value }),
-        });
-        key.value = "";
-      }
-      providerDirty = false;
-      providerProbeHold = false;
-      fillProvider(data);
-      refreshStatus();
-    } catch (err) {
-      setStatus("error", "provider was not saved");
-    }
-  });
-}
-const providerProbe = document.getElementById("provider-probe");
-if (providerProbe) {
-  providerProbe.addEventListener("click", async () => {
-    try {
-      const res = await apiFetch("/api/llm/probe", { method: "POST" });
-      const data = await res.json();
-      const status = document.getElementById("provider-status");
-      providerProbeHold = true;
-      if (status) status.textContent = data.ok ? "Probe ready" : data.error || "Probe failed";
-    } catch (err) {
-      const status = document.getElementById("provider-status");
-      providerProbeHold = true;
-      if (status) status.textContent = "Probe failed";
-    }
-  });
-}
-
-function wideLayout() {
-  return window.matchMedia("(min-width: 901px)").matches;
-}
-
-function tabFromQuery() {
-  const tab = new URLSearchParams(window.location.search).get("tab") || "";
-  return TABS.includes(tab) ? tab : "";
-}
-
-function syncTabQuery(tab, mode) {
-  const url = new URL(window.location.href);
-  if (url.searchParams.get("tab") === tab) return;
-  url.searchParams.set("tab", tab);
-  const next = `${url.pathname}${url.search}${url.hash}`;
-  if (mode === "replace") history.replaceState({ tab }, "", next);
-  else history.pushState({ tab }, "", next);
-}
-
-function setTab(next, mode) {
-  const tab = TABS.includes(next) ? next : "talk";
-  currentTab = tab;
-  if (tab !== "talk") toolTab = tab;
-  document.body.dataset.tab = tab;
-  document.querySelectorAll(".tab").forEach((button) => {
-    button.classList.toggle("is-on", button.getAttribute("data-tab") === tab);
-  });
-  const shown = tab === "talk" && wideLayout() ? toolTab : tab === "talk" ? "desktop" : tab;
-  document.querySelectorAll(".panel").forEach((panel) => {
-    panel.classList.toggle("is-on", panel.getAttribute("data-panel") === shown);
-  });
-  if (tabSync) syncTabQuery(tab, mode || "push");
-  if (tab === "features") showFeatures();
-  if (tab === "agents") showAgents();
-  if (tab === "talk") promptBox.focus();
-}
-
-window.addEventListener("popstate", () => {
-  tabSync = false;
-  setTab(tabFromQuery() || "talk");
-  tabSync = true;
-});
-
-document.querySelectorAll(".tab").forEach((button) => {
-  button.addEventListener("click", () => {
-    setTab(button.getAttribute("data-tab") || "talk");
-  });
-});
-
-showMore.addEventListener("click", () => {
+get("show-more").addEventListener("click", () => {
   showAllTurns = !showAllTurns;
   renderSession();
 });
 
-async function loadHello(ready) {
-  try {
-    const data = ready && ready.banner ? ready : await apiFetch("/api/hello").then((res) => res.json());
-    banner.textContent = data.banner || "";
-    if (data.frontier_notice) {
-      lastFrontierNotice = data.frontier_notice;
-      addLine("status", data.frontier_notice);
-    }
-    if (data.capacity_notice && String(data.capacity_notice).includes("limiting")) {
-      addLine("status", data.capacity_notice);
-    }
-    if (Array.isArray(data.attached) && data.attached.length) {
-      addLine(
-        "event",
-        `There is a connected device: ${data.attached.join(", ")}. Do you want me to show them?`
-      );
-    }
-  } catch (err) {
-    banner.textContent = "";
-  }
-}
-
-async function pollEvents(show) {
-  if (!unlocked) return;
-  try {
-    const data = await apiFetch(`/api/events?after=${eventSeq}`).then((res) => res.json());
-    (data.events || []).forEach((event) => {
-      if (show) addLine("event", event.notice);
-      eventSeq = Math.max(eventSeq, event.seq || 0);
-    });
-  } catch (err) {
-    // Keep the chat open if an event poll fails.
-  }
-}
-
 async function loadHistory() {
-  addLine("status", "Useless OS. Tell me what you want.");
   try {
-    const data = await apiFetch("/api/history").then((res) => res.json());
-    sessionTurns = data.turns || [];
-    historyLines(sessionTurns).forEach((line) => {
+    const data = await request("/api/history");
+    sessionTurns = data.turns.flatMap(line => line.split(/\n(?=user: |agent: )/));
+    for (const line of sessionTurns) {
       if (line.startsWith("user: ")) addLine("user", line.slice(6), false, "");
-      else if (line.startsWith("agent: ")) addLine("agent", line.slice(7), false, "");
-    });
+      if (line.startsWith("agent: ")) addLine("agent", line.slice(7), false, "");
+    }
     renderSession();
-  } catch (err) {
+  } catch {
+    addLine("status", "Conversation history unavailable.", true);
+  }
+}
+
+function showCheck(check) {
+  const card = get("check-card");
+  card.hidden = !check;
+  if (!check) return;
+  const outcomes = {
+    missing: ["Report missing", "The workspace check found no " + check.name + "."],
+    existing: ["Earlier report", check.name + " existed before this turn. Check its contents."],
+    empty: ["Report unverified", check.name + " is empty."],
+    found: ["Report found", check.name + " appeared in this workspace. Review the contents."],
+    unavailable: ["Check unavailable", "Could not check " + check.name + " in the operator workspace."]
+  };
+  const [title, detail] = outcomes[check.state] || outcomes.unavailable;
+  card.classList.toggle("found", check.state === "found");
+  label("check-title", title);
+  label("check-body", detail);
+  label("check-time", utcStamp(true) + " UTC");
+  get("check-inspect").dataset.path = check.state === "missing" || check.state === "unavailable" ? "" : check.name;
+}
+
+get("check-inspect").addEventListener("click", () => {
+  changeDirectory("", get("check-inspect").dataset.path);
+  setTab("files");
+});
+
+get("composer").addEventListener("submit", async event => {
+  event.preventDefault();
+  const text = promptBox.value;
+  const line = text.trim();
+  if (!line || sending || deviceBusy || !unlocked) return;
+  sending = true;
+  promptBox.value = "";
+  growPrompt();
+  setStatus();
+  showCheck(null);
+  addLine("user", line);
+  promptBox.focus();
+  try {
+    const data = await request("/api/turn", {text: line});
+    const following = transcript.scrollHeight - transcript.scrollTop - transcript.clientHeight < 40;
+    addLine("agent", data.reply);
+    sessionTurns.push("user: " + line, "agent: " + data.reply);
     renderSession();
+    showCheck(data.file_check);
+    if (following) transcript.scrollTop = transcript.scrollHeight;
+    if (visibleTool() === "files") refreshFiles(true);
+  } catch (error) {
+    if (!unlocked) return;
+    addLine("status", errorText(error, "Outcome unknown. Check the workspace before repeating the request."), true);
+    if (!promptBox.value) {
+      promptBox.value = text;
+      growPrompt();
+    }
+  } finally {
+    sending = false;
+    if (unlocked) {
+      setStatus();
+      refreshStatus();
+    }
   }
+});
+
+function growPrompt() {
+  promptBox.style.height = "auto";
+  promptBox.style.height = Math.min(promptBox.scrollHeight, 140) + "px";
 }
 
-function hideViewerParts() {
-  browseFrame.hidden = true;
-  viewerImage.hidden = true;
-  viewerText.hidden = true;
-  if (browseForm) browseForm.hidden = true;
+promptBox.addEventListener("input", growPrompt);
+promptBox.addEventListener("keydown", event => {
+  if (event.key === "Enter" && !event.shiftKey && !event.isComposing && !event.repeat) {
+    event.preventDefault();
+    get("composer").requestSubmit();
+  }
+});
+
+get("new-messages").addEventListener("click", () => {
+  transcript.scrollTop = transcript.scrollHeight;
+  get("new-messages").hidden = true;
+  transcript.focus();
+});
+transcript.addEventListener("scroll", () => {
+  if (transcript.scrollHeight - transcript.scrollTop - transcript.clientHeight < 40) get("new-messages").hidden = true;
+});
+
+
+async function refreshPending() {
+  const panel = get("pending-panel");
+  const data = await request("/api/pending");
+  panel.hidden = !data.pending;
+  if (!data.pending) return;
+  label("pending-label", data.label || "Decision pending");
+  for (const field of ["package", "version", "archive", "status"]) {
+    label("pending-" + field, data.pending[field] || "");
+  }
+  const {inspect, approve, reject} = data.commands || {};
+  label("pending-commands", [inspect, approve, reject].filter(Boolean).join(" · "));
 }
 
-async function refreshFeatures() {
-  if (!unlocked) return;
+let secretId = null;
+async function refreshSecret() {
+  const data = await request("/api/secret");
+  const id = data.pending ? data.id : null;
+  if (id === secretId) return;
+  secretId = id;
+  get("secret-value").value = "";
+  get("secret-error").hidden = true;
+  secretForm.hidden = !data.pending;
+  get("tab-talk").classList.toggle("attention", !!data.pending);
+  if (data.pending) label("secret-label", "Enter " + (data.label || "the requested secret") + " on this device.");
+}
+
+secretForm.addEventListener("submit", async event => {
+  event.preventDefault();
+  const id = secretId;
+  const value = get("secret-value").value;
+  get("secret-value").value = "";
+  if (!value.trim() || !id || get("secret-go").disabled) return;
+  get("secret-go").disabled = true;
   try {
-    const data = await apiFetch("/api/features").then((res) => res.json());
-    const features = Array.isArray(data.features) ? data.features : [];
-    const active = features.filter((item) => item.active).length;
-    featuresMeta.textContent = `${data.tier || "rank"} · ${active}/${features.length}`;
-    featuresList.innerHTML = features
-      .map((item) => {
-        const state = item.active ? "on" : "off";
-        return `<li><button type="button" data-board="features"><span class="child-name">${escapeHtml(item.name || "")}</span><span class="child-meta ${item.active ? "feature-on" : "feature-off"}">${state}</span></button></li>`;
-      })
-      .join("");
-    return data;
-  } catch (err) {
-    featuresMeta.textContent = "rank";
-    return null;
+    const result = await request("/api/secret", {id, value});
+    if (!result.ok) throw new Error();
+    if (id === secretId) secretForm.hidden = true;
+  } catch {
+    if (id === secretId) {
+      label("secret-error", "Storage unconfirmed. Check the request on the device.");
+      get("secret-error").hidden = false;
+    }
+  } finally {
+    get("secret-go").disabled = false;
   }
+});
+
+const modeInput = get("provider-mode");
+const endpointInput = get("provider-endpoint");
+const modelInput = get("provider-model");
+const keyInput = get("provider-key");
+let providerDirty = false;
+let providerBusy = false;
+let activeProvider = {};
+let providerIdentity = "";
+
+function providerControls() {
+  const remote = modeInput.value === "remote";
+  get("remote-fields").hidden = !remote;
+  for (const field of [endpointInput, modelInput, keyInput]) field.disabled = !remote || providerBusy;
+  endpointInput.required = modelInput.required = remote;
+  modeInput.disabled = get("provider-save").disabled = providerBusy;
+  get("provider-probe").hidden = !remote || !activeProvider.direct_actions?.includes("llm.probe");
+  get("provider-probe").disabled = providerDirty || providerBusy || activeProvider.mode !== "remote";
 }
 
-async function showFeatures() {
-  const data = await refreshFeatures();
-  if (!data) return;
-  const lines = [
-    `tier ${data.tier}`,
-    `ram ${Math.round((data.ram_kb || 0) / 1024)} MiB · cpu ${data.cpu_count}`,
-    data.notice || "",
-    "",
-  ];
-  (data.features || []).forEach((item) => {
-    const state = item.active ? "on" : "off";
-    const reason = item.active ? item.rank : item.reason || item.rank;
-    lines.push(`${item.name}: ${state} · ${reason}`);
-  });
-  if (featuresBoard) featuresBoard.textContent = lines.join("\n");
-}
-
-async function refreshAgents() {
-  if (!unlocked) return;
-  try {
-    const data = await apiFetch("/api/agents").then((res) => res.json());
-    const callers = Array.isArray(data.callers) ? data.callers : [];
-    agentsMeta.textContent = data.auth_required ? "auth" : "open";
-    const rows = (data.doors || []).map((door) => {
-      return `<li><button type="button" data-board="agents"><span class="child-name">${escapeHtml(door.name || "")}</span><span class="child-meta">${escapeHtml(door.path || "")}</span></button></li>`;
-    });
-    callers.forEach((name) => {
-      rows.push(`<li><button type="button" data-board="agents" data-revoke="${escapeHtml(name)}"><span class="child-name">${escapeHtml(name)}</span><span class="child-meta">caller</span></button></li>`);
-    });
-    agentsList.innerHTML = rows.join("") || `<li><button type="button" disabled><span class="child-name">No agent doors</span><span class="child-meta">none</span></button></li>`;
-    return data;
-  } catch (err) {
-    agentsMeta.textContent = "channel";
-    return null;
+function fillProvider(provider) {
+  if (providerBusy) return;
+  const identity = JSON.stringify([provider.mode, provider.endpoint, provider.model, provider.key_configured]);
+  if (identity !== providerIdentity) label("provider-result", "");
+  providerIdentity = identity;
+  activeProvider = provider;
+  const editable = provider.direct_actions?.includes("llm.configure");
+  providerForm.hidden = !editable;
+  label("provider-help", editable ? "Save settings for future turns. A blank key keeps the stored key." : "Provider settings are unavailable under this policy.");
+  if (!editable) return;
+  for (const option of modeInput.options) {
+    option.disabled = (option.value === "remote" && !provider.remote_allowed) ||
+      (option.value === "local" && provider.signed_driver !== "llama.cpp") ||
+      (option.value === "stub" && provider.signed_driver !== "stub");
   }
-}
-
-async function showAgents() {
-  const data = await refreshAgents();
-  if (!data) return;
-  const lines = [
-    `listen ${data.listen}`,
-    `auth ${data.auth_required ? "required" : "open"}`,
-    `card ${data.card}`,
-    `stdio ${data.stdio_acp}`,
-    data.advertise ? "LAN advertise on UDP 8789" : "LAN advertise off on localhost",
-    "",
-  ];
-  (data.doors || []).forEach((door) => {
-    lines.push(`${door.name} ${door.url}`);
-    lines.push(`  ${door.role}`);
-  });
-  lines.push("");
-  lines.push(data.callers && data.callers.length ? `callers: ${data.callers.join(", ")}` : "no caller tokens yet");
-  if (!data.auth_enabled) {
-    lines.push("Turn caller authentication on before issuing a caller token.");
-  } else {
-    lines.push("Issue a token below. The token is shown once.");
+  if (!providerDirty) {
+    modeInput.value = provider.mode;
+    endpointInput.value = provider.endpoint || "";
+    modelInput.value = provider.remote_model || "";
   }
-  if (agentsBoard) agentsBoard.textContent = lines.join("\n");
-  callerForm.hidden = !data.auth_enabled;
+  const key = provider.key_configured ? "Key configured" : "No key configured";
+  label("provider-status", key + (providerDirty ? " · Save before probing" : ""));
+  providerControls();
 }
 
-function showViewer() {
-  setTab("desktop");
-}
+providerForm.addEventListener("input", () => {
+  providerDirty = true;
+  if (modeInput.value !== "remote") keyInput.value = "";
+  label("provider-result", "");
+  fillProvider(activeProvider);
+});
 
-function stopCamera() {
-  if (cameraLive) clearInterval(cameraLive);
-  cameraLive = 0;
-}
-
-function stopBrowse() {
-  if (browseLive) clearInterval(browseLive);
-  browseLive = 0;
-}
-
-function browseSrc(url) {
-  return `/api/browse?url=${encodeURIComponent(url)}`;
-}
-
-async function refreshView() {
-  if (!unlocked) return;
-  try {
-    const view = await apiFetch("/api/view").then((res) => res.json());
-    const key = JSON.stringify(view);
-    if (!view.kind || key === viewKey) return;
-    if (view.kind === "camera") {
-      viewKey = key;
-      if (!cameraLive) startCamera();
+providerForm.addEventListener("submit", async event => {
+  event.preventDefault();
+  if (providerBusy) return;
+  const body = {mode: modeInput.value};
+  const key = keyInput.value.trim();
+  keyInput.value = "";
+  if (body.mode === "remote") {
+    body.endpoint = endpointInput.value.trim();
+    body.model = modelInput.value.trim();
+    const url = URL.canParse(body.endpoint) && new URL(body.endpoint);
+    if (!url || !["http:", "https:"].includes(url.protocol) || url.username || url.password || url.search || url.hash) {
+      label("provider-result", "Use an HTTP(S) base URL without credentials, query or fragment.");
       return;
     }
-    viewKey = key;
-    stopCamera();
-    stopBrowse();
-    hideViewerParts();
-    if (browseForm) browseForm.hidden = false;
-    viewerTitle.textContent = view.title || view.kind;
-    if (view.kind === "browse" && view.url) {
-      if (document.activeElement !== browseUrl) browseUrl.value = view.url;
-      startBrowse();
-    } else if (view.kind === "image" && view.path) {
-      viewerImage.onerror = null;
-      viewerImage.hidden = false;
-      viewerImage.src = `/api/media?path=${encodeURIComponent(view.path)}&t=${Date.now()}`;
-    } else if (view.text) {
-      viewerText.hidden = false;
-      viewerText.textContent = view.text;
+  }
+  providerBusy = true;
+  providerControls();
+  let saved = false;
+  let message;
+  try {
+    await request("/api/llm", body);
+    saved = true;
+    providerDirty = false;
+    if (key && body.mode === "remote") {
+      const result = await request("/api/secret", {target: "frontier", value: key});
+      if (!result.ok) throw new Error();
     }
-  } catch (err) {
-    // Keep the console open if the viewer cannot refresh.
+    message = key ? "Provider saved. Key stored." : "Provider saved.";
+  } catch (error) {
+    message = saved ? "Provider saved. Key storage " + (error.status ? "failed." : "unconfirmed.") :
+      errorText(error, "Save unconfirmed. Check the device before trying again.");
+  } finally {
+    providerBusy = false;
+    providerControls();
+    await refreshStatus();
+    label("provider-result", message);
+  }
+});
+
+get("provider-probe").addEventListener("click", async () => {
+  if (providerDirty || providerBusy) return;
+  providerBusy = true;
+  providerControls();
+  label("provider-result", "Probing saved provider…");
+  try {
+    const data = await request("/api/llm/probe", {});
+    if (!data.ok || data.endpoint !== activeProvider.endpoint || data.model !== activeProvider.model) throw new Error();
+    label("provider-result", "Probe passed · " + data.model + " · " + utcStamp(true) + " UTC");
+  } catch {
+    label("provider-result", "Probe failed. Check the saved endpoint, model and key.");
+  } finally {
+    providerBusy = false;
+    providerControls();
+  }
+});
+
+async function refreshFeatures() {
+  const [contract, capacity] = await Promise.allSettled([request("/a2c/tools"), request("/api/features")]);
+  const data = contract.value;
+  const target = data?.target;
+  const capabilities = data?.capabilities;
+  const list = get("capabilities");
+  if (!target || !Array.isArray(capabilities)) {
+    label("features-meta", "Unknown");
+    label("features-board", "A2C discovery unavailable.");
+    list.replaceChildren();
+    list.renderKey = null;
+  } else {
+    label("features-meta", "Contract " + data.capability_contract);
+    const scope = [target.scope, target.distribution, target.architecture, target.support].filter(Boolean).join(" · ");
+    label("features-board", scope + "\nOperator A2C access. Named callers must discover their own tools.");
+    const key = JSON.stringify(capabilities);
+    if (list.renderKey !== key) {
+      list.renderKey = key;
+      const states = {available: "Available", policy_denied: "Policy denied", backend_unavailable: "Backend unavailable"};
+      list.replaceChildren(...capabilities.map(item => {
+        const row = document.createElement("li");
+        const details = document.createElement("details");
+        const title = document.createElement("summary");
+        const state = document.createElement("span");
+        state.textContent = states[item.status] || "Unknown";
+        state.className = item.status === "available" ? "feature-on" : "limited";
+        title.append(item.name, state);
+        const body = document.createElement("p");
+        body.textContent = [item.description, item.limitation, item.actions.join(" · ")].filter(Boolean).join("\n");
+        details.append(title, body);
+        row.append(details);
+        return row;
+      }));
+    }
+  }
+  const hardware = capacity.value;
+  label("capacity-note", hardware ? [hardware.tier, Math.round(hardware.ram_kb / 1024) + " MiB",
+    hardware.cpu_count + " CPUs", "Capacity only. Policy still applies.", hardware.notice].filter(Boolean).join(" · ") : "Capacity unavailable.");
+  records("features-list", (hardware?.features || []).map(f => [f.name, f.active ? f.rank : f.reason || "Limited"]));
+}
+
+function hideToken() {
+  get("token-box").hidden = true;
+  label("caller-token", "");
+}
+get("token-hide").addEventListener("click", hideToken);
+
+let agentRevision = 0;
+async function refreshAgents() {
+  const revision = ++agentRevision;
+  try {
+    const data = await request("/api/agents");
+    if (revision !== agentRevision) return;
+    label("agents-meta", data.auth_required ? "Sign-in required" : "Local access");
+    label("agents-board", "Listening on " + data.listen + "\n" +
+      (data.advertise ? "LAN discovery enabled" : "LAN discovery off") + " · " + data.stdio_acp);
+    records("doors", [...data.doors.map(door => [door.name + " · " + door.path, door.role]),
+      ["Agent card", "/.well-known/agent-card.json"], ["Discover tools", "/a2c/tools"]]);
+    const available = Array.isArray(data.callers);
+    const issue = available && data.auth_enabled && data.can_issue;
+    get("caller-form").hidden = !issue;
+    label("caller-help", !available ? "Caller list unavailable." : !data.auth_enabled ? "Enroll locally to enable authentication." :
+      issue ? "New names only. Save the token privately when it appears." : "Manage enrollment locally on the device.");
+    const rows = get("agents-list");
+    const key = JSON.stringify([data.callers, data.can_revoke]);
+    if (rows.renderKey !== key) {
+      rows.renderKey = key;
+      rows.replaceChildren(...(data.callers || []).map(name => {
+        const row = document.createElement("li");
+        row.textContent = name;
+        if (data.can_revoke) {
+          const revoke = document.createElement("button");
+          revoke.type = "button";
+          revoke.dataset.revoke = name;
+          revoke.textContent = "Revoke";
+          revoke.setAttribute("aria-label", "Revoke " + name);
+          row.append(revoke);
+        }
+        return row;
+      }));
+    }
+    label("deployment-note", !data.deployment_access ? "Deployment listing is unavailable under this policy." :
+      !data.deployments ? "Could not read deployment status." : data.deployments.length ?
+      "Operator view · Manage staged runtimes locally on the device." : "No local agents or services deployed.");
+    records("deployments", (data.deployments || []).map(d => [d.name,
+      [d.kind, d.architecture, d.state, d.pid && "PID " + d.pid].filter(Boolean).join(" · ")]));
+  } catch {
+    if (revision !== agentRevision) return;
+    label("agents-meta", "Refresh failed");
+    get("caller-form").hidden = true;
+    get("agents-list").replaceChildren();
+    get("agents-list").renderKey = null;
+    records("deployments", []);
+    label("deployment-note", "Deployment status unavailable.");
   }
 }
 
+async function changeCaller(button, name, revoke) {
+  button.disabled = true;
+  hideToken();
+  label("caller-status", "");
+  try {
+    const data = await request(revoke ? "/api/callers/revoke" : "/api/callers", {name, rotate:false});
+    if (!data.ok) throw new Error();
+    if (revoke) {
+      label("caller-status", "Revoked " + name + ".");
+    } else {
+      get("caller-name").value = "";
+      label("caller-status", "Token issued for " + data.caller + ". Shown once.");
+      if (visibleTool() === "agents") {
+        label("caller-token", data.token);
+        get("token-box").hidden = false;
+      }
+    }
+    await refreshAgents();
+  } catch (error) {
+    label("caller-status", errorText(error, "Change unconfirmed. Check the caller list before repeating it."));
+  } finally {
+    button.disabled = false;
+  }
+}
+
+get("agents-list").addEventListener("click", event => {
+  const button = event.target.closest("button[data-revoke]");
+  if (!button) return;
+  const name = button.dataset.revoke;
+  if (confirm("Revoke " + name + "? Access ends immediately. Reissuing this name creates a different workspace.")) {
+    changeCaller(button, name, true);
+  }
+});
+get("caller-form").addEventListener("submit", event => {
+  event.preventDefault();
+  const name = get("caller-name").value.trim();
+  if (name && !get("caller-issue").disabled) changeCaller(get("caller-issue"), name, false);
+});
+
+
 let selectedFile = "";
+let filesPath = "";
 let lastFileList = [];
+let fileRevision = 0;
+let previewRevision = 0;
 
 function fileButtons(list, prefix) {
   const rows = [];
@@ -818,7 +632,7 @@ function fileButtons(list, prefix) {
     const icon = kind === "dir"
       ? '<svg class="file-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M1 5l1-1h6l2 2h8l1 1v9l-1 1H2l-1-1z M2 8h16" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"/></svg>'
       : '<svg class="file-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M4 2h8l4 4v12H4z M11 2v5h5 M7 11h6 M7 14h4" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"/></svg>';
-    rows.push(`<li><button type="button" class="${on.trim()}" data-name="${escapeHtml(path)}" data-kind="${escapeHtml(kind)}">${icon}<span class="child-name">${escapeHtml(name)}</span><span class="child-meta">${escapeHtml(meta)}</span></button></li>`);
+    rows.push(`<li><button type="button" class="${on.trim()}" aria-pressed="${Boolean(on)}" data-name="${escapeHtml(path)}" data-kind="${escapeHtml(kind)}">${icon}<span class="child-name">${escapeHtml(name)}</span><span class="child-meta">${escapeHtml(meta)}</span></button></li>`);
   });
   return rows.length
     ? rows.join("")
@@ -837,361 +651,358 @@ function paintSource(text) {
     const tone = /abort|fail|missing/i.test(body) ? "bad" : /disconnect|full|warn/i.test(body) ? "warn" : /restored|PASS|OK/i.test(body) ? "good" : "";
     return `<li><span class="n">${index + 1}</span><span class="t">${escapeHtml(stamp[1] || "")}</span><span class="${tone}">${escapeHtml(body)}</span></li>`;
   }).join("");
+  document.getElementById("preview-name").textContent = selectedFile;
   if (checked) checked.textContent = `${utcStamp(true)} UTC`;
   box.hidden = false;
 }
 
 async function previewFile(path) {
+  const revision = ++previewRevision;
   selectedFile = path;
-  fileList.innerHTML = fileButtons(lastFileList, filesPath);
+  for (const button of fileList.querySelectorAll("button[data-name]")) {
+    const selected = button.dataset.name === path;
+    button.classList.toggle("is-on", selected);
+    button.setAttribute("aria-pressed", String(selected));
+  }
+  get("source-log").hidden = true;
+  fileNote("Reading " + path + "…");
   try {
-    const res = await apiFetch(`/api/file?path=${encodeURIComponent(path)}`);
-    const data = await res.json();
-    if (!res.ok) {
-      paintSource(data.error || "The body could not read that file.");
-      return;
-    }
-    paintSource(data.text || "");
-  } catch (err) {
-    paintSource("The body could not read that file.");
+    const data = await request("/api/file?path=" + encodeURIComponent(path));
+    if (revision !== previewRevision) return;
+    fileNote("");
+    paintSource(data.text);
+    get("source-lines").scrollTop = 0;
+  } catch (error) {
+    if (revision !== previewRevision) return;
+    fileNote(errorText(error, "Preview unavailable. Select the file to try again."));
   }
 }
 
-async function refreshFiles() {
-  if (!unlocked) return;
+function fileNote(text) {
+  label("files-note", text);
+  get("files-note").hidden = !text;
+}
+
+function clearPreview() {
+  ++previewRevision;
+  get("source-log").hidden = true;
+  get("source-lines").replaceChildren();
+  selectedFile = "";
+  fileNote("");
+}
+
+function changeDirectory(path, select = "") {
+  filesPath = path;
+  clearPreview();
+  selectedFile = select;
+  lastFileList = [];
+  fileList.replaceChildren();
+  refreshFiles(true);
+}
+
+async function refreshFiles(force = false) {
+  const revision = ++fileRevision;
+  const query = filesPath ? "?path=" + encodeURIComponent(filesPath) : "";
+  label("files-path", "Operator workspace" + (filesPath ? " / " + filesPath : ""));
   try {
-    const query = filesPath ? `?path=${encodeURIComponent(filesPath)}` : "";
-    const items = await apiFetch(`/api/files${query}`).then((res) => res.json());
-    const list = Array.isArray(items) ? items : [];
+    const list = await request("/api/files" + query);
+    if (revision !== fileRevision || !Array.isArray(list)) return;
+    const files = list.filter(item => item.kind === "file");
+    label("file-count", files.length === 1 ? "1 file" : files.length + " files");
+    if (!force && fileList.childElementCount && JSON.stringify(list) === JSON.stringify(lastFileList)) return;
+    const path = item => filesPath ? filesPath + "/" + item.name : item.name;
+    const present = selectedFile && files.find(item => path(item) === selectedFile);
+    if (!present) clearPreview();
     lastFileList = list;
-    const files = list.filter((item) => item.kind === "file").length;
-    fileCount.textContent = files === 1 ? "1 file" : `${files} files`;
-    const pathLabel = document.getElementById("files-path");
-    if (pathLabel) pathLabel.textContent = filesPath ? `Workspace  /  ${filesPath}` : "Workspace";
     fileList.innerHTML = fileButtons(list, filesPath);
-    const selectedPresent = selectedFile && list.some((item) => (filesPath ? `${filesPath}/${item.name}` : item.name) === selectedFile && item.kind === "file");
-    if (selectedPresent) {
-      return;
+    if (present) {
+      if (force) previewFile(selectedFile);
+    } else {
+      const first = files.find(item => /\.(log|txt|md|json)$/i.test(item.name));
+      if (first) previewFile(path(first));
     }
-    const firstText = list.find((item) => item.kind === "file" && /\.(log|txt|md|json)$/i.test(item.name || ""));
-    if (firstText) {
-      previewFile(filesPath ? `${filesPath}/${firstText.name}` : firstText.name);
-    }
-  } catch (err) {
-    fileCount.textContent = "0 files";
+  } catch (error) {
+    if (revision !== fileRevision) return;
+    clearPreview();
+    label("file-count", error.status === 403 ? "Access denied" : "Unavailable");
+    fileList.innerHTML = filesPath ? fileButtons([], filesPath) : "";
+    lastFileList = null;
+    fileNote(errorText(error, "Could not refresh the workspace."));
   }
 }
 
-function mentionedFiles(text) {
-  return Array.from(String(text || "").matchAll(/\b[\w.-]+\.(?:txt|log|md|json)\b/g)).map((match) => match[0]);
-}
-
-async function checkClaimedFiles(reply) {
-  const card = document.getElementById("check-card");
-  if (!card) return;
-  const names = mentionedFiles(reply);
-  if (!names.length) {
-    card.hidden = true;
-    return;
-  }
-  let listed = lastFileList;
-  try {
-    const items = await apiFetch("/api/files").then((res) => res.json());
-    listed = Array.isArray(items) ? items : [];
-  } catch (err) {
-    listed = lastFileList;
-  }
-  const present = new Set(listed.map((item) => item.name));
-  const missing = names.find((name) => !present.has(name));
-  if (!missing) {
-    card.hidden = true;
-    return;
-  }
-  card.hidden = false;
-  document.getElementById("check-title").textContent = "Report missing";
-  document.getElementById("check-time").textContent = utcStamp(true);
-  document.getElementById("check-body").textContent = `The turn finished. The workspace check found no ${missing}.`;
-}
-
-async function openBrowse(url) {
-  const target = url.trim();
-  if (!target) return;
-  stopCamera();
-  stopBrowse();
-  showViewer();
-  hideViewerParts();
-  if (browseForm) browseForm.hidden = false;
-  viewerTitle.textContent = target;
-  browseUrl.value = target;
-  try {
-    await apiFetch(`/api/open?url=${encodeURIComponent(target)}`);
-  } catch (err) {
-    // Keep the viewer open if the first capture fails.
-  }
-  startBrowse();
-}
-
-function startBrowse() {
-  hideViewerParts();
-  if (browseForm) browseForm.hidden = false;
-  viewerImage.hidden = false;
-  viewerImage.onerror = async () => {
-    if (!browseLive && viewerImage.hidden) return;
-    try {
-      const view = await apiFetch("/api/view").then((res) => res.json());
-      viewerImage.hidden = true;
-      viewerText.hidden = false;
-      viewerText.textContent = view.text || "The device could not render this page.";
-    } catch (err) {
-      viewerImage.hidden = true;
-      viewerText.hidden = false;
-      viewerText.textContent = "The device could not render this page.";
-    }
-  };
-  const tick = () => {
-    viewerImage.hidden = false;
-    viewerText.hidden = true;
-    viewerImage.src = `/api/browse/frame?t=${Date.now()}`;
-  };
-  tick();
-  stopBrowse();
-  browseLive = setInterval(tick, 2500);
-}
-
-function startCamera() {
-  hideViewerParts();
-  viewerImage.onerror = null;
-  viewerTitle.textContent = "Camera";
-  viewerImage.hidden = false;
-  const tick = () => {
-    viewerImage.src = `/api/cam/frame?t=${Date.now()}`;
-  };
-  tick();
-  stopCamera();
-  cameraLive = setInterval(tick, 2000);
-}
-
-async function showCamera() {
-  showViewer();
-  startCamera();
-}
-
-browseForm.addEventListener("submit", (event) => {
-  event.preventDefault();
-  openBrowse(browseUrl.value);
-});
-
-document.getElementById("browse-go").addEventListener("click", () => {
-  showViewer();
-  hideViewerParts();
-  if (browseForm) browseForm.hidden = false;
-  browseUrl.focus();
-});
-
-document.getElementById("camera-go").addEventListener("click", () => {
-  showCamera();
-});
-
-document.getElementById("shot-go").addEventListener("click", async () => {
-  try {
-    const data = await apiFetch("/api/screen").then((res) => res.json());
-    if (data.error) addLine("agent", data.error, true);
-    else {
-      await refreshView();
-      setTab("desktop");
-    }
-  } catch (err) {
-    addLine("agent", "the screen could not be captured", true);
-  }
-});
-
-document.getElementById("viewer-close").addEventListener("click", () => {
-  stopCamera();
-  stopBrowse();
-  hideViewerParts();
-  if (browseForm) browseForm.hidden = false;
-  viewerTitle.textContent = "Desktop";
-});
-
-featuresList.addEventListener("click", () => {
-  setTab("features");
-});
-agentsList.addEventListener("click", async (event) => {
-  const button = event.target.closest("button[data-revoke]");
-  if (button) {
-    const name = button.getAttribute("data-revoke");
-    await apiFetch("/api/callers/revoke", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ name }),
-    });
-    showAgents();
-    return;
-  }
-  setTab("agents");
-});
-callerForm.addEventListener("submit", async (event) => {
-  event.preventDefault();
-  const name = callerName.value.trim();
-  if (!name) return;
-  try {
-    const res = await apiFetch("/api/callers", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ name }),
-    });
-    const data = await res.json();
-    if (!res.ok) {
-      callerToken.hidden = false;
-      callerToken.textContent = data.error || "could not issue a caller token";
-      return;
-    }
-    callerToken.hidden = false;
-    callerToken.textContent = `caller ${data.caller} token ${data.token}`;
-    callerName.value = "";
-    refreshAgents();
-  } catch (err) {
-    callerToken.hidden = false;
-    callerToken.textContent = "could not issue a caller token";
-  }
-});
-
-fileList.addEventListener("click", (event) => {
+get("preview-refresh").addEventListener("click", () => previewFile(selectedFile));
+fileList.addEventListener("click", async event => {
   const button = event.target.closest("button[data-name]");
   if (!button) return;
-  const name = button.getAttribute("data-name") || "";
-  const kind = button.getAttribute("data-kind");
-  if (kind === "up") {
-    filesPath = filesPath.split("/").slice(0, -1).join("/");
-    refreshFiles();
-  } else if (kind === "dir") {
-    filesPath = name;
-    selectedFile = "";
-    const log = document.getElementById("source-log");
-    if (log) log.hidden = true;
-    refreshFiles();
-  } else if (/\.(png|jpe?g|gif|webp)$/i.test(name)) {
-    stopCamera();
-    apiFetch(`/api/show?path=${encodeURIComponent(name)}`)
-      .then(() => {
-        viewKey = "";
-        setTab("desktop");
-        refreshView();
-      });
-  } else {
-    previewFile(name);
-    setTab(wideLayout() ? "files" : "files");
+  const {name, kind} = button.dataset;
+  if (kind === "up") changeDirectory(filesPath.split("/").slice(0,-1).join("/"));
+  else if (kind === "dir") changeDirectory(name);
+  else if (/\.(png|jpe?g|gif|webp)$/i.test(name)) {
+    try {
+      await request("/api/show?path=" + encodeURIComponent(name));
+      setTab("desktop");
+      loadView();
+    } catch (error) {
+      fileNote(errorText(error, "Could not open the image."));
+    }
+  } else previewFile(name);
+});
+
+
+const image = get("viewer-image");
+let streamTimer = 0;
+let viewerRevision = 0;
+let viewKey = "";
+
+function stopViewer(message = "Viewer stopped.") {
+  viewerRevision++;
+  clearTimeout(streamTimer);
+  image.onload = image.onerror = null;
+  image.removeAttribute("src");
+  image.hidden = true;
+  label("viewer-title", "Desktop");
+  label("viewer-text", message);
+  get("viewer-text").hidden = false;
+  get("browse-form").hidden = false;
+}
+
+function showImage(title, url, interval, fallback) {
+  stopViewer("Loading…");
+  const revision = viewerRevision;
+  label("viewer-title", title);
+  get("browse-form").hidden = title === "Camera";
+  function tick() {
+    if (revision === viewerRevision) image.src = url + Date.now();
+  }
+  image.onerror = () => {
+    if (revision === viewerRevision) stopViewer(fallback || title + " unavailable. Check access and device support.");
+  };
+  image.onload = () => {
+    if (revision !== viewerRevision) return;
+    get("viewer-text").hidden = true;
+    image.hidden = false;
+    if (interval) streamTimer = setTimeout(tick, interval);
+  };
+  tick();
+}
+
+async function loadView(force = true) {
+  const revision = viewerRevision;
+  try {
+    const view = await request("/api/view");
+    if (revision !== viewerRevision || !view.kind) return;
+    const key = JSON.stringify(view);
+    if (!force && key === viewKey) return;
+    viewKey = key;
+    if (view.kind === "camera") {
+      stopViewer("Select Camera to start a live view.");
+    } else if (view.kind === "browse" && view.url) {
+      get("browse-url").value = view.url;
+      showImage(view.title || view.url, "/api/browse/frame?t=", 2500, view.text);
+    } else if (view.kind === "image" && view.path) {
+      showImage(view.title || view.path, "/api/media?path=" + encodeURIComponent(view.path) + "&t=");
+    } else if (view.text) stopViewer(view.text);
+  } catch {
+    if (force && revision === viewerRevision) stopViewer("Device view unavailable.");
+  }
+}
+
+get("browse-form").addEventListener("submit", async event => {
+  event.preventDefault();
+  const url = get("browse-url").value.trim();
+  if (!url) return;
+  stopViewer("Opening page on this device…");
+  const revision = viewerRevision;
+  try {
+    await request("/api/open?url=" + encodeURIComponent(url));
+    if (revision === viewerRevision) await loadView();
+  } catch (error) {
+    if (revision === viewerRevision) stopViewer(errorText(error, "Page unavailable."));
   }
 });
-
-document.getElementById("check-inspect")?.addEventListener("click", () => {
-  setTab("files");
+get("browse-go").addEventListener("click", () => {
+  stopViewer("Enter a URL to open on the device.");
+  get("browse-url").focus();
 });
+get("camera-go").addEventListener("click", () => showImage("Camera", "/api/cam/frame?t=", 2000));
+get("shot-go").addEventListener("click", async () => {
+  stopViewer("Capturing the device screen…");
+  const revision = viewerRevision;
+  try {
+    await request("/api/screen");
+    if (revision === viewerRevision) await loadView();
+  } catch (error) {
+    if (revision === viewerRevision) stopViewer(errorText(error, "Screen capture unavailable."));
+  }
+});
+get("viewer-close").addEventListener("click", () => stopViewer());
 
-document.getElementById("tabs-more")?.addEventListener("click", () => {
-  const tabs = document.querySelector(".tabs");
-  if (!tabs) return;
-  const max = Math.max(0, tabs.scrollWidth - tabs.clientWidth);
-  tabs.scrollLeft = tabs.scrollLeft + 140 >= max - 4 ? 0 : tabs.scrollLeft + 140;
+async function refreshWorld() {
+  try {
+    const data = await request("/api/world");
+    label("world-meta", data.patrol?.health || "Unknown");
+    records("world-list", [
+      ...data.devices.map(name => [name, "Attached"]),
+      ...data.world.slice(0,8).map(fact => [fact.key, "Fact"]),
+      ...data.reminders.filter(item => !item.fired).slice(0,6).map(item => [item.id, "Reminder"]),
+      ...(data.watch?.guest ? [[data.watch.guest, "Watcher"]] : [])
+    ], "No devices, facts or reminders");
+  } catch {
+    label("world-meta", "Unavailable");
+  }
+}
+
+const desktop = window.matchMedia("(min-width: 901px)");
+function wideLayout() {
+  return desktop.matches;
+}
+function visibleTool() {
+  if (currentTab !== "talk") return currentTab;
+  return wideLayout() ? toolTab : "";
+}
+
+function refreshTool(force = false) {
+  switch (visibleTool()) {
+    case "features": return refreshFeatures();
+    case "agents": return refreshAgents();
+    case "files": return refreshFiles(force);
+    case "device": return refreshWorld();
+    case "desktop": if (force) return loadView(false);
+  }
+}
+function tabFromQuery() {
+  return new URLSearchParams(location.search).get("tab");
+}
+function setTab(next, mode = "push") {
+  const oldTool = visibleTool();
+  const active = tabs.find(button => button.getAttribute("data-tab") === next) || tabs[0];
+  currentTab = active.dataset.tab;
+  if (currentTab !== "talk") toolTab = currentTab;
+  const shown = visibleTool();
+  if (shown !== "agents") hideToken();
+  if (oldTool === "desktop" && shown !== "desktop") stopViewer();
+  document.body.dataset.tab = currentTab;
+  for (const tab of tabs) {
+    tab.classList.toggle("is-on", tab === active);
+    tab.setAttribute("aria-pressed", String(tab === active));
+  }
+  for (const panel of document.querySelectorAll(".panel")) {
+    panel.classList.toggle("is-on", panel.dataset.panel === shown);
+  }
+  if (!wideLayout()) active.scrollIntoView({block:"nearest", inline:"nearest"});
+  if (mode && tabFromQuery() !== currentTab) {
+    const url = new URL(location.href);
+    url.searchParams.set("tab", currentTab);
+    if (mode === "push") history.pushState(null, "", url);
+    else history.replaceState(null, "", url);
+  }
+  if (currentTab === "talk") {
+    growPrompt();
+    if (!wideLayout() && get("new-messages").hidden) transcript.scrollTop = transcript.scrollHeight;
+  }
+  if (shown && (shown !== oldTool || mode === "replace" || mode === null)) refreshTool(true);
+}
+for (const button of tabs) button.addEventListener("click", () => setTab(button.dataset.tab));
+window.addEventListener("popstate", () => setTab(tabFromQuery(), null));
+desktop.addEventListener("change", () => setTab(currentTab, null));
+function sizeNav() {
+  const nav = document.querySelector(".tabs");
+  get("tabs-more").hidden = nav.scrollWidth <= nav.clientWidth + (get("tabs-more").hidden ? 0 : 44);
+}
+window.addEventListener("resize", sizeNav);
+get("tabs-more").addEventListener("click", () => {
+  const nav = document.querySelector(".tabs");
+  nav.scrollLeft = nav.scrollLeft >= nav.scrollWidth - nav.clientWidth - 2 ? 0 : nav.scrollLeft + 140;
+});
+get("new-thread").addEventListener("click", () => {
+  setTab("talk");
+  promptBox.focus();
 });
 
 function tickClock() {
-  const clock = document.getElementById("utc-clock");
-  if (clock) clock.textContent = utcStamp(false);
-  const phoneFoot = document.getElementById("phone-foot");
-  if (phoneFoot) phoneFoot.textContent = `${utcStamp(false)}  ·  ${modelLabel}`;
+  label("utc-clock", utcStamp(false));
+  label("phone-foot", utcStamp(false) + " · " + get("model-name").textContent);
 }
-tickClock();
-setInterval(tickClock, 1000);
 
-async function startConsole() {
-  unlocked = true;
-  hideLogin();
-  if (!consoleStarted) {
-    await loadHistory();
-    await pollEvents(false);
-    consoleStarted = true;
-    setInterval(refreshStatus, 5000);
-    setInterval(() => pollEvents(true), 1500);
-    setInterval(refreshView, 1500);
-    setInterval(refreshFiles, 4000);
-    setInterval(refreshWorld, 4000);
-    setInterval(refreshFeatures, 5000);
-    setInterval(refreshAgents, 5000);
-    setInterval(refreshSecret, 400);
+async function pollEvents(show) {
+  const data = await request("/api/events?after=" + eventSeq);
+  for (const event of data.events || []) {
+    if (show) addLine("event", event.notice);
+    eventSeq = Math.max(eventSeq, event.seq || 0);
   }
-  refreshStatus();
-  await refreshView();
-  refreshFiles();
-  refreshWorld();
-  refreshFeatures();
-  refreshAgents();
-  refreshSecret();
-  const requested = tabFromQuery();
-  if (requested && requested !== "talk") setTab(requested, "replace");
-  else setTab("talk", "replace");
-  promptBox.focus();
+}
+
+// Avoid accumulating requests on a slow device. A failed read never repeats a write.
+async function poll(read, delay) {
+  if (!unlocked) return;
+  try {
+    if (!document.hidden) await read();
+  } catch {
+    // Transient notification failures are retried on the next poll.
+  }
+  if (unlocked) setTimeout(() => poll(read, delay), delay);
+}
+
+function showLogin(message) {
+  get("connecting").hidden = true;
+  get("login").hidden = false;
+  get("login-error").hidden = !message;
+  label("login-error", message || "");
+  get("passphrase").focus();
+}
+
+async function startConsole(hello) {
+  unlocked = true;
+  get("login").hidden = true;
+  get("connecting").hidden = true;
+  document.body.classList.remove("locked");
+  sizeNav();
+  if (hello.attached?.length) addLine("event", "Connected devices · " + hello.attached.join(", "));
+  if (hello.capacity_notice?.includes("limiting")) addLine("status", hello.capacity_notice);
+  setTab(tabFromQuery(), "replace");
+  await Promise.all([loadHistory(), refreshStatus(), pollEvents(false).catch(() => {})]);
+  if (!unlocked) return;
+  setInterval(tickClock, 1000);
+  setTimeout(() => poll(refreshStatus, 5000), 5000);
+  setTimeout(() => poll(refreshTool, 8000), 8000);
+  poll(() => pollEvents(true), 2000);
+  poll(refreshPending, 5000);
+  poll(refreshSecret, 1000);
 }
 
 async function bootPage() {
-  let hello = {};
   try {
-    hello = await apiFetch("/api/hello").then((res) => res.json());
-  } catch (err) {
-    hello = {};
+    const hello = await request("/api/hello");
+    credentials = hello.auth_required ? "same-origin" : "omit";
+    if (hello.auth_required) {
+      try {
+        await request("/api/status");
+      } catch (error) {
+        if (error.status === 401) return showLogin();
+        throw error;
+      }
+    }
+    await startConsole(hello);
+  } catch {
+    label("connecting", "Cannot reach the device. Retrying…");
+    setTimeout(bootPage, 5000);
   }
-  if (!hello.auth_required) apiCredentials = "omit";
-  await loadHello(hello);
-  if (hello.auth_required && !(await tokenWorks())) {
-    showLogin();
-    return;
-  }
-  await startConsole();
 }
 
-loginForm.addEventListener("submit", async (event) => {
+get("login").addEventListener("submit", async event => {
   event.preventDefault();
-  const passphrase = passphraseBox.value;
+  const passphrase = get("passphrase").value;
+  get("passphrase").value = "";
+  get("login-go").disabled = true;
   try {
-    const res = await apiFetch("/api/login", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ passphrase }),
-    });
-    const data = await res.json();
-    if (!res.ok) {
-      showLogin(data.error || "caller authentication failed");
-      return;
-    }
-    await startConsole();
-  } catch (err) {
-    showLogin("the web console lost the device");
+    await request("/api/login", {passphrase});
+    await bootPage();
+  } catch (error) {
+    showLogin(errorText(error, "Cannot reach the device."));
+  } finally {
+    get("login-go").disabled = false;
   }
 });
-
-async function refreshWorld() {
-  if (!unlocked || !worldList || !worldMeta) return;
-  try {
-    const data = await apiFetch("/api/world").then((res) => res.json());
-    const facts = Array.isArray(data.world) ? data.world : [];
-    const reminders = Array.isArray(data.reminders) ? data.reminders : [];
-    const patrol = data.patrol || {};
-    worldMeta.textContent = patrol.health || "watch";
-    const rows = [];
-    rows.push(`<li><button type="button" class="child"><span class="child-name">patrol</span><span class="child-meta">${escapeHtml(patrol.health || "ok")}</span></button></li>`);
-    facts.slice(0, 8).forEach((fact) => {
-      rows.push(`<li><button type="button" class="child"><span class="child-name">${escapeHtml(fact.key || "")}</span><span class="child-meta">fact</span></button></li>`);
-    });
-    reminders.filter((item) => !item.fired).slice(0, 6).forEach((item) => {
-      rows.push(`<li><button type="button" class="child"><span class="child-name">${escapeHtml(item.id || "")}</span><span class="child-meta">remind</span></button></li>`);
-    });
-    if (data.watch && data.watch.guest) {
-      rows.push(`<li><button type="button" class="child"><span class="child-name">${escapeHtml(data.watch.guest)}</span><span class="child-meta">watcher</span></button></li>`);
-    }
-    worldList.innerHTML = rows.join("");
-  } catch (err) {
-    worldMeta.textContent = "watch";
-  }
-}
 
 bootPage();

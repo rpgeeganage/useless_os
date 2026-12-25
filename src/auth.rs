@@ -241,6 +241,15 @@ pub(crate) fn pair_caller(
 }
 
 pub fn issue_caller_with(home: &Home, name: &str, provisioning: bool) -> Result<String, String> {
+    issue_or_rotate(home, name, provisioning, true)
+}
+
+pub(crate) fn issue_or_rotate(
+    home: &Home,
+    name: &str,
+    provisioning: bool,
+    rotate: bool,
+) -> Result<String, String> {
     if home.guest.is_some() {
         return Err("a guest cannot issue a caller token".into());
     }
@@ -252,6 +261,9 @@ pub fn issue_caller_with(home: &Home, name: &str, provisioning: bool) -> Result<
     let token = hex::encode(rand::random::<[u8; 16]>());
     let mut callers = load_store(home)?;
     let existing = callers.get(&name).cloned();
+    if existing.is_some() && !rotate {
+        return Err("Caller already exists. Its credentials were left unchanged.".into());
+    }
     let enrollment = existing
         .as_ref()
         .map(|record| record.id.clone())

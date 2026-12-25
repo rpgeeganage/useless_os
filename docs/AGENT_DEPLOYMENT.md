@@ -18,7 +18,7 @@ The `agent.deployments` capability provides these actions.
 | `agent.remove` | deployment name | none | Stop and remove the deployment record |
 | `agent.logs` | deployment name | `stdout` or `stderr` | Read the last 32 KiB of captured output |
 
-The actions are available through the normal policy and A2C discovery response. A model request that changes a deployment still follows the existing approval and policy path.
+Use the local operator CLI with a development policy that permits the requested action. The [A2C filter](../src/caller.rs) excludes these actions, including for an operator calling over A2C. Discovery reports `agent.deployments` with `policy_denied` and no actions. An owner model can request permitted reads. A model request to change a deployment returns `approval_required` without creating a package decision.
 
 ## Stage an artifact
 
@@ -56,11 +56,11 @@ SH
 chmod 755 "$DEMO/home/deployments/artifacts/researcher/agent"
 ```
 
-The current release does not download, verify, unpack or upgrade artifacts. Stage them using an operator-controlled process until the artifact acquisition capability is implemented.
+This experimental implementation on `main` does not download, verify, unpack or upgrade artifacts. Stage only executables you trust.
 
 ## Deploy with the CLI
 
-Boot a development device first, then submit a manifest.
+Boot a development device first. This example uses an ARM64 device. Change the architecture to `amd64` on x86-64.
 
 ```sh
 target/debug/useless --home "$DEMO/home" do agent.deploy researcher --text \
@@ -71,11 +71,11 @@ target/debug/useless --home "$DEMO/home" do agent.logs researcher --text stdout
 target/debug/useless --home "$DEMO/home" do agent.stop researcher
 ```
 
-The same actions are available to a connected agent after it discovers `/a2c/tools`. The agent should read the capability limitation and report `policy_denied` or `backend_unavailable` rather than guessing a platform command.
+In the current web console, open **Agents → Local deployments**. When `agent.list` is permitted, check the name, kind, architecture, process state and PID. This view does not show logs or launch processes. **Features** shows the separate, restricted A2C view.
 
 ## Agent-to-agent handoff
 
-An external agent can hand a deployment request to the [agent deployment skill](../skills/agent-deployment/SKILL.md). The receiving Useless OS agent treats the request as data, checks `kind`, `name`, `runtime`, `command` and `architecture`, and then submits the typed manifest. It can report status and logs back to the handing-off agent without asking that agent to learn `systemd`, Docker or Raspberry Pi commands.
+An external agent can use the [deployment skill](../skills/agent-deployment/SKILL.md) to prepare a manifest. The operator reviews the name, kind, architecture, command and arguments before running the local steps. Set `start: false` to prepare without launching. Omitting `start` starts the executable.
 
 The first implementation is local. `kind: "service"` means a long-running SaaS component is being run on this Useless OS computer. It does not create a remote cloud account, deploy to a provider, pull an image or configure DNS. A managed SaaS deployment needs a future provider-specific adapter with its own credentials and policy.
 
@@ -105,4 +105,4 @@ Those are separate product capabilities. The next safe layer is verified artifac
 
 ## Product boundary
 
-The useful abstraction is a **computer deployment control plane**. An agent asks Useless OS to deploy, inspect, stop or collect logs from a runtime. The agent does not need to learn `systemd`, Docker, `supervisord` or host-specific process commands. Useless OS owns the translation and policy decision for its supported Debian target.
+Use [the capability guide](DEBIAN_AGENT_API.md) to distinguish a local action from one available to a connected caller.

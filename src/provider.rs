@@ -335,6 +335,8 @@ pub fn status(home: &Home, bundle: &Bundle) -> Value {
         "signed_driver": bundle.llm.driver,
         "endpoint": endpoint,
         "model": model,
+        "remote_model": live_model(&config, bundle),
+        "remote_allowed": bundle.policy.allows_driver("openai"),
         "key_configured": key_present(home),
         "key_required": if path(home).exists() { config.key_required } else { true },
         "timeout_s": timeout,

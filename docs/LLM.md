@@ -42,8 +42,8 @@ Bench stays on `llama.cpp` and forbids remote inference. On development, the [pr
 **Remote sends prompts and tool results to the chosen service.** Use a test workspace and check the destination before storing a key. The restricted bench profile excludes Remote. Named clients cannot change the provider.
 
 1. On a development device, open **Device** and choose **Remote**. Enter the provider's OpenAI-compatible base URL and model name. A loopback URL inside Docker points back to the container.
-2. Enter the key in the **API key** field if required. Click **Save**, then **Probe**. The probe sends a small request and can consume provider quota.
-3. Check the active mode, model and reasoning status. Start a new turn with a public test case and inspect the result. A successful probe only checks communication.
+2. Enter the key in the **API key** field if required. A blank key keeps the existing credential. Click **Save**. Check the settings and key storage results separately, then select **Probe**. The probe sends a small request and can consume provider quota.
+3. Check the active mode, model and reasoning status. The current console labels a Remote provider **Configured** when local checks pass. A successful probe has a separate timestamp. Start a new turn with a public test case and inspect the result. A successful probe only checks communication.
 
 For a CLI setup, replace the example endpoint and model first. Use a disposable [development home](LEARN.md#1-what-this-os-is). The first command stores settings. Keep the key out of its JSON.
 

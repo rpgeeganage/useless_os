@@ -23,7 +23,7 @@ Example shape:
     "scope": "container",
     "platform": "linux",
     "distribution": "debian",
-    "architecture": "amd64",
+    "architecture": "x86_64",
     "support": "primary",
     "backend": "debian"
   },
@@ -55,6 +55,8 @@ Example shape:
 | `jobs` | Submit and inspect durable work | `job.*` |
 
 The action names remain available for compatibility. The canonical capability names are the contract that new agents should use in their reasoning and skill instructions.
+
+This table maps the action vocabulary. Check the returned `actions` array before making a request. For example, the [deployment lifecycle](AGENT_DEPLOYMENT.md) is available to a permitted local operator. The current A2C caller filter excludes `agent.*`, package actions and machine log reads. A capability can appear with an empty list.
 
 ## Scope rule
 

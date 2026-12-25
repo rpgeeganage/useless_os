@@ -239,7 +239,7 @@ fn web_console_serves_the_ui_and_runs_a_stub_turn() {
         "GET /api/hello HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
     );
     assert!(hello.contains("owning mind"), "{hello}");
-    assert!(hello.contains("not connected to a bigger LLM"), "{hello}");
+    assert!(hello.contains("Stub / Test only"), "{hello}");
 
     let features = http(
         &addr,
@@ -569,6 +569,15 @@ fn web_serves_a2a_acp_and_a2c_without_a_shell() {
         .to_string();
     assert!(!caller_token.is_empty(), "{issued}");
     assert_ne!(caller_token, token, "{issued}");
+    let duplicate = post_json(
+        &addr,
+        "/api/callers",
+        &token,
+        r#"{"name":"desk-agent","rotate":false}"#,
+    );
+    assert!(duplicate.starts_with("HTTP/1.1 400"), "{duplicate}");
+    assert!(duplicate.contains("already exists"), "{duplicate}");
+    assert!(!duplicate.contains("\"token\":"), "{duplicate}");
 
     let caller_send = r#"{"jsonrpc":"2.0","id":9,"method":"SendMessage","params":{"message":{"role":"ROLE_USER","parts":[{"text":"caller turn"}]}}}"#;
     let caller_a2a = http(
@@ -1799,6 +1808,8 @@ fn t05_named_tokens_reach_protocol_routes_only() {
     for path in [
         "/api/turn",
         "/api/history",
+        "/api/agents",
+        "/api/features",
         "/api/secret",
         "/api/callers",
         "/api/status",
@@ -3127,5 +3138,32 @@ fn t47_console_shows_truthful_first_minutes() {
         "GET /api/status HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
     );
     assert!(status.contains("model_state"), "{status}");
+    assert!(status.contains(r#""profile":"Custom""#), "{status}");
+    assert!(status.contains(r#""evaluation_enabled":false"#));
+    assert!(!root.join("var/evaluation.sqlite3").exists());
+    let discovery = get_auth(&addr, "/a2c/tools", "");
+    assert!(discovery.contains("storage.files"));
+    assert!(discovery.contains("agent.deployments"));
+    assert!(!discovery.contains(r#""name":"agent.deploy""#));
+    let agents = get_auth(&addr, "/api/agents", "");
+    assert!(agents.contains(r#""deployment_access":false"#));
+    assert!(agents.contains(r#""deployments":null"#));
+    for (prompt, state) in [
+        ("read source.log", None),
+        ("write missing.txt", Some("missing")),
+        ("write present.txt", Some("existing")),
+    ] {
+        fs::write(root.join("var/workspace/present.txt"), "private").unwrap();
+        let turn = post_json(
+            &addr,
+            "/api/turn",
+            "",
+            &serde_json::json!({"text":prompt}).to_string(),
+        );
+        let body: serde_json::Value =
+            serde_json::from_str(turn.split_once("\r\n\r\n").unwrap().1).unwrap();
+        assert_eq!(body["file_check"]["state"].as_str(), state, "{body}");
+        assert!(!turn.contains("private"));
+    }
     useless_os::owner::stop(&useless_os::state::Home::new(root.join("var")));
 }

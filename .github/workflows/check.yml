@@ -51,12 +51,19 @@ jobs:
       - name: Run locked tests
         run: cargo test --locked --no-fail-fast
 
+      - name: Exercise the embedded console in Chrome
+        if: runner.os == 'Linux'
+        run: |
+          npm install --prefix "$RUNNER_TEMP/console-tools" --no-audit --ignore-scripts --no-package-lock playwright-core@1.66.1
+          NODE_PATH="$RUNNER_TEMP/console-tools/node_modules" CHROME_BIN="$(command -v google-chrome)" node tests/console.cjs
+
       - name: Run Python verifier tests
         run: |
           python3 -B -m unittest discover -s tests -p 'test_bench*.py' -v
           python3 -B -m unittest discover -s tests -p 'test_release_manifest.py' -v
           python3 -B -m unittest discover -s tests -p 'test_docs.py' -v
           python3 -B -m unittest discover -s tests -p 'test_agent_setup.py' -v
+          python3 -B -m unittest discover -s tests -p 'test_openclaw_mcp.py' -v
           python3 -B scripts/check_docs.py
 
       - name: Run demo dry runs

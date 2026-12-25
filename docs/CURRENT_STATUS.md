@@ -27,7 +27,8 @@ The useful proof for this work is a read, a write, a readback and a trace showin
 - The Rust runtime, CLI and web listener have automated checks in the repository.
 - The repository contains Docker, bootable-image and agent setup guides with verification steps.
 - The capability API advertises the actions available to the caller and applies the device policy before execution.
-- The deployment API can start, inspect, stop, restart and collect logs from a staged runtime without requiring the agent to learn host process commands.
+- A permitted local operator can start, inspect, stop, restart and collect logs from a staged runtime. The A2C caller filter excludes deployment actions.
+- The [current web console](GUIDE.md#web-console) separates A2C discovery, local deployment status, capacity, inference and file observations. These updates are on `main`.
 - The deployment skill can accept a handoff from another agent for an `agent` or local `service` manifest, with an optional architecture check for small devices and cloud VMs.
 - Local evaluation data collection is opt-in. It stays on the device until an operator exports it.
 - QEMU evidence exists for the recorded images. Physical Raspberry Pi hardware remains unverified.

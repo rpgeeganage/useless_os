@@ -31,6 +31,23 @@ Type `quit` or `exit` to close the console. To send a single prompt use `intend 
 
 Use [Docker](DOCKER.md) to build a specific profile, start the web service and enroll the operator. Bench uses [local enrollment](DOCKER.md#enroll-bench-callers) on the device. Keep the host port on loopback during local experiments. Check `/api/hello` for authentication requirements and [model state](LLM.md#readiness) before requesting a report.
 
+### Web console
+
+On current `main`, [start the listener](LEARN.md#3-start-the-device) and open the operator console. Agents can work with the browser closed. The [public demo](https://useless-os.github.io/#demo) uses scripted examples and has no device access.
+
+| View | What to check |
+| --- | --- |
+| Talk | The host stub echoes ordinary prompts. Core accepts direct requests such as `disk.read`. A remote provider can receive prompts and tool results. |
+| Desktop | Open a URL on the device or request a capture. Close stops frame requests. A denied or unavailable source stays unavailable. |
+| Files | Browse the operator workspace. Select a text file for a read-only preview. Use **Refresh** to read it again. Named caller files stay in their own workspaces. |
+| Features | Expand an [A2C capability](DEBIAN_AGENT_API.md) to inspect advertised actions and limits for the operator’s A2C channel. A named caller must discover its own tools. Expand **Hardware capacity** for the separate machine assessment. |
+| Agents | Inspect the listener, protocol paths, named callers and permitted [local deployments](AGENT_DEPLOYMENT.md). Issue a token for a new name where offered. Revoking an enrollment ends its access. Approve pairing locally. |
+| Device | Review provider settings, [evaluation collection](ONLINE_EVAL.md), guests, operator prompts and device facts. Collection is opt-in. |
+
+**Device online** means the status request succeeded. **Last seen** marks retained information after a failed refresh. The action profile compares permitted names and the guest limit against the standard profiles. Check the installed policy for filesystem, network and driver rules.
+
+In Talk, try “Write report.txt with the result.” For a recognized output name in the operator workspace root, the server checks the file before and after the turn. **Earlier report** means it was already present. **Report found** means a new nonempty file appeared. Inspect the contents in Files. A failed check, an empty file and a missing file have separate states. These observations cannot establish authorship or correctness. [A2A job checks](HOW_IT_WORKS.md) are separate.
+
 ## 4. Talk to the mind
 
 Start in **Talk**. On a development device with a ready Local or Remote provider, work through a small handover.

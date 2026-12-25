@@ -159,6 +159,14 @@ fn cutoff(since: Option<i64>) -> i64 {
     since.map_or(0, |seconds| (store::now() - seconds).max(0))
 }
 
+/// Operator display only. Never create an evaluation store by opening the console.
+pub(crate) fn collection_enabled(home: &Home) -> Result<bool> {
+    match store::reader(home)? {
+        Some(db) => Ok(store::settings(&db)?.enabled),
+        None => Ok(false),
+    }
+}
+
 fn status(db: &Connection) -> Result<Value> {
     let config = store::settings(db)?;
     let events: i64 = db.query_row("SELECT count(*) FROM events", [], |row| row.get(0))?;

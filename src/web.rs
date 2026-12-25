@@ -301,7 +301,11 @@ fn handle(session: Arc<Session>, mut request: Request) {
         },
         _ => json_err(404, "not found"),
     });
-    let _ = request.respond(response);
+    let _ = request.respond(
+        response
+            .with_header(header("Cache-Control", "no-store"))
+            .with_header(header("X-Content-Type-Options", "nosniff")),
+    );
 }
 
 fn body_err(err: &str) -> Response<std::io::Cursor<Vec<u8>>> {
@@ -533,10 +537,48 @@ fn turn(session: &Session, body: &str) -> Response<std::io::Cursor<Vec<u8>>> {
     let _guard = SessionBusy {
         busy: &session.busy,
     };
+    let expected = crate::job::expected_path(text);
+    let before = expected
+        .as_deref()
+        .map(|name| report_file(&session.runtime, name));
     let result = crate::owner::turn(&session.runtime, text);
     match result {
-        Ok(reply) => json_ok(json!({ "reply": reply })),
+        Ok(reply) => {
+            let check = expected.zip(before).map(|(name, before)| {
+                let state = match (before, report_file(&session.runtime, &name)) {
+                    (_, Err(())) | (Err(()), _) => "unavailable",
+                    (_, Ok(None)) => "missing",
+                    (Ok(Some(_)), Ok(Some(_))) => "existing",
+                    (_, Ok(Some(0))) => "empty",
+                    (_, Ok(Some(_))) => "found",
+                };
+                json!({"name":name, "state":state})
+            });
+            json_ok(json!({ "reply": reply, "file_check": check }))
+        }
         Err(err) => json_err(500, &err.to_string()),
+    }
+}
+
+// Talk has no A2A job receipt. Observe only a declared, top-level operator
+// filename in the same scope as Files. No content, task ID or verdict inferred.
+fn report_file(runtime: &Runtime, name: &str) -> Result<Option<u64>, ()> {
+    let policy = runtime.current_bundle().map_err(|_| ())?.policy;
+    if !policy.can_read("workspace")
+        || !policy.allows("dir.list")
+        || !runtime.home.load_cwd().map_err(|_| ())?.is_empty()
+    {
+        return Err(());
+    }
+    let path = crate::paths::confined_join(
+        &runtime.home.owner_workspace_dir(),
+        std::path::Path::new(name),
+    )
+    .map_err(|_| ())?;
+    match std::fs::symlink_metadata(path) {
+        Ok(meta) if meta.is_file() => Ok(Some(meta.len())),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        _ => Err(()),
     }
 }
 
@@ -549,6 +591,8 @@ fn status(session: &Session) -> Value {
         "busy": session.busy.load(Ordering::SeqCst) || crate::owner::busy(&session.runtime),
         "model_state": crate::model::read_status(&session.runtime.home).as_str(),
         "bench": bundle.as_ref().is_some_and(|item| is_bench_policy(&item.policy)),
+        "profile": bundle.as_ref().map(|item| action_profile(&item.policy)),
+        "evaluation_enabled": crate::eval::collection_enabled(&session.runtime.home).ok(),
         "time": fact(session, "time.read"),
         "health": fact(session, "health.read"),
         "disk": fact(session, "disk.read"),
@@ -616,9 +660,30 @@ fn agent_channel(session: &Session, request: &Request) -> Value {
     let base = request_base(request);
     let callers = crate::auth::list_callers(&session.runtime.home)
         .ok()
-        .and_then(|raw| serde_json::from_str::<Vec<String>>(&raw).ok())
-        .unwrap_or_default();
+        .and_then(|raw| serde_json::from_str::<Vec<String>>(&raw).ok());
+    let policy = session
+        .runtime
+        .current_bundle()
+        .ok()
+        .map(|bundle| bundle.policy);
+    let allows = |name| policy.as_ref().is_some_and(|p| p.allows(name));
+    let deployments = allows("agent.list").then(|| fact(session, "agent.list"));
+    let summaries = deployments.as_ref().and_then(Value::as_array).map(|items| {
+        items
+            .iter()
+            .map(|item| {
+                json!({
+                    "name": item["name"], "kind": item["kind"], "state": item["state"],
+                    "architecture": item["architecture"], "pid": item["pid"]
+                })
+            })
+            .collect::<Vec<_>>()
+    });
     json!({
+        "deployments": summaries,
+        "deployment_access": allows("agent.list"),
+        "can_issue": allows("caller.add"),
+        "can_revoke": allows("caller.revoke"),
         "listen": session.listen,
         "public": crate::auth::listen_is_public(&session.listen),
         "advertise": crate::auth::listen_is_public(&session.listen),
@@ -630,19 +695,19 @@ fn agent_channel(session: &Session, request: &Request) -> Value {
                 "name": "A2A",
                 "path": "/a2a",
                 "url": format!("{base}/a2a"),
-                "role": "Ask the owning mind"
+                "role": "Delegate a task to the resident agent"
             },
             {
                 "name": "ACP",
                 "path": "/acp",
                 "url": format!("{base}/acp"),
-                "role": "Drive one editor session with the owning mind"
+                "role": "Start an editor session"
             },
             {
                 "name": "A2C",
                 "path": "/a2c",
                 "url": format!("{base}/a2c"),
-                "role": "Run typed body actions. There is no shell"
+                "role": "Run permitted actions directly"
             }
         ],
         "callers": callers,
@@ -663,7 +728,13 @@ fn issue_caller_http(session: &Session, body: &str) -> Response<std::io::Cursor<
         .get("provisioning")
         .and_then(|value| value.as_bool())
         .unwrap_or(false);
-    match crate::auth::issue_caller_with(&session.runtime.home, name, provisioning) {
+    // Legacy clients explicitly reissue names. Web creation is create-only,
+    // including when another operator has just paired the same name.
+    let rotate = parsed
+        .get("rotate")
+        .and_then(Value::as_bool)
+        .unwrap_or(true);
+    match crate::auth::issue_or_rotate(&session.runtime.home, name, provisioning, rotate) {
         Ok(issued) => {
             let token = issued
                 .rsplit_once(" token ")
@@ -982,6 +1053,9 @@ fn provide_secret(session: &Session, body: &str) -> Response<std::io::Cursor<Vec
             .and_then(|item| item.as_str())
             .unwrap_or("");
         if target == "frontier" {
+            if let Err(denied) = allowed_action(session, "llm.configure") {
+                return denied;
+            }
             if value.trim().is_empty() {
                 return json_err(400, "secret is required");
             }
@@ -1001,6 +1075,22 @@ fn provide_secret(session: &Session, body: &str) -> Response<std::io::Cursor<Vec
 }
 
 const BODY_LIMIT: usize = 64 * 1024;
+
+fn action_profile(policy: &crate::policy::Policy) -> &'static str {
+    if is_bench_policy(policy) {
+        return "Bench";
+    }
+    let development: crate::policy::Policy =
+        serde_json::from_str(include_str!("../trusted/policy.json")).expect("development policy");
+    if policy.guests.max == development.guests.max
+        && policy.actions.len() == development.actions.len()
+        && development.actions.iter().all(|name| policy.allows(name))
+    {
+        "Development"
+    } else {
+        "Custom"
+    }
+}
 
 fn is_bench_policy(policy: &crate::policy::Policy) -> bool {
     let mut actions = policy.actions.clone();

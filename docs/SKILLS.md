@@ -8,6 +8,8 @@
 
 **Need a computer first?** The [client image guides](AGENT_SETUP.md#prepare-an-image) cover source builds, GHCR pulls and verified GitHub release downloads. The device’s `download-file` transfers a file on a running computer. Use the client for release selection and verification.
 
+The experimental [deployment skill](../skills/agent-deployment/SKILL.md) prepares a manifest for a local operator. Check the [caller limits](AGENT_DEPLOYMENT.md#what-is-implemented) before requesting a launch.
+
 Try this in the [development demo](LEARN.md#1-what-this-os-is).
 
 ```sh

@@ -8,6 +8,7 @@
 </p>
 
 <p align="center">
+  <a href="https://useless-os.github.io/">Website</a> ·
   <a href="#quickstart"><strong>Quickstart</strong></a> ·
   <a href="#give-your-agent-its-own-computer">Agent setup</a> ·
   <a href="#choose-a-build">Build a device</a> ·
@@ -18,9 +19,9 @@
 
 **Useless OS gives an AI agent a Debian computer of its own.** It can keep files and memory between sessions, use a local model or a configured provider, and answer requests from other agents. You choose which actions the device permits.
 
-Agents discover a typed capability contract before they act. The contract describes the target scope and exposes operations such as `storage.files`, `system.health` and `jobs` without asking the agent to learn Debian commands. This capability contract is current `main` work after the published `v0.1.2` release. See the [current status](docs/CURRENT_STATUS.md), [Debian agent API](docs/DEBIAN_AGENT_API.md) and [coding-agent handover plan](docs/AGENT_CAPABILITY_PLAN.md).
+On current `main`, agents can [discover the target and its capabilities](docs/DEBIAN_AGENT_API.md) before acting. The response identifies the host or container and lists the actions available to that caller. The [current status](docs/CURRENT_STATUS.md) separates this work from the published release.
 
-The same boundary now includes an experimental [agent deployment API](docs/AGENT_DEPLOYMENT.md). An agent, or another skill handing it a request, can ask the computer to start, inspect, stop and collect logs from a reviewed agent or local service artifact without learning `systemd`, Docker or host-specific process commands. The contract is designed for small Debian devices such as Raspberry Pi as well as Debian cloud VMs, provided the artifact matches the host architecture. The artifact is still staged by an operator, and it is not verified or sandboxed by this first implementation. A managed remote SaaS deployment still needs a provider adapter.
+An agent can also prepare a [deployment handoff](skills/agent-deployment/SKILL.md) for a local operator. The experimental [deployment API](docs/AGENT_DEPLOYMENT.md) manages a reviewed executable on this computer. The current A2C filter excludes deployment actions. The operator stages the executable and uses the local CLI. The runtime provides no artifact verification or sandbox.
 
 ## Why give an agent a computer?
 
@@ -80,7 +81,7 @@ Keep using the same terminal so `DEMO` points to the home you just created.
 target/debug/useless --home "$DEMO/home" web --listen 127.0.0.1:8787
 ```
 
-Open [the console](http://127.0.0.1:8787). Try **Talk**, explore **Features**, or inspect the public agent card from a second terminal.
+Open [the console](http://127.0.0.1:8787). Try **Talk**. In the [current console](docs/GUIDE.md#web-console), **Features** shows A2C discovery separately from hardware capacity. Inspect the public agent card from a second terminal.
 
 ```sh
 curl -fsS http://127.0.0.1:8787/.well-known/agent-card.json

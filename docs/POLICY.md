@@ -77,6 +77,8 @@ These constraints combine. An exact action name is required. The `*` wildcard pe
 
 The [caller filters](../src/caller.rs) remove private operations from the guest-derived baseline and add eligible agent jobs. `watch.rehearse` requires an explicit signed grant and a named caller on A2C. Both development policies omit it. Development can expose redacted provider status through `llm.read` on A2C. Inspect `GET /a2c/tools` using the actual credential. The runtime checks again at execution.
 
+The [local deployment actions](AGENT_DEPLOYMENT.md) are outside the remote caller filters. A policy entry for `agent.deploy` alone cannot grant an A2C caller permission to start a process.
+
 ## Approvals
 
 A model request to overwrite an existing file, delete a file, send mail, open the browser or change guest state can return `approval_required`. That response does **not** promise a pending command. Only the owner-chat package path creates the [one-time local package decision](CLI.md#package-decisions). A typed `yes` in chat cannot approve it.
