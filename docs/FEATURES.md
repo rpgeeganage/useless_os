@@ -34,7 +34,7 @@ The default is `{}`. Omit the file to restore automatic selection. `max_parallel
 | Flag to disable | Effect |
 | --- | --- |
 | `factory-jobs` | Block new managed jobs, sandbox creation, managed builds, tests and retained project execution |
-| `factory-workflows` | Block workflow submissions and event diagnosis |
+| `factory-workflows` | Block workflow submissions, interrupted verification recovery and event diagnosis |
 | `factory-generation` | Block `factory.solve` and workflow planner, builder and reviewer calls. A pipeline without required model steps can still verify supplied files. |
 | `factory-events` | Block incident intake |
 | `factory-publish` | Block Git branches and draft pull requests |

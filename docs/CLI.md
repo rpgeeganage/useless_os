@@ -138,7 +138,8 @@ These tables describe the development policy's action names. The [bench list](PO
 | `agent.restart` | deployment name | — | Restarts the saved manifest |
 | `agent.remove` | deployment name | — | Stops and removes the deployment record |
 | `factory.discover` | — | — | List [approved workflows](FACTORY_WORKFLOWS.md), requirements, writable paths, budgets and caller publication eligibility |
-| `factory.execute` | job name | JSON with `pipeline`, `goal` and optional `files` | Propose a change and run independent checks against a pinned project |
+| `factory.resume` | job name | — | Recheck a saved candidate when the interrupted job reports `resumable` |
+| `factory.execute` | job name | JSON with `pipeline`, `goal` and optional `files` and `renames` | Propose a change and run independent checks against a pinned project |
 | `factory.event` | job name | JSON with `pipeline`, `event` and `signal` | Diagnose a configured incident and propose a verified change. Publication is blocked. |
 | `factory.artifacts` | job name | `manifest` (default), `files`, `patch` or `sbom` | Read a signed, verified result for this enrollment |
 | `factory.publish` | job name | Exact `artifact_sha256` | Request a scoped Git branch or draft pull request for a verified `factory.execute` job |
@@ -367,6 +368,7 @@ Inspect the preview ID. The preview stores a plan and leaves the report unwritte
 | `agent.restart` | `restarted <name> pid <pid>` |
 | `agent.remove` | `removed <name>` |
 | `factory.discover` | JSON with `pipelines`, `tier`, `parallel_jobs`, `queue_capacity`, `backend` and `limited` |
+| `factory.resume` | Queued or terminal report for the original job with `resume_count` |
 | `factory.execute` | Job report with `verification`, `attempt` and, on success, `artifact_sha256` |
 | `factory.event` | Workflow report including a plan when diagnosis succeeded |
 | `factory.artifacts` | Signed payload and public key, changed files, unified diff or CycloneDX file inventory |

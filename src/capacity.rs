@@ -372,6 +372,7 @@ fn feature_actions(feature: &str) -> &'static [&'static str] {
     match feature {
         "factory-jobs" => &[
             "factory.execute",
+            "factory.resume",
             "factory.event",
             "sandbox.create",
             "factory.build",
@@ -380,7 +381,7 @@ fn feature_actions(feature: &str) -> &'static [&'static str] {
             "factory.solve",
             "sandbox.run",
         ],
-        "factory-workflows" => &["factory.execute", "factory.event"],
+        "factory-workflows" => &["factory.execute", "factory.event", "factory.resume"],
         "factory-generation" => &["factory.solve"],
         "factory-events" => &["factory.event"],
         "factory-publish" => &["factory.publish"],

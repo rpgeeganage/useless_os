@@ -55,6 +55,8 @@ Sign in as the operator and open **Factory**. Use **Check runtime** to probe the
 
 Filter the 64 most recently updated jobs by state or search by caller, name, tool or runtime. Select a job for UTC timestamps, stage durations, attempts, answer verification and cleanup. [Workflows](FACTORY_WORKFLOWS.md) also show independent verification, the configured attempt limit and telemetry delivery when enabled. **Pause updates** holds the view while work continues. A missing verification means there was no expected-answer check. The original caller uses `factory.status` for full test output, code and results.
 
+Job details include agent calls, optional estimated cost in USD, declared dependency count, partial inventory warnings, recovery count and export state when available. The runtime panel shows pending exports. For [interrupted verification](FACTORY_HOWTOS.md#recover-an-interrupted-job), give the original caller a chance to request `factory.resume`. Retrying cleanup discards a saved candidate. Only the submitting scope can continue the work.
+
 Use the offered action and confirm once to request cancellation between stages or retry incomplete cleanup. Refresh to verify the outcome. If an operation is unavailable, check the current state and [operator policy](POLICY.md#allow-list). Jobs from revoked enrollments appear under **Former caller**. The job name is visible to operators, so keep secrets out of names.
 
 The same view is available via `useless do factory.monitor`. Use `useless do factory.intervene <id> --text cancel` or `--text cleanup` only when that operation is offered. A queued cancellation can appear before its final outcome. Paired agents use `factory.jobs`, `factory.status` and `factory.cancel` for their own jobs.

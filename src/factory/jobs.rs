@@ -1,10 +1,11 @@
 //! Each execution attempt owns a fresh managed sandbox. Job records live
 //! under the caller's registration directory, outside the writable workspace.
-//! The job queue keeps inputs in memory and never replays work after a crash.
+//! Only opt-in workflow candidates survive interruption for explicit re-verification.
 mod delivery;
 mod evidence;
 mod integrations;
 pub(super) mod monitor;
+pub(super) mod telemetry;
 mod workflow;
 use super::{error, managed, name_of, solve::Goal, step};
 use crate::{bundle::Bundle, caller, context::Origin, paths, state::Home};
@@ -173,6 +174,8 @@ fn worker(home: &Home, dir: &Path, parallel: usize) -> Result<Option<[fs::File; 
 
 #[derive(Serialize, Deserialize)]
 struct Job {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    candidate: Option<workflow::Candidate>,
     fingerprint: String,
     sandbox: String,
     report: Value,
@@ -204,12 +207,67 @@ impl Job {
                     job.report["interrupted_ms"] = json!(now());
                     job.report["status"] = json!("interrupted");
                     job.report["cleanup"] = json!("unknown");
+                    job.report["resumable"] = json!(job.recoverable());
+                    job.report["next"] = json!(if job.recoverable() {
+                        "factory.resume"
+                    } else {
+                        "factory.cancel"
+                    });
+                    job.save()?;
+                }
+            }
+        }
+        if job.report["status"] == "interrupted" && !job.recoverable() && job.candidate.is_some() {
+            // Stop retaining source once the deadline or recovery budget is spent.
+            if let Some(_lock) = lease(&path.with_extension("lease"))? {
+                job = Self::read(path)?;
+                if job.report["status"] == "interrupted" && !job.recoverable() {
+                    job.candidate = None;
+                    job.report["resumable"] = json!(false);
                     job.report["next"] = json!("factory.cancel");
                     job.save()?;
                 }
             }
         }
         Ok(job)
+    }
+    fn recoverable(&self) -> bool {
+        self.report["status"] == "interrupted"
+            && !self.cancelled()
+            && self.report["resume_count"].as_u64().unwrap_or(0) < 2
+            && self
+                .candidate
+                .as_ref()
+                .is_some_and(|c| now() < c.expires_ms)
+    }
+    fn resume(&mut self, home: &Home, bundle: &Bundle, dir: &Path) -> Result<Request, String> {
+        if !self.recoverable() {
+            return Err("job_not_resumable".into());
+        }
+        let saved = self.candidate.as_ref().ok_or("job_not_resumable")?;
+        self.profile = saved.profile.clone();
+        if self.report["policy_sha256"] != bundle.policy_hash {
+            return Err("policy_changed".into());
+        }
+        self.checkpoint(home, bundle)?;
+        saved.work.check_recovery(self, home)?;
+        let req = Request::Workflow(Box::new(saved.work.clone()));
+        if req.fingerprint()? != self.fingerprint {
+            return Err("job_name_conflict".into());
+        }
+        req.validate(home, bundle)?;
+        let _guard = lease(&home.root.join("factory.lock"))?.ok_or("factory_busy")?;
+        self.cleanup(home, bundle, dir)?;
+        self.sandbox.clear();
+        self.report["resumed_ms"] = json!(now());
+        self.report["resume_count"] = json!(self.report["resume_count"].as_u64().unwrap_or(0) + 1);
+        self.report["resumable"] = json!(false);
+        self.report["status"] = json!("queued");
+        self.report["stage"] = json!("queue");
+        self.report["cleanup"] = json!("not_started");
+        self.report["next"] = json!("factory.status");
+        self.save()?;
+        Ok(req)
     }
     fn summary(&self, name: &str) -> Value {
         let mut out = json!({"name":name,"cancel_requested":self.active()&&self.cancelled()});
@@ -224,6 +282,13 @@ impl Job {
             "finished_ms",
             "interrupted_ms",
             "recovered_ms",
+            "resumable",
+            "resume_count",
+            "resumed_ms",
+            "agent_calls",
+            "estimated_cost_micros",
+            "inventory_partial",
+            "dependency_count",
             "attempt",
             "max_attempts",
             "verification",
@@ -244,12 +309,18 @@ impl Job {
                 Path::new(marker.file_name().ok_or("missing job name")?),
             )?;
         } else if matches!(self.report["cleanup"].as_str(), Some("pending" | "unknown")) {
+            let _job = lease(&self.path.with_extension("lease"))?.ok_or("factory_busy")?;
             let _guard = lease(&home.root.join("factory.lock"))?.ok_or("factory_busy")?;
             let mut latest = Self::read(&self.path)?;
             if matches!(
                 latest.report["cleanup"].as_str(),
                 Some("pending" | "unknown")
             ) {
+                if latest.report["status"] == "interrupted" {
+                    latest.candidate = None;
+                    latest.report["resumable"] = json!(false);
+                    latest.save()?;
+                }
                 latest.cleanup(home, bundle, dir)?;
                 latest.report["cleanup"] = json!("clear");
                 latest.report["cleanup_error"] = Value::Null;
@@ -478,6 +549,7 @@ impl Job {
     }
 
     fn finish(&mut self, result: Result<String, String>, expected: Option<&str>) {
+        self.candidate = None;
         let status = match result {
             Ok(output) => {
                 let verified = expected.map(|s| matches_output(&output, s));
@@ -576,7 +648,7 @@ impl Job {
             self.report["next"] = json!("factory.cancel");
         }
         self.save()?;
-        if let Some(state) = integrations::telemetry(home, bundle, &self.report) {
+        if let Some(state) = telemetry::submit(home, bundle, self) {
             self.report["telemetry"] = json!(state);
             self.save()?;
         }
@@ -650,16 +722,25 @@ pub(super) fn execute(
         }
         return Ok(job.report);
     }
-    let request = Request::parse(action, text)?;
-    let fingerprint = request.fingerprint()?;
-    if path.exists() {
-        let old = Job::inspect(&path)?;
-        if old.fingerprint != fingerprint {
-            return Err("job_name_conflict".into());
-        }
-        return Ok(old.report);
+    let recover = action == "factory.resume";
+    if recover && (!text.is_empty() || !Job::inspect(&path)?.recoverable()) {
+        return Err("job_not_resumable".into());
     }
-    request.validate(home, bundle)?;
+    let initial = if recover {
+        None
+    } else {
+        let request = Request::parse(action, text)?;
+        let fingerprint = request.fingerprint()?;
+        if path.exists() {
+            let old = Job::inspect(&path)?;
+            if old.fingerprint != fingerprint {
+                return Err("job_name_conflict".into());
+            }
+            return Ok(old.report);
+        }
+        request.validate(home, bundle)?;
+        Some((request, fingerprint))
+    };
     fs::create_dir_all(&root).map_err(error)?;
     let mut ticket = None;
     for slot in 0..crate::capacity::current(home).queue_capacity {
@@ -670,24 +751,32 @@ pub(super) fn execute(
     }
     let ticket = ticket.ok_or("factory_queue_full")?;
     let active = lease(&path.with_extension("lease"))?.ok_or("job_being_submitted")?;
-    if path.exists() {
-        return Err("job_name_conflict".into());
-    }
-    let (backend, profile) = managed::profile(home)?;
-    let mut job = Job {
-        path,
-        profile,
-        fingerprint,
-        sandbox: String::new(),
-        report: json!({
-            "name":name,"policy_sha256":bundle.policy_hash,"status":"queued","stage":"queue","tool":action,"backend":backend,"submitted_ms":now(),
-            "steps":[],"verified":null,"cleanup":"not_started","next":"factory.status"
-        }),
+    let (mut job, request) = if let Some((request, fingerprint)) = initial {
+        if path.exists() {
+            return Err("job_name_conflict".into());
+        }
+        let (backend, profile) = managed::profile(home)?;
+        let mut job = Job {
+            path,
+            profile,
+            fingerprint,
+            candidate: None,
+            sandbox: String::new(),
+            report: json!({
+                "name":name,"policy_sha256":bundle.policy_hash,"status":"queued","stage":"queue","tool":action,"backend":backend,"submitted_ms":now(),
+                "steps":[],"verified":null,"cleanup":"not_started","next":"factory.status"
+            }),
+        };
+        if let Request::Workflow(work) = &request {
+            work.bind(&mut job, home)?;
+        }
+        job.save()?;
+        (job, request)
+    } else {
+        let mut job = Job::read(&path)?;
+        let request = job.resume(home, bundle, dir)?;
+        (job, request)
     };
-    if let Request::Workflow(work) = &request {
-        work.bind(&mut job, home)?;
-    }
-    job.save()?;
     let accepted = job.report.clone();
     let home = home.clone();
     let bundle = bundle.clone();
@@ -719,6 +808,7 @@ mod tests {
         Job {
             path,
             sandbox: String::new(),
+            candidate: None,
             fingerprint: "example".into(),
             profile: String::new(),
             report: json!({"status":"queued","stage":"queue","cleanup":"not_started","verified":null,"steps":[]}),

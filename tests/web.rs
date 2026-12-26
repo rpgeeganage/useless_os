@@ -3084,6 +3084,7 @@ fn software_factory_accepts_roles_and_only_reviewed_workers() {
         "sandbox.run",
         "factory.discover",
         "factory.execute",
+        "factory.resume",
         "factory.event",
         "factory.artifacts",
         "factory.publish",

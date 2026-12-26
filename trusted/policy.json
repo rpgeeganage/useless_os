@@ -104,6 +104,7 @@
     "factory.intervene",
     "factory.discover",
     "factory.execute",
+    "factory.resume",
     "factory.event",
     "factory.artifacts",
     "factory.publish",

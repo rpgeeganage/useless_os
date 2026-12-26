@@ -1063,6 +1063,10 @@ function renderJob(job) {
     ["Cleanup",readable(job.cleanup)]
   ];
   if (job.attempt) facts.push(["Attempt",job.attempt + " of " + (job.max_attempts || 2)]);
+  if (job.agent_calls != null) facts.push(["Agent calls",String(job.agent_calls)]);
+  if (job.estimated_cost_micros != null) facts.push(["Estimated cost","USD " + (job.estimated_cost_micros / 1e6).toFixed(6)]);
+  if (job.dependency_count != null) facts.push(["Dependencies",job.dependency_count + (job.inventory_partial ? " · Partial inventory" : " · From manifests")]);
+  if (job.resume_count) facts.push(["Resumed",job.resume_count + " of 2"]);
   if (job.telemetry) facts.push(["Telemetry",readable(job.telemetry)]);
   if (activeJob(job) && job.stage_started_ms) facts.push(["In stage",duration(end-job.stage_started_ms)]);
   if (job.finished_ms) facts.push(["Finished",stamp(job.finished_ms)]);
@@ -1079,6 +1083,7 @@ function renderJob(job) {
     events.append(row);
   }
   const report = [title,about,detail];
+  if (job.resumable) report.push(uiNode("p","The original caller can use factory.resume to recheck the saved change. Retrying cleanup discards it."));
   if (job.reason) report.push(uiNode("p","Failure · " + readable(job.reason),"job-error"));
   if (job.cancel_requested) report.push(uiNode("p","Stop requested. The current stage can still finish."));
   if (["pending","unknown"].includes(job.cleanup)) report.push(uiNode("p","Cleanup needs confirmation. Check the runtime before retrying cleanup.","job-error"));
@@ -1135,7 +1140,7 @@ function renderEngine(data) {
     label("engine-config","Check the runtime to see its capabilities.");
   }
   label("engine-name",engineName(data.runtime));
-  label("factory-budget",factoryCapacity(data));
+  label("factory-budget",factoryCapacity(data) + (data.telemetry_pending ? " · " + data.telemetry_pending + " exports pending" : ""));
   get("engine-check").disabled = !data.can_check || engineLoading;
   label("engine-count",data.environments.length + " registered");
   records("engine-list",data.environments.map(e=>[e.name,[e.caller,engineName(e.backend),readable(e.phase)].join(" · ")]),

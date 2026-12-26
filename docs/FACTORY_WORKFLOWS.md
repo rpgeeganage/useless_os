@@ -1,6 +1,6 @@
 # From a regression to a verified patch
 
-[Agent software factory](SOFTWARE_FACTORY.md) · [Runtime setup](OPENSHELL.md#prepare-the-device) · [Feature flags](FEATURES.md) · [Client skill](../skills/software-factory/SKILL.md)
+[Factory how-tos](FACTORY_HOWTOS.md) · [Agent software factory](SOFTWARE_FACTORY.md) · [Runtime setup](OPENSHELL.md#prepare-the-device) · [Feature flags](FEATURES.md) · [Client skill](../skills/software-factory/SKILL.md)
 
 **Experimental on main.** Give a resident or external agent a goal, a proposed change or an incident. The device owns the approved sources, verification steps, private examples and retry limits. The agent can disconnect, check progress and collect the signed change. Publication requires its own authorization. Production rollout remains outside the workflow.
 
@@ -45,7 +45,7 @@ Poll `factory.status` with the same target and a fresh call ID. Service submissi
 
 A maintainer installs the reviewed policy and skills, provisions a [runtime](OPENSHELL.md#prepare-the-device) and approves the source. Keep the files below under the device state directory, outside caller workspaces. Restrict credential files to the service account. Protect pipeline files as operator configuration. Version them privately if they contain acceptance cases. Never load a pipeline definition from the submitted project.
 
-1. Select a backend and preloaded image in `factory/runtime.json`. For example, use `{"backend":"docker","image":"useless-worker:local","repositories":["local:refunds"]}`. Prepare Python 3 even for a Make project. Include all build tools and dependencies in the reviewed image. Prefer immutable image identifiers.
+1. Select a backend and preloaded image in `factory/runtime.json`. For example, use `{"backend":"docker","image":"useless-worker:local","repositories":["local:refunds"]}`. Prepare Python 3 for every project. Include all build tools and dependencies in the reviewed image. Prefer immutable image identifiers.
 2. Stage a trusted [Git archive](OPENSHELL.md#public-and-local-sources) of the example with `worker.py` and `test_worker.py` directly below its single prefix, under `factory/sources/refunds/<revision>.tar.gz`. Bind it to the actual revision in your source repository. A public GitHub project can use an approved HTTPS URL and a full revision instead.
 3. Install [the sample definition](../examples/factory/factory.yaml) at `factory/pipelines/refunds/factory.yaml`. Replace the revision placeholder with the full lowercase 40-character Git revision, keep the quotes and match the runtime backend. Set `source.subdir` when using a project inside a larger archive.
 
@@ -76,8 +76,8 @@ The public sample illustrates the mechanism. Use independent, unpublished cases 
 ## What runs and what gets checked
 
 1. The supervisor snapshots the approved source once, records its SHA-256 and opens a clean sandbox to inspect the declared inputs. `reproduce: true` requires a successful baseline build and at least one wrong answer. A crash or build failure is reported separately. The supervisor removes this sandbox before requesting changes.
-2. The planner can diagnose a task. The builder receives allowed source text, the goal or signal and any plan. A caller-supplied `files` map replaces the first builder call. Keys must be exact `editable` paths relative to the project root. Values are complete UTF-8 replacements or new files. Deletions, shell commands in YAML and arbitrary paths are unsupported.
-3. A fresh sandbox reconstructs the candidate from the pinned archive. It runs the [Python or Make build and tests](OPENSHELL.md#worker-contract). Optional `checks: [ruff, mypy, pytest, bandit, gitleaks]` run in order, each in its own fresh sandbox reconstructed from the pinned source and changes. A missing tool or nonzero exit blocks acceptance. Use `pinnedFiles` to map read-only inputs, such as a lockfile, to lowercase SHA-256 digests. A mismatch stops the workflow. These checks cover specified bytes and the installed tools. They cannot establish dependency safety or prevent a malicious project from misleading its own tests.
+2. The planner can diagnose a task. The builder receives allowed source text, the goal or signal and any plan. A caller-supplied `files` map replaces the first builder call. Keys must be exact `editable` paths relative to the project root. Supply complete UTF-8 text for updates and additions or null for an existing file to delete. A separate `renames` object maps each old path to a new unused path. Both must be editable. Moves preserve executable bits and appear as a deletion plus an addition. Overlapping changes, collisions, missing sources, shell commands in YAML and arbitrary paths are rejected.
+3. A fresh sandbox reconstructs the candidate from the pinned archive. It runs the [configured project build and tests](OPENSHELL.md#worker-contract). Optional `checks: [ruff, mypy, pytest, bandit, gitleaks]` run in order, each in its own fresh sandbox reconstructed from the pinned source and changes. A missing tool or nonzero exit blocks acceptance. Use `pinnedFiles` to map read-only inputs, such as a lockfile, to lowercase SHA-256 digests. A mismatch stops the workflow. These checks cover specified bytes and the installed tools. They cannot establish dependency safety or prevent a malicious project from misleading its own tests.
 4. The service discards the test workspace and rebuilds from the original bytes and proposed files in another sandbox. The worker receives each private input through stdin. The service compares stdout with the expected text after removing trailing CR and LF from stdout. Expected values stay on the service. Use non-secret test inputs. A worker can observe its input. Hidden cases are never added to builder prompts or raw failure messages.
 5. An optional reviewer must return approval. Failed checks, worker execution, holdouts or review may trigger another builder attempt. The builder receives its previous proposal and a failure category. Once the limits are reached the job stops. Other failures such as a changed workflow or an unavailable endpoint stop immediately. On success the device signs the evidence and retains the result.
 
@@ -88,11 +88,19 @@ The public sample illustrates the mechanism. Use independent, unpublished cases 
 | Cases | 1–12 private input and expected output pairs, 8 KiB per field. Goal or signal up to 4 KiB. |
 | `maxAttempts` | 1–3, default 1, including the initial proposal |
 | `maxAgentCalls` | 1–8, default 4, shared by planner, builder, retries and reviewer |
+| `resumable` | Default false. Allow private checkpoints for explicit re-verification after interruption. |
+| `costPerCallMicros` | Optional nonnegative integer in millionths of a US dollar per workflow agent call. The flat estimate includes attempted calls and is independent of provider billing. |
 | `timeoutSeconds` | 5–1800, default 600. Checked between stages and cases. An in-flight command and cleanup can finish after the budget. Queue time is separate. |
+
+## Recover a candidate
+
+With `resumable: true` under `spec`, the device privately saves the request and normalized candidate during verification. After a crash, `factory.status` detects the lost lease. For an interrupted job marked `resumable`, the original caller may use `factory.resume` with the job name and no text or [run the client with `--recover`](FACTORY_HOWTOS.md#recover-an-interrupted-job). This requires the original permissions, an unchanged pipeline, policy, runtime profile and source digest. A busy device can refuse recovery until other jobs finish.
+
+The service removes the old sandbox, reinspects the source and rechecks the candidate from scratch. The original time, attempt and call budgets still apply. At most two recoveries are allowed. An interrupted planner, builder, reviewer or publication call cannot be resumed this way. Remaining steps may call the reviewer or a correction builder. Use `factory.cancel` to abandon recovery and retry cleanup. Treat checkpoint files as private [device state](STATE.md#software-factory). No work starts automatically on boot.
 
 ## Connect specialists
 
-Add role assignments under `spec`. Each role is optional for supplied changes. Use `resident` for the configured local or remote model, or a named A2A endpoint. Configuring these roles authorizes workflow model calls independently of inline Python generation. The signed policy must allow `mind.ask` and the `factory-generation` feature must remain eligible.
+Add role assignments under `spec`. Each role is optional for supplied changes. Use `resident` for the configured local or remote model, or a named A2A endpoint. The resident remote driver requests JSON object output for these roles. Confirm your endpoint accepts structured responses. [Try the local model trial](FACTORY_HOWTOS.md#delegate-a-fix-to-a-local-model) for a complete example. Configuring these roles authorizes workflow model calls independently of inline Python generation. The signed policy must allow `mind.ask` and the `factory-generation` feature must remain eligible.
 
 ```yaml
   agents:
@@ -120,7 +128,9 @@ The adapter supplies `factory.event` with the fixed pipeline, event and signal. 
 
 The first verified change creates `factory/provenance.key`. Protect and back up this private signing key. Its loss prevents reading previously signed records through the verification API. The manifest includes the exact UTF-8 `payload` string, an Ed25519 signature and a public key, both hex-encoded. Independent consumers should pin the device public key out of band, verify the exact payload bytes, then compare the SHA-256 of the patch. The returned key alone cannot establish the signer’s identity.
 
-The signed payload binds the job scope, source, workflow, runtime settings, policy, steps, attempt and digests of the patch, changed files and SBOM. The [CycloneDX file inventory](https://cyclonedx.org/docs/1.6/json/) covers changed source files only. There is no inventory of all transitive dependencies or container layers. The signed deliverable is the change set. Ordinary worker runs return job reports. [Device state](STATE.md#software-factory) retains the evidence beyond sandbox removal.
+The signed payload binds the job scope, source, workflow, runtime settings, policy, steps, attempt and digests of the patch, changed files and SBOM. The [CycloneDX inventory](https://cyclonedx.org/docs/1.6/json/) lists the remaining changed sources, the acceptance worker and declared dependencies. The service fingerprints the selected worker after a clean build, before the independent examples run. The worker can be a script or a binary. The signed payload records its digest, executable paths and input manifest hashes. It omits the binary itself.
+
+The scanner reads root `requirements.txt` exact pins, `Cargo.lock` packages with a source, `go.mod` requirements and `package-lock.json` packages. It caps each file at one MiB and the list at 96 entries. Check `inventory_partial` for absent, unreadable, unsupported or truncated inputs. Even a successful scan cannot establish complete coverage of transitive dependencies, vendored code or container layers. The signed deliverable is the change set. Ordinary worker runs return job reports. [Device state](STATE.md#software-factory) retains the evidence beyond sandbox removal.
 
 ## Publish for review
 
@@ -135,10 +145,20 @@ Publication is optional. Configure one destination under `spec` before starting 
 
 For a local archive select a trusted bare Git repository corresponding to that exact snapshot. For approved public GitHub sources replace `git` with `github: owner/repo` matching the source. Use a simple base branch name. Install `gh` on the service path, allow `api.github.com` and `codeload.github.com` under `net.fetch`, and restrict `factory/github.token` to the service. Use a repository-scoped token with only the permissions needed to write contents and open pull requests. Review repository automation first. Creating a branch or draft PR can trigger external workflows.
 
-After checking the patch use `factory.publish` with the job name and **the exact patch digest** as text, or `python3 -B examples/factory/submit.py fix-refunds --publish "$PATCH_SHA256"` as an authorized enrollment. Publication verifies the evidence and current configuration, checks the pinned base, then creates a separate branch or [draft GitHub pull request](https://docs.github.com/en/rest/pulls/pulls). Repeated successful requests return the receipt. A changed base or conflicting branch blocks new publication. Recheck remote state after an interrupted request. There is no automatic merge, force push or production deployment.
+After checking the patch use `factory.publish` with the job name and **the exact patch digest** as text, or `python3 -B examples/factory/submit.py fix-refunds --publish "$PATCH_SHA256"` as an authorized enrollment. Publication verifies the evidence and current configuration, checks the pinned base, then creates a separate branch or [draft GitHub pull request](https://docs.github.com/en/rest/pulls/pulls). Repeated successful requests return the receipt. A changed base, conflicting branch or existing closed or non-draft pull request blocks new publication. A saved publication receipt describes the earlier action. Recheck GitHub for current state. Recheck remote state after an interrupted request. There is no automatic merge, force push or production deployment.
+
+### Select an open GitHub issue
+
+The [issue client](../examples/factory/issue.py) uses the caller’s `gh` to read an open issue on the pipeline’s approved public GitHub repository. The job name binds the issue, pipeline digest and input. It verifies the returned patch digest against the report and signed payload. Run [the local tests](FACTORY_HOWTOS.md#turn-an-issue-into-a-draft) first. With a named device enrollment and an authorized review destination, the following live command requests a draft. Omit `--draft` to stop after verification. Reading the issue still contacts GitHub.
+
+```sh
+python3 -B -m examples.factory.issue refunds 'OWNER/REPO#123' --draft
+```
 
 ## Export telemetry
 
 Optionally place `{"url":"https://collector.example.org/v1/logs","authenticated":true}` in `factory/telemetry.json` and a bearer token in `factory/telemetry.token`. The same endpoint restrictions apply. A finished execution attempts one [OTLP/HTTP JSON](https://opentelemetry.io/docs/specs/otlp/) log export with an opaque correlation ID, lifecycle fields, durations and available artifact, workflow and policy digests. No caller name, job name, code, signal, prompt, output or raw error is exported. Keep digests private if they identify sensitive work.
 
-Inspect `telemetry` in the report or console. Values include `exported`, `partial`, `failed` and `disabled`. Export is best effort with a three-second request timeout. Delivery failure leaves the local result intact. Queue rejections and interruptions may have no export. This is operational telemetry, separate from the device audit history.
+Enable `"extended":true` in the same JSON object to send OTLP metrics and traces to sibling `/v1/metrics` and `/v1/traces` paths. Use a logs URL ending in `/v1/logs`. Metrics include job duration, attempts, agent calls, device CPU count, memory capacity, free disk and optional estimated cost in millionths of a dollar. These snapshots describe device capacity. They do not measure CPU or memory usage by the job. Traces show a root job span with stage spans. [Run a local collector](FACTORY_HOWTOS.md#follow-a-job-across-stages) to verify all three.
+
+Inspect `telemetry` in the report and `telemetry_pending` in `factory.monitor`. States include `queued`, `exported`, `partial`, `failed`, `full` and `disabled`. The private outbox holds up to 128 jobs. The web service checks it every five seconds. A CLI-only deployment needs the web service running to drain retries. Network failures and HTTP 429, 502, 503 or 504 retry the unacknowledged signal after roughly 5, 10, 20 and 40 seconds. Each request has a three-second timeout. Delivery can duplicate a signal if an acknowledgment is lost. Partial acceptance stops that delivery. Policy and endpoint configuration must still match. Failure leaves the job result intact. Queue rejections and interruptions may have no export. Keep separate audit records.

@@ -60,6 +60,14 @@ pub fn run_bound(
         handlers: AtomicUsize::new(0),
         listen,
     });
+    let service = Arc::downgrade(&session);
+    std::thread::spawn(move || loop {
+        std::thread::sleep(std::time::Duration::from_secs(5));
+        let Some(session) = service.upgrade() else {
+            break;
+        };
+        crate::factory::retry_telemetry(&session.runtime.home);
+    });
     for request in server.incoming_requests() {
         let path = request.url().split('?').next().unwrap_or("/").to_string();
         let light = matches!(

@@ -96,6 +96,7 @@ def main():
     action.add_argument("--discover", action="store_true", help="list approved pipelines and device limits")
     action.add_argument("--artifact", choices=("manifest", "files", "patch", "sbom"))
     action.add_argument("--publish", metavar="PATCH_SHA256", help="request an authorized branch or draft PR")
+    action.add_argument("--recover", action="store_true", help="recheck an interrupted candidate, if available")
     action.add_argument("--resume", action="store_true", help="read an existing job without submitting")
     parser.add_argument("--wait", type=int, default=900, help="seconds to poll, zero returns immediately")
     args = parser.parse_args()
@@ -111,8 +112,10 @@ def main():
             method = "factory.artifacts" if args.artifact else "factory.publish"
             print(json.dumps(device.call(method, target=args.name, text=args.artifact or args.publish)))
             return 0
-        job = None if args.resume else json.load(sys.stdin)
-        if job is None and not args.resume:
+        if args.recover:
+            device.call("factory.resume", target=args.name)
+        job = None if args.resume or args.recover else json.load(sys.stdin)
+        if job is None and not (args.resume or args.recover):
             raise ValueError("expected a JSON object")
         report = run(device, args.name, job, args.wait)
     except (OSError, http.client.HTTPException, ValueError, KeyError, RuntimeError) as exc:

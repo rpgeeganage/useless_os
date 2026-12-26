@@ -1,11 +1,15 @@
 """Check the agent client against the published examples without a live gateway."""
+import hashlib
 import json
+import subprocess
+import sys
+import tempfile
 from pathlib import Path
 import re
 import unittest
 from unittest.mock import patch
 
-from examples.factory import events, submit
+from examples.factory import events, issue, submit
 
 GUIDE = (Path(__file__).resolve().parents[1] / "docs/SOFTWARE_FACTORY.md").read_text()
 
@@ -30,6 +34,69 @@ class Fixture:
 
 
 class FactoryClientTests(unittest.TestCase):
+    def test_issue_requires_verified_evidence_and_explicit_authority(self):
+        ticket = {"number": 27, "state": "open", "title": "Refunds", "body": "Include negative amounts."}
+        digest = hashlib.sha256(b"change").hexdigest()
+        config = {"github": "owner/repo", "builder": True, "publish": True, "workflow_sha256": "first"}
+        result = {"status": "completed", "verified": True, "verification": "passed", "workflow_sha256": "first",
+                  "cleanup": "clear", "artifact_sha256": digest}
+        device = Fixture()
+        def respond(action, **args):
+            device.calls.append((action, args))
+            if action == "factory.discover":
+                return {"pipelines": {"refunds": config}}
+            if action == "factory.publish":
+                self.assertEqual(args["text"], digest)
+                return {"draft": True}
+            self.assertEqual(action, "factory.artifacts")
+            if args["text"] == "patch":
+                return {"patch": "change", "artifact_sha256": digest}
+            return {"payload": json.dumps({"artifact_sha256": digest})}
+        device.call = respond
+        def attempt(**opts):
+            return issue.repair(device, "refunds", ticket, 27, **opts)
+        with patch.object(issue, "run", return_value=result):
+            first = attempt(repo="owner/repo")
+            self.assertNotIn("factory.publish", [a for a, _ in device.calls])
+            self.assertEqual(first, attempt(repo="owner/repo"))
+            config["workflow_sha256"] = "second"
+            with self.assertRaises(RuntimeError):
+                attempt(repo="owner/repo", draft=True)
+            result["workflow_sha256"] = "second"
+            next_job = attempt(repo="owner/repo", draft=True)
+            self.assertNotEqual(first["job"], next_job["job"])
+            self.assertTrue(next_job["publication"]["draft"])
+            with self.assertRaises(RuntimeError):
+                attempt(repo="other/repo", draft=True)
+            config["publish"] = False
+            with self.assertRaises(RuntimeError):
+                attempt(repo="owner/repo", draft=True)
+            config["publish"] = True
+            result["artifact_sha256"] = "wrong"
+            with self.assertRaises(RuntimeError):
+                attempt(repo="owner/repo", draft=True)
+            self.assertEqual(1, sum(a == "factory.publish" for a, _ in device.calls))
+        for bad in ({"state": "closed"}, {"pull_request": {}}, {"number": 21}, {"body": "a"*4097}):
+            with self.assertRaises(ValueError):
+                issue.issue_goal({**ticket, **bad}, 27)
+
+    def test_inventory_is_bounded_and_explicit_about_gaps(self):
+        script = Path(__file__).resolve().parents[1] / "src/factory/managed/inventory.py"
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            def scan():
+                return json.loads(subprocess.check_output([sys.executable, "-I", str(script), ""], cwd=root))
+            self.assertTrue(scan()["partial"])
+            (root / "go.mod").write_text("require (\n  example.com/log v1.0.0 // indirect\n)\n")
+            (root / "requirements.txt").write_text("example==1.0\n")
+            (root / "package-lock.json").write_text(json.dumps({"packages": {"node_modules/test": {"version": "2"}}}))
+            self.assertFalse(scan()["partial"])
+            self.assertEqual(len(scan()["packages"]), 3)
+            (root / "Cargo.lock").write_text("not a lockfile")
+            self.assertTrue(scan()["partial"])
+            (root / "requirements.txt").write_text("".join(f"a{n}==1\n" for n in range(100)))
+            self.assertEqual(96, len(scan()["packages"]))
+
     @patch("time.sleep")
     def test_guide_and_client_agree(self, _sleep):
         examples = [json.loads(block) for block in re.findall(r"```json\n(.*?)\n```", GUIDE, re.S)]

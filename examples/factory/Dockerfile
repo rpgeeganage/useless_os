@@ -9,4 +9,10 @@ FROM base AS make
 RUN apt-get update && apt-get install -y --no-install-recommends make \
  && rm -rf /var/lib/apt/lists/*
 
+# Optional larger validation image. Keep the default Python image small.
+FROM base AS toolchains
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      cargo rustc gcc libc6-dev golang-go nodejs make \
+ && rm -rf /var/lib/apt/lists/*
+
 FROM base AS python

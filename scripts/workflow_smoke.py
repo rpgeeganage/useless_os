@@ -10,6 +10,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+import time
 from threading import Thread
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -48,7 +49,11 @@ def check(root, opts):
     def git(*args):
         return subprocess.check_output(["git", *args], cwd=checkout, stderr=subprocess.PIPE)
     git("init", "-qb", "main")
-    git("add", "worker.py", "test_worker.py")
+    (checkout / "deprecated.txt").write_text("retire me")
+    (checkout / "old.txt").write_text("move this\n")
+    (checkout / "old.txt").chmod(0o755)
+    (checkout / "requirements.txt").write_text("example==1.2.3\n")
+    git("add", "worker.py", "test_worker.py", "old.txt", "deprecated.txt", "requirements.txt")
     git("-c", "user.name=Factory", "-c", "user.email=factory@example.org", "-c", "commit.gpgsign=false",
         "commit", "-qm", "Refund example")
     git("clone", "-q", "--bare", ".", str(bare))
@@ -67,7 +72,8 @@ def check(root, opts):
     pipe.parent.mkdir(parents=True)
     yaml = (ROOT / "examples/factory/factory.yaml").read_text().replace("<full lowercase revision>", revision)
     yaml = yaml.replace("backend: docker", "backend: " + opts.backend)
-    yaml += "  publish:\n    git: " + json.dumps(str(bare)) + "\n    branch: main\n    callers: [operator]\n"
+    yaml += "  resumable: true\n  costPerCallMicros: 1200\n  publish:\n    git: " + json.dumps(str(bare)) + "\n    branch: main\n    callers: [operator]\n"
+    yaml = yaml.replace("amounts.py]", "amounts.py, old.txt, new.txt, deprecated.txt]")
     pipe.write_text(yaml)
     workflow = {"pipeline": "refunds", "goal": "Include negative refunds in sales totals.", "files": FILES}
     assert "refunds" in call("factory.discover")["pipelines"]
@@ -75,11 +81,16 @@ def check(root, opts):
     (home / "features.json").write_text('{"disabled":["factory-workflows"]}')
     call("factory.execute", "disabled", workflow, denied=True)
     (home / "features.json").write_text("{}")
+    workflow = {**workflow, "files": {**FILES, "deprecated.txt": None}, "renames": {"old.txt": "new.txt"}}
+    for name, bad in [("illegal-move", {"test_worker.py": "new.txt"}), ("collision", {"old.txt": "amounts.py"})]:
+        call("factory.execute", name, {**workflow, "renames": bad}, denied=True)
     report = call("factory.execute", "refund-fix", workflow)
     assert report["status"] == "completed" and report["verified"] and report["cleanup"] == "clear", report
     assert call("factory.execute", "refund-fix", workflow) == report
-    assert call("factory.artifacts", "refund-fix", "files") == FILES
-    assert len(call("factory.artifacts", "refund-fix", "sbom")["components"]) == 2
+    assert call("factory.artifacts", "refund-fix", "files") == {**FILES, "old.txt": None, "new.txt": "move this\n", "deprecated.txt": None}
+    sbom = call("factory.artifacts", "refund-fix", "sbom")
+    assert sbom["metadata"]["component"]["hashes"][0]["content"] == report["worker_sha256"]
+    assert any(c["name"] == "example" and c["version"] == "1.2.3" for c in sbom["components"])
     manifest = call("factory.artifacts", "refund-fix")
     assert json.loads(manifest["payload"])["artifact_sha256"] == report["artifact_sha256"]
     call("factory.publish", "refund-fix", "bad", denied=True)
@@ -88,6 +99,10 @@ def check(root, opts):
     assert git("--git-dir", str(bare), "rev-parse", "main").decode().strip() == revision
     for path, value in FILES.items():
         assert git("--git-dir", str(bare), "show", published["branch"] + ":" + path).decode() == value
+    tree = git("--git-dir", str(bare), "ls-tree", published["branch"]).decode()
+    assert "old.txt" not in tree and "deprecated.txt" not in tree
+    assert any(line.startswith("100755") and line.endswith("new.txt") for line in tree.splitlines())
+    workflow = {"pipeline": "refunds", "goal": workflow["goal"], "files": FILES}
     artifact = factory / "installed/operator/jobs/refund-fix.artifact"
     changed = json.loads(artifact.read_text())
     changed["patch"] += "invalid"
@@ -95,14 +110,51 @@ def check(root, opts):
     call("factory.artifacts", "refund-fix", "patch", denied=True)
     print("verified multi-file patch, provenance, scoped publication and tamper refusal", flush=True)
 
-    calls, logs = [], []
+    # Interrupt our own CLI during verification, then recover from disk.
+    with subprocess.Popen([*binary, "do", "factory.execute", "restore", "--text", json.dumps(workflow)],
+                          stdout=subprocess.DEVNULL) as worker:
+        record = factory / "installed/operator/jobs/restore.json"
+        end = time.monotonic() + 180
+        try:
+            while worker.poll() is None and time.monotonic() < end:
+                if record.exists():
+                    state = json.loads(record.read_text())
+                    if "candidate" in state and state["report"]["stage"] in ("prepare", "test", "build"):
+                        break
+                time.sleep(0.02)
+            else:
+                raise RuntimeError("no candidate checkpoint")
+        finally:
+            worker.terminate()
+    interrupted = call("factory.status", "restore")
+    assert interrupted["status"] == "interrupted" and interrupted["resumable"]
+    assert "candidate" not in interrupted
+    pipe.write_text(yaml + "# updated policy\n")
+    call("factory.resume", "restore", denied=True)
+    pipe.write_text(yaml)
+    restored = call("factory.resume", "restore")
+    assert restored["verified"] and restored["resume_count"] == 1 and restored["cleanup"] == "clear", restored
+    assert "candidate" not in json.loads(record.read_text())
+    call("factory.resume", "restore", denied=True)
+    print("recovered interrupted verification without resetting the budget", flush=True)
+    calls, logs, metrics, traces = [], [], [], []
     class Fixture(BaseHTTPRequestHandler):
         def log_message(self, *args):
             pass
 
         def do_POST(self):
             body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-            if self.path == "/v1/logs":
+            if self.path == "/v1/metrics":
+                metrics.append(body)
+                if len(metrics) == 1:
+                    self.send_response(503)
+                    self.end_headers()
+                    return
+                response = {"partialSuccess": {}}
+            elif self.path == "/v1/traces":
+                traces.append(body)
+                response = {}
+            elif self.path == "/v1/logs":
                 logs.append(body)
                 response = {}
             else:
@@ -132,15 +184,30 @@ def check(root, opts):
         for agent in ("planner", "builder", "reviewer"):
             (factory / "agents" / (agent + ".json")).write_text(json.dumps({"url": f"{addr}/{agent}", "authenticated": True}))
             (factory / "agents" / (agent + ".token")).write_text("synthetic")
-        (factory / "telemetry.json").write_text(json.dumps({"url": addr + "/v1/logs"}))
+        (factory / "telemetry.json").write_text(json.dumps({"url": addr + "/v1/logs", "extended": True}))
         yaml += "  agents: {planner: planner, builder: builder, reviewer: reviewer}\n  events: [alert]\n"
         pipe.write_text(yaml)
         event = {"pipeline": "refunds", "event": "alert", "signal": "Synthetic regression in sales"}
         call("factory.event", "unexpected", {**event, "event": "github_issue"}, denied=True)
         result = call("factory.event", "incident", event)
         assert result["status"] == "completed" and result["cleanup"] == "clear" and result["attempt"] == 2, result
-        assert result["telemetry"] == "exported" and len(logs) == 1
-        assert not any(x in json.dumps(logs) for x in ["Synthetic regression", "worker.py", "50 -8", "incident"])
+        assert result["estimated_cost_micros"] == 4800
+        assert result["telemetry"] == "queued" and len(logs) == len(metrics) == 1 and not traces
+        assert call("factory.monitor")["telemetry_pending"] == 1
+        # A different process with the same device state retries only the failed signals.
+        with subprocess.Popen([*binary, "web", "--listen", "127.0.0.1:0"], stdout=subprocess.DEVNULL) as service:
+            try:
+                for _ in range(25):
+                    time.sleep(1)
+                    if call("factory.status", "incident").get("telemetry") == "exported":
+                        break
+                else:
+                    raise RuntimeError("OTLP did not recover")
+            finally:
+                service.terminate()
+        assert call("factory.monitor")["telemetry_pending"] == 0
+        assert len(logs) == len(traces) == 1 and len(metrics) == 2 and metrics[0] == metrics[1]
+        assert not any(x in json.dumps([logs, metrics, traces]) for x in ["Synthetic regression", "worker.py", "50 -8", "incident"])
         assert calls == ["/planner", "/builder", "/builder", "/reviewer"], calls
         assert any(s["action"] == "holdout" and s["status"] == "failed" for s in result["steps"])
         call("factory.publish", "incident", result["artifact_sha256"], denied=True)

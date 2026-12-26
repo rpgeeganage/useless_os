@@ -30,13 +30,21 @@ base = root / spec["subdir"]
 if not base.is_dir():
     raise ValueError("Project subdirectory missing")
 result = {}
+executable = []
 for name in spec["paths"]:
     path = base / name
     if path.exists() and (not path.is_file() or path.stat().st_size > 16384):
         raise ValueError("Input file unavailable")
+    if path.exists() and path.stat().st_mode & 0o111:
+        executable.append(name)
     result[name] = path.read_bytes().decode("utf-8") if path.exists() else None
 for name, text in spec["files"].items():
     path = base / name
+    if text is None:
+        path.unlink()
+        continue
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(text.encode("utf-8"))
-print(json.dumps(result, ensure_ascii=False))
+    if name in spec["executable"]:
+        path.chmod(0o700)
+print(json.dumps({"files": result, "executable": executable}, ensure_ascii=False))

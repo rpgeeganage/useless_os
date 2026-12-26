@@ -157,13 +157,19 @@ where
                 format!("{}/{name}", source.subdir)
             };
             let mode = match prior.iter().find(|entry| entry["path"] == path) {
+                None if text.is_none() => return Err("delete_source_missing"),
+                None if artifact.executable.contains(name) => "100755",
                 None => "100644",
                 Some(entry) => match entry["mode"].as_str() {
                     Some(mode @ ("100644" | "100755")) => mode,
                     _ => return Err("unsupported_file_mode"),
                 },
             };
-            Ok(json!({"path":path,"mode":mode,"type":"blob","content":text}))
+            Ok(if let Some(content) = text {
+                json!({"path":path,"mode":mode,"type":"blob","content":content})
+            } else {
+                json!({"path":path,"mode":mode,"type":"blob","sha":null})
+            })
         })
         .collect::<Result<Vec<_>, _>>()?;
     let updated = api("git/trees", Some(json!({"base_tree":tree,"tree":entries})))?;
@@ -207,6 +213,9 @@ where
             ),
         )?
     };
+    if pr["draft"] != true || pr["state"] != "open" {
+        return Err("open_draft_required".into());
+    }
     Ok(
         json!({"status":"published","branch":branch,"pull_request":pr["html_url"].as_str().ok_or("pull_request_unconfirmed")?,
         "draft":pr["draft"],"state":pr["state"]}),
@@ -343,9 +352,9 @@ mod tests {
     #[test]
     fn github_creates_one_draft_preserves_permissions_and_never_overwrites_refs() {
         let source:managed::Project=serde_json::from_value(json!({"repo":"https://github.com/acme/example","revision":"base","backend":"docker","build":"python","subdir":"app"})).unwrap();
-        let artifact:evidence::Artifact=serde_json::from_value(json!({"files":{"worker.py":"fix"},"patch":"sample","signature":"","public_key":"","payload":"","sbom":null})).unwrap();
+        let artifact:evidence::Artifact=serde_json::from_value(json!({"files":{"worker.py":"fix","gone.py":null,"new.py":"moved"},"executable":["new.py"],"patch":"sample","signature":"","public_key":"","payload":"","sbom":null})).unwrap();
         let exercise = |mode: &str| {
-            let pr = json!({"draft":true,"state":"open","html_url":"https://github.com/acme/example/pull/1"});
+            let pr = json!({"draft": mode != "ready","state": if mode=="closed" {"closed"} else {"open"},"html_url":"https://github.com/acme/example/pull/1"});
             let api = |path: &str, body: Option<Value>| {
                 let write = body.is_some();
                 let args = body.unwrap_or_default();
@@ -356,12 +365,12 @@ mod tests {
                     }
                     ("git/commits/base", false) => json!({"tree":{"sha":"original"}}),
                     ("git/trees/original?recursive=1", false) => {
-                        json!({"truncated":mode=="incomplete","tree":[{"path":"app/worker.py","mode":"100755"}]})
+                        json!({"truncated":mode=="incomplete","tree":[{"path":"app/worker.py","mode":"100755"},{"path":"app/gone.py","mode":"100755"}]})
                     }
                     ("git/trees", true) => {
                         assert_eq!(
                             args,
-                            json!({"base_tree":"original","tree":[{"path":"app/worker.py","content":"fix","mode":"100755","type":"blob"}]})
+                            json!({"base_tree":"original","tree":[{"path":"app/gone.py","sha":null,"mode":"100755","type":"blob"},{"path":"app/new.py","content":"moved","mode":"100755","type":"blob"},{"path":"app/worker.py","content":"fix","mode":"100755","type":"blob"}]})
                         );
                         json!({"sha":"updated"})
                     }
@@ -412,6 +421,9 @@ mod tests {
         assert_eq!(created["draft"], true);
         assert_eq!(exercise("retry").unwrap(), created);
         assert_eq!(exercise("moved").unwrap_err(), "base_changed");
+        for mode in ["ready", "closed"] {
+            assert_eq!(exercise(mode).unwrap_err(), "open_draft_required");
+        }
         assert_eq!(
             exercise("incomplete").unwrap_err(),
             "incomplete_source_tree"

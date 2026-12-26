@@ -24,6 +24,7 @@ The work can stay next to the equipment and data. A client can disconnect and la
 | Install another agent | [Software factory](SOFTWARE_FACTORY.md) | Define a role or select and run a reviewed worker. |
 | Repair an approved project | [Factory workflows](FACTORY_WORKFLOWS.md) | Follow an incident through a multi-file change, private checks, signed evidence and optional review branch. |
 | Set device limits | [Hardware and feature flags](FEATURES.md) | Inspect eligibility, container quotas, queue limits and feature overrides. |
+| Follow a complete task | [Factory how-tos](FACTORY_HOWTOS.md) | Run code, build offline, repair a project, check evidence, publish for review, recover or trace a job. |
 | Delegate one software job | [Resident and external requests](SOFTWARE_FACTORY.md#delegate-one-job) | Submit a goal with tests, Python code or an approved project. Check the result, cancel or reconnect. |
 | Monitor software jobs | [Factory console](GUIDE.md#monitor-the-factory) | Check the runtime, inspect timing and results, open dashboards or retry cleanup. |
 | Build a project from source | [Docker, OpenShell or Kata](OPENSHELL.md) | Create a sandbox, build and test a pinned repository, run the worker and verify cleanup. |

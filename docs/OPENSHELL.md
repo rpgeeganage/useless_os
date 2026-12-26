@@ -2,7 +2,7 @@
 
 [Software factory](SOFTWARE_FACTORY.md) · [Agent instructions](../skills/agent-deployment/SKILL.md) · [Policy](POLICY.md) · [Test worker](../examples/factory/worker/worker.py)
 
-**Experimental on main.** The resident agent and paired agents can request a disposable job. Use [`factory.execute`](FACTORY_WORKFLOWS.md) for verified changes, `factory.solve` for a small Python goal with tests, `factory.submit` for a Python or Make project and `sandbox.run` for direct Python when the device enables it. Useless OS manages the environment on **Docker, OpenShell or an optional Kata runtime**. They share the job API. A device selects one runtime at a time. The agent receives no gateway credentials, Docker access or host shell.
+**Experimental on main.** The resident agent and paired agents can request a disposable job. Use [`factory.execute`](FACTORY_WORKFLOWS.md) for verified changes, `factory.solve` for a small Python goal with tests, `factory.submit` for a Python, Make, Rust, Go or Node.js project and `sandbox.run` for direct Python when the device enables it. Useless OS manages the environment on **Docker, OpenShell or an optional Kata runtime**. They share the job API. A device selects one runtime at a time. The agent receives no gateway credentials, Docker access or host shell.
 
 Use the project path for a repository containing a Python worker or a Makefile with the [worker contract](#worker-contract). For a role defined by instructions, use [a skill file](SOFTWARE_FACTORY.md#define-a-role). For a small device without a sandbox runtime, consider a [reviewed native worker](SOFTWARE_FACTORY.md#prepare-a-device-catalog). Switching to native execution requires a separate, explicit selection.
 
@@ -63,6 +63,11 @@ Parse the worker output. Expect `{"tests_run":3,"failures":["test_total"]}`. The
 | --- | --- | --- | --- |
 | `python` | Compile the Python sources | Discover `unittest` tests from the selected directory. Require `worker.py` and at least one executed test. | `python3 -E -s worker.py` |
 | `make` | `make build` | `make test` must succeed and produce an executable file named `worker`. | `./worker` |
+| [`rust`](../examples/factory/projects/rust) | `cargo build --frozen -j1 --bin worker` | `cargo test --frozen -j1` with a committed lockfile | `./target/debug/worker` |
+| [`go`](../examples/factory/projects/go) | `go build -p=1 -buildvcs=false -o worker .` | `go test -p=1 -count=1 ./...` with local toolchain, module proxy and cgo disabled | `./worker` |
+| [`node`](../examples/factory/projects/node) | `node --check worker.js` | `node --test test_worker.js` | `node worker.js` |
+
+[Run all five examples offline](FACTORY_HOWTOS.md#build-a-project-offline) using the optional `toolchains` image target. `sandbox.status.build` lists supported contracts. It cannot confirm which tools are installed in your image. Every project needs Python for preparation. Rust inventory parsing needs Python with `tomllib`. Use small projects that fit the sandbox limits. No package installation happens during a job.
 
 Task text arrives on standard input. Return text or JSON on standard output. Successful tasks return UTF-8 stdout. Build and test logs and failed commands can include stderr. Output is bounded to 32 KiB. Input is bounded to 16 KiB. An exit code alone cannot establish correctness. Keep secrets out of logs and treat worker output as untrusted data.
 

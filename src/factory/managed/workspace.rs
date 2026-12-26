@@ -4,7 +4,13 @@ use super::*;
 use std::collections::BTreeMap;
 
 pub(in crate::factory) type Sources = BTreeMap<String, Option<String>>;
-pub(in crate::factory) type Changes = BTreeMap<String, String>;
+pub(in crate::factory) type Changes = BTreeMap<String, Option<String>>;
+
+#[derive(Deserialize)]
+pub(in crate::factory) struct Snapshot {
+    pub files: Sources,
+    pub executable: Vec<String>,
+}
 
 impl Project {
     pub(in crate::factory) fn snapshot(
@@ -42,10 +48,11 @@ impl<'a> Workspace<'a> {
         archive: &Path,
         paths: &[String],
         changes: &Changes,
-    ) -> Result<Sources, String> {
+        executable: &[String],
+    ) -> Result<Snapshot, String> {
         let client = self.env.client();
         client.upload(&self.env.sandbox, archive, "/workspace/source.tar.gz")?;
-        let input = json!({"paths":paths,"files":changes,"subdir":self.project.subdir}).to_string();
+        let input = json!({"paths":paths,"files":changes,"executable":executable,"subdir":self.project.subdir}).to_string();
         let output = client
             .exec(
                 &self.env.sandbox,
@@ -55,6 +62,38 @@ impl<'a> Workspace<'a> {
             )
             .map_err(|_| "workspace_preparation_failed")?;
         serde_json::from_str(&output).map_err(|_| "workspace_read_failed".into())
+    }
+
+    pub(in crate::factory) fn inventory(&self, built: bool) -> Result<Value, String> {
+        self.env.verify(&config(self.home)?)?;
+        let arg = if built { self.project.output() } else { "" };
+        let out = self
+            .env
+            .client()
+            .exec(
+                &self.env.sandbox,
+                &self.project.cwd(),
+                &[
+                    "python3",
+                    "-I",
+                    "-S",
+                    "-c",
+                    include_str!("inventory.py"),
+                    arg,
+                ],
+                None,
+            )
+            .map_err(|_| "inventory_failed")?;
+        let value: Value = serde_json::from_str(&out).map_err(|_| "invalid_inventory")?;
+        if built
+            && (value["name"] != arg
+                || !value["sha256"]
+                    .as_str()
+                    .is_some_and(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit())))
+        {
+            return Err("invalid_build_digest".into());
+        }
+        Ok(value)
     }
 
     pub(in crate::factory) fn check(&self, step: &str) -> Result<(), String> {

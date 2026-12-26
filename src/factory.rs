@@ -6,6 +6,7 @@ mod managed;
 mod openshell;
 mod solve;
 use crate::{bundle::Bundle, caller, paths, runtime::Runtime, state::Home};
+pub(crate) use jobs::telemetry::retry as retry_telemetry;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -28,6 +29,7 @@ pub(crate) const OPERATOR_ACTIONS: &[&str] = &["factory.monitor", "factory.inter
 pub const ACTIONS: &[&str] = &[
     "factory.discover",
     "factory.execute",
+    "factory.resume",
     "factory.event",
     "factory.artifacts",
     "factory.publish",
@@ -57,6 +59,7 @@ pub const SANDBOX_ACTIONS: &[&str] = &[
 pub(crate) const DELEGATED: &[&str] = &[
     "factory.discover",
     "factory.execute",
+    "factory.resume",
     "factory.event",
     "factory.artifacts",
     "factory.solve",
@@ -72,6 +75,7 @@ pub(crate) fn mutates(action: &str) -> bool {
         action,
         "factory.install"
             | "factory.execute"
+            | "factory.resume"
             | "factory.event"
             | "factory.publish"
             | "factory.solve"
@@ -306,7 +310,7 @@ fn plan(
     text: &str,
 ) -> Result<(Value, Option<Installed>), String> {
     let source: Source = serde_json::from_str(text)
-        .map_err(|_| "supply skill or repo with revision and backend. Managed projects also need build set to python or make".to_string())?;
+        .map_err(|_| "supply skill or repo with revision and backend. Managed projects also need build set to python, make, rust, go or node".to_string())?;
     let dir = directory(home)?;
     if !matches!(source, Source::Project(_)) && dir.join(format!("{name}.box")).exists() {
         return Err("sandbox_name_reserved".into());
@@ -418,7 +422,7 @@ fn step(
             "factory.submit":"Supply a unique job target and JSON text with source (the project above), task, and optional expect. The device builds, tests, runs, and cleans up.",
             "sandbox.run":"With inline Python enabled, supply a unique target and JSON text with python, optional input, tests, and expect.",
             "example":{"tool":"sandbox.run","args":{"target":"answer-demo","text":json!({"python":"print(6 * 7)","expect":"42"}).to_string()}},
-            "poll":"Call factory.status with the same target and a fresh call ID. Use factory.cancel to request cleanup."},
+            "poll":"Call factory.status with the same target and a fresh call ID. For interrupted jobs marked resumable, use factory.resume to recheck the saved change. Use factory.cancel to discard it and request cleanup."},
             "steps":["sandbox.create","factory.build","factory.test","factory.install","factory.run","factory.remove","sandbox.remove"]}).to_string());
     }
     if action == "factory.list" {

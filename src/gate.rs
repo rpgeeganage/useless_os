@@ -1065,6 +1065,16 @@ pub fn complete_with_driver(
     system: &str,
     user: &str,
 ) -> Result<String, GateError> {
+    complete_formatted(home, bundle, system, user, false)
+}
+
+pub(crate) fn complete_formatted(
+    home: &Home,
+    bundle: &Bundle,
+    system: &str,
+    user: &str,
+    json: bool,
+) -> Result<String, GateError> {
     if !bundle.policy.allows_driver(&bundle.llm.driver) {
         return Err(GateError::Denied(format!(
             "llm driver {} is not allowed by policy",
@@ -1074,13 +1084,14 @@ pub fn complete_with_driver(
     if crate::provider::active_mode(home, bundle) == "remote" {
         crate::provider::remote_ready(home, bundle).map_err(GateError::Denied)?;
         let _lock = ModelLock::acquire(home)?;
-        return Ok(llm::openai_complete_with(
+        return Ok(llm::openai_formatted(
             home,
             system,
             user,
             crate::provider::timeout_s(home),
             &crate::provider::endpoint(home, bundle),
             &crate::provider::model_name(home, bundle),
+            json,
         )?);
     }
     if llm::core_driver(&bundle.llm.driver) {

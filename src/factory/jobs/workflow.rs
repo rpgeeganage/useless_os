@@ -13,7 +13,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Work {
     pipeline: String,
@@ -21,8 +21,20 @@ pub(super) struct Work {
     goal: String,
     #[serde(default)]
     files: Changes,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    renames: BTreeMap<String, String>,
     event: Option<String>,
     signal: Option<String>,
+}
+
+// Private job state. Never returned by status, discovery or the console.
+#[derive(Deserialize, Serialize)]
+pub(super) struct Candidate {
+    pub work: Work,
+    files: Changes,
+    executable: Vec<String>,
+    pub profile: String,
+    pub expires_ms: u64,
 }
 
 #[derive(Deserialize)]
@@ -66,6 +78,9 @@ pub(super) struct Spec {
     agents: Agents,
     #[serde(default)]
     events: Vec<String>,
+    #[serde(default)]
+    resumable: bool,
+    cost_per_call_micros: Option<u32>,
     max_attempts: Option<u64>,
     max_agent_calls: Option<u64>,
     timeout_seconds: Option<u64>,
@@ -171,11 +186,31 @@ impl Spec {
             .cloned()
             .collect()
     }
-    fn validate_candidate(&self, files: &Changes) -> Result<(), String> {
-        if files.is_empty() || files.keys().any(|name| !self.editable.contains(name)) {
+    fn validate_candidate(
+        &self,
+        files: &Changes,
+        renames: &BTreeMap<String, String>,
+    ) -> Result<(), String> {
+        if (files.is_empty() && renames.is_empty())
+            || files
+                .keys()
+                .chain(renames.keys())
+                .chain(renames.values())
+                .any(|name| !self.editable.contains(name))
+        {
             return Err("unapproved_change".into());
         }
-        if files.values().any(|s| s.contains('\0')) || json!(files).to_string().len() > 24 * 1024 {
+        let mut seen = std::collections::BTreeSet::new();
+        if renames
+            .keys()
+            .chain(renames.values())
+            .any(|name| files.contains_key(name) || !seen.insert(name))
+        {
+            return Err("overlapping_change".into());
+        }
+        if files.values().flatten().any(|s| s.contains('\0'))
+            || json!(files).to_string().len() > 24 * 1024
+        {
             return Err("invalid_change".into());
         }
         Ok(())
@@ -216,7 +251,7 @@ pub(super) fn discover(home: &Home, bundle: &Bundle) -> Result<Value, String> {
                 continue;
             }
             let overview = match load(home, &name) {
-                Ok((spec, _)) => {
+                Ok((spec, digest)) => {
                     let agents = c.active("factory-generation") && allowed("mind.ask");
                     let validation = if !agents
                         && (spec.agents.planner.is_some() || spec.agents.reviewer.is_some())
@@ -225,7 +260,7 @@ pub(super) fn discover(home: &Home, bundle: &Bundle) -> Result<Value, String> {
                     } else {
                         managed::validate_job(home, bundle, Some(&spec.source))
                     };
-                    json!({"editable":spec.editable,"max_attempts":spec.attempts(),"max_agent_calls":spec.calls(),"timeout_seconds":spec.seconds(),
+                    json!({"workflow_sha256":digest,"resumable":spec.resumable && allowed("factory.resume"),"cost_per_call_micros":spec.cost_per_call_micros,"editable":spec.editable,"github":managed::github_path(&spec.source.repo),"build":spec.source.build_name(),"max_attempts":spec.attempts(),"max_agent_calls":spec.calls(),"timeout_seconds":spec.seconds(),
                     "requirements":validation.err(),"builder":agents && spec.agents.builder.is_some(),
                     "events":if agents && allowed("factory.event"){spec.events.clone()}else{vec![]},
                     "publish":allowed("factory.publish") && spec.publish.as_ref().is_some_and(delivery::authorized)})
@@ -253,6 +288,7 @@ impl Work {
                     .is_some_and(|s| !s.trim().is_empty() && s.len() <= 4096)
                 && work.goal.is_empty()
                 && work.files.is_empty()
+                && work.renames.is_empty()
         } else {
             work.event.is_none()
                 && work.signal.is_none()
@@ -292,20 +328,27 @@ impl Work {
             }
             c.allows(tool)?;
         }
-        if self.files.is_empty() {
+        let proposed = !self.files.is_empty() || !self.renames.is_empty();
+        if !proposed {
             if spec.agents.builder.is_none() {
                 return Err("proposed_files_required".into());
             }
         } else {
-            spec.validate_candidate(&self.files)?;
+            spec.validate_candidate(&self.files, &self.renames)?;
         }
-        if self.files.is_empty() || spec.agents.planner.is_some() || spec.agents.reviewer.is_some()
-        {
+        if !proposed || spec.agents.planner.is_some() || spec.agents.reviewer.is_some() {
             integrations::check_agents(home, bundle)?;
         }
         managed::validate_job(home, bundle, Some(&spec.source))
     }
 
+    pub(super) fn check_recovery(&self, job: &Job, home: &Home) -> Result<(), String> {
+        let (spec, hash) = load(home, &self.pipeline)?;
+        if !spec.resumable || job.report["workflow_sha256"] != hash {
+            return Err("workflow_changed".into());
+        }
+        Ok(())
+    }
     pub(super) fn bind(&self, job: &mut Job, home: &Home) -> Result<(), String> {
         let (spec, hash) = load(home, &self.pipeline)?;
         job.report["pipeline"] = json!(self.pipeline);
@@ -327,6 +370,12 @@ impl Work {
             return Err("workflow_changed".into());
         }
         let tmp = tempfile::tempdir().map_err(super::error)?;
+        let expires_ms = job
+            .candidate
+            .as_ref()
+            .map(|c| c.expires_ms)
+            .unwrap_or_else(|| super::now() + spec.seconds() * 1000);
+        let calls = job.report["agent_calls"].as_u64().unwrap_or_default();
         let mut run = Run {
             work: self,
             job,
@@ -335,7 +384,9 @@ impl Work {
             dir,
             spec: &spec,
             start: Instant::now(),
-            calls: 0,
+            calls,
+            expires_ms,
+            executable: vec![],
             archive: &tmp.path().join("source.tar.gz"),
         };
         let result = run.execute();
@@ -355,12 +406,16 @@ struct Run<'a> {
     spec: &'a Spec,
     start: Instant,
     calls: u64,
+    expires_ms: u64,
+    executable: Vec<String>,
     archive: &'a Path,
 }
 
 impl Run<'_> {
     fn checkpoint(&self) -> Result<(), String> {
-        if self.start.elapsed() > Duration::from_secs(self.spec.seconds()) {
+        if super::now() >= self.expires_ms
+            || self.start.elapsed() > Duration::from_secs(self.spec.seconds())
+        {
             return Err("time_budget_exhausted".into());
         }
         if load(self.home, &self.work.pipeline)?.1 != self.job.report["workflow_sha256"] {
@@ -379,6 +434,10 @@ impl Run<'_> {
         }
         self.calls += 1;
         self.job.report["agent_calls"] = json!(self.calls);
+        if let Some(rate) = self.spec.cost_per_call_micros {
+            self.job.report["estimated_cost_micros"] = json!(self.calls * u64::from(rate));
+        }
+        self.job.save()?;
         let out = integrations::ask(self.home, self.bundle, agent, role, input)?;
         if role != "review" || out["approve"] == true {
             self.job.note(role, "completed");
@@ -408,12 +467,17 @@ impl Run<'_> {
             .spec
             .source
             .snapshot(self.home, self.bundle, self.archive)?;
+        if self.job.candidate.is_some() && self.job.report["source_sha256"] != digest {
+            return Err("source_changed".into());
+        }
         self.job.report["source_sha256"] = json!(digest);
         self.job.note("source", "pinned");
         self.fresh()?;
         self.stage("inspect")?;
         let env = Workspace::open(self.home, self.dir, &self.job.sandbox, &self.spec.source)?;
-        let inputs = env.prepare(self.archive, &self.spec.inputs(), &Changes::new())?;
+        let snapshot = env.prepare(self.archive, &self.spec.inputs(), &Changes::new(), &[])?;
+        self.executable = snapshot.executable;
+        let inputs = snapshot.files;
         for (name, digest) in &self.spec.pinned_files {
             if inputs
                 .get(name)
@@ -446,12 +510,12 @@ impl Run<'_> {
         Ok(inputs)
     }
 
-    fn verify(&mut self, changes: &Changes) -> Result<(), String> {
+    fn verify(&mut self, changes: &Changes) -> Result<Value, String> {
         // Reconstruct from pinned bytes, not the builder's working directory.
         self.fresh()?;
         self.stage("prepare")?;
         let env = Workspace::open(self.home, self.dir, &self.job.sandbox, &self.spec.source)?;
-        env.prepare(self.archive, &[], changes)?;
+        env.prepare(self.archive, &[], changes, &self.executable)?;
         self.job.note("prepare", "completed");
         for check in ["build", "test"] {
             self.stage(check)?;
@@ -465,7 +529,7 @@ impl Run<'_> {
             self.fresh()?;
             self.stage("prepare")?;
             let env = Workspace::open(self.home, self.dir, &self.job.sandbox, &self.spec.source)?;
-            env.prepare(self.archive, &[], changes)?;
+            env.prepare(self.archive, &[], changes, &self.executable)?;
             self.job.note("prepare", "completed");
             self.stage(check)?;
             env.check(check)?;
@@ -477,9 +541,11 @@ impl Run<'_> {
         self.fresh()?;
         self.stage("holdout")?;
         let env = Workspace::open(self.home, self.dir, &self.job.sandbox, &self.spec.source)?;
-        env.prepare(self.archive, &[], changes)?;
+        env.prepare(self.archive, &[], changes, &self.executable)?;
+        let mut inventory = env.inventory(false)?;
         self.checkpoint()?;
         env.check("build")?;
+        inventory["output"] = env.inventory(true)?;
         for case in &self.spec.holdouts {
             self.checkpoint()?;
             if !matches_output(&env.evaluate(&case.input)?, &case.expect) {
@@ -487,13 +553,16 @@ impl Run<'_> {
             }
         }
         self.job.note("holdout", "passed");
-        self.retire()
+        self.retire()?;
+        Ok(inventory)
     }
 
     fn execute(&mut self) -> Result<String, String> {
         let inputs = self.inspect()?;
         let task = json!({"goal":self.work.goal,"event":self.work.event,"signal":self.work.signal,"source":inputs,"editable":self.spec.editable});
-        let plan = if let Some(agent) = &self.spec.agents.planner {
+        let plan = if self.job.candidate.is_some() {
+            self.job.report["plan"].clone()
+        } else if let Some(agent) = &self.spec.agents.planner {
             let result = self.ask(agent, "plan", &task)?;
             let plan = result["plan"]
                 .as_str()
@@ -505,10 +574,18 @@ impl Run<'_> {
             Value::Null
         };
         let mut files = self.work.files.clone();
+        let mut renames = self.work.renames.clone();
+        let original_modes = self.executable.clone();
         let mut failed = Value::Null;
-        for attempt in 1..=self.spec.attempts() {
+        let first = self.job.report["attempt"].as_u64().unwrap_or(1);
+        for attempt in first..=self.spec.attempts() {
             self.job.report["attempt"] = json!(attempt);
-            if files.is_empty() || attempt > 1 {
+            self.executable = original_modes.clone();
+            if let Some(candidate) = &self.job.candidate {
+                files = candidate.files.clone();
+                renames.clear();
+                self.executable = candidate.executable.clone();
+            } else if (files.is_empty() && renames.is_empty()) || attempt > 1 {
                 let builder = self
                     .spec
                     .agents
@@ -517,15 +594,53 @@ impl Run<'_> {
                     .ok_or("builder_required")?;
                 let prompt = json!({"task":task,"plan":plan,"previous":files,"failed":failed});
                 let output = self.ask(builder, "implement", &prompt)?;
-                files = serde_json::from_value(output["files"].clone())
+                files = serde_json::from_value(output.get("files").cloned().unwrap_or(json!({})))
                     .map_err(|_| "invalid_change")?;
+                renames =
+                    serde_json::from_value(output.get("renames").cloned().unwrap_or(json!({})))
+                        .map_err(|_| "invalid_change")?;
             }
-            self.spec.validate_candidate(&files)?;
-            files.retain(|name, text| inputs.get(name).and_then(Option::as_ref) != Some(text));
+            self.spec.validate_candidate(&files, &renames)?;
+            for (old, new) in &renames {
+                let content = inputs
+                    .get(old)
+                    .and_then(Option::as_ref)
+                    .ok_or("rename_source_missing")?;
+                if inputs.get(new).is_none_or(Option::is_some) {
+                    return Err("rename_target_exists".into());
+                }
+                if original_modes.contains(old) {
+                    self.executable.push(new.clone());
+                }
+                files.insert(new.clone(), Some(content.clone()));
+                files.insert(old.clone(), None);
+            }
+            if files.iter().any(|(name, value)| {
+                value.is_none() && inputs.get(name).is_none_or(Option::is_none)
+            }) {
+                return Err("delete_source_missing".into());
+            }
+            files.retain(|name, text| inputs.get(name) != Some(text));
             if files.is_empty() {
                 return Err("empty_change".into());
             }
-            let outcome = self.verify(&files).and_then(|_| {
+            self.spec.validate_candidate(&files, &BTreeMap::new())?;
+            if self.spec.resumable {
+                self.job.candidate = Some(Candidate {
+                    work: self.work.clone(),
+                    files: files.clone(),
+                    executable: self.executable.clone(),
+                    profile: self.job.profile.clone(),
+                    expires_ms: self.expires_ms,
+                });
+                self.job.save()?;
+            }
+            let verified = self.verify(&files);
+            // A reviewer call, correction or signature must never be replayed.
+            if self.job.candidate.take().is_some() {
+                self.job.save()?;
+            }
+            let outcome = verified.and_then(|inventory| {
                 if let Some(agent) = &self.spec.agents.reviewer {
                     let answer = self.ask(
                         agent,
@@ -536,12 +651,18 @@ impl Run<'_> {
                         return Err("review_failed".into());
                     }
                 }
-                Ok(())
+                Ok(inventory)
             });
             match outcome {
-                Ok(()) => {
+                Ok(inventory) => {
                     self.stage("attest")?;
-                    evidence::store(self.home, self.bundle, self.job, self.spec, &inputs, &files)?;
+                    let change = evidence::Change {
+                        inputs: &inputs,
+                        files: &files,
+                        executable: &self.executable,
+                        inventory,
+                    };
+                    evidence::store(self.home, self.bundle, self.job, self.spec, change)?;
                     self.job.report["verification"] = json!("passed");
                     self.job.note("attest", "signed");
                     return Ok("verified".into());

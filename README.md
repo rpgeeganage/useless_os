@@ -25,9 +25,11 @@ On current `main`, agents can [discover the target and its capabilities](docs/DE
 
 **[Agent software factory](docs/SOFTWARE_FACTORY.md) · Experimental on main.** Ask the computer to fix a bug in an approved project. A resident or paired agent can call `factory.discover`, submit a goal or changed files with `factory.execute` and come back for a verified patch. [Follow a refund bug](docs/FACTORY_WORKFLOWS.md) through a failed hidden check, a second attempt, signed evidence and an optional review branch. An alert can start diagnosis. Publication is a separate decision.
 
-For a single task, [generate a Python worker](docs/SOFTWARE_FACTORY.md#ask-for-an-implementation) with `factory.solve`, run supplied Python with `sandbox.run` or build and test an approved Python or Make project with `factory.submit`. Check `factory.status` or use the [reference client](examples/factory/submit.py). Direct Python and model generation each require opt-in.
+For a single task, [generate a Python worker](docs/SOFTWARE_FACTORY.md#ask-for-an-implementation) with `factory.solve`, run supplied Python with `sandbox.run` or build and test an approved Python, Make, Rust, Go or Node.js project with `factory.submit`. Check `factory.status` or use the [reference client](examples/factory/submit.py). Direct Python and model generation each require opt-in.
 
 **One runtime, different hardware.** [Feature flags and capacity](docs/FEATURES.md) adapt work to a device or container. Small boards can delegate sandbox work to a gateway. Larger hosts can run up to four jobs across enrollments. Choose [Docker, OpenShell or the experimental Kata adapter](docs/OPENSHELL.md#prepare-the-device). Live Kata and physical Pi validation remain pending. The [non-commercial license](LICENSE) applies to every configuration.
+
+[Browse the factory how-tos](https://useless-os.github.io/how-to/) or [read them in this checkout](docs/FACTORY_HOWTOS.md). Try the [local model trial](docs/FACTORY_HOWTOS.md#delegate-a-fix-to-a-local-model), verify the [worker and dependency inventory](docs/FACTORY_HOWTOS.md#inspect-the-signed-patch), [recover an interrupted check](docs/FACTORY_HOWTOS.md#recover-an-interrupted-job) or [prepare a GitHub draft](docs/FACTORY_HOWTOS.md#turn-an-issue-into-a-draft).
 
 Start with the [software factory skill](skills/software-factory/SKILL.md). Operators can [follow jobs in the console](docs/GUIDE.md#monitor-the-factory), check the runtime, open dashboards and retry cleanup without seeing private code or output.
 

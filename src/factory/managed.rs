@@ -29,7 +29,12 @@ const MAX_SOURCE: u64 = 24 * 1024 * 1024;
 enum Builder {
     Python,
     Make,
+    Rust,
+    Go,
+    Node,
 }
+
+const BUILDERS: &[&str] = &["python", "make", "rust", "go", "node"];
 
 pub(super) trait Engine {
     fn check(&self) -> Result<(), String>;
@@ -223,7 +228,7 @@ pub(super) fn lookup(home: &Home, repo: &str) -> Option<Value> {
         return None;
     }
     Some(
-        json!({"status":"revision_required","repo":repo,"backend":cfg.backend,"build":["python","make"],
+        json!({"status":"revision_required","repo":repo,"backend":cfg.backend,"build":BUILDERS,
         "next":"Plan again with repo, full revision, the returned backend, build, and optional subdir."}),
     )
 }
@@ -318,6 +323,17 @@ impl Project {
             format!("{ROOT}/{}", self.subdir)
         }
     }
+    pub(in crate::factory) fn build_name(&self) -> Value {
+        json!(self.build)
+    }
+    fn output(&self) -> &'static str {
+        match self.build {
+            Builder::Python => "worker.py",
+            Builder::Make | Builder::Go => "worker",
+            Builder::Rust => "target/debug/worker",
+            Builder::Node => "worker.js",
+        }
+    }
     fn command(&self, action: &str) -> &'static [&'static str] {
         match (&self.build, action) {
             (Builder::Python, "factory.build") => {
@@ -327,7 +343,63 @@ impl Project {
             (Builder::Python, "factory.run") => &["python3", "-E", "-s", "worker.py"],
             (Builder::Make, "factory.build") => &["make", "build"],
             (Builder::Make, "factory.test") => &["make", "test"],
-            (Builder::Make, "factory.run") => &["./worker"],
+            (Builder::Rust, "factory.build") => &[
+                "env",
+                "CARGO_HOME=/tmp/cargo",
+                "CARGO_INCREMENTAL=0",
+                "CARGO_PROFILE_DEV_DEBUG=0",
+                "cargo",
+                "build",
+                "--frozen",
+                "-j1",
+                "--bin",
+                "worker",
+            ],
+            (Builder::Rust, "factory.test") => &[
+                "env",
+                "CARGO_HOME=/tmp/cargo",
+                "CARGO_INCREMENTAL=0",
+                "CARGO_PROFILE_DEV_DEBUG=0",
+                "cargo",
+                "test",
+                "--frozen",
+                "-j1",
+            ],
+            (Builder::Rust, "factory.run") => &["./target/debug/worker"],
+            (Builder::Go, "factory.build") => &[
+                "env",
+                "GOCACHE=/tmp/go-cache",
+                "GOPATH=/tmp/go",
+                "GOTMPDIR=/workspace",
+                "GOTOOLCHAIN=local",
+                "GOPROXY=off",
+                "CGO_ENABLED=0",
+                "go",
+                "build",
+                "-p=1",
+                "-buildvcs=false",
+                "-o",
+                "worker",
+                ".",
+            ],
+            (Builder::Go, "factory.test") => &[
+                "env",
+                "GOCACHE=/tmp/go-cache",
+                "GOPATH=/tmp/go",
+                "GOTMPDIR=/workspace",
+                "GOTOOLCHAIN=local",
+                "GOPROXY=off",
+                "CGO_ENABLED=0",
+                "go",
+                "test",
+                "-p=1",
+                "-count=1",
+                "./...",
+            ],
+            (Builder::Node, "factory.build") => &["node", "--check", "worker.js"],
+            (Builder::Node, "factory.test") => &["node", "--test", "test_worker.js"],
+            (Builder::Node, "factory.run") => &["node", "worker.js"],
+            (Builder::Make | Builder::Go, "factory.run") => &["./worker"],
             _ => unreachable!(),
         }
     }
@@ -639,7 +711,7 @@ pub(super) fn execute(
                 .unwrap_or_else(|| "connected".into()),
         };
         return Ok(
-            json!({"backend":config.as_ref().ok().map(|cfg|cfg.backend),"status":status,"build":["python","make"],"inline_python":capacity.allows("sandbox.run").is_ok() && bundle.policy.allows("sandbox.run") && config.as_ref().is_ok_and(|c|c.inline_python),
+            json!({"backend":config.as_ref().ok().map(|cfg|cfg.backend),"status":status,"build":BUILDERS,"inline_python":capacity.allows("sandbox.run").is_ok() && bundle.policy.allows("sandbox.run") && config.as_ref().is_ok_and(|c|c.inline_python),
              "generate_python":capacity.allows("factory.solve").is_ok() && bundle.policy.allows("factory.solve") && config.as_ref().is_ok_and(|c|c.generate_python),"model_mode":crate::provider::active_mode(home,bundle),
              "jobs_eligible":capacity.active("factory-jobs"),"parallel_jobs":capacity.parallel_jobs,"queue_capacity":capacity.queue_capacity,"projects":projects,"next":"factory.plan","native_fallback":false}),
         );
@@ -710,19 +782,19 @@ pub(super) fn execute(
             env.phase = Phase::Testing;
             env.save(&path)?;
             let output = gw.exec(&env.sandbox, &project.cwd(), project.command(action), None);
-            if project.build == Builder::Make {
+            if !matches!(project.build, Builder::Node | Builder::Python) {
                 output.and_then(|msg| {
                     gw.exec(
                         &env.sandbox,
                         &project.cwd(),
-                        &["test", "-f", "worker"],
+                        &["test", "-f", project.output()],
                         None,
                     )
                     .and_then(|_| {
                         gw.exec(
                             &env.sandbox,
                             &project.cwd(),
-                            &["test", "-x", "worker"],
+                            &["test", "-x", project.output()],
                             None,
                         )
                     })

@@ -53,7 +53,7 @@ fn lines(out: &mut String, sign: char, text: &str) {
     }
 }
 
-fn patch(prefix: &str, inputs: &Sources, files: &Changes) -> String {
+fn patch(prefix: &str, inputs: &Sources, files: &Changes, executable: &[String]) -> String {
     let mut result = String::new();
     for (name, text) in files {
         let path = if prefix.is_empty() {
@@ -63,8 +63,21 @@ fn patch(prefix: &str, inputs: &Sources, files: &Changes) -> String {
         };
         let old = inputs.get(name).and_then(|s| s.as_deref());
         result.push_str(&format!("diff --git a/{path} b/{path}\n"));
+        let mode = if executable.contains(name) {
+            "100755"
+        } else {
+            "100644"
+        };
+        let removed = text.is_none();
+        let text = text.as_deref().unwrap_or_default();
+        if removed {
+            result.push_str(&format!("deleted file mode {mode}\n"));
+            if old == Some("") {
+                continue;
+            }
+        }
         if old.is_none() {
-            result.push_str("new file mode 100644\n");
+            result.push_str(&format!("new file mode {mode}\n"));
             if text.is_empty() {
                 continue;
             }
@@ -80,8 +93,13 @@ fn patch(prefix: &str, inputs: &Sources, files: &Changes) -> String {
                 format!("1,{}", value.lines().count())
             }
         };
+        let dst = if removed {
+            "/dev/null".to_string()
+        } else {
+            format!("b/{path}")
+        };
         result.push_str(&format!(
-            "+++ b/{path}\n@@ -{} +{} @@\n",
+            "+++ {dst}\n@@ -{} +{} @@\n",
             range(before),
             range(text)
         ));
@@ -95,6 +113,8 @@ fn patch(prefix: &str, inputs: &Sources, files: &Changes) -> String {
 pub(super) struct Artifact {
     pub patch: String,
     pub files: Changes,
+    #[serde(default)]
+    pub executable: Vec<String>,
     sbom: Value,
     payload: String,
     signature: String,
@@ -125,23 +145,59 @@ fn identity(job: &Job) -> Value {
         "source_sha256":r["source_sha256"]})
 }
 
+pub(super) struct Change<'a> {
+    pub inputs: &'a Sources,
+    pub files: &'a Changes,
+    pub executable: &'a [String],
+    pub inventory: Value,
+}
+
 pub(super) fn store(
     home: &Home,
     bundle: &Bundle,
     job: &mut Job,
     spec: &Spec,
-    inputs: &Sources,
-    files: &Changes,
+    change: Change<'_>,
 ) -> Result<(), String> {
-    let patch = patch(&spec.source.subdir, inputs, files);
-    let components=files.iter().map(|(name,text)|json!({
+    let Change {
+        inputs,
+        files,
+        executable,
+        inventory,
+    } = change;
+    let executable = executable
+        .iter()
+        .filter(|s| files.contains_key(*s))
+        .cloned()
+        .collect::<Vec<_>>();
+    let patch = patch(&spec.source.subdir, inputs, files, &executable);
+    let mut components = files
+        .iter()
+        .filter_map(|(name, text)| {
+            text.as_ref().map(|text|json!({
         "type":"file","name":name,"hashes":[{"alg":"SHA-256","content":hash(text.as_bytes())}]
-    })).collect::<Vec<_>>();
-    let sbom =
-        json!({"bomFormat":"CycloneDX","specVersion":"1.6","version":1,"components":components});
+    }))
+        })
+        .collect::<Vec<_>>();
+    let dependencies = inventory["packages"]
+        .as_array()
+        .ok_or("invalid_inventory")?;
+    for pkg in dependencies {
+        components.push(json!({"type":"library","name":pkg[0],"version":pkg[1],
+            "properties":[{"name":"useless.os:source","value":pkg[2]}]}));
+    }
+    let output = &inventory["output"];
+    let sbom = json!({"bomFormat":"CycloneDX","specVersion":"1.6","version":1,
+        "metadata":{"component":{"type":"file","name":output["name"],"hashes":[{"alg":"SHA-256","content":output["sha256"]}]}},
+        "components":components,
+        "properties":[{"name":"useless.os:inventory","value":"Declared dependencies and acceptance worker"},{"name":"useless.os:partial","value":inventory["partial"].to_string()}]});
+    job.report["dependency_count"] = json!(dependencies.len());
+    job.report["inventory_partial"] = inventory["partial"].clone();
+    job.report["worker_sha256"] = output["sha256"].clone();
     let artifact_sha256 = hash(patch.as_bytes());
     let payload=json!({"kind":"useless.os/verified-change","job":identity(job),"source":spec.source,
         "policy_sha256":bundle.policy_hash,"runtime_sha256":job.profile,"artifact_sha256":artifact_sha256,
+        "executable":executable,"worker":output,"dependency_inputs":inventory["sources"],
         "files_sha256":hash(&serde_json::to_vec(files).map_err(error)?),
         "sbom_sha256":hash(sbom.to_string().as_bytes()),"passed":true,
         "attempt":job.report["attempt"],"steps":job.report["steps"]}).to_string();
@@ -149,6 +205,7 @@ pub(super) fn store(
     let record = Artifact {
         patch,
         files: files.clone(),
+        executable,
         sbom,
         signature: hex::encode(signer.sign(payload.as_bytes()).to_bytes()),
         public_key: hex::encode(signer.verifying_key().to_bytes()),
@@ -191,6 +248,12 @@ pub(super) fn verified(home: &Home, job: &Job) -> Result<Artifact, String> {
     let signed: Value = serde_json::from_str(&a.payload).map_err(error)?;
     if a.public_key != hex::encode(trusted.to_bytes())
         || signed["job"] != identity(job)
+        || signed
+            .get("executable")
+            .map_or(!a.executable.is_empty(), |list| {
+                list != &json!(a.executable)
+            })
+        || signed["worker"]["sha256"] != r["worker_sha256"]
         || signed["artifact_sha256"] != r["artifact_sha256"]
         || signed["artifact_sha256"] != hash(a.patch.as_bytes())
         || signed["files_sha256"] != hash(&serde_json::to_vec(&a.files).map_err(error)?)

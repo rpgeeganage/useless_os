@@ -262,7 +262,7 @@ pub(in crate::factory) fn execute(
     let links = interfaces(home);
     let capacity = crate::capacity::current(home);
     Ok(json!({
-        "jobs": jobs,
+        "jobs": jobs, "telemetry_pending":super::telemetry::pending(home),
         "tier":capacity.tier, "parallel_jobs":capacity.parallel_jobs,"queue_capacity":capacity.queue_capacity,
         "environments": environments,
         "observed_ms": now(),

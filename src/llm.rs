@@ -696,6 +696,18 @@ pub fn openai_complete_with(
     base: &str,
     model: &str,
 ) -> Result<String, LlmError> {
+    openai_formatted(home, system, user, timeout_s, base, model, false)
+}
+
+pub(crate) fn openai_formatted(
+    home: &crate::state::Home,
+    system: &str,
+    user: &str,
+    timeout_s: u64,
+    base: &str,
+    model: &str,
+    json: bool,
+) -> Result<String, LlmError> {
     if base.trim().is_empty() {
         return Err(LlmError::Runtime(
             "provider endpoint is not configured".into(),
@@ -717,15 +729,18 @@ pub fn openai_complete_with(
         return Err(LlmError::Runtime("provider key is not configured".into()));
     }
     let endpoint = format!("{}/chat/completions", base.trim_end_matches('/'));
-    let body = serde_json::json!({
+    let mut body = serde_json::json!({
         "model": model,
-        "temperature": 0.2,
-        "max_tokens": 512,
+        "temperature": if json {0.0} else {0.2},
+        "max_tokens": if json {1536} else {512},
         "messages": [
             {"role": "system", "content": system},
             {"role": "user", "content": user}
         ]
     });
+    if json {
+        body["response_format"] = serde_json::json!({"type":"json_object"});
+    }
     let mut command = Command::new("curl");
     command
         .arg("-sS")

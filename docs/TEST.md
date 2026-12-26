@@ -38,6 +38,8 @@ python3 -B examples/bench/client.py --dry-run
 
 Run `python3 -B -m unittest discover -s tests -p 'test_factory.py'` for client routing and incident redelivery. The [workflow smoke test](FACTORY_WORKFLOWS.md#try-the-refund-example) exercises real disposable sandboxes, A2C caller boundaries and local Git with scripted A2A and OTLP services. Use [runtime checks](OPENSHELL.md#verify-a-live-deployment) separately for retained builds and failure paths. The GitHub adapter uses simulated API responses in the Rust suite.
 
+Use the [factory how-tos](FACTORY_HOWTOS.md) to reproduce offline builder and isolation checks, the local model trial and an optional local collector run. The workflow test also stops its own CLI during verification, checks recovery and verifies selective retry after a transient telemetry failure. The live GitHub command is separate and can create public history. Keep it out of automatic tests.
+
 ### Check the web console
 
 The [browser test](../tests/console.cjs) opens a disposable loopback device with the stub driver. It checks all seven views at five widths, reads a sample file, checks a missing report and simulates a provider key failure. Synthetic jobs exercise dashboard links, feature flags, runtime selection, verification, telemetry, filtering, pause and cleanup. Reproduce the [factory runtime checks](OPENSHELL.md#verify-a-live-deployment) separately. It uses synthetic credentials and intercepts provider writes. Linux CI runs it with Node and Chrome. For a local run set `CHROME_BIN` to your Chrome executable.
