@@ -11,8 +11,9 @@ The [sample worker](../examples/factory/refunds/worker.py) sums positive sales. 
 From a checkout with Cargo, Git, Python 3, curl and a prepared [local engine](OPENSHELL.md#local-docker), run the [smoke test](../scripts/workflow_smoke.py). Use the name of a preloaded, reviewed image on that engine.
 
 ```sh
-cargo build --locked
-python3 -B scripts/workflow_smoke.py --backend docker --image useless-worker:local
+cargo build --locked --bin useless --example verify_factory
+python3 -B scripts/workflow_smoke.py --backend docker --image useless-worker:local \
+  --verifier target/debug/examples/verify_factory
 ```
 
 This creates a temporary device, Git repository and bare destination. It checks a two-file fix, tampered evidence, a scoped branch, an incident with a failed first attempt and a successful repair, plus access from two enrolled clients. The A2A specialists and OTLP collector are scripted loopback fixtures. The sandbox and Git operations are real. No public repository, model account or monitoring service is needed.
@@ -21,9 +22,10 @@ This creates a temporary device, Git repository and bare destination. It checks 
 
 Use the intended enrollment for every step. Check `GET /a2c/tools`, then `factory.discover` and `sandbox.status`. Require a listed pipeline, no unmet requirements, a connected engine and positive job capacity. Check `editable`, `builder`, `max_attempts`, `max_agent_calls` and `timeout_seconds`. A listed builder still needs a working model or specialist. No endpoint credentials, private cases or expected answers appear in discovery.
 
-The [reference client](../examples/factory/submit.py) expects `USELESS_OS_TOKEN_FILE` to point to a private file containing the enrolled token. `USELESS_OS_URL` defaults to `http://127.0.0.1:8787`. Use HTTPS or a loopback tunnel. For the sample pipeline below, an external agent can supply the implementation itself.
+Use the [agent task index](../src/factory/tasks.json) to select the skill and required actions. The [reference client](../examples/factory/submit.py) accepts `USELESS_OS_PROFILE` for a verified named pairing. Alternatively set `USELESS_OS_TOKEN_FILE` to point to a private file containing the enrolled token. `USELESS_OS_URL` defaults to `http://127.0.0.1:8787`. Use HTTPS or a loopback tunnel. For the sample pipeline below, an external agent can supply the implementation itself.
 
 ```sh
+python3 -B examples/factory/submit.py --preflight
 python3 -B examples/factory/submit.py --discover
 python3 -B examples/factory/submit.py fix-refunds --wait 0 <<'JSON'
 {"pipeline":"refunds","goal":"Count sales and refunds.","files":{"worker.py":"from amounts import total\nimport sys\nif __name__ == '__main__':\n    print(total(map(int, sys.stdin.read().split())))\n","amounts.py":"def total(items):\n    return sum(items)\n"}}
@@ -126,6 +128,16 @@ The adapter supplies `factory.event` with the fixed pipeline, event and signal. 
 
 ## Inspect signed evidence
 
+A paired agent can [verify a signed packet offline](../skills/verify-change/SKILL.md). After the first verified change a trusted local agent can obtain `provenance_public_key` over a separate channel with `useless do factory.discover`. Pin that public value to the intended device. Missing or changed keys require reconciliation. Never expose the private key.
+
+```sh
+cargo build --locked --offline --example verify_factory
+python3 -B examples/factory/submit.py "${JOB:?Set JOB}" --evidence |
+  target/debug/examples/verify_factory "${JOB:?Set JOB}" "${FACTORY_PUBLIC_KEY:?Set trusted key}"
+```
+
+A successful check binds the signed payload to the requested job, patch, file map, inventory and recorded worker fingerprint. Compare its scope, submission time, request, source and pipeline fingerprints against the expected work. The packet can include private code. Do not log or publish it. The verifier does not execute the patch or reconstruct the worker.
+
 The first verified change creates `factory/provenance.key`. Protect and back up this private signing key. Its loss prevents reading previously signed records through the verification API. The manifest includes the exact UTF-8 `payload` string, an Ed25519 signature and a public key, both hex-encoded. Independent consumers should pin the device public key out of band, verify the exact payload bytes, then compare the SHA-256 of the patch. The returned key alone cannot establish the signer’s identity.
 
 The signed payload binds the job scope, source, workflow, runtime settings, policy, steps, attempt and digests of the patch, changed files and SBOM. The [CycloneDX inventory](https://cyclonedx.org/docs/1.6/json/) lists the remaining changed sources, the acceptance worker and declared dependencies. The service fingerprints the selected worker after a clean build, before the independent examples run. The worker can be a script or a binary. The signed payload records its digest, executable paths and input manifest hashes. It omits the binary itself.
@@ -143,7 +155,7 @@ Publication is optional. Configure one destination under `spec` before starting 
     callers: [operator]
 ```
 
-For a local archive select a trusted bare Git repository corresponding to that exact snapshot. For approved public GitHub sources replace `git` with `github: owner/repo` matching the source. Use a simple base branch name. Install `gh` on the service path, allow `api.github.com` and `codeload.github.com` under `net.fetch`, and restrict `factory/github.token` to the service. Use a repository-scoped token with only the permissions needed to write contents and open pull requests. Review repository automation first. Creating a branch or draft PR can trigger external workflows.
+For a local archive select a trusted bare Git repository corresponding to that exact snapshot. For approved public GitHub sources replace `git` with `github` set to the exact repository slug from the source. Use a simple base branch name. Install `gh` on the service path, allow `api.github.com` and `codeload.github.com` under `net.fetch`, and restrict `factory/github.token` to the service. Use a repository-scoped token with only the permissions needed to write contents and open pull requests. Review repository automation first. Creating a branch or draft PR can trigger external workflows.
 
 After checking the patch use `factory.publish` with the job name and **the exact patch digest** as text, or `python3 -B examples/factory/submit.py fix-refunds --publish "$PATCH_SHA256"` as an authorized enrollment. Publication verifies the evidence and current configuration, checks the pinned base, then creates a separate branch or [draft GitHub pull request](https://docs.github.com/en/rest/pulls/pulls). Repeated successful requests return the receipt. A changed base, conflicting branch or existing closed or non-draft pull request blocks new publication. A saved publication receipt describes the earlier action. Recheck GitHub for current state. Recheck remote state after an interrupted request. There is no automatic merge, force push or production deployment.
 
@@ -151,11 +163,15 @@ After checking the patch use `factory.publish` with the job name and **the exact
 
 The [issue client](../examples/factory/issue.py) uses the caller’s `gh` to read an open issue on the pipeline’s approved public GitHub repository. The job name binds the issue, pipeline digest and input. It verifies the returned patch digest against the report and signed payload. Run [the local tests](FACTORY_HOWTOS.md#turn-an-issue-into-a-draft) first. With a named device enrollment and an authorized review destination, the following live command requests a draft. Omit `--draft` to stop after verification. Reading the issue still contacts GitHub.
 
+Use [preflight](../skills/factory-preflight/SKILL.md) to select the requested pipeline with a `github` source, empty `issue_blockers` and `draft_eligible: true`. Set `PIPELINE` to that name and `ISSUE` to the actual selected open issue number or URL. The bundled `refunds` pipeline uses a local archive. An HTTP 404 can mean a missing issue or insufficient GitHub read access. The [issue skill](../skills/github-issue/SKILL.md) stops before submitting in either case.
+
 ```sh
-python3 -B -m examples.factory.issue refunds 'OWNER/REPO#123' --draft
+python3 -B -m examples.factory.issue "${PIPELINE:?Set PIPELINE}" "${ISSUE:?Set ISSUE}" --draft
 ```
 
 ## Export telemetry
+
+For individual jobs use [factory-observability](../skills/factory-observability/SKILL.md) and `python3 -B examples/factory/submit.py "${JOB:?Set JOB}" --summary`. The command returns a lifecycle snapshot and exits successfully on a successful read. Check `status`, `verification`, `verified` and `cleanup` in its JSON before declaring success.
 
 Optionally place `{"url":"https://collector.example.org/v1/logs","authenticated":true}` in `factory/telemetry.json` and a bearer token in `factory/telemetry.token`. The same endpoint restrictions apply. A finished execution attempts one [OTLP/HTTP JSON](https://opentelemetry.io/docs/specs/otlp/) log export with an opaque correlation ID, lifecycle fields, durations and available artifact, workflow and policy digests. No caller name, job name, code, signal, prompt, output or raw error is exported. Keep digests private if they identify sensitive work.
 

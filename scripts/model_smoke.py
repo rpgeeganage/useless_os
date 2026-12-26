@@ -13,10 +13,10 @@ import tempfile
 import time
 from urllib.request import build_opener, ProxyHandler, Request
 
-from language_smoke import ROOT, arguments, setup, stage
+from language_smoke import ROOT, arguments, setup, stage, web_service
 
 sys.path.insert(0, str(ROOT))
-from examples.factory import issue, submit
+from examples.factory import issue, role, submit
 
 client = build_opener(ProxyHandler({}))
 
@@ -79,7 +79,7 @@ def validate(root, options):
         model_url = "http://127.0.0.1:" + port
         log = resources.enter_context((root / "local-model.log").open("wb"))
         model = resources.enter_context(process(["llama-server", "--offline", "--no-webui", "--host", "127.0.0.1",
-                            "--port", port, "-m", str(options.model.resolve()), "--ctx-size", "4096", "--parallel", "1",
+                            "--port", port, "-m", str(options.model.resolve()), "--ctx-size", "16384" if options.role else "4096", "--parallel", "1",
                             "--reasoning", "off", "--alias", "local", "--seed", "42"], stdout=log, stderr=log))
         for _ in range(180):
             if model.poll() is not None:
@@ -116,9 +116,7 @@ def validate(root, options):
         output = subprocess.check_output([*binary, "enroll", "builder"], text=True,
                                           env={**os.environ, "USELESS_AUTH_PASSPHRASE": secrets.token_hex(24)})
         token = next(line.split(":", 1)[1] for line in output.splitlines() if line.startswith("builder:"))
-        server = resources.enter_context(process([*binary, "web", "--listen", "127.0.0.1:0"],
-                                          stdout=subprocess.PIPE, text=True))
-        agent = submit.Device(server.stdout.readline().strip().removeprefix("web "), token)
+        agent = submit.Device(resources.enter_context(web_service(binary)), token)
         ticket = {"number": 27, "state": "open", "title": "Refunds ignored in sales totals",
                   "body": "The total(items) function drops negative transaction amounts. Count every signed amount. Keep worker.py's stdin and stdout contract."}
         try:
@@ -138,6 +136,11 @@ def validate(root, options):
                 report = agent.call("factory.status", target=result["job"])
             assert report.get("telemetry") == "exported", report.get("telemetry")
         assert agent.call("factory.artifacts", target=result["job"], text="files")["worker.py"]
+        if options.role:
+            answer = role.delegate(agent, "reviewer", (ROOT / "examples/factory/reviewer.md").read_text(),
+                                   "A sales worker ignores refunds. What test catches this for 50 and -8?")
+            assert answer["artifacts"][0]["parts"][0]["text"].strip()
+            print("Enrolled reviewer role completed an A2A task", flush=True)
         print("Local issue verified by resident builder and two A2A peers.",
               "Attempts", report["attempt"], "Agent calls", report["agent_calls"], "Cleanup", report["cleanup"])
 
@@ -149,5 +152,6 @@ if __name__ == "__main__":
         parser = arguments()
         parser.add_argument("--model", type=Path, required=True)
         parser.add_argument("--collector")
+        parser.add_argument("--role", action="store_true", help="also install and invoke a paired reviewer role")
         with tempfile.TemporaryDirectory(prefix="factory-model-") as folder:
             validate(Path(folder), parser.parse_args())

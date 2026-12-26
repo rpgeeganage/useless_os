@@ -1,5 +1,8 @@
 """Run reviewed example projects through a real, offline Useless OS sandbox."""
 import argparse
+import contextlib
+import os
+import signal
 import json
 from pathlib import Path
 import shutil
@@ -7,6 +10,27 @@ import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+@contextlib.contextmanager
+def web_service(binary):
+    """Keep the temporary web server and its owner in a dedicated process group."""
+    with subprocess.Popen([*binary, "web", "--listen", "127.0.0.1:0"], stdout=subprocess.PIPE,
+                          text=True, start_new_session=True) as server:
+        try:
+            origin = server.stdout.readline().strip().removeprefix("web ")
+            if not origin.startswith("http://127.0.0.1:"):
+                raise RuntimeError("disposable service unavailable")
+            yield origin
+        finally:
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(server.pid, signal.SIGTERM)
+            try:
+                server.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                with contextlib.suppress(ProcessLookupError):
+                    os.killpg(server.pid, signal.SIGKILL)
+                server.wait()
 
 
 def stage(checkout, factory, alias):

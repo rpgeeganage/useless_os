@@ -1,5 +1,7 @@
 """Check the agent client against the published examples without a live gateway."""
+import argparse
 import hashlib
+import os
 import json
 import subprocess
 import sys
@@ -9,7 +11,7 @@ import re
 import unittest
 from unittest.mock import patch
 
-from examples.factory import events, issue, submit
+from examples.factory import events, isolation, issue, role, submit
 
 GUIDE = (Path(__file__).resolve().parents[1] / "docs/SOFTWARE_FACTORY.md").read_text()
 
@@ -34,6 +36,163 @@ class Fixture:
 
 
 class FactoryClientTests(unittest.TestCase):
+    def test_catalog_covers_every_guide_with_real_skills_and_methods(self):
+        root = Path(__file__).resolve().parents[1]
+        client = root / "examples/factory/submit.py"
+        catalog = json.loads(subprocess.check_output([sys.executable, "-B", client, "--tasks"], env={}))
+        self.assertEqual(catalog, submit.tasks())
+        one = subprocess.check_output([sys.executable, "-B", client, "--tasks", "github"], env={})
+        self.assertEqual(json.loads(one), catalog["github"])
+        guides = (root / "docs/FACTORY_HOWTOS.md").read_text()
+        self.assertEqual([task["title"] for task in catalog.values()], re.findall("^## (.*)$", guides, re.M))
+        actions = set(json.loads((root / "trusted/policy.json").read_text())["actions"])
+        for task in catalog.values():
+            for category, base in (("client", "skills"), ("device", "trusted/skills")):
+                name = task[category]
+                skill = (root / base / name / "SKILL.md").read_text()
+                self.assertIn(f"name: {name}\n", skill)
+            self.assertTrue(task["inputs"] and task["instruction"] and task["actions"])
+            self.assertFalse(set(task["actions"]) - actions)
+
+    def test_issue_selection_and_github_errors(self):
+        for value in ("team/tools#42", "https://github.com/team/tools/issues/42/"):
+            self.assertEqual(issue.parse_issue(value), ("team/tools", 42))
+        self.assertEqual(issue.parse_issue("42"), (None, 42))
+        for value in ("OWNER/REPO#123", "https://github.com/owner/repo/issues/123", "../repo#42",
+                      "https://elsewhere.invalid/team/tools/issues/42", "0", "https://github.com/team/tools/pull/42"):
+            with self.assertRaises(argparse.ArgumentTypeError):
+                issue.parse_issue(value)
+        result = subprocess.run([sys.executable, "-B", "-m", "examples.factory.issue", "refunds", "OWNER/REPO#123"],
+                                env={}, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("placeholder", result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
+        with patch.object(issue.subprocess, "check_output") as gh:
+            gh.side_effect = subprocess.CalledProcessError(1, ["gh"], stderr=b"HTTP 404 secret")
+            with self.assertRaisesRegex(RuntimeError, "HTTP 404") as problem:
+                issue.read_issue("team/tools", 42)
+            self.assertNotIn("secret", str(problem.exception))
+            gh.side_effect = None
+            gh.return_value = b'{"repository_url":"https://api.github.com/repos/team/other"}'
+            with self.assertRaisesRegex(RuntimeError, "different repository"):
+                issue.read_issue("team/tools", 42)
+
+    def test_preflight_and_issue_are_scoped_before_github_read(self):
+        device = Fixture()
+        device.config.update(jobs_eligible=True, build=["python"])
+        device.tools += ["factory.discover", "factory.execute", "factory.artifacts"]
+        config = {"github": None, "builder": True, "build": "python", "publish": True}
+        original = device.call
+        def respond(action, **args):
+            if action == "factory.discover":
+                return {"pipelines": {"refunds": config}}
+            return original(action, **args)
+        device.call = respond
+        with patch.object(issue, "read_issue", return_value={"state": "closed"}) as read, patch.object(issue, "run") as run:
+            info = submit.preflight(device)
+            self.assertFalse(info["blocked"])
+            self.assertFalse(info["missing_actions"]["sandbox"])
+            self.assertIn("factory.resume", info["missing_actions"]["recovery"])
+            self.assertIn("github_source_required", info["pipelines"]["refunds"]["issue_blockers"])
+            with self.assertRaisesRegex(RuntimeError, "local archive"):
+                issue.repair(device, "refunds", None, 42)
+            config.update(github="team/tools")
+            with self.assertRaisesRegex(RuntimeError, "must match"):
+                issue.repair(device, "refunds", None, 42, repo="team/other")
+            with self.assertRaisesRegex(RuntimeError, "publication"):
+                issue.repair(device, "refunds", None, 42, draft=True)
+            device.tools.append("factory.publish")
+            self.assertTrue(submit.preflight(device)["pipelines"]["refunds"]["draft_eligible"])
+            device.config["status"] = "unavailable"
+            with self.assertRaisesRegex(RuntimeError, "unavailable"):
+                issue.repair(device, "refunds", None, 42)
+            read.assert_not_called()
+            device.config["status"] = "connected"
+            with self.assertRaisesRegex(ValueError, "open issue"):
+                issue.repair(device, "refunds", None, 42)
+            read.assert_called_once_with("team/tools", 42)
+            run.assert_not_called()
+        self.assertEqual({method for method, args in device.calls}, {"sandbox.status"})
+
+    def test_lifecycle_summary_and_evidence_boundaries(self):
+        report = {"name":"private", "output":"private", "plan":"private", "error":"private", "stage":"test",
+                  "steps":[{"status":"failed", "action":"test", "output":"private", "duration_ms":11}],
+                  "agent_calls":2, "estimated_cost_micros":115}
+        snapshot = submit.summary(report)
+        self.assertNotIn("private", json.dumps(snapshot))
+        self.assertEqual(snapshot["steps"][0]["duration_ms"], 11)
+        self.assertEqual(snapshot["estimated_cost_micros"], 115)
+        device = Fixture()
+        with self.assertRaisesRegex(RuntimeError, "require a completed"):
+            submit.collect_evidence(device, "demo")
+        self.assertEqual([method for method, args in device.calls], ["factory.status"])
+        good = {"status":"completed", "verified":True, "verification":"passed", "cleanup":"clear", "artifact_sha256":"a"}
+        with patch.object(device, "call", side_effect=[good, {}, {}, {"artifact_sha256":"b"}, {}]):
+            with self.assertRaisesRegex(RuntimeError, "differs"):
+                submit.collect_evidence(device, "demo")
+
+    def test_probe_stops_on_first_failure_and_only_uses_approved_runtime(self):
+        device = Fixture()
+        with patch.object(isolation, "run") as run:
+            with self.assertRaisesRegex(RuntimeError, "inline Python"):
+                isolation.check(device)
+            run.assert_not_called()
+            device.config.update(jobs_eligible=True)
+            run.return_value = {"status":"completed", "verified":True, "cleanup":"pending", "backend":"openshell"}
+            with self.assertRaisesRegex(RuntimeError, "probe-.*-first"):
+                isolation.check(device)
+            run.assert_called_once()
+            run.return_value.update(cleanup="clear")
+            result = isolation.check(device)
+            self.assertEqual(len(set(result["jobs"])), 2)
+            self.assertNotIn("no_ipv4_routes", result["passed"])
+            self.assertIn("/proc/net/route", isolation.probe("kata")["python"])
+
+    def test_role_plans_then_installs_identical_source_and_checks_the_handoff(self):
+        device = Fixture()
+        device.tools += ["factory.plan", "factory.install", "factory.run"]
+        role_file = "reviewed role"
+        plan = {"name": "reviewer", "kind": "role", "status": "ready", "model": "remote"}
+        installed = {**plan, "status": "installed"}
+        msg = {"role": "ROLE_USER", "metadata": {"useless": {"agent": "reviewer"}}, "parts": [{"text": "test"}]}
+        handoff = {"status": "delegation_required", "path": "/a2a", "next": "SendMessage", "message": msg}
+        original = device.request
+        def respond(path, payload=None):
+            if path == "/a2c/tools":
+                return original(path)
+            self.assertEqual(path, "/a2a")
+            self.assertEqual(payload["method"], "SendMessage")
+            message = payload["params"]["message"].copy()
+            self.assertTrue(message.pop("messageId"))
+            self.assertEqual(message, msg)
+            return {"id":payload["id"], "jsonrpc":"2.0", "result":{"task":{
+                "id":"review", "status":{"state":"TASK_STATE_COMPLETED"}, "artifacts":[{"parts":[{"text":"case"}]}]}}}
+        with patch.object(device, "call", return_value=plan) as call:
+            self.assertEqual(role.delegate(device, "reviewer", role_file), plan)
+            call.assert_called_once()
+        with patch.object(device, "call", side_effect=[plan, installed, handoff]) as call, patch.object(device, "request", side_effect=respond):
+            answer = role.delegate(device, "reviewer", role_file, "test")
+            self.assertEqual(answer["task_id"], "review")
+            self.assertEqual([c.args[0] for c in call.call_args_list], ["factory.plan", "factory.install", "factory.run"])
+            self.assertEqual(call.call_args_list[0].kwargs, call.call_args_list[1].kwargs)
+        for replies in [[{**plan, "status":"already_installed"}], [{**plan, "model":"stub"}],
+                        [plan, plan], [plan, installed, {**handoff, "path":"https://other.example/a2a"}],
+                        [plan, installed, {**handoff, "message": {**msg, "parts":[]}}]]:
+            with patch.object(device, "call", side_effect=replies), self.assertRaises(RuntimeError):
+                role.delegate(device, "reviewer", role_file, "test")
+
+    def test_disabled_jobs_stop_before_submission(self):
+        device = Fixture()
+        device.config["jobs_eligible"] = False
+        with self.assertRaisesRegex(RuntimeError, "unavailable"):
+            submit.run(device, "example", {"python":"pass"}, 0)
+        self.assertEqual(device.calls, [("sandbox.status", {})])
+
+    def test_rejects_ambiguous_credentials(self):
+        with patch.dict(os.environ, {"USELESS_OS_TOKEN_FILE":"unused", "USELESS_OS_PROFILE":"scout"}):
+            with self.assertRaisesRegex(ValueError, "either"):
+                submit.Device.from_env()
+
     def test_issue_requires_verified_evidence_and_explicit_authority(self):
         ticket = {"number": 27, "state": "open", "title": "Refunds", "body": "Include negative amounts."}
         digest = hashlib.sha256(b"change").hexdigest()
@@ -176,8 +335,13 @@ class FactoryClientTests(unittest.TestCase):
 
     def test_distinct_poll_ids(self):
         device = submit.Device("http://127.0.0.1:8787", "example")
-        reply = {"status": "success", "output": "{}"}
-        with patch.object(device, "request", return_value=reply) as request:
+        def reply(path, payload):
+            return {"type":"TOOL_RESULT", "status":"success", "output":"{}",
+                    "session_id":payload["session_id"], "tool_call_id":payload["tool_call_id"]}
+        with patch.object(device, "request", return_value=reply("/a2c", {"session_id":"other","tool_call_id":"old"})):
+            with self.assertRaisesRegex(RuntimeError, "unmatched"):
+                device.call("factory.status", target="work")
+        with patch.object(device, "request", side_effect=reply) as request:
             for _ in range(2):
                 device.call("factory.status", target="work")
         first, second = (call.args[1] for call in request.call_args_list)

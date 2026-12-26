@@ -1,0 +1,12 @@
+---
+name: factory-observability
+description: Diagnose job stalls, failed checks, queue delays, estimated costs or missing OpenTelemetry exports without exposing source or raw job output.
+---
+
+# Inspect factory activity
+
+Use the same enrollment as the job. Query `factory.jobs` to find recent targets. Request `factory.status` with the exact target and a new call ID for each poll. Use `python3 -B examples/factory/submit.py "${JOB:?Set JOB}" --summary` to return the selected lifecycle fields without printing the raw report.
+
+Distinguish queue time from execution. Group steps by attempt. Identify the first failed stage and whether a later attempt succeeded. Report agent calls and the optional flat cost estimate in millionths of a US dollar. Omitted cost is unknown. A queued or missing telemetry export says nothing about verification.
+
+Only a local operator agent with `factory.monitor` can inspect the device queue and `telemetry_pending` across callers. If exports accumulate, check [delivery settings](../../docs/FACTORY_WORKFLOWS.md#export-telemetry). Do not resend jobs to fix telemetry. Return a minimal status with no credentials, private inputs, raw errors, prompts or output. For interrupted work follow [job recovery](../software-factory/SKILL.md).

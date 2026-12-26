@@ -14,6 +14,19 @@
 | A prebuilt worker | Finds a reviewed worker in this device’s catalog. Runs the selected native executable or invokes the configured OpenShell worker. | One matching device approval. Direct workers can run on Core without a resident model. |
 | A long-running service | Supports a separate [local deployment lifecycle](AGENT_DEPLOYMENT.md) for status, restart, stop and logs. | An authorized local operator. A2C excludes `agent.deploy`. |
 
+## Let an agent choose a task
+
+Give the agent a goal, authorization and the specific input. It can choose a [task](../src/factory/tasks.json), check the device and execute the matching recipe without driving a console.
+
+```sh
+python3 -B examples/factory/submit.py --tasks
+python3 -B examples/factory/submit.py --preflight
+```
+
+The first command works offline. The second reads the enrolled tool list, `sandbox.status` and `factory.discover` where available. Check `missing_actions` for that task, `blocked` for new jobs and each pipeline’s requirements. Exit two can signal a blocked runtime even when existing jobs can still be inspected. A connected runtime can still lack a compiler, model or endpoint. For a resident agent, read `task_skills` in `factory.discover` and ask `skill.read` for the installed recipe. The API and policy determine actual access.
+
+Follow the [how-tos](FACTORY_HOWTOS.md) for the task. A paired agent can poll, [diagnose a failure](../skills/factory-observability/SKILL.md) and [verify the signed result](../skills/verify-change/SKILL.md). Contact the owner only for missing trust, authority or input. An incident job cannot publish.
+
 ## Delegate one job
 
 First discover the caller’s tools with `GET /a2c/tools`. Require `sandbox.status` to report `connected`. Use a fresh lowercase job name for each distinct task. For code, check that `inline_python` is true. For a repository, supply a [supported project](OPENSHELL.md#worker-contract) and a full revision on the device’s allowlist. Keep credentials out of code, messages, output and logs.
@@ -32,7 +45,7 @@ Parse the `output` string as JSON. A `queued` acknowledgment means the service a
 {"type":"ACTION","seq":2,"session_id":"demo","tool_call_id":"poll-1","tool":"factory.status","args":{"target":"answer-demo"}}
 ```
 
-The [reference client](../examples/factory/submit.py) uses the Python standard library. Point `USELESS_OS_TOKEN_FILE` at a private file with the named token and `USELESS_OS_URL` at an HTTPS origin or an HTTP loopback tunnel. It defaults to `http://127.0.0.1:8787`. Run from the repository root.
+The [reference client](../examples/factory/submit.py) uses the Python standard library. For a verified [pairing](AGENT_SETUP.md#request-a-workspace) use `USELESS_OS_PROFILE`. Alternatively point `USELESS_OS_TOKEN_FILE` at a private file with the named token and `USELESS_OS_URL` at an HTTPS origin or an HTTP loopback tunnel. It defaults to `http://127.0.0.1:8787`. Run from the repository root.
 
 ```sh
 printf '%s\n' '{"python":"print(6 * 7)","expect":"42"}' | python3 examples/factory/submit.py answer-demo
@@ -74,7 +87,7 @@ Generation requires [device opt-in](OPENSHELL.md#prepare-the-device) and Local i
 
 ### Run a project
 
-Use `factory.submit` in place of `sandbox.run`. Supply the object below on standard input to the reference client, as the serialized `args.text` of an A2C request, or after `do factory.submit log-review` in a single resident turn. Replace the revision with the full lowercase Git object ID from a checkout containing the [example worker](../examples/factory/worker/worker.py). Copy `sandbox.status.backend` into `source.backend` (`docker` or `openshell`). The reference client fills it in when omitted and rejects an explicit mismatch.
+Use `factory.submit` in place of `sandbox.run`. Supply the object below on standard input to the reference client, as the serialized `args.text` of an A2C request, or after `do factory.submit log-review` in a single resident turn. Replace the revision with the full lowercase Git object ID from a checkout containing the [example worker](../examples/factory/worker/worker.py). Copy `sandbox.status.backend` into `source.backend` (`docker`, `kata` or `openshell`). The reference client fills it in when omitted and rejects an explicit mismatch.
 
 ```json
 {
@@ -116,6 +129,8 @@ Parse the `output` string as JSON. The device replies “Show me a SKILL.md file
 Use a fresh `tool_call_id` for each new operation, including a new plan after approval. Reuse an ID only to recover the same request. Check the inner `status` even if the protocol reports success. Keep secrets out of tasks, source text and output.
 
 ## Define a role
+
+A paired agent can use [the role client](../examples/factory/role.py) to [plan and delegate a review](FACTORY_HOWTOS.md#add-a-reviewer-role). The default is plan only. Use `--install-and-run` with a reviewed file, an unused name and a task on stdin to register a role and invoke A2A. This leaves the role registered for that caller. For direct protocol use, follow these steps.
 
 1. Send `factory.plan` with the following `args`. Serialize the complete source object once as `text`. The name must match the file’s frontmatter.
 2. On `ready`, send `factory.install` with identical arguments and a new call ID. Expect `installed`. Use `factory.list` to inspect this enrollment. Existing names are never overwritten.

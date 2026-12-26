@@ -66,6 +66,28 @@ class AgentTests(unittest.TestCase):
         self.assertNotIn("uev_", text)
         return json.loads(text)
 
+    @patch("agent_setup.discover")
+    def test_factory_reuses_only_the_verified_device(self, discover):
+        self.path.parent.mkdir(parents=True, mode=0o700)
+        state = dict(url=URL, profile="scout", device=DEVICE, caller="uac_" + "a" * 64)
+        self.path.write_text(json.dumps(state))
+        self.path.chmod(0o600)
+        with self.assertRaisesRegex(client.SetupError, "credentials_required"):
+            client.factory_caller("scout")
+        state["caller_verified"] = True
+        self.path.write_text(json.dumps(state))
+        with self.assertRaisesRegex(client.SetupError, "profile_mismatch"):
+            client.factory_caller("scout", "https://other.example")
+        discover.assert_not_called()
+        discover.return_value = card()["useless"]
+        self.assertEqual(client.factory_caller("scout"), (URL, state["caller"]))
+        discover.return_value = card("a" * 64)["useless"]
+        with self.assertRaisesRegex(client.SetupError, "device_changed"):
+            client.factory_caller("scout")
+        self.path.chmod(0o644)
+        with self.assertRaisesRegex(client.SetupError, "unsafe_profile"):
+            client.factory_caller("scout")
+
     def test_origin_validation(self):
         for url in ["https://host.example", "http://localhost:8000", URL, "http://[::1]:8787"]:
             self.assertEqual(client.origin(url + "/"), url)

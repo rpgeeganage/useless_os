@@ -11,6 +11,8 @@ For one disposable task, follow the [software factory skill](../software-factory
 
 ## Install another agent
 
+For a new reviewed role use [the paired role client](../../examples/factory/role.py) with the name and skill file. It plans by default. Only when authorized to install and delegate, add `--install-and-run` with one task on stdin. Check the [result and persistence](../../docs/FACTORY_HOWTOS.md#add-a-reviewer-role). Use the protocol steps below to handle existing roles and workers.
+
 1. Call `factory.plan` without arguments. Request a `SKILL.md` file or repository. Confirm the task, device, required isolation and acceptance criteria.
 2. Choose a lowercase `target`. Send the source JSON as a string in `text`. Use a fresh session and tool call ID pair for each new operation. Reuse the pair only to recover the same request.
 3. For a role, set `skill` to the complete file. For a prebuilt worker, plan with `repo`, check the returned revision and backend, then plan with the full source. For a source build follow the next section. Stop on missing approval. Never replace sandbox execution with native execution.

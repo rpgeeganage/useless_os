@@ -235,6 +235,19 @@ pub(super) fn load(home: &Home, name: &str) -> Result<(Spec, String), String> {
 
 pub(super) fn discover(home: &Home, bundle: &Bundle) -> Result<Value, String> {
     let c = capacity::current(home);
+    // These are routing hints for installed skills, never additional tool rights.
+    let mut task_skills = BTreeMap::new();
+    if bundle.policy.can_read("skills") && bundle.policy.allows("skill.read") {
+        let tasks: BTreeMap<String, Value> = serde_json::from_str(include_str!("../tasks.json"))
+            .map_err(|_| "invalid_factory_tasks")?;
+        for (name, task) in tasks {
+            if let Some(skill) = task["device"].as_str() {
+                if crate::skills::find(&bundle.skills, skill).is_some() {
+                    task_skills.insert(name, skill.to_owned());
+                }
+            }
+        }
+    }
     let mut pipelines = BTreeMap::new();
     let root = paths::confined_join(&home.root, Path::new("factory/pipelines"))?;
     let allowed = |a: &str| c.allows(a).is_ok() && bundle.policy.allows(a);
@@ -272,7 +285,7 @@ pub(super) fn discover(home: &Home, bundle: &Bundle) -> Result<Value, String> {
     }
     Ok(
         json!({"tier":c.tier,"backend":c.runtime,"parallel_jobs":c.parallel_jobs,"queue_capacity":c.queue_capacity,
-        "limited":c.limited,"pipelines":pipelines,"next":"sandbox.status","native_fallback":false}),
+        "limited":c.limited,"task_skills":task_skills,"provenance_public_key":evidence::public_key(home),"pipelines":pipelines,"next":"sandbox.status","native_fallback":false}),
     )
 }
 

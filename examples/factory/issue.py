@@ -3,13 +3,11 @@ import argparse
 from hashlib import sha256
 import http.client
 import json
-import os
-from pathlib import Path
 import re
 import subprocess
 import sys
 
-from .submit import Device, run
+from .submit import Device, preflight, run, verified_change
 
 
 def issue_goal(issue, number):
@@ -26,22 +24,79 @@ def issue_goal(issue, number):
     return goal
 
 
+SLUG = r"[A-Za-z0-9_][A-Za-z0-9_-]*/(?!\.{1,2}(?:/|#|$))[A-Za-z0-9_.][A-Za-z0-9_.-]*"
+
+
+def parse_issue(value):
+    match = (re.fullmatch(rf"(?:({SLUG})#)?([1-9][0-9]*)", value)
+             or re.fullmatch(rf"https://github\.com/({SLUG})/issues/([1-9][0-9]*)/?", value))
+    if not match:
+        raise argparse.ArgumentTypeError("supply an open issue number, GitHub issue URL or owner/repository#number")
+    repo, number = match.groups()
+    if repo and repo.lower() == "owner/repo":
+        raise argparse.ArgumentTypeError(
+            "OWNER/REPO is an example placeholder. Choose a GitHub-backed pipeline with "
+            "python3 -B examples/factory/submit.py --discover and supply the real issue number.")
+    return repo, int(number)
+
+
+def read_issue(repo, number):
+    try:
+        raw = subprocess.check_output(["gh", "api", "--hostname", "github.com",
+                                       f"repos/{repo}/issues/{number}"], stderr=subprocess.PIPE, timeout=30)
+    except FileNotFoundError:
+        raise RuntimeError("Install GitHub CLI (gh) on the paired client to read issues.") from None
+    except subprocess.TimeoutExpired:
+        raise RuntimeError("GitHub issue lookup timed out. No job was submitted.") from None
+    except subprocess.CalledProcessError as exc:
+        detail = exc.stderr or b""
+        if b"HTTP 404" in detail:
+            raise RuntimeError(f"GitHub could not find or access {repo}#{number} (HTTP 404). "
+                               f"Check gh auth status and gh issue list --repo {repo} --state open.") from None
+        raise RuntimeError(f"GitHub could not read {repo}#{number}. Check connectivity, gh auth status "
+                           "and issue read access.") from None
+    ticket = json.loads(raw)
+    expected = f"https://api.github.com/repos/{repo}".lower()
+    if not isinstance(ticket, dict) or str(ticket.get("repository_url")).lower() != expected:
+        raise RuntimeError("issue belongs to a different repository")
+    return ticket
+
+
 def repair(device, pipeline, issue, number, *, repo=None, draft=False, wait=900):
-    goal = issue_goal(issue, number)
-    config = device.call("factory.discover")["pipelines"].get(pipeline)
-    if not config or config.get("requirements") or not config["builder"]:
-        raise RuntimeError("the selected pipeline needs an available builder")
-    if repo and (config.get("github") or "").lower() != repo.lower():
+    """Supply an offline ticket, or pass None to read the approved GitHub source."""
+    catalog = device.call("factory.discover")
+    config = catalog["pipelines"].get(pipeline)
+    if not config:
+        raise RuntimeError("Unknown pipeline. Run python3 -B examples/factory/submit.py --discover.")
+    if config.get("requirements"):
+        raise RuntimeError(f"Pipeline unavailable. Check factory.discover ({config['requirements']}).")
+    approved = config.get("github") or ""
+    if issue is None and (not re.fullmatch(SLUG, approved) or approved.lower() == "owner/repo"):
+        raise RuntimeError("This pipeline has no approved GitHub source. The sample refunds pipeline uses "
+                           "a local archive. Choose a GitHub-backed pipeline with submit.py --discover.")
+    if repo and approved.lower() != repo.lower():
         raise RuntimeError("issue and approved source must match")
-    if draft and (not repo or not config.get("publish")):
+    if not config.get("builder"):
+        raise RuntimeError("the selected pipeline needs an available builder")
+    if draft and (not approved or not config.get("publish")):
         raise RuntimeError("draft publication is unavailable to this enrollment")
+    if issue is None:
+        route = preflight(device, catalog)["pipelines"][pipeline]
+        if route["issue_blockers"]:
+            raise RuntimeError("Issue prerequisites missing: " + ", ".join(route["issue_blockers"]))
+        if draft and not route["draft_eligible"]:
+            raise RuntimeError("draft publication is unavailable to this enrollment")
+        repo = approved
+        issue = read_issue(repo, number)
+    elif draft and not repo:
+        raise RuntimeError("draft publication requires an approved repository")
+    goal = issue_goal(issue, number)
     key = json.dumps([repo.lower() if repo else None, pipeline, config["workflow_sha256"], number, goal], ensure_ascii=False).encode()
     name = "issue-" + sha256(key).hexdigest()[:32]
     report = run(device, name, {"pipeline": pipeline, "goal": goal}, wait)
     if report.get("workflow_sha256") != config["workflow_sha256"]:
         raise RuntimeError("pipeline changed after discovery")
-    if (report["status"] != "completed" or report.get("cleanup") != "clear"
-            or report.get("verified") is not True or report.get("verification") != "passed"):
+    if not verified_change(report):
         raise RuntimeError(f"inspect factory.status for {name} before retrying")
     patch = device.call("factory.artifacts", target=name, text="patch")
     digest = sha256(patch["patch"].encode()).hexdigest()
@@ -57,26 +112,14 @@ def repair(device, pipeline, issue, number, *, repo=None, draft=False, wait=900)
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("pipeline")
-    parser.add_argument("issue", help="OWNER/REPO#NUMBER")
+    parser.add_argument("pipeline", help="approved GitHub pipeline from submit.py --discover")
+    parser.add_argument("issue", type=parse_issue, help="open issue number, GitHub issue URL or owner/repository#number")
     parser.add_argument("--draft", action="store_true", help="authorize a review branch and draft PR")
     parser.add_argument("--wait", type=int, default=900)
     args = parser.parse_args()
-    match = re.fullmatch(r"([A-Za-z0-9_-]+/[A-Za-z0-9_][A-Za-z0-9_.-]*)#([1-9][0-9]*)", args.issue)
-    if not match:
-        parser.error("expected OWNER/REPO#NUMBER")
-    repo, number = match.groups()
+    repo, number = args.issue
     try:
-        # Explicit public GitHub target. Never reuse the GitHub token as a device credential.
-        raw = subprocess.check_output(["gh", "api", "--hostname", "github.com",
-                                       f"repos/{repo}/issues/{number}"], timeout=30)
-        device = Device(os.getenv("USELESS_OS_URL", "http://127.0.0.1:8787"),
-                        Path(os.environ["USELESS_OS_TOKEN_FILE"]).read_text().strip())
-        ticket = json.loads(raw)
-        expected = f"https://api.github.com/repos/{repo}".lower()
-        if not isinstance(ticket, dict) or str(ticket.get("repository_url")).lower() != expected:
-            raise RuntimeError("issue belongs to a different repository")
-        result = repair(device, args.pipeline, ticket, int(number), repo=repo,
+        result = repair(Device.from_env(), args.pipeline, None, number, repo=repo,
                         draft=args.draft, wait=args.wait)
         print(json.dumps(result))
     except (OSError, http.client.HTTPException, subprocess.SubprocessError, KeyError, RuntimeError, ValueError) as exc:

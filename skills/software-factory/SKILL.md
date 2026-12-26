@@ -5,6 +5,8 @@ description: Delegate approved repository changes, incident diagnosis or a softw
 
 # Delegate a software job
 
+Start with [preflight](../factory-preflight/SKILL.md). For an approved source use [issue intake](../github-issue/SKILL.md) or [incident intake](../incident-intake/SKILL.md) as appropriate. Follow [observation](../factory-observability/SKILL.md), [independent evidence verification](../verify-change/SKILL.md) and [runtime checks](../check-isolation/SKILL.md) when requested.
+
 Discover `GET /a2c/tools` as the intended caller. Use the [request examples](../../docs/SOFTWARE_FACTORY.md#delegate-one-job) or [reference client](../../examples/factory/submit.py). For a persistent role, reusable worker or service, follow [agent deployment](../agent-deployment/SKILL.md).
 
 1. Confirm the task and acceptance criteria. Check `sandbox.status` without a target. Require `connected` and the requested tools. Respect the device’s choice of backend. Stop on denial, missing approval or an unavailable runtime. Never switch to host execution.

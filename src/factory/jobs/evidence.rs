@@ -43,6 +43,12 @@ fn key(home: &Home, create: bool) -> Result<SigningKey, String> {
     ))
 }
 
+pub(super) fn public_key(home: &Home) -> Option<String> {
+    key(home, false)
+        .ok()
+        .map(|signer| hex::encode(signer.verifying_key().as_bytes()))
+}
+
 fn lines(out: &mut String, sign: char, text: &str) {
     for line in text.split_inclusive('\n') {
         out.push(sign);

@@ -36,9 +36,9 @@ python3 -B examples/bench/client.py --dry-run
 
 ### Check the software factory
 
-Run `python3 -B -m unittest discover -s tests -p 'test_factory.py'` for client routing and incident redelivery. The [workflow smoke test](FACTORY_WORKFLOWS.md#try-the-refund-example) exercises real disposable sandboxes, A2C caller boundaries and local Git with scripted A2A and OTLP services. Use [runtime checks](OPENSHELL.md#verify-a-live-deployment) separately for retained builds and failure paths. The GitHub adapter uses simulated API responses in the Rust suite.
+Run `python3 -B -m unittest discover -s tests -p 'test_factory.py'` for task coverage, client routing, GitHub errors, redaction and incident redelivery. Use `cargo test --locked --example verify_factory` for the offline verifier and `--verifier target/debug/examples/verify_factory` in the workflow test to check real paired evidence against a separately obtained public key. The [workflow smoke test](FACTORY_WORKFLOWS.md#try-the-refund-example) exercises real disposable sandboxes, A2C caller boundaries and local Git with scripted A2A and OTLP services. Use [runtime checks](OPENSHELL.md#verify-a-live-deployment) separately for retained builds and failure paths. The GitHub adapter uses simulated API responses in the Rust suite.
 
-Use the [factory how-tos](FACTORY_HOWTOS.md) to reproduce offline builder and isolation checks, the local model trial and an optional local collector run. The workflow test also stops its own CLI during verification, checks recovery and verifies selective retry after a transient telemetry failure. The live GitHub command is separate and can create public history. Keep it out of automatic tests.
+Use the [factory how-tos](FACTORY_HOWTOS.md) to reproduce offline builder and isolation checks, the local model trial and an optional local collector run. The workflow test also stops its own CLI during verification, checks recovery and verifies selective retry after a transient telemetry failure. For the optional local model trial, add `--role` to also register a reviewer and send one A2A task. This uses a larger context for the skill catalog. The live GitHub command is separate and can create public history. Keep it out of automatic tests.
 
 ### Check the web console
 

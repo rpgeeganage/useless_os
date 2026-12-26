@@ -11,6 +11,24 @@ import uuid
 
 
 class Device:
+    @classmethod
+    def from_env(cls):
+        path = os.getenv("USELESS_OS_TOKEN_FILE")
+        profile = os.getenv("USELESS_OS_PROFILE")
+        if profile:
+            if path:
+                raise ValueError("Select either USELESS_OS_PROFILE or USELESS_OS_TOKEN_FILE.")
+            if not __package__:
+                sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+            from scripts import agent_setup
+            try:
+                return cls(*agent_setup.factory_caller(profile, os.getenv("USELESS_OS_URL")))
+            except agent_setup.SetupError as exc:
+                raise ValueError(f"Cannot use paired profile ({exc}). See docs/AGENT_SETUP.md.") from None
+        if not path:
+            raise ValueError("Set USELESS_OS_PROFILE to a paired profile or USELESS_OS_TOKEN_FILE to a named token file. See docs/AGENT_SETUP.md.")
+        return cls(os.getenv("USELESS_OS_URL", "http://127.0.0.1:8787"), Path(path).read_text().strip())
+
     def __init__(self, endpoint, token):
         url = urlsplit(endpoint)
         if not url.hostname or url.username is not None or url.path not in ("", "/") or url.query or url.fragment:
@@ -43,13 +61,59 @@ class Device:
 
     def call(self, action, **args):
         self.seq += 1
+        call_id = uuid.uuid4().hex
         reply = self.request("/a2c", {
             "type": "ACTION", "seq": self.seq, "session_id": self.session,
-            "tool_call_id": uuid.uuid4().hex, "tool": action, "args": args,
+            "tool_call_id": call_id, "tool": action, "args": args,
         })
+        if (reply.get("type") != "TOOL_RESULT" or reply.get("session_id") != self.session
+                or reply.get("tool_call_id") != call_id):
+            raise RuntimeError(f"unmatched {action} response")
         if reply.get("status") != "success":
             raise RuntimeError(f"{action} denied or unavailable")
         return json.loads(reply["output"])
+
+
+def tasks():
+    return json.loads((Path(__file__).resolve().parents[2] / "src/factory/tasks.json").read_text())
+
+
+def preflight(device, catalog=None):
+    """Return caller and runtime prerequisites without submitting work or reading GitHub."""
+    tools = {t["name"] for t in device.request("/a2c/tools")["tools"]}
+    runtime = device.call("sandbox.status") if "sandbox.status" in tools else {}
+    if catalog is None:
+        catalog = device.call("factory.discover") if "factory.discover" in tools else {}
+    blocked = sorted({"factory.status", "sandbox.status"} - tools)
+    if runtime.get("status") != "connected":
+        blocked.append(runtime.get("status") or "runtime_unavailable")
+    if not runtime.get("jobs_eligible"):
+        blocked.append("jobs_unavailable")
+    routes = {}
+    for name, entry in catalog.get("pipelines", {}).items():
+        reasons = blocked + sorted({"factory.execute", "factory.artifacts"} - tools)
+        if entry.get("requirements"):
+            reasons.append(entry["requirements"])
+        if entry.get("build") not in runtime.get("build", []):
+            reasons.append("unsupported_builder")
+        issue = list(reasons)
+        if not entry.get("github") or entry["github"].lower() == "owner/repo":
+            issue.append("github_source_required")
+        if not entry.get("builder"):
+            issue.append("agent_builder_required")
+        routes[name] = {
+            "github": entry.get("github"), "build": entry.get("build"), "change_blockers": reasons,
+            "issue_blockers": issue, "draft_eligible": not issue and entry.get("publish") is True and "factory.publish" in tools,
+            "events": entry.get("events", []) if "factory.event" in tools else [],
+            "resumable": entry.get("resumable") is True and "factory.resume" in tools,
+        }
+    missing = {name: sorted(set(task["actions"]) - tools) for name, task in tasks().items()}
+    return {"missing_actions": missing, "backend": runtime.get("backend"), "jobs_eligible": runtime.get("jobs_eligible") is True, "status": runtime.get("status"), "blocked": blocked,
+            "parallel_jobs": runtime.get("parallel_jobs"), "queue_capacity": runtime.get("queue_capacity"),
+            "inline_python": not blocked and runtime.get("inline_python") is True and "sandbox.run" in tools,
+            "model_mode": runtime.get("model_mode"),
+            "generate_python": not blocked and runtime.get("generate_python") is True and "factory.solve" in tools,
+            "tools": sorted(t for t in tools if t.startswith(("factory.", "sandbox."))), "pipelines": routes}
 
 
 def run(device, name, job, timeout):
@@ -66,7 +130,7 @@ def run(device, name, job, timeout):
         if {"sandbox.status", tool, "factory.status"} - available:
             raise RuntimeError("missing factory permissions")
         gateway = device.call("sandbox.status")
-        if gateway["status"] != "connected":
+        if gateway["status"] != "connected" or gateway.get("jobs_eligible") is False:
             raise RuntimeError("sandbox runtime unavailable")
         if tool == "factory.submit" and isinstance(job.get("source"), dict):
             backend = gateway.get("backend")
@@ -89,24 +153,72 @@ def run(device, name, job, timeout):
     return report
 
 
+def verified_change(report):
+    return (report.get("status") == "completed" and report.get("cleanup") == "clear"
+            and report.get("verified") is True and report.get("verification") == "passed")
+
+
+def collect_evidence(device, name):
+    report = device.call("factory.status", target=name)
+    if not verified_change(report):
+        raise RuntimeError("require a completed, verified change and clear cleanup")
+    packet = {part: device.call("factory.artifacts", target=name, text=part)
+              for part in ("manifest", "files", "patch", "sbom")}
+    if not report.get("artifact_sha256") or packet["patch"]["artifact_sha256"] != report["artifact_sha256"]:
+        raise RuntimeError("artifact differs from status")
+    return packet
+
+
+def summary(report):
+    """Only export device lifecycle fields. Exclude inputs, names, errors and worker output."""
+    fields = ("backend", "tool", "stage", "status", "submitted_ms", "started_ms", "stage_started_ms",
+              "finished_ms", "interrupted_ms", "attempt", "max_attempts", "agent_calls", "estimated_cost_micros",
+              "verification", "verified", "cleanup", "telemetry", "resumable", "resume_count")
+    result = {key: report[key] for key in fields if key in report}
+    result["steps"] = [{k: step[k] for k in ("action", "status", "at_ms", "duration_ms", "attempt") if k in step}
+                       for step in report.get("steps", [])]
+    return result
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("name", nargs="?", help="unique lowercase job name")
     action = parser.add_mutually_exclusive_group()
+    action.add_argument("--tasks", nargs="?", const="all", metavar="TASK", help="print all tasks or one named task offline")
+    action.add_argument("--preflight", action="store_true", help="check caller and runtime prerequisites without submitting work")
     action.add_argument("--discover", action="store_true", help="list approved pipelines and device limits")
+    action.add_argument("--summary", action="store_true", help="read a lifecycle snapshot without inputs or outputs")
+    action.add_argument("--evidence", action="store_true", help="collect all four parts of a verified change for private verification")
     action.add_argument("--artifact", choices=("manifest", "files", "patch", "sbom"))
     action.add_argument("--publish", metavar="PATCH_SHA256", help="request an authorized branch or draft PR")
     action.add_argument("--recover", action="store_true", help="recheck an interrupted candidate, if available")
     action.add_argument("--resume", action="store_true", help="read an existing job without submitting")
     parser.add_argument("--wait", type=int, default=900, help="seconds to poll, zero returns immediately")
     args = parser.parse_args()
-    if args.discover == (args.name is not None):
-        parser.error("supply a job name unless using --discover")
+    inspect = args.discover or args.tasks is not None or args.preflight
+    if inspect == (args.name is not None):
+        parser.error("supply a job name unless using --discover, --preflight or --tasks")
+    if args.tasks is not None:
+        index = tasks()
+        if args.tasks != "all":
+            if args.tasks not in index:
+                parser.error("choose a task from " + ", ".join(index))
+            index = index[args.tasks]
+        print(json.dumps(index, indent=2, ensure_ascii=False))
+        return 0
     try:
-        device = Device(os.getenv("USELESS_OS_URL", "http://127.0.0.1:8787"),
-                        Path(os.environ["USELESS_OS_TOKEN_FILE"]).read_text().strip())
+        device = Device.from_env()
+        if args.preflight:
+            result = preflight(device)
+            print(json.dumps(result))
+            return 2 if result["blocked"] else 0
         if args.discover:
             print(json.dumps(device.call("factory.discover")))
+            return 0
+        if args.summary or args.evidence:
+            result = (summary(device.call("factory.status", target=args.name)) if args.summary
+                      else collect_evidence(device, args.name))
+            print(json.dumps(result))
             return 0
         if args.artifact or args.publish is not None:
             method = "factory.artifacts" if args.artifact else "factory.publish"
@@ -119,6 +231,9 @@ def main():
             raise ValueError("expected a JSON object")
         report = run(device, args.name, job, args.wait)
     except (OSError, http.client.HTTPException, ValueError, KeyError, RuntimeError) as exc:
+        if inspect:
+            print(json.dumps({"error": str(exc)}), file=sys.stderr)
+            return 2
         print(json.dumps({"name": args.name, "error": str(exc), "next": "check factory.status before retrying"}),
               file=sys.stderr)
         return 2

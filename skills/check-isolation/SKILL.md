@@ -1,0 +1,16 @@
+---
+name: check-isolation
+description: Probe a prepared Docker, Kata or OpenShell sandbox with two disposable jobs. Use when checking non-root identity, temporary files and cleanup.
+---
+
+# Probe the selected runtime
+
+Require authorization to run test code and a [paired caller](../factory-preflight/SKILL.md) with `sandbox.run` and `inline_python` enabled. Use the device’s selected backend. No host shell, local Docker client or operator access is needed for the paired probe.
+
+```sh
+python3 -B -m examples.factory.isolation
+```
+
+The probe chooses fresh job names, checks a non-root identity, a missing daemon socket and an initially absent temporary marker. Both jobs write the same marker path in separate sandboxes. Docker and Kata additionally check active network interfaces and IPv4 routes. Require both verified results and clear cleanup. Keep the returned job names for follow-up. On failure inspect those jobs and stop. Do not switch runtimes or run the code natively.
+
+Report only the properties actually checked. Inspect gateway policy and VM isolation separately where applicable. The [maintainer test](../../scripts/isolation_smoke.py) uses a disposable device and also checks an inherited environment sentinel.

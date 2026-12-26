@@ -1,6 +1,17 @@
 # Software factory how-tos
 
-**Experimental on main.** These examples run from the Useless OS checkout. A paired client uses a private `USELESS_OS_TOKEN_FILE` and an HTTPS or loopback `USELESS_OS_URL`. A direct `useless do` command runs on the device in the operator’s scope. Keep the same enrollment throughout a job.
+**Experimental on main.** Give a resident or paired agent the goal, inputs and scope of authorization. An agent can execute routine work, poll, verify and report cleanup without a console. Initial trust, new source approvals and changes to policy belong to the device owner or a separately authorized maintainer. Publication always needs explicit authority.
+
+A client reads the [task index](../src/factory/tasks.json) offline, then runs [preflight](../skills/factory-preflight/SKILL.md) with `USELESS_OS_PROFILE` set to its [verified profile](AGENT_SETUP.md#request-a-workspace). Alternatively use a private `USELESS_OS_TOKEN_FILE` with an HTTPS or loopback `USELESS_OS_URL`. Use one identity source throughout.
+
+```sh
+python3 -B examples/factory/submit.py --tasks
+python3 -B examples/factory/submit.py --preflight
+```
+
+For a single entry, use `python3 -B examples/factory/submit.py --tasks github` or another task name. Use `missing_actions` to check access for the selected task. For new jobs check `blocked`, the runtime flags and the specific pipeline. A resident agent uses `factory.discover`, looks up the task under `task_skills` and loads its device recipe with `skill.read`. A device recipe covers the device steps. The paired client handles external issue intake, role installation, independent verification and any authorized publication.
+
+Commands run from a reviewed checkout. Local trials use temporary state and are optional on a prepared device. A direct `useless do` runs in the operator’s scope. Keep the original enrollment and job name for status, recovery and artifacts.
 
 - [Connect a runtime](#connect-a-runtime) or [add a reviewer](#add-a-reviewer-role).
 - Start with [sandbox code](#run-code-in-a-sandbox), [building a project](#build-a-project-offline) or [repairing a bug](#repair-a-refund-bug).
@@ -13,7 +24,7 @@ Give the computer a short program and the answer you expect. The device creates 
 
 ### Check the device
 
-The maintainer needs a [prepared runtime](OPENSHELL.md#prepare-the-device), permission for `sandbox.run` and explicit `inline_python` opt-in. Use Talk or A2A for a resident request. Send this as one turn.
+The maintainer needs a [prepared runtime](OPENSHELL.md#prepare-the-device), permission for `sandbox.run` and explicit `inline_python` opt-in. Use A2A for a resident request. Send this as one turn.
 
 ```text
 do sandbox.status
@@ -56,7 +67,13 @@ Pick where the agent’s code will run. Use the same job API on a small Debian b
 
 ### Inspect device capacity
 
-Run these commands on the device with the intended state directory. Check the hardware tier, available slots and limiting reasons. [Feature settings](FEATURES.md#reduce-optional-features) can reduce work further. A remote gateway can keep the build off a small machine.
+The paired agent checks the approved connection first. On a connected device, skip configuration and use the live probe.
+
+```sh
+python3 -B examples/factory/submit.py --preflight
+```
+
+For setup, an authorized local agent can run these commands on the device with the intended state directory. Check the hardware tier, available slots and limiting reasons. [Feature settings](FEATURES.md#reduce-optional-features) can reduce work further. A remote gateway can keep the build off a small machine.
 
 ```sh
 useless do capacity.read
@@ -65,7 +82,7 @@ useless do factory.discover
 
 ### Configure one engine
 
-A maintainer chooses [local Docker](OPENSHELL.md#local-docker), an [OpenShell gateway](OPENSHELL.md#openshell-gateway) or [Kata](OPENSHELL.md#kata-microvms). For OpenShell, install the CLI, authenticate the gateway, confirm a compute driver and prepare the worker image on its engine. Retire active environments before changing an existing profile.
+If setup is required, an authorized maintainer agent chooses [local Docker](OPENSHELL.md#local-docker), an [OpenShell gateway](OPENSHELL.md#openshell-gateway) or [Kata](OPENSHELL.md#kata-microvms). For OpenShell, install the CLI, authenticate the gateway, confirm a compute driver and prepare the worker image on its engine. Retire active environments before changing an existing profile.
 
 Put this example in `factory/runtime.json` under the device state directory. Replace the gateway, preloaded image and approved source with your own. This profile keeps inline Python off. The device handles gateway operations for the caller.
 
@@ -75,7 +92,7 @@ Put this example in `factory/runtime.json` under the device state directory. Rep
 
 ### Confirm the connection
 
-Ask the device for a live probe. In the console, open Factory and choose Check runtime. A maintainer can [link a runtime dashboard](GUIDE.md#connect-dashboards) in `factory/interfaces.json` when a separate web interface exists.
+Request `sandbox.status` on A2C or use the local command. The Factory console shows the same status. A maintainer can [link a runtime dashboard](GUIDE.md#connect-dashboards) in `factory/interfaces.json` when a separate web interface exists.
 
 ```sh
 useless do sandbox.status
@@ -91,7 +108,7 @@ Run a Python, Make, Rust, Go or Node.js project against a known input. The agent
 
 ### Prepare the tools
 
-On a development machine with Cargo, Git, Python and a local Docker engine, build the optional larger image. Image preparation can download packages. The jobs themselves run offline. Use the same [engine socket](OPENSHELL.md#local-docker) as the service.
+On a prepared device, the paired agent checks `sandbox.status` for its builder and goes straight to submission. For an optional local trial, an authorized setup agent on a development machine with Cargo, Git, Python and a local Docker engine can build the larger image. Image preparation can download packages. The jobs themselves run offline. Use the same [engine socket](OPENSHELL.md#local-docker) as the service.
 
 ```sh
 cargo build --locked
@@ -127,7 +144,7 @@ A sale of 50 and a refund of 8 should total 42. Reproduce the bug, watch a plaus
 
 ### Run the local example
 
-Use a checkout with Cargo, Git, curl, Python and [local Docker](OPENSHELL.md#local-docker). Build the small worker image on the service engine. The test uses temporary device state, a local bare Git destination and scripted loopback agents.
+A paired agent with the prepared pipeline can start at the next step. For a disposable local trial use a checkout with Cargo, Git, curl, Python and [local Docker](OPENSHELL.md#local-docker). Build the small worker image on the service engine. The test uses temporary device state, a local bare Git destination and scripted loopback agents.
 
 ```sh
 cargo build --locked
@@ -166,7 +183,7 @@ Let a planner explain the bug, a builder edit the worker and a reviewer assess t
 
 ### Prepare local inference
 
-Use the small Docker worker image from [the refund example](#repair-a-refund-bug), a local `llama-server` executable and a compatible instruction model in GGUF format. Set `MODEL` to the local file. The test starts its own loopback processes.
+A paired agent with configured inference can go straight to the last step. For an optional trial use the small Docker worker image from [the refund example](#repair-a-refund-bug), a local `llama-server` executable and a compatible instruction model in GGUF format. Set `MODEL` to the local file. The test starts its own loopback processes.
 
 ```sh
 command -v llama-server
@@ -183,7 +200,7 @@ python3 -B scripts/model_smoke.py --model "$MODEL" --image useless-worker:local
 
 ### Use your own specialists
 
-On a persistent device, [configure each role](FACTORY_WORKFLOWS.md#connect-specialists) and its credentials outside the checkout. A named specialist receives the task and allowed source. A model endpoint used by the resident remote driver must accept JSON object mode. Try this resident turn with the configured pipeline.
+On a persistent device, check `factory.discover` for the intended pipeline and `builder`. A maintainer agent can [configure each role](FACTORY_WORKFLOWS.md#connect-specialists) and its credentials outside the checkout. A named specialist receives the task and allowed source. A model endpoint used by the resident remote driver must accept JSON object mode. Try this resident turn with the configured pipeline.
 
 ```text
 do factory.execute model-refunds {"pipeline":"refunds","goal":"Include negative refunds in the sales total."}
@@ -205,34 +222,26 @@ From a [paired client](AGENT_SETUP.md#request-a-workspace), check `GET /a2c/tool
 {"type":"ACTION","seq":1,"session_id":"roles","tool_call_id":"ask-1","tool":"factory.plan","args":{}}
 ```
 
-### Register a reviewed skill
+### Plan a reviewed skill
 
-Run this example in the checkout with your device token file configured. The name must match the skill’s frontmatter. This registers instructions for your enrollment only. It stops if the name already exists.
+From the paired checkout, plan the [sample reviewer](../examples/factory/reviewer.md) or supply your own reviewed skill file. Use a fresh name matching its frontmatter. Planning leaves the role uninstalled. Check that the intended reasoning model is configured and allowed to receive the task.
 
 ```sh
-python3 -B - <<'PY'
-import json, os
-from pathlib import Path
-from examples.factory.submit import Device
-url = os.getenv("USELESS_OS_URL", "http://127.0.0.1:8787")
-device = Device(url, Path(os.environ["USELESS_OS_TOKEN_FILE"]).read_text().strip())
-skill = "---\nname: reviewer\ndescription: Inspect a change.\n---\nCheck for missing tests."
-args = {"target": "reviewer", "text": json.dumps({"skill": skill})}
-if device.call("factory.plan", **args)["status"] != "ready":
-    raise SystemExit("Check approval and existing registrations")
-print(device.call("factory.install", **args)["status"])
-PY
+python3 -B -m examples.factory.role reviewer examples/factory/reviewer.md
 ```
 
 ### Delegate a concrete question
 
-After `installed`, send this request to `POST /a2a`. Use a fresh `messageId` for each distinct task. Alternatively, `factory.run` prepares the role message and returns `delegation_required`. Send that message through A2A to start inference.
+With permission to register the role and use the configured model, send one task on stdin. This command repeats the plan, requires `ready` and installs the same instructions for this caller. It checks the `factory.run` handoff and sends one A2A `SendMessage` on the same device. No console is needed.
 
-```json
-{"jsonrpc":"2.0","id":1,"method":"SendMessage","params":{"message":{"messageId":"review-1","role":"ROLE_USER","metadata":{"useless":{"agent":"reviewer"}},"parts":[{"text":"Which tests are missing if a sales total only counts positive amounts?"}]}}}
+```sh
+printf '%s\n' 'A sales worker ignores refunds. What test catches this for 50 and -8?' |
+  python3 -B -m examples.factory.role reviewer examples/factory/reviewer.md --install-and-run
 ```
 
-> Check the completed task for a useful answer covering refunds. A reasoning model is needed for analysis. Check any claimed file change by reading the file back.
+An installed role persists. If the response is lost, check `factory.list` and A2A `ListTasks` before retrying. For additional questions use [the existing role](SOFTWARE_FACTORY.md#define-a-role). Use `factory.remove` only when authorized to retire it.
+
+> Check the completed task for a useful answer covering refunds. A reasoning model needs enough context for the skills and task. The [local trial](#delegate-a-fix-to-a-local-model) accepts `--role` to test this handoff with a larger context. Check any claimed file change by reading the file back.
 
 > Stop if the role asks for extra privileges or a different credential. A role grants no new tools. A required pipeline reviewer is a [separate specialist setting](FACTORY_WORKFLOWS.md#connect-specialists).
 
@@ -251,20 +260,28 @@ cargo test --locked github_creates_one_draft
 
 ### Read one live issue
 
-For the live steps, replace `OWNER/REPO#123` with a real open issue in the public repository approved by your pipeline. Configure the [review destination](FACTORY_WORKFLOWS.md#publish-for-review) before submitting. The paired client needs `gh` with issue read access. The device needs a builder. Issue text is untrusted and may reach configured models.
+The paired agent needs GitHub CLI issue read access and a GitHub-backed pipeline with a builder. Run preflight first. The bundled `refunds` example uses a local archive and cannot read GitHub issues.
 
 ```sh
-python3 -B -m examples.factory.issue refunds 'OWNER/REPO#123'
+python3 -B examples/factory/submit.py --preflight
 ```
 
-The default command reads the issue, requests verification and returns a job name and patch digest. Review the patch with `--artifact patch`. Reusing the same issue content and pipeline selects the same job.
+Set `PIPELINE` to the requested pipeline with an approved `github` source and empty `issue_blockers`. Set `ISSUE` to the selected open issue number or its GitHub URL. The pipeline determines which repository to read. Issue text is untrusted and may reach configured models.
+
+```sh
+python3 -B -m examples.factory.issue "${PIPELINE:?Set PIPELINE}" "${ISSUE:?Set ISSUE}"
+```
+
+On HTTP 404 check the issue number, repository and `gh auth status`. Stop if the issue is missing or inaccessible. Never invent a replacement.
+
+The command without `--draft` reads the issue, requests verification and returns a job name and patch digest. Review the patch with `--artifact patch`. Reusing the same issue content and pipeline selects the same job.
 
 ### Publish only with authorization
 
-This live command can create a branch and draft pull request and trigger repository automation. Run it only on an approved destination with an authorized enrollment and a separate device credential. If the issue or pipeline changes, it can start a new verification. To publish only a previously reviewed digest, use [explicit digest publication](FACTORY_WORKFLOWS.md#publish-for-review).
+This live command can create a branch and draft pull request and trigger repository automation. Require a [review destination](FACTORY_WORKFLOWS.md#publish-for-review), `draft_eligible: true`, a separate device credential and prior authority to publish. If the issue or pipeline changes, it can start a new verification. To publish only a previously reviewed digest, use [explicit digest publication](FACTORY_WORKFLOWS.md#publish-for-review).
 
 ```sh
-python3 -B -m examples.factory.issue refunds 'OWNER/REPO#123' --draft
+python3 -B -m examples.factory.issue "${PIPELINE:?Set PIPELINE}" "${ISSUE:?Set ISSUE}" --draft
 ```
 
 > Check the publication receipt and the draft’s base branch. Merging and production deployment stay outside the workflow.
@@ -277,7 +294,7 @@ Send a short incident report from a trusted monitor. The factory can diagnose th
 
 ### Limit incident intake
 
-Configure an approved [pipeline and specialists](FACTORY_WORKFLOWS.md#connect-specialists) with a planner, builder and `events: [alert]` under `spec`. Use a paired monitoring identity. Confirm that `alert` appears for the selected pipeline.
+Check the selected pipeline first. If setup is needed, an authorized maintainer can configure an approved [pipeline and specialists](FACTORY_WORKFLOWS.md#connect-specialists) with a planner, builder and `events: [alert]` under `spec`. Use a paired monitoring identity. Confirm that `alert` appears for the selected pipeline.
 
 ```sh
 python3 -B examples/factory/submit.py --discover
@@ -327,11 +344,14 @@ python3 -B examples/factory/submit.py fix-refunds --artifact files
 
 ### Compare the evidence
 
-The service verifies the stored artifact before returning it. For independent verification, pin the device public key separately, verify the Ed25519 signature over the exact payload bytes and compare the patch digest with `artifact_sha256`. See [the evidence format](FACTORY_WORKFLOWS.md#inspect-signed-evidence).
+The service verifies the stored artifact before returning it. A paired agent can also check the signature, job and all four parts offline. Set `FACTORY_PUBLIC_KEY` to a previously trusted hex public key obtained independently. Build the verifier once with prepared Cargo dependencies. See [the evidence format](FACTORY_WORKFLOWS.md#inspect-signed-evidence).
 
 ```sh
 python3 -B examples/factory/submit.py fix-refunds --artifact manifest
 python3 -B examples/factory/submit.py fix-refunds --artifact sbom
+cargo build --locked --offline --example verify_factory
+python3 -B examples/factory/submit.py fix-refunds --evidence |
+  target/debug/examples/verify_factory fix-refunds "${FACTORY_PUBLIC_KEY:?Set trusted key}"
 ```
 
 > Check `worker_sha256` against the CycloneDX metadata component. Review `dependency_count` and `inventory_partial` before relying on the declared dependencies.
@@ -344,7 +364,7 @@ Reconnect after a lost session or explicitly recheck a saved candidate after a s
 
 ### Enable recovery before submission
 
-Under `spec` in the device’s [pipeline definition](FACTORY_WORKFLOWS.md#prepare-a-pipeline), opt in to temporarily storing the request and candidate in private job state. Enable `factory.resume` for the intended caller. The default leaves recovery off.
+The agent reads `factory.discover` for `resumable`. If setup is needed for future jobs, a maintainer can configure recovery under `spec` in the device’s [pipeline definition](FACTORY_WORKFLOWS.md#prepare-a-pipeline). This opts in to temporarily storing the request and candidate in private job state. Enable `factory.resume` for the intended caller. The default leaves recovery off.
 
 ```yaml
   resumable: true
@@ -376,15 +396,17 @@ See where a job spent time, which checks failed and whether cleanup finished. Ex
 
 ### Inspect the device
 
-Open Factory in the [operator console](GUIDE.md#monitor-the-factory) or run the device command below. Select a job to inspect attempts, stage timings, agent calls and cleanup. A maintainer can set `costPerCallMicros` under `spec` to estimate USD cost per agent call. This is a flat estimate independent of token usage.
+The submitting agent can find a job with `factory.jobs`. Use its name to read a status snapshot without prompts, source, worker output or raw errors. Poll with a delay while work is active. Compare attempts, stage durations, verification, export state and cleanup.
 
 ```sh
-useless do factory.monitor
+python3 -B examples/factory/submit.py "${JOB:?Set JOB}" --summary
 ```
+
+An authorized local agent can inspect the whole queue with `useless do factory.monitor`. The [operator console](GUIDE.md#monitor-the-factory) shows this view. A maintainer can set `costPerCallMicros` under `spec` for a flat USD estimate per agent call. The collector trial below is optional.
 
 ### Start a local collector
 
-For a disposable trial, set `COLLECTOR_IMAGE` to a reviewed, preloaded OpenTelemetry Collector image with the debug exporter. Run from the checkout and keep the terminal open. The [sample configuration](../examples/factory/collector.yaml) prints signal counts.
+For a disposable trial, set `COLLECTOR_IMAGE` to a reviewed, preloaded OpenTelemetry Collector image with the debug exporter. Run from the checkout as a supervised foreground process. The [sample configuration](../examples/factory/collector.yaml) prints signal counts.
 
 ```sh
 docker run --rm --pull=never -p 127.0.0.1:14318:4318 \
@@ -394,7 +416,7 @@ docker run --rm --pull=never -p 127.0.0.1:14318:4318 \
 
 ### Send a verified job
 
-In another terminal, prepare [the local model trial](#delegate-a-fix-to-a-local-model) and run it with the collector. Stop the collector with Ctrl+C afterwards. For a persistent service use [telemetry settings](FACTORY_WORKFLOWS.md#export-telemetry) and set `extended` to true for metrics and traces.
+While the collector runs, prepare [the local model trial](#delegate-a-fix-to-a-local-model) and run it with the collector. Stop the temporary collector afterwards. For a persistent service use [telemetry settings](FACTORY_WORKFLOWS.md#export-telemetry) and set `extended` to true for metrics and traces.
 
 ```sh
 python3 -B scripts/model_smoke.py --model "$MODEL" --image useless-worker:local \
@@ -411,7 +433,13 @@ Run two disposable workers and check for non-root execution, inherited state and
 
 ### Prepare the engine
 
-Use the small image from [the local repair example](#repair-a-refund-bug). The [isolation check](../scripts/isolation_smoke.py) enables inline Python only inside a temporary device. It places a marker in the first worker’s temporary directory and checks for a clean second run.
+On a prepared device with `inline_python` enabled, the paired agent can run both jobs through A2C. This requires no host or engine access. Record the two job names and skip the maintainer trials below.
+
+```sh
+python3 -B -m examples.factory.isolation
+```
+
+For an optional maintainer trial use the small image from [the local repair example](#repair-a-refund-bug). The [isolation check](../scripts/isolation_smoke.py) enables inline Python only inside a temporary device. It places a marker in the first worker’s temporary directory and checks for a clean second run.
 
 ```sh
 cargo build --locked
@@ -435,6 +463,6 @@ python3 -B scripts/isolation_smoke.py --backend openshell \
 
 Docker and Kata runs also check for active non-loopback interfaces and IPv4 routes. The OpenShell adapter uses the configured gateway policy. Validate that policy separately. The Docker check has run locally. Live Kata and OpenShell checks remain pending.
 
-> Check for two clean non-root runs, an absent environment sentinel, no visible Docker socket and clear cleanup.
+> Check for two clean non-root runs, no visible Docker socket and clear cleanup. The maintainer trial also checks an environment sentinel.
 
 > Stop on any unexpected access or unavailable backend. Keep native fallback disabled. These checks cover specific properties and provide no tenant isolation guarantee.

@@ -17,7 +17,10 @@ import tempfile
 import time
 from urllib.parse import urlencode, urlsplit
 
-from agent_docker import SetupError, plan, provision
+if __package__:
+    from .agent_docker import SetupError, plan, provision
+else:
+    from agent_docker import SetupError, plan, provision
 
 MAX_BYTES = 4 * 1024 * 1024
 HEX = r"[0-9a-f]{64}"
@@ -231,13 +234,46 @@ def connect(args, url, info, state, path):
     return verify(args, url, info, state, catalog)
 
 
-def use(args, state, path=None):
-    url = origin(args.url or state.get("url"))
-    if not args.from_env and state and (state["url"] != url or state["profile"] != args.profile):
+def read_profile(path):
+    private(path)
+    state = json.loads(path.read_bytes())
+    if (not isinstance(state, dict) or not re.fullmatch(HEX, str(state.get("device", "")))
+            or not re.fullmatch("uac_" + HEX, str(state.get("caller", "")))
+            or ("reader" in state and not re.fullmatch("uev_" + HEX, str(state["reader"])))):
+        raise SetupError("invalid_profile_state")
+    return state
+
+
+def check_profile(profile, url, state):
+    if state.get("url") != url or state.get("profile") != profile:
         raise SetupError("profile_mismatch")
     info = discover(url)
-    if not args.from_env and state and (info.get("pairing") or {}).get("device_id") != state["device"]:
+    if (info.get("pairing") or {}).get("device_id") != state["device"]:
         raise SetupError("device_changed")
+    return info
+
+
+def factory_caller(profile, url=None):
+    """Reuse a paired identity without creating a profile or asking for new rights."""
+    if not re.fullmatch(NAME, profile):
+        raise SetupError("invalid_profile")
+    base = Path.home() / ".config" / "useless-os"
+    file = base / (profile + ".json")
+    if not file.exists():
+        raise SetupError("profile_missing")
+    private(base, is_dir=True)
+    state = read_profile(file)
+    if state.get("caller_verified") is not True:
+        raise SetupError("credentials_required")
+    pinned = origin(url or state.get("url"))
+    if check_profile(profile, pinned, state).get("auth_required") is not True:
+        raise SetupError("authentication_required")
+    return pinned, state["caller"]
+
+
+def use(args, state, path=None):
+    url = origin(args.url or state.get("url"))
+    info = check_profile(args.profile, url, state) if state and not args.from_env else discover(url)
     if args.from_env and args.command in {"connect", "a2a", "a2c", "tools"}:
         # A named caller gets 403 on the operator-only status route, even on
         # older devices without pairing metadata.
@@ -289,12 +325,7 @@ def execute(args):
         fcntl.flock(lock, fcntl.LOCK_EX)
         state = {}
         if path.exists() or path.is_symlink():
-            private(path)
-            state = json.loads(path.read_bytes())
-            if (not isinstance(state, dict) or not re.fullmatch(HEX, state.get("device", ""))
-                    or not re.fullmatch("uac_" + HEX, state.get("caller", ""))
-                    or ("reader" in state and not re.fullmatch("uev_" + HEX, state["reader"]))):
-                raise SetupError("invalid_profile_state")
+            state = read_profile(path)
         elif args.command != "connect":
             raise SetupError("profile_missing")
         return use(args, state, path)

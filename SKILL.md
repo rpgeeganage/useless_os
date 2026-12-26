@@ -32,6 +32,18 @@ Keep the scope of approval narrow. Image preparation alone grants no permission 
 
 A working direct tool does not establish model quality, persistence after reboot or isolation from other callers. State what remains unverified. For the human side of the handoff, see [operator setup](docs/AGENT_SETUP.md).
 
+## Route factory work
+
+Read [factory-preflight](skills/factory-preflight/SKILL.md) before a new job. Use the [task index](src/factory/tasks.json) to choose the instructions, inputs and actions. The computer handles the OS. Work within the original enrollment and authorization through verification and cleanup. Ask for a decision only when required inputs or authority are missing.
+
+| Goal | Client skill |
+| --- | --- |
+| Verify an open issue or request an authorized draft | [github-issue](skills/github-issue/SKILL.md) |
+| Forward an authenticated alert once | [incident-intake](skills/incident-intake/SKILL.md) |
+| Independently check a signed change | [verify-change](skills/verify-change/SKILL.md) |
+| Diagnose delays, attempts and export failures | [factory-observability](skills/factory-observability/SKILL.md) |
+| Check separation with two disposable probes | [check-isolation](skills/check-isolation/SKILL.md) |
+
 ## Deploy an agent runtime
 
 For a proposed change or incident, discover [device workflows](docs/FACTORY_WORKFLOWS.md) with `factory.discover`. For a disposable job use the [software factory skill](skills/software-factory/SKILL.md). For roles, retained workers and services use the [agent deployment skill](skills/agent-deployment/SKILL.md). Ask `factory.plan` how to add another agent. For a role, supply `SKILL.md`. For one task, [delegate a job](docs/SOFTWARE_FACTORY.md#delegate-one-job) with `factory.submit` or, when explicitly enabled, `sandbox.run` for code or `factory.solve` for a goal with tests and an expected answer. Check `factory.status` for the result, verification and cleanup. Follow the [managed sandbox workflow](docs/OPENSHELL.md#keep-a-worker-for-repeated-tasks) to retain a tested worker. Stop on missing permission or failing tests. For long-running services, prepare the `agent.deploy` handoff for the local operator.

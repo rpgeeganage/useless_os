@@ -434,7 +434,7 @@ fn tool_help(name: &str) -> String {
         "guest.tell" => "Asks a running guest to do work and returns its reply".into(),
         "guest.list" => "Returns guest records".into(),
         "guest.kill" => "Sends SIGTERM only if the stored pid is still that guest".into(),
-        "factory.discover" => "List approved pipeline names, job capacity and delivery features. Check sandbox.status for live readiness.".into(),
+        "factory.discover" => "List approved pipelines, installed task skills, signing public key, job capacity and delivery features. Check sandbox.status for live readiness.".into(),
         "factory.execute" => "Run a device-owned pipeline on a pinned project with a goal or proposed edits. Collect the verified patch with factory.artifacts.".into(),
         "factory.resume" => "Recheck an interrupted pipeline candidate when factory.status reports resumable. Use the same job name.".into(),
         "factory.event" => "Diagnose a permitted incident and propose a checked patch. Never publishes changes.".into(),

@@ -13,9 +13,11 @@ import tempfile
 import time
 from threading import Thread
 
+from language_smoke import web_service
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from examples.factory import submit
+from examples.factory import isolation, submit
 
 FILES = {"worker.py": "from amounts import total\n" + (ROOT / "examples/factory/refunds/worker.py").read_text()
          .replace("def total(items):\n    return sum(amount for amount in items if amount > 0)\n", ""),
@@ -76,7 +78,11 @@ def check(root, opts):
     yaml = yaml.replace("amounts.py]", "amounts.py, old.txt, new.txt, deprecated.txt]")
     pipe.write_text(yaml)
     workflow = {"pipeline": "refunds", "goal": "Include negative refunds in sales totals.", "files": FILES}
-    assert "refunds" in call("factory.discover")["pipelines"]
+    catalog = call("factory.discover")
+    assert "refunds" in catalog["pipelines"]
+    assert catalog["provenance_public_key"] is None
+    assert catalog["task_skills"]["evidence"] == "inspect-patch"
+    assert catalog["task_skills"]["observability"] == "diagnose-factory"
     call("factory.execute", "unapproved", {**workflow, "files": {"test_worker.py": "pass"}}, denied=True)
     (home / "features.json").write_text('{"disabled":["factory-workflows"]}')
     call("factory.execute", "disabled", workflow, denied=True)
@@ -93,6 +99,9 @@ def check(root, opts):
     assert any(c["name"] == "example" and c["version"] == "1.2.3" for c in sbom["components"])
     manifest = call("factory.artifacts", "refund-fix")
     assert json.loads(manifest["payload"])["artifact_sha256"] == report["artifact_sha256"]
+    # Pin on the disposable device's local channel, before requesting paired evidence.
+    public_key = call("factory.discover")["provenance_public_key"]
+    assert public_key == manifest["public_key"]
     call("factory.publish", "refund-fix", "bad", denied=True)
     published = call("factory.publish", "refund-fix", report["artifact_sha256"])
     assert call("factory.publish", "refund-fix", report["artifact_sha256"]) == published
@@ -195,16 +204,13 @@ def check(root, opts):
         assert result["telemetry"] == "queued" and len(logs) == len(metrics) == 1 and not traces
         assert call("factory.monitor")["telemetry_pending"] == 1
         # A different process with the same device state retries only the failed signals.
-        with subprocess.Popen([*binary, "web", "--listen", "127.0.0.1:0"], stdout=subprocess.DEVNULL) as service:
-            try:
-                for _ in range(25):
-                    time.sleep(1)
-                    if call("factory.status", "incident").get("telemetry") == "exported":
-                        break
-                else:
-                    raise RuntimeError("OTLP did not recover")
-            finally:
-                service.terminate()
+        with web_service(binary):
+            for _ in range(25):
+                time.sleep(1)
+                if call("factory.status", "incident").get("telemetry") == "exported":
+                    break
+            else:
+                raise RuntimeError("OTLP did not recover")
         assert call("factory.monitor")["telemetry_pending"] == 0
         assert len(logs) == len(traces) == 1 and len(metrics) == 2 and metrics[0] == metrics[1]
         assert not any(x in json.dumps([logs, metrics, traces]) for x in ["Synthetic regression", "worker.py", "50 -8", "incident"])
@@ -223,19 +229,40 @@ def check(root, opts):
     # Check caller scoping and agent handoff against the real web service.
     pipe.write_text(yaml.split("  agents:")[0])
     (factory / "telemetry.json").unlink()
+    cfg = factory / "runtime.json"
+    cfg.write_text(json.dumps({**json.loads(cfg.read_text()), "inline_python": True}))
     enrolled = subprocess.check_output([*binary, "enroll", "builder", "observer"], text=True,
                                        env={**os.environ, "USELESS_AUTH_PASSPHRASE": secrets.token_hex(24)})
     tokens = dict(line.split(":", 1) for line in enrolled.splitlines() if line.startswith(("builder:", "observer:")))
-    server = subprocess.Popen([*binary, "web", "--listen", "127.0.0.1:0"], stdout=subprocess.PIPE, text=True)
-    try:
-        origin = server.stdout.readline().strip().removeprefix("web ")
+    with web_service(binary) as origin:
         builder = submit.Device(origin, tokens["builder"])
         observer = submit.Device(origin, tokens["observer"])
         pipeline = builder.call("factory.discover")["pipelines"]["refunds"]
         assert not pipeline["publish"] and "holdouts" not in pipeline
+        info = submit.preflight(builder)
+        route = info["pipelines"]["refunds"]
+        assert not route["change_blockers"] and not route["draft_eligible"], info
+        assert "github_source_required" in route["issue_blockers"]
+        probe = isolation.check(builder)
+        assert len(probe["jobs"]) == 2 and probe["backend"] == opts.backend
         result = submit.run(builder, "paired", workflow, 120)
         assert result["verified"] and result["cleanup"] == "clear", result
-        assert builder.call("factory.artifacts", target="paired", text="files") == FILES
+        packet = submit.collect_evidence(builder, "paired")
+        assert packet["files"] == FILES
+        assert submit.summary(result)["verified"] and "output" not in submit.summary(result)
+        if opts.verifier:
+            def verify(job, key):
+                return subprocess.run([str(opts.verifier.resolve()), job, key], input=json.dumps(packet),
+                                      text=True, capture_output=True, timeout=15)
+            receipt = verify("paired", public_key)
+            assert receipt.returncode == 0, receipt.stderr
+            assert json.loads(receipt.stdout)["artifact_sha256"] == result["artifact_sha256"]
+            assert verify("different", public_key).returncode and verify("paired", "01" * 32).returncode
+            for part, field in [("manifest", "payload"), ("sbom", "version"), ("files", "worker.py"), ("patch", "patch")]:
+                old, packet[part][field] = packet[part][field], "tampered"
+                assert verify("paired", public_key).returncode
+                packet[part][field] = old
+            print("verified signed paired evidence, rejected altered evidence and mismatched identities")
         for client, method, value in [(observer, "factory.artifacts", "files"),
                                       (builder, "factory.publish", result["artifact_sha256"])]:
             try:
@@ -244,9 +271,6 @@ def check(root, opts):
                 continue
             raise AssertionError(f"unauthorized access to {method}")
         print("verified authenticated A2C workflow, scoped artifacts and publication denial")
-    finally:
-        server.terminate()
-        server.wait(timeout=10)
 
 
 if __name__ == "__main__":
@@ -255,5 +279,6 @@ if __name__ == "__main__":
     parser.add_argument("--backend", choices=("docker", "openshell", "kata"), default="docker")
     parser.add_argument("--image", required=True)
     parser.add_argument("--gateway")
+    parser.add_argument("--verifier", type=Path, help="also check paired evidence using the built verify_factory example")
     with tempfile.TemporaryDirectory(prefix="useless-pipeline-") as tmp:
         check(Path(tmp), parser.parse_args())

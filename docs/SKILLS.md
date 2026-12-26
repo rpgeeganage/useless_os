@@ -10,6 +10,8 @@
 
 The [software factory skill](../skills/software-factory/SKILL.md) routes one-off jobs and verifies the report. The [deployment skill](../skills/agent-deployment/SKILL.md) covers [factory roles and reviewed workers](SOFTWARE_FACTORY.md), [sandboxed repository builds](OPENSHELL.md) as well as [local services](AGENT_DEPLOYMENT.md#what-is-implemented). A caller-installed role supplies user instructions. It stays outside the signed device pack.
 
+Use [factory-preflight](../skills/factory-preflight/SKILL.md) to map a goal to a [task](../src/factory/tasks.json). The client can [check sandbox separation](../skills/check-isolation/SKILL.md), [read an approved GitHub issue](../skills/github-issue/SKILL.md), [handle alerts](../skills/incident-intake/SKILL.md), [verify signed changes](../skills/verify-change/SKILL.md) and [track attempts and cleanup](../skills/factory-observability/SKILL.md). The device returns its installed `task_skills` in `factory.discover`. Check actual caller rights before using any skill.
+
 Try this in the [development demo](LEARN.md#1-what-this-os-is).
 
 ```sh
@@ -29,6 +31,8 @@ The catalog below links to the signed skill sources. The running device reads it
 | [`build-worker`](../trusted/skills/build-worker/SKILL.md) | Build and test an approved project |
 | [`run-sandbox`](../trusted/skills/run-sandbox/SKILL.md) | Run supplied Python in a fresh sandbox |
 | [`solve-python`](../trusted/skills/solve-python/SKILL.md) | Generate a worker from a goal with tests and expected output |
+| [`inspect-patch`](../trusted/skills/inspect-patch/SKILL.md) | Review verified edits, dependency inventory and evidence limits |
+| [`diagnose-factory`](../trusted/skills/diagnose-factory/SKILL.md) | Explain job stages, blocked work and telemetry delays |
 | [`check-factory-job`](../trusted/skills/check-factory-job/SKILL.md) | Resume, verify, cancel or recover a job |
 
 ### Start a conversation

@@ -31,7 +31,9 @@ For a single task, [generate a Python worker](docs/SOFTWARE_FACTORY.md#ask-for-a
 
 [Browse the factory how-tos](https://useless-os.github.io/how-to/) or [read them in this checkout](docs/FACTORY_HOWTOS.md). Try the [local model trial](docs/FACTORY_HOWTOS.md#delegate-a-fix-to-a-local-model), verify the [worker and dependency inventory](docs/FACTORY_HOWTOS.md#inspect-the-signed-patch), [recover an interrupted check](docs/FACTORY_HOWTOS.md#recover-an-interrupted-job) or [prepare a GitHub draft](docs/FACTORY_HOWTOS.md#turn-an-issue-into-a-draft).
 
-Start with the [software factory skill](skills/software-factory/SKILL.md). Operators can [follow jobs in the console](docs/GUIDE.md#monitor-the-factory), check the runtime, open dashboards and retry cleanup without seeing private code or output.
+**Give the task to an agent.** Start with [preflight](skills/factory-preflight/SKILL.md). Run `python3 -B examples/factory/submit.py --tasks` offline for the [task index](src/factory/tasks.json). With `USELESS_OS_PROFILE` set to a [paired profile](docs/AGENT_SETUP.md#request-a-workspace), run `python3 -B examples/factory/submit.py --preflight`. A resident agent uses `factory.discover` and `skill.read`. The agent can [check separation](skills/check-isolation/SKILL.md), [follow the job](skills/factory-observability/SKILL.md) and [verify signed changes](skills/verify-change/SKILL.md) without opening the console.
+
+Use the [software factory skill](skills/software-factory/SKILL.md) to submit work. Operators can [follow jobs in the console](docs/GUIDE.md#monitor-the-factory), check the runtime, open dashboards and retry cleanup without seeing private code or output.
 
 Use a `SKILL.md` to [define a role](docs/SOFTWARE_FACTORY.md#define-a-role). Small devices can use a remote gateway or a prebuilt native worker with service permissions. Long-running services use the [local deployment API](docs/AGENT_DEPLOYMENT.md).
 

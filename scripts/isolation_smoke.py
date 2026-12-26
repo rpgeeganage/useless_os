@@ -4,18 +4,13 @@ import os
 from pathlib import Path
 import secrets
 import subprocess
+import sys
 import tempfile
 
 from language_smoke import arguments, setup
 
-CHECK = """import os, pathlib, socket
-assert os.geteuid() != 0
-assert 'FACTORY_TEST_SENTINEL' not in os.environ
-assert not os.path.exists('/var/run/docker.sock')
-p = pathlib.Path('/tmp/factory-separation')
-assert not p.exists()
-p.write_text('temporary')
-"""
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from examples.factory.isolation import probe
 
 
 def validate(root, options):
@@ -25,16 +20,7 @@ def validate(root, options):
     status = json.loads(subprocess.check_output([*binary, "do", "sandbox.status"]))
     if status["status"] != "connected" or not status["jobs_eligible"] or status["backend"] != options.backend:
         raise RuntimeError(status)
-    code = CHECK
-    if options.backend in ("docker", "kata"):
-        # Docker Desktop may expose dormant kernel tunnel devices in every namespace.
-        code += """for _, name in socket.if_nameindex():
-    if name != 'lo':
-        flags = int(pathlib.Path('/sys/class/net', name, 'flags').read_text(), 16)
-        assert flags & 1 == 0  # IFF_UP
-assert not pathlib.Path('/proc/net/route').read_text().splitlines()[1:]
-"""
-    payload = json.dumps({"python": code + "print('clean')", "expect": "clean"})
+    payload = json.dumps(probe(options.backend))
     for name in ("first", "second"):
         result = json.loads(subprocess.check_output(
             [*binary, "do", "sandbox.run", name, "--text", payload],

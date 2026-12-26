@@ -3,8 +3,6 @@ import argparse
 from hashlib import sha256
 import http.client
 import json
-import os
-from pathlib import Path
 import sys
 
 from .submit import Device, run
@@ -30,8 +28,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("pipeline")
     args = parser.parse_args()
-    device = Device(os.getenv("USELESS_OS_URL", "http://127.0.0.1:8787"),
-                    Path(os.environ["USELESS_OS_TOKEN_FILE"]).read_text().strip())
+    try:
+        device = Device.from_env()
+    except (OSError, http.client.HTTPException, ValueError) as exc:
+        print(json.dumps({"error": str(exc)}), file=sys.stderr)
+        return 2
     failed = False
     for line in sys.stdin:
         try:
