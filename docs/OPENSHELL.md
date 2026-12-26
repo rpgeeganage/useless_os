@@ -107,7 +107,7 @@ python3 scripts/factory_smoke.py --gateway openshell --image useless-worker:loca
 python3 scripts/factory_smoke.py --gateway openshell --image useless-make:local --builder make
 ```
 
-For a published checkout of this project, add `--github "$(git rev-parse HEAD)"` to the first invocation to fetch the example from GitHub. The default run uses a temporary local Git repository. The failing run deliberately introduces a broken test and requires installation and execution to stay blocked.
+For a published checkout of this project, add `--github "$(git rev-parse HEAD)"` to the first invocation to fetch the example from GitHub. The default run uses a temporary local Git repository. [Recorded verification](CURRENT_STATUS.md#current-main-work) covers both input routes. The failing run deliberately introduces a broken test and requires installation and execution to stay blocked.
 
 ## Limits and recovery
 
