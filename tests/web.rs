@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use useless_os::llm::hash_file;
 use useless_os::web;
 use useless_os::Runtime;
@@ -153,21 +153,14 @@ fn web_console_serves_the_ui_and_runs_a_stub_turn() {
         let _ = web::run(runtime, &listen);
     });
 
-    let mut last = String::new();
-    for _ in 0..50 {
-        if TcpStream::connect(&addr).is_ok() {
-            break;
-        }
-        thread::sleep(Duration::from_millis(20));
-        last = "server did not start".into();
-    }
+    wait_http(&addr);
 
     let page = http(
         &addr,
         "GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
     );
-    assert!(page.contains("Useless OS"), "{page}{last}");
-    assert!(page.contains("/logo.svg"), "{page}{last}");
+    assert!(page.contains("Useless OS"), "{page}");
+    assert!(page.contains("/logo.svg"), "{page}");
     let logo = http(
         &addr,
         "GET /logo.svg HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
@@ -303,12 +296,7 @@ fn web_console_asks_for_the_caller_passphrase() {
         let _ = web::run(runtime, &listen);
     });
 
-    for _ in 0..50 {
-        if TcpStream::connect(&addr).is_ok() {
-            break;
-        }
-        thread::sleep(Duration::from_millis(20));
-    }
+    wait_http(&addr);
 
     let hello = http(
         &addr,
@@ -399,12 +387,7 @@ fn web_serves_a2a_acp_and_a2c_without_a_shell() {
         let _ = web::run(runtime, &listen);
     });
 
-    for _ in 0..50 {
-        if TcpStream::connect(&addr).is_ok() {
-            break;
-        }
-        thread::sleep(Duration::from_millis(20));
-    }
+    wait_http(&addr);
 
     let card = http(
         &addr,
@@ -648,12 +631,7 @@ fn public_web_listen_requires_caller_authentication() {
         let _ = web::run(runtime, &listen);
     });
 
-    for _ in 0..50 {
-        if TcpStream::connect(&addr).is_ok() {
-            break;
-        }
-        thread::sleep(Duration::from_millis(20));
-    }
+    wait_http(&addr);
 
     let card = http(
         &addr,
@@ -704,12 +682,7 @@ fn web_agents_can_configure_wifi_and_smtp_and_chat_can_provide_a_secret() {
     thread::spawn(move || {
         let _ = web::run(runtime, &listen);
     });
-    for _ in 0..50 {
-        if TcpStream::connect(&addr).is_ok() {
-            break;
-        }
-        thread::sleep(Duration::from_millis(20));
-    }
+    wait_http(&addr);
 
     let handshake = r#"{"type":"HANDSHAKE","seq":1,"session_id":"cfg"}"#;
     let hello = http(
@@ -818,8 +791,11 @@ fn web_agents_can_configure_wifi_and_smtp_and_chat_can_provide_a_secret() {
     useless_os::owner::stop(&useless_os::state::Home::new(root.join("var")));
 }
 
+// A TCP connect can succeed before a handler has served a request. Wait for
+// the public hello route before making any authentication or action assertions.
 fn wait_http(addr: &str) {
-    for _ in 0..200 {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while Instant::now() < deadline {
         if let Ok(mut stream) = TcpStream::connect(addr) {
             let _ = stream.set_read_timeout(Some(Duration::from_millis(400)));
             let _ = stream.set_write_timeout(Some(Duration::from_millis(400)));
@@ -830,13 +806,14 @@ fn wait_http(addr: &str) {
                 .is_ok()
             {
                 let mut body = String::new();
-                if stream.read_to_string(&mut body).is_ok() && body.contains("HTTP/1.1") {
+                if stream.read_to_string(&mut body).is_ok() && body.starts_with("HTTP/1.1 200") {
                     return;
                 }
             }
         }
         thread::sleep(Duration::from_millis(20));
     }
+    panic!("Listener at {addr} did not serve /api/hello within 10 seconds");
 }
 
 #[test]
@@ -1168,12 +1145,7 @@ fn f08_named_caller_cannot_use_console_turn_and_revoke_resets_identity() {
     thread::spawn(move || {
         let _ = web::run(runtime, &listen);
     });
-    for _ in 0..50 {
-        if TcpStream::connect(&addr).is_ok() {
-            break;
-        }
-        thread::sleep(Duration::from_millis(20));
-    }
+    wait_http(&addr);
     let desk = json_token(&post_json(
         &addr,
         "/api/login",
