@@ -100,7 +100,7 @@ const SPECS: &[CapabilitySpec] = &[
     },
     CapabilitySpec {
         name: "agent.factory",
-        description: "Use factory.discover for approved pipelines and factory.execute for verified patches. Request tested Python with factory.solve or delegate a project build, tests, task and cleanup with factory.submit. Check factory.status for output. Define roles from SKILL.md or use approved workers.",
+        description: "Use factory.onboard for task readiness, factory.discover for approved pipelines and factory.execute for verified patches. Request tested Python with factory.solve or delegate a project build, tests, task and cleanup with factory.submit. Check factory.status for output. Define roles from SKILL.md or use approved workers.",
         effect: "read_write",
         actions: crate::factory::ACTIONS,
         backend: "useless_runtime",

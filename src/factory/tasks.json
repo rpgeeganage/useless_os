@@ -1,10 +1,24 @@
 {
+  "first-run": {
+    "title": "Verify your first job",
+    "client": "factory-preflight", "device": "run-sandbox",
+    "inputs": "A trusted device URL, an approved profile and permission to run the built-in example.",
+    "actions": ["factory.onboard", "sandbox.status", "sandbox.run", "factory.status"],
+    "instruction": "Check first-run readiness. Use the same authorized identity after pairing. Submit the arithmetic example once, reconnect by name and require output 42, verification and clear cleanup. Stop at any missing approval."
+  },
   "sandbox": {
     "title": "Run code in a sandbox",
     "client": "software-factory", "device": "run-sandbox",
     "inputs": "A fresh job name, supplied Python and expected stdout.",
     "actions": ["sandbox.status", "sandbox.run", "factory.status"],
     "instruction": "Require inline_python and connected status. Submit once and poll the original job. Return the checked stdout only after verified is true and cleanup is clear."
+  },
+  "solve": {
+    "title": "Generate a tested worker",
+    "client": "software-factory", "device": "solve-python",
+    "inputs": "A Python task, independent unit tests and expected output on a device with approved inference.",
+    "actions": ["sandbox.status", "factory.solve", "factory.status"],
+    "instruction": "Check solve readiness. Supply the goal, tests and expected output. Poll the original job and return generated source only after successful tests, verified output and clear cleanup."
   },
   "runtime": {
     "title": "Connect a runtime",

@@ -102,6 +102,7 @@
     "guest.kill",
     "factory.monitor",
     "factory.intervene",
+    "factory.onboard",
     "factory.discover",
     "factory.execute",
     "factory.resume",

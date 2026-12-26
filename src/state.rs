@@ -36,6 +36,8 @@ pub struct GuestRecord {
 pub struct Home {
     pub root: PathBuf,
     pub guest: Option<String>,
+    // Request-local selection. Clones passed to workers never mutate the device default.
+    pub(crate) factory_isolation: crate::factory::Isolation,
 }
 
 impl Home {
@@ -43,6 +45,7 @@ impl Home {
         Self {
             root: root.into(),
             guest: None,
+            factory_isolation: Default::default(),
         }
     }
 
@@ -50,6 +53,7 @@ impl Home {
         Self {
             root: root.into(),
             guest: Some(name.into()),
+            factory_isolation: Default::default(),
         }
     }
 

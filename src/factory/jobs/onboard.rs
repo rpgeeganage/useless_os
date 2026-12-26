@@ -1,0 +1,200 @@
+//! Read-only checks for a specific task under the requesting caller's rights.
+use super::{managed, workflow, Goal};
+use crate::{
+    bundle::Bundle, caller, context::Origin, factory::Isolation, provider, rights, state::Home,
+};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::path::Path;
+
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Options {
+    #[serde(default)]
+    isolation: Isolation,
+    pipeline: Option<String>,
+    event: Option<String>,
+}
+
+fn inference_ready(home: &Home, bundle: &Bundle) -> bool {
+    match provider::active_mode(home, bundle).as_str() {
+        "local" => true,
+        "remote" => provider::remote_ready(home, bundle).is_ok(),
+        _ => false,
+    }
+}
+
+pub(super) fn inspect(
+    original: &Home,
+    bundle: &Bundle,
+    dir: &Path,
+    target: Option<&str>,
+    raw: &str,
+) -> Result<Value, String> {
+    let name = target.unwrap_or("first-run");
+    let tasks: Value = serde_json::from_str(include_str!("../tasks.json")).map_err(super::error)?;
+    let task = tasks.get(name).ok_or("unknown_factory_task")?;
+    let opts: Options = if raw.is_empty() {
+        Options::default()
+    } else {
+        serde_json::from_str(raw).map_err(|_| "invalid_onboarding_options")?
+    };
+    let project = matches!(name, "repair" | "model" | "github" | "incidents");
+    let execution = !matches!(name, "roles" | "evidence" | "observability" | "recovery");
+    if (!project && opts.pipeline.is_some())
+        || (name != "incidents" && opts.event.is_some())
+        || (!execution && opts.isolation != Isolation::Managed)
+    {
+        return Err("inapplicable_onboarding_options".into());
+    }
+    let home = &opts.isolation.scope(original);
+    let origin = caller::current_origin().unwrap_or(Origin::Direct);
+    let actor = rights::actor_for(
+        home,
+        origin == Origin::A2c,
+        matches!(origin, Origin::A2A | Origin::Acp),
+    );
+    // Discovery and the outer call gate use the device profile. A routed
+    // job must satisfy both that gate and the chosen runtime's limits.
+    let mut allowed = rights::advertised(original, &bundle.policy, actor, origin);
+    if opts.isolation != Isolation::Managed {
+        let capacity = crate::capacity::current(home);
+        allowed.retain(|action| capacity.allows(action).is_ok());
+    }
+    let has = |a: &str| allowed.iter().any(|s| s == a);
+    let mut missing = Vec::new();
+    for action in task["actions"].as_array().ok_or("invalid_factory_tasks")? {
+        let key = action.as_str().ok_or("invalid_factory_tasks")?;
+        if !has(key) {
+            missing.push(key);
+        }
+    }
+    let mut blocked = vec![];
+    if !missing.is_empty() {
+        blocked.push("missing_actions");
+    }
+    let mut runtime = Value::Null;
+    let mut pipeline = Value::Null;
+    let mut candidates = vec![];
+    if execution && has("sandbox.status") {
+        runtime = managed::execute(home, bundle, dir, "sandbox.status", None, "")?;
+        if let Some(reason) = runtime["status"].as_str().filter(|r| *r != "connected") {
+            blocked.push(reason);
+        }
+        if runtime["jobs_eligible"] != true {
+            blocked.push("jobs_unavailable");
+        }
+        if runtime["status"] == "connected" {
+            if matches!(name, "first-run" | "sandbox" | "isolation" | "solve")
+                && runtime["inline_python"] != true
+            {
+                blocked.push("inline_python_disabled");
+            }
+            if name == "build" && runtime["repositories_configured"] != true {
+                blocked.push("approved_source_required");
+            }
+            if name == "solve" {
+                if runtime["generate_python"] != true {
+                    blocked.push("generation_disabled");
+                } else if runtime["inline_python"] == true && Goal::ready(home, bundle).is_err() {
+                    blocked.push("inference_unavailable");
+                }
+            }
+        }
+        if name != "runtime" {
+            let mut internal = vec!["sandbox.create", "sandbox.remove"];
+            if project {
+                internal.push("factory.execute");
+            }
+            if project || name == "build" {
+                internal.extend(["factory.build", "factory.test", "factory.run"]);
+            }
+            if name == "build" {
+                internal.extend(["factory.install", "factory.remove"]);
+            }
+            if name == "solve" {
+                internal.extend(["sandbox.run", "mind.ask"]);
+            }
+            if internal
+                .iter()
+                .any(|t| !bundle.policy.allows(t) || crate::capacity::allows(home, t).is_err())
+            {
+                blocked.push("device_job_policy");
+            }
+        }
+    }
+    if name == "roles" && !inference_ready(home, bundle) {
+        blocked.push("inference_unavailable");
+    }
+    if project && has("factory.discover") {
+        let catalog = workflow::discover(home, bundle)?;
+        let entries = catalog["pipelines"]
+            .as_object()
+            .ok_or("invalid_pipeline_catalog")?;
+        candidates.extend(entries.keys().cloned());
+        if let Some(key) = &opts.pipeline {
+            if let Some(entry) = entries.get(key) {
+                pipeline = entry.clone();
+                if entry["requirements"].is_string() {
+                    blocked.push("pipeline_unavailable");
+                }
+                let generate = matches!(name, "model" | "github" | "incidents");
+                if generate && entry["builder"] != true {
+                    blocked.push("agent_builder_required");
+                }
+                if (entry["resident_checks"] == true
+                    || (generate && entry["resident_builder"] == true))
+                    && !inference_ready(home, bundle)
+                {
+                    blocked.push("inference_unavailable");
+                }
+                if name == "github"
+                    && entry["github"]
+                        .as_str()
+                        .is_none_or(|s| s.eq_ignore_ascii_case("owner/repo"))
+                {
+                    blocked.push("github_source_required");
+                }
+                if name == "incidents" {
+                    if entry["planner"] != true {
+                        blocked.push("planner_required");
+                    }
+                    let event = opts.event.as_deref().unwrap_or("alert");
+                    if !entry["events"]
+                        .as_array()
+                        .is_some_and(|items| items.iter().any(|e| e == event))
+                    {
+                        blocked.push("event_not_enabled");
+                    }
+                }
+            } else {
+                blocked.push("unknown_pipeline");
+            }
+        } else {
+            blocked.push(if entries.is_empty() {
+                "no_approved_pipeline"
+            } else {
+                "select_pipeline"
+            });
+        }
+    }
+    let ready = blocked.is_empty();
+    let next = if ready {
+        task["instruction"].as_str().unwrap_or_default()
+    } else if blocked.contains(&"runtime_not_configured") {
+        "An authorized maintainer must prepare a runtime. Check again under this identity."
+    } else if blocked.contains(&"select_pipeline") {
+        "Supply the intended approved pipeline and check again."
+    } else {
+        "Resolve the listed prerequisites before submitting. Keep the same isolation and caller."
+    };
+    let mut result = json!({"task":name,"ready":ready,"blocked":blocked,"missing_actions":missing,
+        "isolation":opts.isolation,"backend":runtime["backend"],"status":runtime["status"],"build":runtime["build"],
+        "pipeline":pipeline,"pipelines":candidates,"client":task["client"],"device":task["device"],
+        "inputs":task["inputs"],"actions":task["actions"],"next":next,"native_fallback":false});
+    if ready && name == "first-run" {
+        result["example"] =
+            json!({"python":"print(6 * 7)","expect":"42","isolation":opts.isolation});
+    }
+    Ok(result)
+}

@@ -1,10 +1,11 @@
 """Submit two short, independent probes through the paired sandbox API."""
+import argparse
 import http.client
 import json
 import sys
 import uuid
 
-from .submit import Device, preflight, run
+from .submit import ISOLATION, Device, onboard, preflight, run
 
 CHECK = """import os, pathlib, socket
 assert os.geteuid() != 0
@@ -29,10 +30,10 @@ assert not pathlib.Path('/proc/net/route').read_text().splitlines()[1:]
     return {"python": code + "print('clean')", "expect": "clean"}
 
 
-def check(device):
-    status = preflight(device)
+def check(device, isolation=None):
+    status = onboard(device, "isolation", isolation) if isolation else preflight(device)
     backend = status["backend"]
-    if backend not in ("docker", "kata", "openshell") or not status["inline_python"]:
+    if backend not in ("docker", "kata", "openshell") or not status.get("ready" if isolation else "inline_python"):
         raise RuntimeError("require a connected, approved inline Python runtime")
     prefix = "probe-" + uuid.uuid4().hex[:16]
     jobs = []
@@ -40,7 +41,10 @@ def check(device):
         name = prefix + "-" + suffix
         jobs.append(name)
         try:
-            result = run(device, name, probe(backend), 420)
+            job = probe(backend)
+            if isolation:
+                job["isolation"] = isolation
+            result = run(device, name, job, 420)
             if (result.get("status") != "completed" or result.get("backend") != backend
                     or result.get("verified") is not True or result.get("cleanup") != "clear"):
                 raise RuntimeError("probe did not verify on the selected backend")
@@ -53,8 +57,11 @@ def check(device):
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--isolation", choices=ISOLATION)
+    args = parser.parse_args()
     try:
-        print(json.dumps(check(Device.from_env())))
+        print(json.dumps(check(Device.from_env(), args.isolation)))
     except (OSError, http.client.HTTPException, ValueError, KeyError, RuntimeError) as exc:
         print(json.dumps({"error": str(exc)}), file=sys.stderr)
         return 2

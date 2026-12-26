@@ -137,6 +137,7 @@ These tables describe the development policy's action names. The [bench list](PO
 | `agent.stop` | deployment name | — | Sends `SIGTERM` to the recorded runtime |
 | `agent.restart` | deployment name | — | Restarts the saved manifest |
 | `agent.remove` | deployment name | — | Stops and removes the deployment record |
+| `factory.onboard` | [Task slug](../src/factory/tasks.json), default `first-run` | Optional JSON with `isolation`, `pipeline` or `event` | [Check task readiness](SOFTWARE_FACTORY.md#check-one-task) as the caller without submitting |
 | `factory.discover` | — | — | List [approved workflows](FACTORY_WORKFLOWS.md), requirements, writable paths, budgets and caller publication eligibility |
 | `factory.resume` | job name | — | Recheck a saved candidate when the interrupted job reports `resumable` |
 | `factory.execute` | job name | JSON with `pipeline`, `goal` and optional `files` and `renames` | Propose a change and run independent checks against a pinned project |
@@ -367,6 +368,7 @@ Inspect the preview ID. The preview stores a plan and leaves the report unwritte
 | `agent.stop` | `stopped <name>` |
 | `agent.restart` | `restarted <name> pid <pid>` |
 | `agent.remove` | `removed <name>` |
+| `factory.onboard` | JSON with `ready`, `blocked`, `missing_actions`, `backend`, `isolation`, `pipeline`, `next` and task inputs |
 | `factory.discover` | JSON with `pipelines`, `tier`, `parallel_jobs`, `queue_capacity`, `backend` and `limited` |
 | `factory.resume` | Queued or terminal report for the original job with `resume_count` |
 | `factory.execute` | Job report with `verification`, `attempt` and, on success, `artifact_sha256` |

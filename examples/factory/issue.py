@@ -7,7 +7,7 @@ import re
 import subprocess
 import sys
 
-from .submit import Device, preflight, run, verified_change
+from .submit import Device, ISOLATION, onboard, preflight, run, verified_change
 
 
 def issue_goal(issue, number):
@@ -62,10 +62,16 @@ def read_issue(repo, number):
     return ticket
 
 
-def repair(device, pipeline, issue, number, *, repo=None, draft=False, wait=900):
+def repair(device, pipeline, issue, number, *, repo=None, draft=False, wait=900, isolation=None):
     """Supply an offline ticket, or pass None to read the approved GitHub source."""
-    catalog = device.call("factory.discover")
-    config = catalog["pipelines"].get(pipeline)
+    if isolation is None:
+        catalog = device.call("factory.discover")
+        config = catalog["pipelines"].get(pipeline)
+    else:
+        check = onboard(device, "github" if issue is None else "model", isolation, pipeline)
+        if check.get("ready") is not True:
+            raise RuntimeError("Issue prerequisites missing: " + ", ".join(check["blocked"]))
+        config = check["pipeline"]
     if not config:
         raise RuntimeError("Unknown pipeline. Run python3 -B examples/factory/submit.py --discover.")
     if config.get("requirements"):
@@ -81,10 +87,13 @@ def repair(device, pipeline, issue, number, *, repo=None, draft=False, wait=900)
     if draft and (not approved or not config.get("publish")):
         raise RuntimeError("draft publication is unavailable to this enrollment")
     if issue is None:
-        route = preflight(device, catalog)["pipelines"][pipeline]
-        if route["issue_blockers"]:
-            raise RuntimeError("Issue prerequisites missing: " + ", ".join(route["issue_blockers"]))
-        if draft and not route["draft_eligible"]:
+        if isolation is None:
+            route = preflight(device, catalog)["pipelines"][pipeline]
+            if route["issue_blockers"]:
+                raise RuntimeError("Issue prerequisites missing: " + ", ".join(route["issue_blockers"]))
+            if draft and not route["draft_eligible"]:
+                raise RuntimeError("draft publication is unavailable to this enrollment")
+        elif draft and "factory.publish" not in {tool["name"] for tool in device.request("/a2c/tools")["tools"]}:
             raise RuntimeError("draft publication is unavailable to this enrollment")
         repo = approved
         issue = read_issue(repo, number)
@@ -93,7 +102,10 @@ def repair(device, pipeline, issue, number, *, repo=None, draft=False, wait=900)
     goal = issue_goal(issue, number)
     key = json.dumps([repo.lower() if repo else None, pipeline, config["workflow_sha256"], number, goal], ensure_ascii=False).encode()
     name = "issue-" + sha256(key).hexdigest()[:32]
-    report = run(device, name, {"pipeline": pipeline, "goal": goal}, wait)
+    work = {"pipeline": pipeline, "goal": goal}
+    if isolation is not None:
+        work["isolation"] = isolation
+    report = run(device, name, work, wait)
     if report.get("workflow_sha256") != config["workflow_sha256"]:
         raise RuntimeError("pipeline changed after discovery")
     if not verified_change(report):
@@ -114,13 +126,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("pipeline", help="approved GitHub pipeline from submit.py --discover")
     parser.add_argument("issue", type=parse_issue, help="open issue number, GitHub issue URL or owner/repository#number")
+    parser.add_argument("--isolation", choices=ISOLATION)
     parser.add_argument("--draft", action="store_true", help="authorize a review branch and draft PR")
     parser.add_argument("--wait", type=int, default=900)
     args = parser.parse_args()
     repo, number = args.issue
     try:
         result = repair(Device.from_env(), args.pipeline, None, number, repo=repo,
-                        draft=args.draft, wait=args.wait)
+                        draft=args.draft, wait=args.wait, isolation=args.isolation)
         print(json.dumps(result))
     except (OSError, http.client.HTTPException, subprocess.SubprocessError, KeyError, RuntimeError, ValueError) as exc:
         print(str(exc), file=sys.stderr)

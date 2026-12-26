@@ -5,9 +5,10 @@ description: Probe a prepared Docker, Kata or OpenShell sandbox with two disposa
 
 # Probe the selected runtime
 
-Require authorization to run test code and a [paired caller](../factory-preflight/SKILL.md) with `sandbox.run` and `inline_python` enabled. Use the device’s selected backend. No host shell, local Docker client or operator access is needed for the paired probe.
+Require authorization to run test code and a [paired caller](../factory-preflight/SKILL.md) with `sandbox.run` and `inline_python` enabled. Check `factory.onboard` for `isolation`. Use the default or append the requested `--isolation container`, `--isolation gateway` or `--isolation microvm` to both commands. No host shell, local Docker client or operator access is needed for the paired probe.
 
 ```sh
+python3 -B -m examples.factory.onboard isolation
 python3 -B -m examples.factory.isolation
 ```
 

@@ -5,7 +5,9 @@ description: Propose a verified change to an approved project. Use for multi-fil
 
 # Repair a project
 
-Ask `factory.discover` for a matching pipeline. Check `requirements`, `editable`, `builder`, the attempt budget and `sandbox.status`. Stop on missing approval, unavailable runtime or a disabled feature. Never substitute local execution.
+Ask `factory.onboard` before submission. For supplied edits use `repair`, for generated changes `model`, for events `incidents`. Include the intended pipeline and event when applicable. Include any required `isolation` in JSON text and repeat it on the job. Require readiness and the matching backend. Never downgrade a request. `sandbox.status` describes the default only.
+
+Ask `factory.discover` for a matching pipeline. Check `requirements`, `editable`, `builder`, the attempt budget and the selected route. Stop on missing approval, unavailable runtime or a disabled feature. Never substitute local execution.
 
 For a requested change, use `factory.execute` with a fresh lowercase target and JSON text such as `{"pipeline":"refunds","goal":"Include refunds in the total."}`. Without a builder supply `files` mapping approved paths to complete contents. Delete only explicitly requested files with null. To move a file, supply `renames` mapping an editable path to a new unused editable path. Review the signed inventory and disclose partial coverage. Do not supply checks, publication settings or credentials.
 

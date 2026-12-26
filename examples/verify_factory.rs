@@ -57,7 +57,7 @@ fn verify(packet: &Value, job: &str, pinned: &str) -> Result<Value, &'static str
         return Err("inventory or worker mismatch");
     }
     Ok(
-        json!({"job": job, "pipeline":id["pipeline"], "tool":id["tool"], "scope_sha256":id["scope_sha256"],
+        json!({"job": job, "pipeline":id["pipeline"], "tool":id["tool"], "backend":id["backend"], "isolation":id["isolation"], "scope_sha256":id["scope_sha256"],
         "submitted_ms":id["submitted_ms"], "request":id["request"], "source_sha256":id["source_sha256"],
         "workflow_sha256":id["workflow_sha256"], "artifact_sha256":digest, "worker_sha256":worker["content"],
         "files_sha256":signed["files_sha256"], "sbom_sha256":signed["sbom_sha256"], "signature_verified":true}),

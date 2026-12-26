@@ -116,6 +116,26 @@ def preflight(device, catalog=None):
             "tools": sorted(t for t in tools if t.startswith(("factory.", "sandbox."))), "pipelines": routes}
 
 
+ISOLATION = {"managed": None, "container": "docker", "gateway": "openshell", "microvm": "kata"}
+
+
+def onboard(device, task, isolation="managed", pipeline=None, event=None):
+    """Check the exact route. Never retry using a less restrictive backend."""
+    if not isinstance(isolation, str) or isolation not in ISOLATION or task not in tasks():
+        raise ValueError("unsupported isolation or factory task")
+    opts = {"isolation": isolation}
+    if pipeline is not None:
+        opts["pipeline"] = pipeline
+    if event is not None:
+        opts["event"] = event
+    result = device.call("factory.onboard", target=task, text=json.dumps(opts))
+    if result.get("task") != task or result.get("isolation") != isolation:
+        raise RuntimeError("unexpected onboarding response")
+    if result.get("ready") is True and ISOLATION[isolation] and result.get("backend") != ISOLATION[isolation]:
+        raise RuntimeError("requested isolation unavailable")
+    return result
+
+
 def run(device, name, job, timeout):
     if job is not None:
         if not isinstance(job, dict):
@@ -129,7 +149,15 @@ def run(device, name, job, timeout):
         available = {item["name"] for item in device.request("/a2c/tools")["tools"]}
         if {"sandbox.status", tool, "factory.status"} - available:
             raise RuntimeError("missing factory permissions")
-        gateway = device.call("sandbox.status")
+        if "isolation" in job:
+            task = {"factory.submit": "build", "factory.solve": "solve", "sandbox.run": "sandbox",
+                    "factory.execute": "model" if not (job.get("files") or job.get("renames")) else "repair",
+                    "factory.event": "incidents"}[tool]
+            gateway = onboard(device, task, job["isolation"], job.get("pipeline"), job.get("event"))
+            if gateway.get("ready") is not True:
+                raise RuntimeError("task blocked: " + ", ".join(gateway["blocked"]))
+        else:
+            gateway = device.call("sandbox.status")
         if gateway["status"] != "connected" or gateway.get("jobs_eligible") is False:
             raise RuntimeError("sandbox runtime unavailable")
         if tool == "factory.submit" and isinstance(job.get("source"), dict):
@@ -139,18 +167,23 @@ def run(device, name, job, timeout):
             if job["source"].get("backend", backend) != backend:
                 raise RuntimeError("requested backend does not match the device")
             job = {**job, "source": {**job["source"], "backend": backend}}
-        if tool == "factory.solve" and gateway.get("generate_python") is not True:
+        if "isolation" not in job and tool == "factory.solve" and gateway.get("generate_python") is not True:
             raise RuntimeError("Python generation is disabled")
-        if tool == "sandbox.run" and gateway.get("inline_python") is not True:
+        if "isolation" not in job and tool == "sandbox.run" and gateway.get("inline_python") is not True:
             raise RuntimeError("inline Python is disabled")
         report = device.call(tool, target=name, text=json.dumps(job, separators=(",", ":"), ensure_ascii=False))
     else:
         report = device.call("factory.status", target=name)
     deadline = time.monotonic() + timeout
-    while report["status"] in ("queued", "running") and time.monotonic() < deadline:
+    while True:
+        if job is not None and "isolation" in job:
+            if (report.get("name") != name or report.get("isolation") != job["isolation"]
+                    or report.get("backend") != gateway["backend"]):
+                raise RuntimeError(f"unexpected job or runtime, inspect factory.status for {name} before retrying")
+        if report["status"] not in ("queued", "running") or time.monotonic() >= deadline:
+            return report
         time.sleep(1)
         report = device.call("factory.status", target=name)
-    return report
 
 
 def verified_change(report):
@@ -171,7 +204,7 @@ def collect_evidence(device, name):
 
 def summary(report):
     """Only export device lifecycle fields. Exclude inputs, names, errors and worker output."""
-    fields = ("backend", "tool", "stage", "status", "submitted_ms", "started_ms", "stage_started_ms",
+    fields = ("backend", "isolation", "tool", "stage", "status", "submitted_ms", "started_ms", "stage_started_ms",
               "finished_ms", "interrupted_ms", "attempt", "max_attempts", "agent_calls", "estimated_cost_micros",
               "verification", "verified", "cleanup", "telemetry", "resumable", "resume_count")
     result = {key: report[key] for key in fields if key in report}

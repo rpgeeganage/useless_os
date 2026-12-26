@@ -5,10 +5,10 @@ import http.client
 import json
 import sys
 
-from .submit import Device, run
+from .submit import Device, ISOLATION, run
 
 
-def forward(device, pipeline, record):
+def forward(device, pipeline, record, *, isolation=None):
     if not isinstance(record, dict) or set(record) != {"id", "event", "signal"}:
         raise ValueError("expected id, event and signal only")
     if not all(isinstance(v, str) and v.strip() for v in record.values()):
@@ -20,6 +20,8 @@ def forward(device, pipeline, record):
     identity = [pipeline, record["event"], record["id"]]
     name = "incident-" + sha256(json.dumps(identity).encode()).hexdigest()[:32]
     work = {"pipeline": pipeline, "event": record["event"], "signal": record["signal"]}
+    if isolation is not None:
+        work["isolation"] = isolation
     report = run(device, name, work, 0)
     return {"name": name, "status": report["status"]}
 
@@ -27,6 +29,7 @@ def forward(device, pipeline, record):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("pipeline")
+    parser.add_argument("--isolation", choices=ISOLATION)
     args = parser.parse_args()
     try:
         device = Device.from_env()
@@ -36,7 +39,7 @@ def main():
     failed = False
     for line in sys.stdin:
         try:
-            receipt = forward(device, args.pipeline, json.loads(line))
+            receipt = forward(device, args.pipeline, json.loads(line), isolation=args.isolation)
             print(json.dumps(receipt), flush=True)
         except (OSError, http.client.HTTPException, ValueError, RuntimeError, KeyError):
             print('{"error":"check incident input, permissions and factory.jobs"}', file=sys.stderr, flush=True)

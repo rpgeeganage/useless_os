@@ -85,6 +85,7 @@ All paths below are relative to the home. Some appear only after a specific feat
 | `factory/agents/<name>.json` and `factory/telemetry.json` | Maintainer | Approved remote specialist and OTLP endpoints. Adjacent `.token` files and `factory/github.token` contain service credentials. |
 | `factory/outbox/` | Factory | Up to 128 private OTLP delivery records. Each holds filtered signals, the local job path, policy and endpoint fingerprints and retry state. The web service processes due entries. |
 | `factory/provenance.key` | Factory | Dedicated private key for signing verified source changes. Back it up securely. |
+| `factory/runtimes/{docker,openshell,kata}.json` | Maintainer | Optional [per-backend profiles](ISOLATION.md#how-routing-works), checked only for explicit requirements. Keep these outside caller workspaces. |
 | `factory/runtime.json` | Maintainer | [Selected backend](OPENSHELL.md#prepare-the-device), gateway or local socket, image, approved repositories and opt-ins. |
 | `factory/openshell.json` | Maintainer | Legacy OpenShell configuration, read only when `runtime.json` is absent. |
 | `factory/interfaces.json` | Maintainer | Optional [dashboard links](GUIDE.md#connect-dashboards). Never store credentials here. |

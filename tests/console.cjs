@@ -35,7 +35,7 @@ async function test() {
       const submitted_ms=Date.now()-offset;
       fs.writeFileSync(path.join(jobs,name+".json"),JSON.stringify({fingerprint:"example",sandbox:"",
         report:{name,status,stage:"run",cleanup,verified,output:"private-output",error:status==="failed"?"private-error":null,
-          started_ms:submitted_ms+400,submitted_ms,finished_ms:submitted_ms+5200,backend:"docker",tool:"sandbox.run",
+          started_ms:submitted_ms+400,submitted_ms,finished_ms:submitted_ms+5200,backend:"docker",isolation:"container",tool:"sandbox.run",
           ...(name==="demo-job" ? {tool:"factory.execute",verification:"passed",telemetry:"exported",agent_calls:4,estimated_cost_micros:4800,dependency_count:7,inventory_partial:true,attempt:2,max_attempts:3,stage:"attest"} : {}),
           steps:["sandbox.create","upload","test","run","sandbox.remove"].map((action,i)=>({
             action,status:i===0?"created":i===4?"removed":"passed",duration_ms:800,at_ms:submitted_ms+1200+i*800
@@ -126,6 +126,7 @@ async function test() {
     await el('[data-jobs="all"]').click();
     await el("#factory-jobs button").filter({hasText:"demo-job"}).click();
     assert.match(await el("#job-report").innerText(),/Independent checks[\s\S]*passed[\s\S]*2 of 3[\s\S]*exported/i);
+    assert.match(await el("#job-report").innerText(),/Requested isolation[\s\S]*container/i);
     assert.match(await el("#job-report").innerText(),/Agent calls[\s\S]*USD 0\.004800[\s\S]*Partial inventory/i);
     await tab("talk");
     await el("#prompt").fill("Read run-27.log");

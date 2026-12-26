@@ -58,7 +58,7 @@ Example shape:
 | `system.health` | Read health, time, disk and capacity facts | `health.read`, `time.read`, `disk.read`, `capacity.read` |
 | `network.status` | Inspect interfaces, route state and connections | `net.status`, `net.conn` |
 | `packages.debian` | Search or install Debian-family packages | `pkg.search`, `pkg.install` |
-| `agent.factory` | [Define roles and build, test and run workers](SOFTWARE_FACTORY.md) | `factory.discover`, `factory.execute`, `factory.resume`, `factory.event`, `factory.artifacts`, `factory.publish`, `factory.solve`, `factory.submit`, `factory.status`, `factory.jobs`, `factory.cancel`, `factory.plan`, `factory.build`, `factory.test`, `factory.install`, `factory.list`, `factory.run`, `factory.remove` |
+| `agent.factory` | [Define roles and build, test and run workers](SOFTWARE_FACTORY.md) | `factory.onboard`, `factory.discover`, `factory.execute`, `factory.resume`, `factory.event`, `factory.artifacts`, `factory.publish`, `factory.solve`, `factory.submit`, `factory.status`, `factory.jobs`, `factory.cancel`, `factory.plan`, `factory.build`, `factory.test`, `factory.install`, `factory.list`, `factory.run`, `factory.remove` |
 | `agent.sandbox` | [Manage Docker, OpenShell or Kata sandboxes](OPENSHELL.md) | `sandbox.run`, `sandbox.status`, `sandbox.create`, `sandbox.remove` |
 | `agent.deployments` | Launch and supervise staged agent or local service runtimes | `agent.deploy`, `agent.list`, `agent.status`, `agent.stop`, `agent.restart`, `agent.remove`, `agent.logs` |
 | `jobs` | Submit and inspect durable work | `job.*` |
@@ -69,7 +69,7 @@ This table maps the action vocabulary. Check the returned `actions` array before
 
 ## Scope rule
 
-When `capacity.read` is available, `target.capacity` describes the tier and [job limits](FEATURES.md). Use `factory.discover` for device workflows. Request a [verified change](FACTORY_WORKFLOWS.md#call-the-device) with `factory.execute` or a diagnosis with `factory.event`. Read `factory.artifacts` with the submitting enrollment. Only use `factory.resume` with the original target for an interrupted [recoverable candidate](FACTORY_HOWTOS.md#recover-an-interrupted-job). Publication needs a separate authorization.
+When `capacity.read` is available, `target.capacity` describes the tier and [job limits](FEATURES.md). Use [`factory.onboard`](SOFTWARE_FACTORY.md#check-one-task) for one task and selected runtime. Use `factory.discover` for device workflows. Request a [verified change](FACTORY_WORKFLOWS.md#call-the-device) with `factory.execute` or a diagnosis with `factory.event`. Read `factory.artifacts` with the submitting enrollment. Only use `factory.resume` with the original target for an interrupted [recoverable candidate](FACTORY_HOWTOS.md#recover-an-interrupted-job). Publication needs a separate authorization.
 
 For a [disposable factory job](SOFTWARE_FACTORY.md#delegate-one-job), first call `sandbox.status`. `connected` confirms the selected engine answered its probe. Check `inline_python` and `generate_python` separately. Use `factory.solve` for a Python goal with acceptance checks, `factory.submit` for a repository or `sandbox.run` for supplied Python. Query `factory.status` with the same target and a fresh call ID. Require a terminal result and confirmed cleanup.
 

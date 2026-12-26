@@ -5,6 +5,7 @@ mod delivery;
 mod evidence;
 mod integrations;
 pub(super) mod monitor;
+mod onboard;
 pub(super) mod telemetry;
 mod workflow;
 use super::{error, managed, name_of, solve::Goal, step};
@@ -24,6 +25,8 @@ const QUEUE_TIMEOUT: Duration = Duration::from_secs(600);
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Submission {
+    #[serde(default, skip_serializing_if = "crate::factory::Isolation::is_default")]
+    pub(super) isolation: crate::factory::Isolation,
     source: managed::Project,
     task: String,
     expect: Option<String>,
@@ -31,6 +34,8 @@ struct Submission {
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Python {
+    #[serde(default, skip_serializing_if = "crate::factory::Isolation::is_default")]
+    pub(super) isolation: crate::factory::Isolation,
     pub python: String,
     #[serde(default)]
     pub input: String,
@@ -70,6 +75,14 @@ impl Request {
                 Ok(Self::Python(req))
             }
             _ => Err("unknown_job_action".into()),
+        }
+    }
+    fn isolation(&self) -> crate::factory::Isolation {
+        match self {
+            Self::Workflow(work) => work.isolation,
+            Self::Solve(goal) => goal.isolation,
+            Self::Python(code) => code.isolation,
+            Self::Project(project) => project.isolation,
         }
     }
     fn fingerprint(&self) -> Result<String, String> {
@@ -274,6 +287,7 @@ impl Job {
         for key in [
             "tool",
             "backend",
+            "isolation",
             "status",
             "stage",
             "submitted_ms",
@@ -693,6 +707,9 @@ pub(super) fn execute(
     text: &str,
 ) -> Result<Value, String> {
     let root = paths::confined_join(dir, Path::new("jobs"))?;
+    if action == "factory.onboard" {
+        return onboard::inspect(home, bundle, dir, target, text);
+    }
     if action == "factory.discover" {
         return workflow::discover(home, bundle);
     }
@@ -705,7 +722,13 @@ pub(super) fn execute(
         let job = Job::inspect(&path)?;
         let artifact = evidence::verified(home, &job)?;
         if action == "factory.publish" {
-            return delivery::publish(home, bundle, &job, &artifact, text);
+            let requirement: crate::factory::Isolation = job
+                .report
+                .get("isolation")
+                .map(|v| serde_json::from_value(v.clone()).map_err(error))
+                .transpose()?
+                .unwrap_or_default();
+            return delivery::publish(&requirement.scope(home), bundle, &job, &artifact, text);
         }
         return artifact.read(text);
     }
@@ -738,9 +761,23 @@ pub(super) fn execute(
             }
             return Ok(old.report);
         }
-        request.validate(home, bundle)?;
         Some((request, fingerprint))
     };
+    let isolation = match &initial {
+        Some((request, _)) => request.isolation(),
+        None => {
+            Job::inspect(&path)?
+                .candidate
+                .ok_or("job_not_resumable")?
+                .work
+                .isolation
+        }
+    };
+    let scoped = isolation.scope(home);
+    let home = &scoped;
+    if let Some((request, _)) = &initial {
+        request.validate(home, bundle)?;
+    }
     fs::create_dir_all(&root).map_err(error)?;
     let mut ticket = None;
     for slot in 0..crate::capacity::current(home).queue_capacity {
@@ -763,7 +800,7 @@ pub(super) fn execute(
             candidate: None,
             sandbox: String::new(),
             report: json!({
-                "name":name,"policy_sha256":bundle.policy_hash,"status":"queued","stage":"queue","tool":action,"backend":backend,"submitted_ms":now(),
+                "name":name,"policy_sha256":bundle.policy_hash,"status":"queued","stage":"queue","tool":action,"backend":backend,"isolation":isolation,"submitted_ms":now(),
                 "steps":[],"verified":null,"cleanup":"not_started","next":"factory.status"
             }),
         };
@@ -834,6 +871,25 @@ mod tests {
         assert!(worker(&home, &c, 1).unwrap().is_some());
         let _manual = lease(&home.root.join("factory.lock")).unwrap().unwrap();
         assert!(worker(&home, &b, 4).unwrap().is_none());
+    }
+
+    #[test]
+    fn isolation_is_part_of_the_request_and_cannot_be_native() {
+        let a = Request::parse("sandbox.run", r#"{"python":"pass"}"#).unwrap();
+        let b =
+            Request::parse("sandbox.run", r#"{"python":"pass","isolation":"managed"}"#).unwrap();
+        let c =
+            Request::parse("sandbox.run", r#"{"python":"pass","isolation":"microvm"}"#).unwrap();
+        assert_eq!(a.fingerprint().unwrap(), b.fingerprint().unwrap());
+        assert_ne!(a.fingerprint().unwrap(), c.fingerprint().unwrap());
+        assert!(
+            Request::parse("sandbox.run", r#"{"python":"pass","isolation":"native"}"#).is_err()
+        );
+        assert!(Request::parse(
+            "factory.execute",
+            r#"{"pipeline":"sales","goal":"test","isolation":"host"}"#
+        )
+        .is_err());
     }
 
     #[test]

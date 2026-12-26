@@ -8,6 +8,8 @@ use serde_json::json;
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Goal {
+    #[serde(default, skip_serializing_if = "crate::factory::Isolation::is_default")]
+    pub(super) isolation: crate::factory::Isolation,
     goal: String,
     tests: String,
     #[serde(default)]
@@ -64,6 +66,7 @@ impl Goal {
             crate::gate::complete_with_driver(home, bundle, PROMPT, &self.prompt(previous))
                 .map_err(|_| "generation_failed")?;
         let worker = Python {
+            isolation: self.isolation,
             python: source_text(&source)?.to_owned(),
             tests: Some(self.tests.clone()),
             input: self.input.clone(),

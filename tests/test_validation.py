@@ -1,0 +1,46 @@
+"""Keep the public validation matrix auditable from a source checkout."""
+import datetime
+import json
+from pathlib import Path
+import re
+import unittest
+
+
+DOCS = Path(__file__).resolve().parents[1] / "docs"
+
+
+class ValidationTracker(unittest.TestCase):
+    def test_recorded_checks_have_evidence(self):
+        names = set()
+        for line in (DOCS / "VALIDATION.md").read_text().splitlines():
+            if not line.startswith("| ") or line.startswith(("| Check |", "| ---")):
+                continue
+            name, state, day, criteria, evidence = line[2:-2].split(" | ")
+            self.assertTrue(name and criteria)
+            self.assertNotIn(name, names)
+            names.add(name)
+            self.assertIn(state, {"Pending", "In progress", "Partial", "Blocked", "Passed", "Failed"})
+            if day != "—":
+                self.assertEqual(datetime.date.fromisoformat(day).isoformat(), day)
+            if state in {"Passed", "Failed", "Blocked"}:
+                self.assertNotEqual(day, "—")
+            if state in {"Passed", "Partial", "Failed", "Blocked"} or evidence != "—":
+                link = re.fullmatch(r"\[[^]]+\]\(([\w/-]+\.(?:md|json))\)", evidence)
+                self.assertIsNotNone(link, line)
+                self.assertTrue((DOCS / link[1]).is_file())
+        self.assertTrue({"Independent onboarding", "OpenShell gateway", "Kata microVM",
+                         "Raspberry Pi boot and pairing"} <= names)
+
+    def test_local_suite_evidence(self):
+        report = json.loads((DOCS / "validation/docker.json").read_text())
+        self.assertEqual((report["suite"], report["backend"]), ("full", "docker"))
+        self.assertIs(report["passed"], True)
+        self.assertIs(report["vm_attestation"], False)
+        self.assertEqual([row["name"] for row in report["checks"]],
+                         ["onboarding", "isolation", "failure-gate", "lifecycle",
+                          "repair-recovery-evidence", "five-builders"])
+        for row in report["checks"]:
+            self.assertIs(row["passed"], True)
+        first = report["checks"][0]
+        self.assertEqual((first["answer"], first["cleanup"], first["pairings"]), ("42", "clear", 1))
+        self.assertIs(first["reconnected"], True)

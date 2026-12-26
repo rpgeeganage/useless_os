@@ -4,6 +4,8 @@
 
 **One resident agent can serve many clients.** The request carries its origin and identity all the way to the action handler. Those details decide which files a client sees and which actions it may request.
 
+For factory work, [isolation and runtime routing](ISOLATION.md) describes the path from a caller requirement to a managed sandbox. The [validation tracker](VALIDATION.md) records what has run on real systems.
+
 ## Parts
 
 ```mermaid

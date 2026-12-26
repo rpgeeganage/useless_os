@@ -11,7 +11,7 @@ import re
 import unittest
 from unittest.mock import patch
 
-from examples.factory import events, isolation, issue, role, submit
+from examples.factory import events, isolation, issue, onboard, role, submit
 
 GUIDE = (Path(__file__).resolve().parents[1] / "docs/SOFTWARE_FACTORY.md").read_text()
 
@@ -180,6 +180,60 @@ class FactoryClientTests(unittest.TestCase):
                         [plan, installed, {**handoff, "message": {**msg, "parts":[]}}]]:
             with patch.object(device, "call", side_effect=replies), self.assertRaises(RuntimeError):
                 role.delegate(device, "reviewer", role_file, "test")
+
+    def test_onboard_rejects_downgrade_and_never_runs_discovered_code(self):
+        check = {"task":"first-run", "ready":True, "isolation":"microvm", "backend":"docker",
+                 "example":{"python":"untrusted"}}
+        device = Fixture()
+        with patch.object(device, "call", return_value=check), self.assertRaisesRegex(RuntimeError, "isolation"):
+            submit.onboard(device, "first-run", "microvm")
+        check["backend"] = "kata"
+        result = {"name":"probe","verified":True,"status":"completed","cleanup":"clear","output":"42",
+                  "isolation":"microvm","backend":"kata"}
+        with patch.object(onboard, "run", return_value=result) as run:
+            self.assertTrue(onboard.demo(device, "probe", check)["passed"])
+            self.assertEqual(run.call_args.args[2], {"python":"print(6 * 7)","expect":"42","isolation":"microvm"})
+            for key, value in (("backend","docker"),("isolation","managed"),("verified",False),
+                               ("output","41"),("cleanup","unknown")):
+                run.return_value = {**result,key:value}
+                self.assertFalse(onboard.demo(device, "probe", check)["passed"])
+        with patch.object(device,"call",return_value={"task":"sandbox", "ready":False, "isolation":"microvm", "blocked":["isolation_unavailable"]}) as call:
+            with self.assertRaisesRegex(RuntimeError, "isolation_unavailable"):
+                submit.run(device, "test", {"python":"pass","isolation":"microvm"}, 0)
+            self.assertEqual([c.args[0] for c in call.call_args_list],["factory.onboard"])
+
+    def test_requested_route_is_checked_on_acceptance_and_poll(self):
+        device = Fixture()
+        ready = {"task":"sandbox", "isolation":"container", "backend":"docker",
+                 "status":"connected", "ready":True}
+        queued = {"name":"one","isolation":"container","backend":"docker","status":"queued"}
+        job = {"python":"pass","isolation":"container"}
+        for reports in ([{**queued,"backend":"openshell"}],
+                        [queued,{**queued,"name":"two","status":"completed"}],
+                        [queued,{**queued,"isolation":"managed","status":"completed"}]):
+            with patch.object(device,"call",side_effect=[ready,*reports]), patch.object(submit.time,"sleep"):
+                with self.assertRaisesRegex(RuntimeError,"unexpected job or runtime"):
+                    submit.run(device,"one",job,3)
+        with self.assertRaises(ValueError):
+            submit.run(device,"one",{**job,"isolation":[]},0)
+
+    def test_explicit_issue_and_event_routes_precede_external_work(self):
+        device = Fixture()
+        with patch.object(issue, "onboard", return_value={"ready":False,"blocked":["isolation_unavailable"]}) as check, \
+                patch.object(issue, "read_issue") as read, patch.object(issue, "run") as run:
+            with self.assertRaisesRegex(RuntimeError,"isolation_unavailable"):
+                issue.repair(device,"refunds",None,7,isolation="microvm")
+            check.assert_called_once_with(device,"github","microvm","refunds")
+            read.assert_not_called()
+            run.assert_not_called()
+        event = {"event":"alert", "id":"one", "signal":"test"}
+        with patch.object(events, "run", return_value={"status":"queued"}) as run:
+            original = events.forward(device,"refunds",event)
+            routed = events.forward(device,"refunds",event,isolation="gateway")
+            self.assertEqual(original["name"],routed["name"])
+            self.assertEqual(run.call_args.args[2]["isolation"],"gateway")
+            with self.assertRaises(ValueError):
+                events.forward(device,"refunds",{**event,"isolation":"container"})
 
     def test_disabled_jobs_stop_before_submission(self):
         device = Fixture()

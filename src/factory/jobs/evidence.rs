@@ -146,9 +146,13 @@ impl Artifact {
 fn identity(job: &Job) -> Value {
     let r = &job.report;
     let owner = caller::current_caller().unwrap_or_else(|| "operator".into());
-    json!({"name":r["name"],"scope_sha256":hash(owner.as_bytes()),"submitted_ms":r["submitted_ms"],"request":job.fingerprint,
+    let mut id = json!({"name":r["name"],"scope_sha256":hash(owner.as_bytes()),"submitted_ms":r["submitted_ms"],"request":job.fingerprint,
         "tool":r["tool"],"backend":r["backend"],"pipeline":r["pipeline"],"workflow_sha256":r["workflow_sha256"],
-        "source_sha256":r["source_sha256"]})
+        "source_sha256":r["source_sha256"]});
+    if let Some(isolation) = r.get("isolation") {
+        id["isolation"] = isolation.clone();
+    }
+    id
 }
 
 pub(super) struct Change<'a> {

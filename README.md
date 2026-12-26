@@ -29,6 +29,10 @@ For a single task, [generate a Python worker](docs/SOFTWARE_FACTORY.md#ask-for-a
 
 **One runtime, different hardware.** [Feature flags and capacity](docs/FEATURES.md) adapt work to a device or container. Small boards can delegate sandbox work to a gateway. Larger hosts can run up to four jobs across enrollments. Choose [Docker, OpenShell or the experimental Kata adapter](docs/OPENSHELL.md#prepare-the-device). Live Kata and physical Pi validation remain pending. The [non-commercial license](LICENSE) applies to every configuration.
 
+**[Verify a first job](https://useless-os.github.io/how-to/first-run/) · [Choose isolation](docs/ISOLATION.md) · [Live and physical validation](docs/VALIDATION.md)**
+
+On a paired client, `python3 -B -m examples.factory.onboard first-run` checks the caller, policy and runtime without starting a job. Add `--demo check-first` to run a fixed calculation and verify cleanup. A resident agent can start with `do factory.onboard first-run`.
+
 [Browse the factory how-tos](https://useless-os.github.io/how-to/) or [read them in this checkout](docs/FACTORY_HOWTOS.md). Try the [local model trial](docs/FACTORY_HOWTOS.md#delegate-a-fix-to-a-local-model), verify the [worker and dependency inventory](docs/FACTORY_HOWTOS.md#inspect-the-signed-patch), [recover an interrupted check](docs/FACTORY_HOWTOS.md#recover-an-interrupted-job) or [prepare a GitHub draft](docs/FACTORY_HOWTOS.md#turn-an-issue-into-a-draft).
 
 **Give the task to an agent.** Start with [preflight](skills/factory-preflight/SKILL.md). Run `python3 -B examples/factory/submit.py --tasks` offline for the [task index](src/factory/tasks.json). With `USELESS_OS_PROFILE` set to a [paired profile](docs/AGENT_SETUP.md#request-a-workspace), run `python3 -B examples/factory/submit.py --preflight`. A resident agent uses `factory.discover` and `skill.read`. The agent can [check separation](skills/check-isolation/SKILL.md), [follow the job](skills/factory-observability/SKILL.md) and [verify signed changes](skills/verify-change/SKILL.md) without opening the console.

@@ -1062,6 +1062,7 @@ function renderJob(job) {
     job.verification ? ["Independent checks",readable(job.verification)] : ["Output check",job.verified === true ? "Matched" : job.verified === false ? "Mismatch" : "Unverified"],
     ["Cleanup",readable(job.cleanup)]
   ];
+  if (job.isolation) facts.push(["Requested isolation",({managed:"Device default",container:"Container",gateway:"Gateway",microvm:"MicroVM"})[job.isolation] || "Unknown"]);
   if (job.attempt) facts.push(["Attempt",job.attempt + " of " + (job.max_attempts || 2)]);
   if (job.agent_calls != null) facts.push(["Agent calls",String(job.agent_calls)]);
   if (job.estimated_cost_micros != null) facts.push(["Estimated cost","USD " + (job.estimated_cost_micros / 1e6).toFixed(6)]);
@@ -1098,7 +1099,7 @@ function renderJob(job) {
 function renderJobs() {
   if (!factoryData) return;
   const query = get("job-find").value.trim().toLowerCase();
-  const jobs = factoryData.jobs.filter(job => [job.name,job.caller,job.tool,job.backend].join(" ").toLowerCase().includes(query));
+  const jobs = factoryData.jobs.filter(job => [job.name,job.caller,job.tool,job.backend,job.isolation].join(" ").toLowerCase().includes(query));
   const groups = {all:jobs,active:jobs.filter(activeJob),attention:jobs.filter(needsHelp)};
   for (const button of document.querySelectorAll("[data-jobs]")) {
     button.setAttribute("aria-pressed",String(button.dataset.jobs === jobFilter));
@@ -1279,7 +1280,7 @@ get("engine-check").addEventListener("click",async()=>{
     }[r.status];
     const flags = r.backend ? "Python input "+(r.inline_python ? "enabled" : "off")+
       " · Generation "+(r.generate_python ? "enabled" : "off")+" · Model mode "+r.model_mode :
-      "No usable runtime profile. Check factory/runtime.json on the device.";
+      "No usable runtime profile for the default. Check factory/runtime.json on the device. Jobs with an explicit requirement may use a separate profile.";
     label("engine-config",[hint,flags].filter(Boolean).join(" "));
   } catch {
     if (unlocked) {

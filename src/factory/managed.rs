@@ -92,7 +92,7 @@ pub(super) fn backend(home: &Home) -> Result<Backend, String> {
 pub(super) struct Project {
     pub(super) repo: String,
     pub(super) revision: String,
-    backend: Backend,
+    pub(in crate::factory) backend: Backend,
     build: Builder,
     #[serde(default)]
     pub(super) subdir: String,
@@ -145,6 +145,35 @@ fn is_false(flag: &bool) -> bool {
 }
 
 fn config(home: &Home) -> Result<Config, String> {
+    use super::Isolation;
+    let (required, file) = match home.factory_isolation {
+        Isolation::Managed => return default_config(home),
+        Isolation::Container => (Backend::Docker, "factory/runtimes/docker.json"),
+        Isolation::Gateway => (Backend::Openshell, "factory/runtimes/openshell.json"),
+        Isolation::Microvm => (Backend::Kata, "factory/runtimes/kata.json"),
+    };
+    // Explicit requirements never substitute another engine or inherit its permissions.
+    match default_config(home) {
+        Ok(cfg) if cfg.backend == required => return Ok(cfg),
+        Err(reason) if reason != "runtime_not_configured" => return Err(reason),
+        _ => {}
+    }
+    let path = Path::new(file);
+    if !paths::confined_join(&home.root, path)?
+        .try_exists()
+        .map_err(error)?
+    {
+        return Err("isolation_unavailable".into());
+    }
+    let file = paths::open_read(&home.root, path).map_err(|_| "invalid_runtime_config")?;
+    let cfg = parse_config(file, true)?;
+    if cfg.backend != required {
+        return Err("isolation_backend_mismatch".into());
+    }
+    Ok(cfg)
+}
+
+fn default_config(home: &Home) -> Result<Config, String> {
     let path = Path::new("factory/runtime.json");
     let current = paths::confined_join(&home.root, path)?
         .try_exists()
@@ -152,9 +181,19 @@ fn config(home: &Home) -> Result<Config, String> {
     let file = if current {
         paths::open_read(&home.root, path).map_err(|_| "invalid_runtime_config")?
     } else {
-        paths::open_read(&home.root, Path::new("factory/openshell.json"))
-            .map_err(|_| "openshell_not_configured")?
+        let legacy = Path::new("factory/openshell.json");
+        if !paths::confined_join(&home.root, legacy)?
+            .try_exists()
+            .map_err(error)?
+        {
+            return Err("runtime_not_configured".into());
+        }
+        paths::open_read(&home.root, legacy).map_err(|_| "invalid_openshell_config")?
     };
+    parse_config(file, current)
+}
+
+fn parse_config(file: fs::File, current: bool) -> Result<Config, String> {
     let invalid = if current {
         "invalid_runtime_config"
     } else {
@@ -713,7 +752,7 @@ pub(super) fn execute(
         return Ok(
             json!({"backend":config.as_ref().ok().map(|cfg|cfg.backend),"status":status,"build":BUILDERS,"inline_python":capacity.allows("sandbox.run").is_ok() && bundle.policy.allows("sandbox.run") && config.as_ref().is_ok_and(|c|c.inline_python),
              "generate_python":capacity.allows("factory.solve").is_ok() && bundle.policy.allows("factory.solve") && config.as_ref().is_ok_and(|c|c.generate_python),"model_mode":crate::provider::active_mode(home,bundle),
-             "jobs_eligible":capacity.active("factory-jobs"),"parallel_jobs":capacity.parallel_jobs,"queue_capacity":capacity.queue_capacity,"projects":projects,"next":"factory.plan","native_fallback":false}),
+             "jobs_eligible":capacity.active("factory-jobs"),"repositories_configured":config.as_ref().is_ok_and(|c|!c.repositories.is_empty()),"parallel_jobs":capacity.parallel_jobs,"queue_capacity":capacity.queue_capacity,"projects":projects,"next":"factory.plan","native_fallback":false}),
         );
     }
     let name = name_of(target)?;
@@ -903,6 +942,41 @@ pub(super) fn python(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn explicit_routes_are_scoped_and_never_substitute_an_engine() {
+        use crate::factory::Isolation;
+        let root = tempfile::tempdir().unwrap();
+        let home = Home::new(root.path());
+        let dir = root.path().join("factory");
+        let routes = dir.join("runtimes");
+        fs::create_dir_all(&routes).unwrap();
+        let docker = r#"{"backend":"docker","image":"builder","inline_python":true}"#;
+        fs::write(dir.join("runtime.json"), docker).unwrap();
+        let vm = Isolation::Microvm.scope(&home);
+        let gateway = Isolation::Gateway.scope(&home);
+        assert!(matches!(config(&vm),Err(r) if r=="isolation_unavailable"));
+        fs::write(routes.join("kata.json"), docker).unwrap();
+        assert!(matches!(config(&vm),Err(r) if r=="isolation_backend_mismatch"));
+        fs::write(
+            routes.join("kata.json"),
+            r#"{"backend":"kata","image":"vm","repositories":["local:reviewed"]}"#,
+        )
+        .unwrap();
+        fs::write(
+            routes.join("openshell.json"),
+            r#"{"backend":"openshell","gateway":"allowed","image":"gateway","inline_python":true}"#,
+        )
+        .unwrap();
+        assert!(backend(&vm).unwrap() == Backend::Kata);
+        assert!(!config(&vm).unwrap().inline_python);
+        assert!(backend(&gateway).unwrap() == Backend::Openshell);
+        assert!(backend(&home).unwrap() == Backend::Docker);
+        assert_ne!(profile(&vm).unwrap().1, profile(&home).unwrap().1);
+        fs::remove_file(routes.join("kata.json")).unwrap();
+        assert!(profile(&vm).is_err());
+        assert!(backend(&home).unwrap() == Backend::Docker);
+    }
 
     #[test]
     fn runtime_selection_fails_closed_and_binds_queued_jobs() {

@@ -3082,6 +3082,7 @@ fn software_factory_accepts_roles_and_only_reviewed_workers() {
         "sandbox.create",
         "sandbox.remove",
         "sandbox.run",
+        "factory.onboard",
         "factory.discover",
         "factory.execute",
         "factory.resume",
@@ -3109,6 +3110,7 @@ fn software_factory_accepts_roles_and_only_reviewed_workers() {
                 "sandbox.status"
                     | "factory.jobs"
                     | "factory.status"
+                    | "factory.onboard"
                     | "factory.discover"
                     | "factory.artifacts"
             ) {
@@ -3151,7 +3153,7 @@ fn software_factory_accepts_roles_and_only_reviewed_workers() {
     fs::remove_file(settings).unwrap();
     assert_eq!(
         call(&token, "os", "sandbox.status", json!({}))["status"],
-        "openshell_not_configured"
+        "runtime_not_configured"
     );
     assert!(
         call(&token, "", "sandbox.create", json!({"target":"reviewer"}))
@@ -3165,14 +3167,57 @@ fn software_factory_accepts_roles_and_only_reviewed_workers() {
         json!({"target":"reviewer"})
     )
     .to_string()
-    .contains("openshell_not_configured"));
+    .contains("runtime_not_configured"));
+    let start = call(&token, "onboard", "factory.onboard", json!({}));
+    assert_eq!(start["ready"], false, "{start}");
+    assert_eq!(start["status"], "runtime_not_configured");
+    assert!(start.get("example").is_none());
+    let read = call(
+        &token,
+        "inspect",
+        "factory.onboard",
+        json!({"target":"observability"}),
+    );
+    assert_eq!(read["ready"], true, "{read}");
+    let repair = call(
+        &token,
+        "preflight",
+        "factory.onboard",
+        json!({"target":"repair"}),
+    );
+    assert!(repair["blocked"]
+        .to_string()
+        .contains("no_approved_pipeline"));
+    assert_eq!(
+        call(&token, "jobs-after", "factory.jobs", json!({}))["jobs"],
+        json!([])
+    );
+    for (index, input) in [
+        json!({"isolation":"native"}),
+        json!({"image":"other"}),
+        json!({"gateway":"remote"}),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let value = call(
+            &token,
+            &format!("bad-onboard-{index}"),
+            "factory.onboard",
+            json!({"target":"sandbox","text":input.to_string()}),
+        );
+        assert!(
+            value.to_string().contains("invalid_onboarding_options"),
+            "{value}"
+        );
+    }
     let example = json!({"target":"demo","text":r#"{"python":"print(6 * 7)","expect":"42"}"#});
     assert!(call(&token, "", "sandbox.run", example.clone())
         .to_string()
         .contains("INVALID_MESSAGE"));
     assert!(call(&token, "unconfigured", "sandbox.run", example.clone())
         .to_string()
-        .contains("openshell_not_configured"));
+        .contains("runtime_not_configured"));
     fs::create_dir_all(home.root.join("factory")).unwrap();
     fs::write(
         home.root.join("factory/openshell.json"),

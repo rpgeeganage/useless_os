@@ -4,6 +4,29 @@ mod docker;
 mod jobs;
 mod managed;
 mod openshell;
+
+/// A requirement on a single job, never a client-supplied runtime configuration.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum Isolation {
+    #[default]
+    Managed,
+    Container,
+    Gateway,
+    Microvm,
+}
+
+impl Isolation {
+    fn is_default(&self) -> bool {
+        *self == Self::Managed
+    }
+
+    fn scope(self, home: &Home) -> Home {
+        let mut scoped = home.clone();
+        scoped.factory_isolation = self;
+        scoped
+    }
+}
 mod solve;
 use crate::{bundle::Bundle, caller, paths, runtime::Runtime, state::Home};
 pub(crate) use jobs::telemetry::retry as retry_telemetry;
@@ -27,6 +50,7 @@ pub(crate) fn runtime_kind(home: &Home) -> Option<&'static str> {
 pub(crate) const OPERATOR_ACTIONS: &[&str] = &["factory.monitor", "factory.intervene"];
 
 pub const ACTIONS: &[&str] = &[
+    "factory.onboard",
     "factory.discover",
     "factory.execute",
     "factory.resume",
@@ -57,6 +81,7 @@ pub const SANDBOX_ACTIONS: &[&str] = &[
 // A model can delegate a disposable job while the device retains control
 // of the individual build, deployment and cleanup operations.
 pub(crate) const DELEGATED: &[&str] = &[
+    "factory.onboard",
     "factory.discover",
     "factory.execute",
     "factory.resume",
@@ -418,7 +443,8 @@ fn step(
             "requires_catalog_approval":"prebuilt workers","sandbox":"Call sandbox.status to check the device runtime and use its backend. Managed builds require a device-approved repository.",
             "project":{"repo":"https://github.com/owner/project","revision":"full commit ID","backend":managed::backend(home).ok(),"build":"python"},
             "workflows":"Use factory.discover for approved pipelines. Ask factory.execute for a verified change or factory.event for diagnosis. Collect signed evidence with factory.artifacts.",
-            "autonomous":{"factory.solve":"When generate_python is enabled, supply goal, unittest tests, expect and optional input. Returns checked Python source after up to two attempts.",
+            "autonomous":{"factory.onboard":"Target a task to check readiness. Request isolation in JSON text and repeat it unchanged on the job. Options are managed, container, gateway and microvm.",
+            "factory.solve":"When generate_python is enabled, supply goal, unittest tests, expect and optional input. Returns checked Python source after up to two attempts.",
             "factory.submit":"Supply a unique job target and JSON text with source (the project above), task, and optional expect. The device builds, tests, runs, and cleans up.",
             "sandbox.run":"With inline Python enabled, supply a unique target and JSON text with python, optional input, tests, and expect.",
             "example":{"tool":"sandbox.run","args":{"target":"answer-demo","text":json!({"python":"print(6 * 7)","expect":"42"}).to_string()}},

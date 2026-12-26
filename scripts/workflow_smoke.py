@@ -243,9 +243,14 @@ def check(root, opts):
         route = info["pipelines"]["refunds"]
         assert not route["change_blockers"] and not route["draft_eligible"], info
         assert "github_source_required" in route["issue_blockers"]
-        probe = isolation.check(builder)
+        route = {"docker": "container", "kata": "microvm", "openshell": "gateway"}[opts.backend]
+        probe = isolation.check(builder, route)
         assert len(probe["jobs"]) == 2 and probe["backend"] == opts.backend
-        result = submit.run(builder, "paired", workflow, 120)
+        check = builder.call("factory.onboard", target="repair",
+                             text=json.dumps({"pipeline": "refunds", "isolation": route}))
+        assert check["ready"] and check["backend"] == opts.backend, check
+        result = submit.run(builder, "paired", {**workflow, "isolation": route}, 120)
+        assert result["isolation"] == route and result["backend"] == opts.backend, result
         assert result["verified"] and result["cleanup"] == "clear", result
         packet = submit.collect_evidence(builder, "paired")
         assert packet["files"] == FILES
@@ -256,6 +261,8 @@ def check(root, opts):
                                       text=True, capture_output=True, timeout=15)
             receipt = verify("paired", public_key)
             assert receipt.returncode == 0, receipt.stderr
+            verified = json.loads(receipt.stdout)
+            assert verified["backend"] == opts.backend and verified["isolation"] == route
             assert json.loads(receipt.stdout)["artifact_sha256"] == result["artifact_sha256"]
             assert verify("different", public_key).returncode and verify("paired", "01" * 32).returncode
             for part, field in [("manifest", "payload"), ("sbom", "version"), ("files", "worker.py"), ("patch", "patch")]:

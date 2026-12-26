@@ -136,6 +136,8 @@ Use [A2C for actions](../skills/connection/SKILL.md) and [the evaluation skill](
 
 ### Delegate software work
 
+For a first job, use [the onboarding guide](FACTORY_HOWTOS.md#verify-your-first-job). The [client](../examples/factory/onboard.py) can initiate pairing with `--profile` and `--url`. Exit 2 means approval or another prerequisite is pending, or the requested demo failed. Read the JSON. Never approve your own request. After approval, rerun with the same profile. Without `--demo` it submits no factory job.
+
 Run `python3 -B examples/factory/submit.py --tasks` offline to choose the [recipe](../src/factory/tasks.json). Set `USELESS_OS_PROFILE` to the same verified profile name used for pairing. Then run `python3 -B examples/factory/submit.py --preflight`. The factory clients check the stored origin and device identity before sending credentials. They reject a simultaneous `USELESS_OS_TOKEN_FILE`. Use that file with its HTTPS or loopback URL for a separately enrolled caller only. No copying tokens into prompts or scripts is necessary.
 
 On a device with the experimental factory enabled, use the [software factory skill](../skills/software-factory/SKILL.md) for a goal, supplied code or an approved source build. Read `sandbox.status` first. The [reference client](../examples/factory/submit.py) can select the device’s runtime and resume a job after disconnecting. For a role from `SKILL.md` or a reusable worker, use [agent deployment](../skills/agent-deployment/SKILL.md). Operators can [monitor jobs in the console](GUIDE.md#monitor-the-factory).

@@ -27,6 +27,24 @@ The first command works offline. The second reads the enrolled tool list, `sandb
 
 Follow the [how-tos](FACTORY_HOWTOS.md) for the task. A paired agent can poll, [diagnose a failure](../skills/factory-observability/SKILL.md) and [verify the signed result](../skills/verify-change/SKILL.md). Contact the owner only for missing trust, authority or input. An incident job cannot publish.
 
+## Check one task
+
+Call `factory.onboard` with a [task name](../src/factory/tasks.json) as target and optional JSON text. The default is `first-run`. Use the same identity for readiness and execution. A paired agent can ask for a specific pipeline and [isolation requirement](ISOLATION.md).
+
+```sh
+python3 -B -m examples.factory.onboard repair --pipeline refunds --isolation container
+```
+
+A resident agent can send the equivalent request.
+
+```text
+do factory.onboard repair {"pipeline":"refunds","isolation":"container"}
+```
+
+Require `ready: true`. On refusal, return `blocked`, `missing_actions` and `next`. Select a named `pipeline` for `repair`, `model`, `github` and `incidents`. For incidents specify `event` or accept the `alert` default. A device can list candidate pipelines only with `factory.discover` permission. For a builder-generated repair use `model`. For proposed edits use `repair`. For readback tasks, access can be checked while execution is offline.
+
+The call inspects configuration and runtime connectivity. It grants no permissions, runs no model and makes no publication request. It cannot guarantee that specific source content, credentials, compilers, peer agents or external services will work. Submit with the same `isolation` field. The device repeats its checks during execution. Start with the [first job](FACTORY_HOWTOS.md#verify-your-first-job) and read the [validation record](VALIDATION.md).
+
 ## Delegate one job
 
 First discover the caller’s tools with `GET /a2c/tools`. Require `sandbox.status` to report `connected`. Use a fresh lowercase job name for each distinct task. For code, check that `inline_python` is true. For a repository, supply a [supported project](OPENSHELL.md#worker-contract) and a full revision on the device’s allowlist. Keep credentials out of code, messages, output and logs.

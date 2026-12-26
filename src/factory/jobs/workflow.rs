@@ -16,6 +16,8 @@ use std::{
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Work {
+    #[serde(default, skip_serializing_if = "crate::factory::Isolation::is_default")]
+    pub(super) isolation: crate::factory::Isolation,
     pipeline: String,
     #[serde(default)]
     goal: String,
@@ -273,8 +275,12 @@ pub(super) fn discover(home: &Home, bundle: &Bundle) -> Result<Value, String> {
                     } else {
                         managed::validate_job(home, bundle, Some(&spec.source))
                     };
-                    json!({"workflow_sha256":digest,"resumable":spec.resumable && allowed("factory.resume"),"cost_per_call_micros":spec.cost_per_call_micros,"editable":spec.editable,"github":managed::github_path(&spec.source.repo),"build":spec.source.build_name(),"max_attempts":spec.attempts(),"max_agent_calls":spec.calls(),"timeout_seconds":spec.seconds(),
+                    json!({"workflow_sha256":digest,"resumable":spec.resumable && allowed("factory.resume"),"cost_per_call_micros":spec.cost_per_call_micros,"editable":spec.editable,"github":managed::github_path(&spec.source.repo),"build":spec.source.build_name(),"backend":spec.source.backend,"max_attempts":spec.attempts(),"max_agent_calls":spec.calls(),"timeout_seconds":spec.seconds(),
                     "requirements":validation.err(),"builder":agents && spec.agents.builder.is_some(),
+                    "planner":agents && spec.agents.planner.is_some(),
+                    "reviewer":agents && spec.agents.reviewer.is_some(),
+                    "resident_builder":spec.agents.builder.as_deref()==Some("resident"),
+                    "resident_checks":spec.agents.planner.as_deref()==Some("resident") || spec.agents.reviewer.as_deref()==Some("resident"),
                     "events":if agents && allowed("factory.event"){spec.events.clone()}else{vec![]},
                     "publish":allowed("factory.publish") && spec.publish.as_ref().is_some_and(delivery::authorized)})
                 }

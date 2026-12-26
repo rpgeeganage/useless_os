@@ -2,21 +2,60 @@
 
 **Experimental on main.** Give a resident or paired agent the goal, inputs and scope of authorization. An agent can execute routine work, poll, verify and report cleanup without a console. Initial trust, new source approvals and changes to policy belong to the device owner or a separately authorized maintainer. Publication always needs explicit authority.
 
-A client reads the [task index](../src/factory/tasks.json) offline, then runs [preflight](../skills/factory-preflight/SKILL.md) with `USELESS_OS_PROFILE` set to its [verified profile](AGENT_SETUP.md#request-a-workspace). Alternatively use a private `USELESS_OS_TOKEN_FILE` with an HTTPS or loopback `USELESS_OS_URL`. Use one identity source throughout.
+A new agent can [verify a first job](#verify-your-first-job). A client reads the [task index](../src/factory/tasks.json) offline, then runs [preflight](../skills/factory-preflight/SKILL.md) with `USELESS_OS_PROFILE` set to its [verified profile](AGENT_SETUP.md#request-a-workspace). Alternatively use a private `USELESS_OS_TOKEN_FILE` with an HTTPS or loopback `USELESS_OS_URL`. Use one identity source throughout.
 
 ```sh
 python3 -B examples/factory/submit.py --tasks
 python3 -B examples/factory/submit.py --preflight
 ```
 
-For a single entry, use `python3 -B examples/factory/submit.py --tasks github` or another task name. Use `missing_actions` to check access for the selected task. For new jobs check `blocked`, the runtime flags and the specific pipeline. A resident agent uses `factory.discover`, looks up the task under `task_skills` and loads its device recipe with `skill.read`. A device recipe covers the device steps. The paired client handles external issue intake, role installation, independent verification and any authorized publication.
+For a task-specific check, run `python3 -B -m examples.factory.onboard repair --pipeline refunds --isolation container` with the desired recipe, pipeline and boundary. For a single entry, use `python3 -B examples/factory/submit.py --tasks github` or another task name. Use `missing_actions` to check access for the selected task. For new jobs check `blocked`, the runtime flags and the specific pipeline. A resident agent uses `factory.discover`, looks up the task under `task_skills` and loads its device recipe with `skill.read`. A device recipe covers the device steps. The paired client handles external issue intake, role installation, independent verification and any authorized publication.
 
 Commands run from a reviewed checkout. Local trials use temporary state and are optional on a prepared device. A direct `useless do` runs in the operator’s scope. Keep the original enrollment and job name for status, recovery and artifacts.
 
+- [Verify your first job](#verify-your-first-job) or [generate a tested worker](#generate-a-tested-worker).
 - [Connect a runtime](#connect-a-runtime) or [add a reviewer](#add-a-reviewer-role).
 - Start with [sandbox code](#run-code-in-a-sandbox), [building a project](#build-a-project-offline) or [repairing a bug](#repair-a-refund-bug).
 - Try [a local model](#delegate-a-fix-to-a-local-model), [GitHub review](#turn-an-issue-into-a-draft) or [incident intake](#turn-an-alert-into-a-proposal).
 - Verify [the evidence](#inspect-the-signed-patch), [interrupted work](#recover-an-interrupted-job), [observability](#follow-a-job-across-stages) and [isolation](#check-sandbox-isolation).
+
+## Verify your first job
+
+Give a new agent the address of a prepared device. Check its permissions, run one fixed calculation and reconnect to confirm the result.
+
+### Request a profile
+
+Start in a reviewed checkout with a fresh client profile. Set `USELESS_OS_URL` to the trusted HTTPS or loopback device address. Use this profile throughout and leave any separate token file unset.
+
+```sh
+python3 -B -m examples.factory.onboard --profile scout \
+  --url "${USELESS_OS_URL:?Set USELESS_OS_URL}"
+```
+
+If the response says `needs_approval`, share only the pairing details with the [authorized maintainer](AGENT_SETUP.md#approve-on-the-device). Repeat the same command after approval. A paired agent can use its existing profile.
+
+### Check before execution
+
+Require `ready: true` and the intended backend. A resident agent can ask the same question in its own session. This checks the caller, runtime and inline permission without starting a job.
+
+```text
+do factory.onboard first-run
+```
+
+### Verify and reconnect
+
+The paired agent can now run the built-in arithmetic example. Run these commands separately after approval. Choose a fresh name and keep it for the second command. The second process reads the existing job.
+
+```sh
+python3 -B -m examples.factory.onboard --profile scout --demo check-first
+USELESS_OS_PROFILE=scout python3 -B examples/factory/submit.py check-first --resume
+```
+
+For a resident agent, use the [sandbox example](#run-code-in-a-sandbox) in the same session.
+
+> Check for answer `42`, `passed: true` and `cleanup: clear`. The saved job should report the same backend and `verified: true`.
+
+> Stop on a missing permission or blocked runtime. Report `blocked` and `missing_actions`. After a timeout, check the same job name before retrying.
 
 ## Run code in a sandbox
 
@@ -61,6 +100,43 @@ do factory.status answer-demo
 
 > Stop if the runtime is unavailable or inline code is disabled. Ask for an approved project build or check [runtime settings](OPENSHELL.md#enable-jobs-and-monitoring).
 
+## Generate a tested worker
+
+Give a model a goal and a test you wrote independently. Have the device run the candidate and check the answer in a fresh sandbox.
+
+### Check inference and execution
+
+The paired agent checks generation, device policy and model configuration. A resident agent can send `do factory.onboard solve`. See [generation settings](SOFTWARE_FACTORY.md#ask-for-an-implementation) before sharing a goal with a provider.
+
+```sh
+python3 -B -m examples.factory.onboard solve
+```
+
+### Define success first
+
+Use this request as the text for `factory.solve` with a fresh job name. A paired agent can save the JSON as `add.json`. Keep secrets out of the goal, code and tests.
+
+```json
+{
+  "goal": "Implement add(a,b) and print the sum of two integers from stdin.",
+  "tests": "import unittest, worker\nclass Check(unittest.TestCase):\n    def test_add(self): self.assertEqual(worker.add(2,3),5)",
+  "input": "15 27",
+  "expect": "42"
+}
+```
+
+### Run and inspect the solution
+
+Submit once and wait for the terminal report. After a failed test or answer, the device can ask for one correction. Read `factory.status` using the original identity and name to recover the source.
+
+```sh
+python3 -B examples/factory/submit.py add-worker < add.json
+```
+
+> Check for `verified: true`, `cleanup: clear` and the expected output. Review the returned `solution` before reuse.
+
+> Stop if inference is unavailable, policy blocks generation or the checks still fail. Keep the test intact.
+
 ## Connect a runtime
 
 Pick where the agent’s code will run. Use the same job API on a small Debian board, a development container or a larger server.
@@ -92,10 +168,16 @@ Put this example in `factory/runtime.json` under the device state directory. Rep
 
 ### Confirm the connection
 
-Request `sandbox.status` on A2C or use the local command. The Factory console shows the same status. A maintainer can [link a runtime dashboard](GUIDE.md#connect-dashboards) in `factory/interfaces.json` when a separate web interface exists.
+Request `sandbox.status` on A2C or use the local command. The Factory console shows the default status. An agent can check one [isolation requirement](ISOLATION.md) independently of the default. A maintainer can [link a runtime dashboard](GUIDE.md#connect-dashboards) in `factory/interfaces.json` when a separate web interface exists.
 
 ```sh
 useless do sandbox.status
+```
+
+If the chosen runtime is OpenShell, check the gateway route. For a particular task such as a repair, also include the approved pipeline name.
+
+```sh
+python3 -B -m examples.factory.onboard runtime --isolation gateway
 ```
 
 > Check the selected backend, `status: connected` and `jobs_eligible: true`. Run the [sandbox checks](#check-sandbox-isolation) before relying on a new machine.
@@ -447,6 +529,12 @@ python3 -B scripts/isolation_smoke.py --backend docker --image useless-worker:lo
 ```
 
 ### Test another backend when available
+
+Check the route before submitting any job. An agent can request `container`, `gateway` or `microvm` and must keep that requirement in the job. Record results in the [validation tracker](VALIDATION.md).
+
+```sh
+python3 -B -m examples.factory.onboard isolation --isolation microvm
+```
 
 For [Kata](OPENSHELL.md#kata-microvms), use an eligible host with the runtime registered. For [OpenShell](OPENSHELL.md#prepare-the-device), supply your authenticated gateway name and an image available there. Run only the command for your configured backend.
 

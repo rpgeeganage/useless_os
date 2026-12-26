@@ -75,6 +75,8 @@ Use the optional `subdir` for a monorepo. The build image must already contain t
 
 ## Prepare the device
 
+For [per-job isolation](ISOLATION.md), check `factory.onboard` with the desired requirement. [Live runtime results](VALIDATION.md) distinguish readiness from actual execution.
+
 Select the runtime in `factory/runtime.json` under the device state directory. Keep the file outside caller workspaces and writable only by maintainers. The service never installs a daemon, opens a port or switches to a different backend on failure. If this file is absent, existing OpenShell devices can continue using `factory/openshell.json`. An invalid new configuration stops execution. Retire existing installations before changing the runtime or approved sources. The device checks the profile at job stages and binds the sandbox to its original configuration.
 
 | Choose | Prerequisite | What runs on the device |
@@ -193,5 +195,5 @@ For a published checkout of this project, add `--github "$(git rev-parse HEAD)"`
 - Individual build and test commands have a 90-second remote timeout. Tasks have a 30-second timeout. A timeout may leave work or files in the sandbox. If provisioning, building or testing is interrupted, inspect the state and retire the environment before retrying. Never retry as native code.
 - The device checks sandbox identity, readiness and configuration plus the backend’s isolation settings. OpenShell enforces its Landlock policy. Docker uses the container profile above. A runtime administrator controls the actual runtime and may change its state. Each manually installed project reuses its sandbox. Rebuild from a fresh environment for a clean run.
 - `backend_mismatch` means the requested project backend differs from `sandbox.status`. `runtime_changed` means the configured profile changed after submission. Check the new profile before requesting another job. On `docker_unavailable`, check the service account’s socket access. On `local_image_required` or `image_lookup_failed`, verify the image with the selected socket and load it before retrying.
-- The legacy status `openshell_not_configured` means the device configuration is missing. `gateway_unavailable` means the configured gateway did not respond successfully. `provisioning_failed` can indicate a missing driver, unsupported engine, image or policy. Check gateway logs locally. On `sandbox_identity_changed`, stop and reconcile the gateway record before deleting anything.
+- `runtime_not_configured` means the device default is missing. Older builds used `openshell_not_configured`. An unavailable explicit profile returns `isolation_unavailable`. `gateway_unavailable` means the configured gateway did not respond successfully. `provisioning_failed` can indicate a missing driver, unsupported engine, image or policy. Check gateway logs locally. On `sandbox_identity_changed`, stop and reconcile the gateway record before deleting anything.
 - The general discovery flag `per_agent_sandbox` stays false. Disposable jobs and managed builds receive a sandbox. Roles and native workers keep their original execution boundaries.

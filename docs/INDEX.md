@@ -18,6 +18,9 @@ The work can stay next to the equipment and data. A client can disconnect and la
 
 | Goal | Try it | What you can check |
 | --- | --- | --- |
+| Verify the first factory job | [First run](FACTORY_HOWTOS.md#verify-your-first-job) | Check the caller, run one calculation and reconnect to the result. |
+| Require a sandbox boundary | [Isolation architecture](ISOLATION.md) | Request a container, gateway or Kata microVM and verify the actual route. |
+| Track live and hardware checks | [Validation tracker](VALIDATION.md) | See recorded evidence, pending checks and how to report a result. |
 | Inspect the operator console | [Web console](GUIDE.md#web-console) | Check profile, inference, A2C permissions and the operator’s files. |
 | Inspect the device | [First boot](../README.md#try-the-development-host) | Read free space and find a note after another boot. |
 | Let an agent set itself up | [Agent skill](../SKILL.md) · [Operator steps](AGENT_SETUP.md) | Approve one named workspace and verify live tools and file readback. |

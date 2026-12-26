@@ -6,6 +6,8 @@ Useless OS uses the same scheduler and agent interface on small boards, developm
 
 ## What the agent sees
 
+Agents can [request an isolation boundary](ISOLATION.md) per job. `factory.onboard` checks the outer device policy and the selected profile. Explicit requests cannot enable features disabled on the device.
+
 Use `GET /a2c/tools` with the intended credential. Ask `capacity.read` for `tier`, `limited` reasons, `configuration_valid`, `parallel_jobs` and `queue_capacity`. Ask `factory.discover` which pipelines are configured. Probe `sandbox.status` before starting work. A job needs an available runtime as well as a slot. The console shows the same limits in **Factory** and a full breakdown in **Features → Hardware capacity and feature flags**.
 
 On Linux the device uses available CPUs, total RAM and free bytes on the device state filesystem. It clamps CPU and memory to visible quotas under conventional cgroup v1 or v2 mounts, including visible ancestors. Fractional CPU quotas round down with a minimum of one. Hidden limits and remote gateway load are outside this measurement. It measures again during admission and execution. The last saved snapshot is diagnostic only.
