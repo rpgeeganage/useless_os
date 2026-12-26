@@ -299,8 +299,8 @@ fn handle(session: Arc<Session>, mut request: Request) {
         },
         (Method::Get, "/api/features") => json_ok(crate::capacity::board(&session.runtime.home)),
         (Method::Get, "/api/agents") => json_ok(agent_channel(&session, &request)),
-        (Method::Get, "/api/factory") => factory_view(&session, false),
-        (Method::Get, "/api/factory/runtime") => factory_view(&session, true),
+        (Method::Get, "/api/factory") => factory_view(&session, None),
+        (Method::Get, "/api/factory/runtime") => factory_view(&session, Some(request.url())),
         (Method::Post, "/api/factory/intervene") => factory_intervene(&session, &mut request),
         (Method::Post, "/api/callers") => match read_body(&mut request) {
             Ok(body) => issue_caller_http(&session, &body),
@@ -682,26 +682,53 @@ fn world_map(session: &Session) -> Value {
     })
 }
 
-fn factory_view(session: &Session, probe: bool) -> Response<std::io::Cursor<Vec<u8>>> {
-    let tool = if probe {
-        "sandbox.status"
-    } else {
-        "factory.monitor"
+fn factory_view(session: &Session, probe: Option<&str>) -> Response<std::io::Cursor<Vec<u8>>> {
+    let mut result = match probe {
+        None => fact(session, "factory.monitor"),
+        Some("/api/factory/runtime") => fact(session, "sandbox.status"),
+        Some(url) => {
+            // Accept only an isolation requirement. Never take engine settings from the UI.
+            let isolation = match url.split_once('?').map(|(_, q)| q) {
+                Some("isolation=container") => "container",
+                Some("isolation=gateway") => "gateway",
+                Some("isolation=microvm") => "microvm",
+                _ => return json_err(400, "Unknown isolation requirement."),
+            };
+            for action in ["factory.monitor", "factory.discover", "sandbox.status"] {
+                if let Err(denied) = allowed_action(session, action) {
+                    return denied;
+                }
+            }
+            let options = json!({"isolation":isolation}).to_string();
+            let check = session
+                .runtime
+                .execute("factory.onboard", Some("runtime"), Some(&options));
+            match check
+                .ok()
+                .and_then(|value| serde_json::from_str::<Value>(&value).ok())
+            {
+                Some(value) if value["isolation"] == isolation && value["status"].is_string() => {
+                    value
+                }
+                _ => return json_err(403, "Runtime check unavailable."),
+            }
+        }
     };
-    let mut result = fact(session, tool);
     if result.get("error").is_some() {
         return json_err(
             403,
             "Factory view unavailable. Check device policy and state.",
         );
     }
-    if probe {
+    if probe.is_some() {
         // The console needs readiness flags, never the caller's inventory.
         if let Some(obj) = result.as_object_mut() {
             obj.retain(|k, _| {
                 matches!(
                     k.as_str(),
                     "backend"
+                        | "isolation"
+                        | "jobs_eligible"
                         | "status"
                         | "build"
                         | "inline_python"

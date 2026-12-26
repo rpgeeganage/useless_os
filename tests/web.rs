@@ -3244,6 +3244,25 @@ fn software_factory_accepts_roles_and_only_reviewed_workers() {
         response["result"]["task"]["artifacts"][0]["parts"][0]["text"], r#"{"jobs":[]}"#,
         "{response}"
     );
+    // A resident agent can check an explicit requirement before any execution.
+    let response = send(
+        &token,
+        "/a2a",
+        json!({"jsonrpc":"2.0","id":6,"method":"SendMessage","params":{"message":{
+            "messageId":"route-check","role":"ROLE_USER",
+            "parts":[{"text":r#"do factory.onboard sandbox {"isolation":"microvm"}"#}]
+        }}}),
+    );
+    let check: Value = serde_json::from_str(
+        response["result"]["task"]["artifacts"][0]["parts"][0]["text"]
+            .as_str()
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(check["isolation"], "microvm", "{check}");
+    assert_eq!(check["ready"], false, "{check}");
+    assert_eq!(check["status"], "isolation_unavailable", "{check}");
+    assert_eq!(check["missing_actions"], json!([]), "{check}");
     let start = call(&token, "ask", "factory.plan", json!({}));
     assert_eq!(start["status"], "source_required", "{start}");
     let role = json!({"target":"reviewer","text":json!({"skill":"---\nname: reviewer\ndescription: Inspect a change.\n---\nCheck for missing tests."}).to_string()});
@@ -3364,9 +3383,41 @@ fn software_factory_accepts_roles_and_only_reviewed_workers() {
             "{denied}"
         );
     }
-    for path in ["/api/factory", "/api/factory/runtime"] {
+    for path in [
+        "/api/factory",
+        "/api/factory/runtime",
+        "/api/factory/runtime?isolation=microvm",
+    ] {
         let denied = get_auth(&addr, path, &other);
         assert!(denied.contains("403"), "{denied}");
+    }
+    for invalid in [
+        "native",
+        "gateway&isolation=container",
+        "microvm&image=override",
+        "",
+    ] {
+        let response = get_auth(
+            &addr,
+            &format!("/api/factory/runtime?isolation={invalid}"),
+            &operator,
+        );
+        assert!(response.starts_with("HTTP/1.1 400"), "{response}");
+    }
+    let routed = get_auth(&addr, "/api/factory/runtime?isolation=microvm", &operator);
+    let probe: Value = serde_json::from_str(routed.split_once("\r\n\r\n").unwrap().1).unwrap();
+    assert_eq!(probe["isolation"], "microvm", "{probe}");
+    assert_eq!(probe["status"], "isolation_unavailable", "{probe}");
+    for private in [
+        "projects",
+        "pipelines",
+        "gateway",
+        "image",
+        "next",
+        "actions",
+        "inputs",
+    ] {
+        assert!(probe.get(private).is_none());
     }
     let inspect = || {
         let view = get_auth(&addr, "/api/factory", &operator);

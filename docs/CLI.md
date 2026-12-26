@@ -379,8 +379,8 @@ Inspect the preview ID. The preview stores a plan and leaves the report unwritte
 | `factory.submit` | JSON job report. Direct CLI waits for the result. Service calls normally return `queued`. |
 | `sandbox.run` | Same job report as `factory.submit` |
 | `factory.status` | JSON with `status`, `stage`, `steps`, `verified`, `cleanup` and any output or error |
-| `factory.jobs` | JSON with a `jobs` array of recent summaries |
-| `factory.monitor` | Up to 64 recent job summaries, registrations, runtime choice, dashboard links and available interventions |
+| `factory.jobs` | JSON with a `jobs` array of recent summaries including backend, isolation and [attention codes](FACTORY_HOWTOS.md#follow-a-job-across-stages) |
+| `factory.monitor` | Up to 64 recent job summaries, registrations, default runtime, `can_check_routes`, dashboard links and available interventions |
 | `factory.intervene` | Job ID and `cancellation_requested` or `cleanup_confirmed` |
 | `factory.cancel` | `cancellation_requested` or a terminal job report |
 | `sandbox.status` | Runtime connectivity, backend and opt-ins or managed project phase and source digest |

@@ -168,7 +168,7 @@ Put this example in `factory/runtime.json` under the device state directory. Rep
 
 ### Confirm the connection
 
-Request `sandbox.status` on A2C or use the local command. The Factory console shows the default status. An agent can check one [isolation requirement](ISOLATION.md) independently of the default. A maintainer can [link a runtime dashboard](GUIDE.md#connect-dashboards) in `factory/interfaces.json` when a separate web interface exists.
+Request `sandbox.status` on A2C or use the local command. The Factory console shows the default status. An operator can choose an explicit route and use Check runtime without starting a job. An agent can check one [isolation requirement](ISOLATION.md) independently of the default. A maintainer can [link a runtime dashboard](GUIDE.md#connect-dashboards) in `factory/interfaces.json` when a separate web interface exists.
 
 ```sh
 useless do sandbox.status
@@ -483,6 +483,8 @@ The submitting agent can find a job with `factory.jobs`. Use its name to read a 
 ```sh
 python3 -B examples/factory/submit.py "${JOB:?Set JOB}" --summary
 ```
+
+Each `factory.jobs` summary includes `attention`. Read `inspect_job` with the original caller, confirm `check_cleanup` and consider `review_recovery` before discarding a saved change. For `export_queued`, allow the telemetry retry. For `check_export`, inspect the collector and configuration. Never replay a verified job to repair an export.
 
 An authorized local agent can inspect the whole queue with `useless do factory.monitor`. The [operator console](GUIDE.md#monitor-the-factory) shows this view. A maintainer can set `costPerCallMicros` under `spec` for a flat USD estimate per agent call. The collector trial below is optional.
 

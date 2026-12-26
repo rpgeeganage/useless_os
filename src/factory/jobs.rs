@@ -313,6 +313,25 @@ impl Job {
         ] {
             out[key] = self.report[key].clone();
         }
+        // Keep export delivery separate from the outcome of the work itself.
+        let mut attention = vec![];
+        if matches!(out["cleanup"].as_str(), Some("pending" | "unknown")) {
+            attention.push("check_cleanup");
+        }
+        if out["resumable"] == true {
+            attention.push("review_recovery");
+        }
+        if matches!(out["status"].as_str(), Some("failed" | "interrupted"))
+            || out["verified"] == false
+        {
+            attention.push("inspect_job");
+        }
+        match out["telemetry"].as_str() {
+            Some("queued") => attention.push("export_queued"),
+            Some("failed" | "partial") => attention.push("check_export"),
+            _ => {}
+        }
+        out["attention"] = json!(attention);
         out
     }
     fn cancel(&mut self, home: &Home, bundle: &Bundle, dir: &Path) -> Result<(), String> {
@@ -850,6 +869,28 @@ mod tests {
             profile: String::new(),
             report: json!({"status":"queued","stage":"queue","cleanup":"not_started","verified":null,"steps":[]}),
         }
+    }
+
+    #[test]
+    fn export_attention_never_changes_the_job_result() {
+        let mut job = record(PathBuf::new());
+        job.report =
+            json!({"status":"completed","verified":true,"cleanup":"clear","telemetry":"queued"});
+        assert_eq!(job.summary("ok")["attention"], json!(["export_queued"]));
+        for state in ["failed", "partial"] {
+            job.report["telemetry"] = json!(state);
+            let summary = job.summary("ok");
+            assert_eq!(summary["attention"], json!(["check_export"]));
+            assert_eq!(summary["status"], "completed");
+            assert_eq!(summary["verified"], true);
+        }
+        job.report["telemetry"] = json!("exported");
+        assert_eq!(job.summary("ok")["attention"], json!([]));
+        job.report = json!({"status":"interrupted","resumable":true,"cleanup":"unknown"});
+        assert_eq!(
+            job.summary("lost")["attention"],
+            json!(["check_cleanup", "review_recovery", "inspect_job"])
+        );
     }
 
     #[test]

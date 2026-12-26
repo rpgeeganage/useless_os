@@ -491,7 +491,7 @@ function renderTools(data) {
     label("features-meta", "Contract " + data.capability_contract);
     const scope = [target.scope, target.distribution, target.architecture, target.support].filter(Boolean).join(" · ");
     const isolated = data.isolation?.per_agent_sandbox;
-    const boundary = isolated === false ? "No per-agent sandbox by default. Managed factory jobs use the configured sandbox runtime." :
+    const boundary = isolated === false ? "No per-agent sandbox by default. Factory jobs use the device default or an explicitly required isolation profile." :
       isolated === true ? "Per-agent sandbox reported." : "Execution isolation unknown.";
     label("features-board", scope + "\nOperator A2C access. Named callers must discover their own tools. " + boundary);
     const key = JSON.stringify(capabilities);
@@ -1037,10 +1037,20 @@ function duration(ms) {
   return Math.floor(ms/60000) + "m " + Math.floor(ms/1000 % 60) + "s";
 }
 const activeJob = job => ["running","queued"].includes(job.status);
-const needsHelp = job => ["failed","interrupted"].includes(job.status) ||
+const executionProblem = job => ["failed","interrupted"].includes(job.status) ||
   ["pending","unknown"].includes(job.cleanup) || job.verified === false;
+const needsHelp = job => executionProblem(job) || job.attention?.length > 0;
+function jobIssues(job) {
+  const labels = {
+    check_cleanup:"Check cleanup", review_recovery:"Recovery available",
+    inspect_job:job.reason ? readable(job.reason) : job.status === "interrupted" ? "Check interruption" :
+      job.verified === false ? "Check verification" : "Inspect failed stage",
+    export_queued:"Export queued", check_export:"Check export"
+  };
+  return (job.attention || []).map(code=>labels[code]).filter(Boolean).join(" · ");
+}
 const stateLabel = job => job.cancel_requested ? "Stopping" : readable(job.status);
-const tone = job => needsHelp(job) ? "bad" : activeJob(job) ? "live" : job.status === "completed" ? "good" : "quiet";
+const tone = job => executionProblem(job) ? "bad" : activeJob(job) ? "live" : job.status === "completed" ? "good" : "quiet";
 function closeConfirmation() {
   pendingAction = null;
   get("job-confirm").hidden = true;
@@ -1083,11 +1093,16 @@ function renderJob(job) {
     row.classList.toggle("problem",["failed","tests_failed","output_mismatch","execution_failed"].includes(step.status));
     events.append(row);
   }
-  const report = [title,about,detail];
+  const report = [title,about];
   if (job.resumable) report.push(uiNode("p","The original caller can use factory.resume to recheck the saved change. Retrying cleanup discards it."));
   if (job.reason) report.push(uiNode("p","Failure · " + readable(job.reason),"job-error"));
   if (job.cancel_requested) report.push(uiNode("p","Stop requested. The current stage can still finish."));
   if (["pending","unknown"].includes(job.cleanup)) report.push(uiNode("p","Cleanup needs confirmation. Check the runtime before retrying cleanup.","job-error"));
+  if (job.attention?.includes("export_queued")) report.push(uiNode("p",
+    "Telemetry queued for retry. Check collector availability. The job result is unchanged.","job-notice"));
+  if (job.attention?.includes("check_export")) report.push(uiNode("p",
+    "Telemetry "+readable(job.telemetry)+". Check the collector and export settings. Keep the original job result.","job-notice"));
+  report.push(detail);
   if (job.steps.length) report.push(uiNode("h3","Stage history"),events);
   else report.push(uiNode("p",activeJob(job) ? "Waiting for the first stage to finish." : "No recorded stages."));
   get("job-report").replaceChildren(...report);
@@ -1099,7 +1114,7 @@ function renderJob(job) {
 function renderJobs() {
   if (!factoryData) return;
   const query = get("job-find").value.trim().toLowerCase();
-  const jobs = factoryData.jobs.filter(job => [job.name,job.caller,job.tool,job.backend,job.isolation].join(" ").toLowerCase().includes(query));
+  const jobs = factoryData.jobs.filter(job => [job.name,job.caller,job.tool,job.backend,job.isolation,job.stage,jobIssues(job)].join(" ").toLowerCase().includes(query));
   const groups = {all:jobs,active:jobs.filter(activeJob),attention:jobs.filter(needsHelp)};
   for (const button of document.querySelectorAll("[data-jobs]")) {
     button.setAttribute("aria-pressed",String(button.dataset.jobs === jobFilter));
@@ -1109,10 +1124,10 @@ function renderJobs() {
   const selected = rows.find(job => job.id === chosenJob) || rows[0];
   chosenJob = selected?.id || "";
   get("jobs-empty").hidden = rows.length > 0;
-  label("jobs-empty",factoryData.total ? "No jobs match this view." : "No jobs recorded. Submit a job from a paired agent or Talk to see its progress here.");
+  label("jobs-empty",factoryData.total ? "No jobs match this view." : "No jobs recorded. Ask an agent to check factory.onboard first-run before submitting a job.");
   const list = get("factory-jobs");
   const focus = list.contains(document.activeElement) && document.activeElement.dataset.job;
-  const key = JSON.stringify([chosenJob,rows.map(j=>[j.id,j.status,j.stage,j.cleanup,j.cancel_requested])]);
+  const key = JSON.stringify([chosenJob,rows.map(j=>[j.id,j.status,j.stage,j.cleanup,j.cancel_requested,j.attention,j.reason,j.telemetry,j.verified])]);
   if (key !== list.renderKey) {
     list.renderKey = key;
     list.replaceChildren(...rows.map(job=>{
@@ -1122,7 +1137,9 @@ function renderJobs() {
       button.dataset.job = job.id;
       button.setAttribute("aria-pressed",String(job.id === chosenJob));
       button.append(uiNode("strong",job.name),uiNode("span",stateLabel(job),"job-state "+tone(job)),
-        uiNode("small",[job.caller,job.stage,["pending","unknown"].includes(job.cleanup) && "check cleanup"].filter(Boolean).join(" · ")));
+        uiNode("small",[job.caller,job.stage,job.backend && engineName(job.backend)].filter(Boolean).join(" · ")));
+      const issues = jobIssues(job);
+      if (issues) button.append(uiNode("small",issues,"job-notice"));
       row.append(button);
       return row;
     }));
@@ -1136,7 +1153,11 @@ function updateFactoryNote() {
     stamp(factoryData.observed_ms) + " · " + factoryData.jobs.length + " of " + factoryData.total + " jobs");
 }
 function renderEngine(data) {
-  if (factoryData?.runtime !== data.runtime) {
+  const picker = get("engine-route");
+  get("route-picker").hidden = !data.can_check_routes;
+  picker.disabled = engineLoading || !data.can_check_routes;
+  if (!data.can_check_routes) picker.value = "";
+  if (factoryData?.runtime !== data.runtime || factoryData?.can_check_routes !== data.can_check_routes) {
     label("engine-status","Connection unchecked");
     label("engine-config","Check the runtime to see its capabilities.");
   }
@@ -1161,9 +1182,10 @@ function renderEngine(data) {
   }
   label("engine-help",{
     openshell:"OpenShell · Use this view for managed jobs and registrations. For the terminal dashboard, run openshell term on a configured client.",
-    kata:"Kata · Requires the registered Kata runtime on a local Linux engine. Jobs stop if the microVM runtime is unavailable.",
+    kata:"Kata · Requires a registered runtime on a local Linux engine. A connection check cannot prove a microVM booted.",
     docker:"Docker · Check runtime verifies the local Linux engine and inspects the worker image. Keep daemon access out of worker containers."
-  }[data.runtime] || "Set up a managed sandbox runtime in factory/runtime.json on the device.");
+  }[({container:"docker",gateway:"openshell",microvm:"kata"})[picker.value] || data.runtime] ||
+      "Set up a managed sandbox runtime in factory/runtime.json on the device.");
   label("engine-guide",data.interfaces_invalid ? "Dashboard configuration invalid. Check factory/interfaces.json." :
     "Registrations reflect device records. " + (data.interfaces.length ? "Dashboards open separately with their own sign-in." :
     "A maintainer can add dashboard links in factory/interfaces.json."));
@@ -1227,7 +1249,8 @@ get("job-action").addEventListener("click",()=>{
   pendingAction={id:job.id,operation:job.operation};
   const cancel=job.operation==="cancel";
   label("job-warning",(cancel ? "Request a stop at the next stage boundary for " : "Retry removal of the temporary sandbox for ")+
-    job.name+" ("+job.caller+")? This does not undo completed work.");
+    job.name+" ("+job.caller+")? "+(!cancel && job.resumable ?
+      "Cleanup permanently discards the saved change and prevents recovery." : "This does not undo completed work."));
   label("job-apply",cancel ? "Confirm cancellation" : "Confirm cleanup");
   get("job-action").hidden=true;
   get("job-confirm").hidden=false;
@@ -1254,21 +1277,37 @@ get("job-apply").addEventListener("click",async()=>{
     if (unlocked) await refreshFactory(true);
   }
 });
+get("engine-route").addEventListener("change",()=>{
+  label("engine-status","Connection unchecked");
+  label("engine-config","Checking a route never changes the default or starts a job.");
+  if (factoryData) renderEngine(factoryData);
+});
 get("engine-check").addEventListener("click",async()=>{
+  if (!factoryData || engineLoading) return;
+  const picker = get("engine-route");
+  const route = picker.value;
+  picker.disabled=true;
   engineLoading=true;
   get("engine-check").disabled=true;
   get("engine-inspector").open=true;
   label("engine-status","Checking…");
+  label("engine-config","Checking the selected route…");
   try {
-    const r=await request("/api/factory/runtime");
-    if (!unlocked) return;
-    if (factoryData.runtime !== (r.backend || null)) {
+    const r=await request("/api/factory/runtime"+(route ? "?isolation="+encodeURIComponent(route) : ""));
+    if (!unlocked || picker.value !== route) return;
+    if (route && route !== r.isolation) throw new Error("Unexpected route");
+    if (!route && factoryData.runtime !== (r.backend || null)) {
       label("engine-status","Configuration changed");
       await refreshFactory(true);
       return;
     }
-    label("engine-status",!r.backend ? "Setup required" : r.status==="connected" ? "Connected · "+utcStamp(true) : readable(r.status));
+    const status = r.status==="connected" ? (r.jobs_eligible===false ? "Connected · Jobs disabled" :
+      "Connected · "+utcStamp(true)) : !r.backend ? "Setup required" : readable(r.status);
+    label("engine-status",status);
     const hint = {
+      isolation_unavailable:"No approved profile for this route. The device will refuse the job.",
+      isolation_backend_mismatch:"The approved profile specifies a different backend. Check the profile before retrying.",
+      invalid_runtime_config:"Check the device runtime configuration before retrying.",
       kata_runtime_unavailable:"Register Kata as kata on the selected Docker engine. Check virtualization support.",
       docker_cli_missing:"Install the Docker CLI for the service account.",
       openshell_cli_missing:"Install the OpenShell CLI for the service account.",
@@ -1278,10 +1317,11 @@ get("engine-check").addEventListener("click",async()=>{
       docker_unavailable:"Check the local Docker engine and service account’s socket access.",
       gateway_unavailable:"Check the service account’s OpenShell gateway registration and connectivity."
     }[r.status];
-    const flags = r.backend ? "Python input "+(r.inline_python ? "enabled" : "off")+
+    const flags = r.backend ? engineName(r.backend)+" · Python input "+(r.inline_python ? "enabled" : "off")+
       " · Generation "+(r.generate_python ? "enabled" : "off")+" · Model mode "+r.model_mode :
-      "No usable runtime profile for the default. Check factory/runtime.json on the device. Jobs with an explicit requirement may use a separate profile.";
-    label("engine-config",[hint,flags].filter(Boolean).join(" "));
+      hint ? "" : "No usable runtime profile for the default. Check factory/runtime.json on the device.";
+    label("engine-config",[hint,flags,r.jobs_eligible===false && r.backend && "Check hardware limits and feature flags.",
+      route && "Operator check only. The agent must check its own access with factory.onboard."].filter(Boolean).join(" "));
   } catch {
     if (unlocked) {
       label("engine-status","Check failed");
@@ -1289,7 +1329,10 @@ get("engine-check").addEventListener("click",async()=>{
     }
   } finally {
     engineLoading=false;
-    if (unlocked) get("engine-check").disabled=!factoryData?.can_check;
+    if (unlocked) {
+      get("engine-check").disabled=!factoryData?.can_check;
+      picker.disabled=!factoryData?.can_check_routes;
+    }
   }
 });
 

@@ -7,6 +7,8 @@ description: Diagnose job stalls, failed checks, queue delays, estimated costs o
 
 Use the same enrollment as the job. Query `factory.jobs` to find recent targets. Request `factory.status` with the exact target and a new call ID for each poll. Use `python3 -B examples/factory/submit.py "${JOB:?Set JOB}" --summary` to return the selected lifecycle fields without printing the raw report.
 
+Use `attention` in `factory.jobs` to separate execution, cleanup and recovery from export problems. For `export_queued` let the service retry. For `check_export` report a partial or failed export and preserve the original job. Never replay work to deliver telemetry. Check an explicit route with `factory.onboard` targeting `runtime` and the recorded isolation.
+
 Distinguish queue time from execution. Group steps by attempt. Identify the first failed stage and whether a later attempt succeeded. Report agent calls and the optional flat cost estimate in millionths of a US dollar. Omitted cost is unknown. A queued or missing telemetry export says nothing about verification.
 
 Only a local operator agent with `factory.monitor` can inspect the device queue and `telemetry_pending` across callers. If exports accumulate, check [delivery settings](../../docs/FACTORY_WORKFLOWS.md#export-telemetry). Do not resend jobs to fix telemetry. Return a minimal status with no credentials, private inputs, raw errors, prompts or output. For interrupted work follow [job recovery](../software-factory/SKILL.md).

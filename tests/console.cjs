@@ -36,12 +36,14 @@ async function test() {
       fs.writeFileSync(path.join(jobs,name+".json"),JSON.stringify({fingerprint:"example",sandbox:"",
         report:{name,status,stage:"run",cleanup,verified,output:"private-output",error:status==="failed"?"private-error":null,
           started_ms:submitted_ms+400,submitted_ms,finished_ms:submitted_ms+5200,backend:"docker",isolation:"container",tool:"sandbox.run",
+          ...(name==="export-check" ? {telemetry:"queued"} : {}),
           ...(name==="demo-job" ? {tool:"factory.execute",verification:"passed",telemetry:"exported",agent_calls:4,estimated_cost_micros:4800,dependency_count:7,inventory_partial:true,attempt:2,max_attempts:3,stage:"attest"} : {}),
           steps:["sandbox.create","upload","test","run","sandbox.remove"].map((action,i)=>({
             action,status:i===0?"created":i===4?"removed":"passed",duration_ms:800,at_ms:submitted_ms+1200+i*800
           }))}
       }));
     };
+    seed("export-check","completed",true,"clear",140000);
     seed("cleanup-check","interrupted",null,"unknown",120000);
     seed("log-review","failed",false,"clear",80000);
     seed("demo-job","completed",true,"clear",6000);
@@ -90,12 +92,19 @@ async function test() {
     assert.equal(await el("#profile-name").textContent(),"Development");
     await tab("factory");
     await el("#factory-jobs li").filter({hasText:"demo-job"}).waitFor();
-    assert.equal(await el("#factory-jobs li").count(),3);
+    assert.equal(await el("#factory-jobs li").count(),4);
     assert.match(await el("#factory-budget").innerText(),/2 parallel jobs/);
     assert.equal(await el("#engine-links a").getAttribute("href"),"https://dashboard.example.org/");
     assert.equal(await el("#engine-links a").getAttribute("rel"),"noopener noreferrer");
     await el("#engine-check").click();
     await el("#engine-config").filter({hasText:"No usable runtime profile"}).waitFor();
+    await el("#engine-route").selectOption("microvm");
+    assert.equal(await el("#engine-status").innerText(),"Connection unchecked");
+    await el("#engine-check").click();
+    await el("#engine-config").filter({hasText:"No approved profile for this route"}).waitFor();
+    await el("#engine-route").selectOption("");
+    assert.equal(await el("#engine-status").innerText(),"Connection unchecked");
+    assert.equal(await el("#factory-jobs li").count(),4);
     const profile = path.join(home,"factory/runtime.json");
     // Change the selected profile without contacting either runtime.
     for (const backend of ["openshell","docker","kata"]) {
@@ -112,11 +121,15 @@ async function test() {
     assert.match(await el("#factory-note").innerText(),/Paused/);
     await el("#factory-pause").click();
     await el('[data-jobs="attention"]').click();
-    assert.equal(await el("#factory-jobs li").count(),2);
+    assert.equal(await el("#factory-jobs li").count(),3);
+    await el("#job-find").fill("export queued");
+    assert.equal(await el("#factory-jobs li").count(),1);
+    assert.match(await el("#job-report .job-state.good").innerText(),/completed/i);
+    assert.match(await el("#job-report").innerText(),/Telemetry queued for retry/);
     await el("#job-find").fill("log-review");
     assert.match(await el("#job-report").innerText(),/Mismatch/);
     assert.doesNotMatch(await el("#panel-factory").innerText(),/private-error|private-output|fingerprint/);
-    await el("#job-find").fill("cleanup");
+    await el("#job-find").fill("check cleanup");
     await el("#job-action").click();
     await el("#job-back").click();
     await el("#job-action").click();

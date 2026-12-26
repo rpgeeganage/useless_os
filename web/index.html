@@ -173,7 +173,15 @@
             <p class="factory-alert" id="factory-alert" role="alert" hidden></p>
             <div class="runtime-strip">
               <div><small>Default sandbox runtime</small><strong id="engine-name">Checking…</strong></div>
-              <span id="engine-status">Connection unchecked</span>
+              <label id="route-picker" hidden><span class="sr">Isolation to check</span>
+                <select id="engine-route">
+                  <option value="">Device default</option>
+                  <option value="container">Container · Docker</option>
+                  <option value="gateway">Gateway · OpenShell</option>
+                  <option value="microvm">MicroVM · Kata</option>
+                </select>
+              </label>
+              <span id="engine-status" role="status">Connection unchecked</span>
               <button id="engine-check" type="button" disabled>Check runtime</button>
               <div id="engine-links"></div>
             </div>
@@ -189,7 +197,7 @@
               <section class="job-pane">
                 <div class="job-head">
                   <h2>Recent jobs</h2>
-                  <input type="search" id="job-find" aria-label="Filter by job or caller" placeholder="Find job or caller">
+                  <input type="search" id="job-find" aria-label="Filter by job, caller, runtime or issue" placeholder="Search jobs or issues">
                 </div>
                 <div class="job-filters" role="group" aria-label="Job status">
                   <button type="button" data-jobs="all" aria-pressed="true">All <b>0</b></button>

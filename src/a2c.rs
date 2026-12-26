@@ -445,7 +445,7 @@ fn tool_help(name: &str) -> String {
         "factory.submit" => "Delegate an approved project build, tests, task, result check and automatic cleanup in a fresh managed sandbox.".into(),
         "sandbox.run" => "Run a Python task in a fresh, disposable managed sandbox when inline Python is enabled. No host execution.".into(),
         "factory.status" => "Read progress, output, verification and cleanup of one job. Use a fresh call ID.".into(),
-        "factory.jobs" => "List this caller’s recent factory jobs.".into(),
+        "factory.jobs" => "List this caller’s recent factory jobs and attention codes for execution, cleanup and telemetry delivery.".into(),
         "factory.cancel" => "Stop a job at the next stage boundary and request cleanup.".into(),
         "sandbox.status" => "Check the selected OpenShell, Docker or Kata runtime, or inspect one of your managed builds.".into(),
         "sandbox.create" => "Create a fresh managed sandbox for one repository worker. Use the same name for factory.build.".into(),

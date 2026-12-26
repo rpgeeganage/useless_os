@@ -78,6 +78,10 @@ fn reason(report: &Value) -> Option<&str> {
         s @ ("queue_timeout"
         | "caller_revoked"
         | "policy_changed"
+        | "isolation_unavailable"
+        | "isolation_backend_mismatch"
+        | "invalid_runtime_config"
+        | "runtime_not_configured"
         | "backend_mismatch"
         | "runtime_changed"
         | "workflow_changed"
@@ -261,6 +265,9 @@ pub(in crate::factory) fn execute(
     }
     let links = interfaces(home);
     let capacity = crate::capacity::current(home);
+    let check_routes = ["factory.onboard", "factory.discover", "sandbox.status"]
+        .iter()
+        .all(|t| permission(home, bundle, t));
     Ok(json!({
         "jobs": jobs, "telemetry_pending":super::telemetry::pending(home),
         "tier":capacity.tier, "parallel_jobs":capacity.parallel_jobs,"queue_capacity":capacity.queue_capacity,
@@ -271,6 +278,7 @@ pub(in crate::factory) fn execute(
         "unreadable": unreadable,
         "runtime": managed::backend(home).ok(),
         "can_check": permission(home, bundle, "sandbox.status"),
+        "can_check_routes": check_routes,
         "interfaces_invalid": links.is_err(),
         "interfaces": links.unwrap_or_default(),
     }))

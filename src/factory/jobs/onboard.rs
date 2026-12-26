@@ -192,6 +192,18 @@ pub(super) fn inspect(
         "isolation":opts.isolation,"backend":runtime["backend"],"status":runtime["status"],"build":runtime["build"],
         "pipeline":pipeline,"pipelines":candidates,"client":task["client"],"device":task["device"],
         "inputs":task["inputs"],"actions":task["actions"],"next":next,"native_fallback":false});
+    if name == "runtime" && has("sandbox.status") {
+        for key in [
+            "jobs_eligible",
+            "inline_python",
+            "generate_python",
+            "model_mode",
+            "parallel_jobs",
+            "queue_capacity",
+        ] {
+            result[key] = runtime[key].clone();
+        }
+    }
     if ready && name == "first-run" {
         result["example"] =
             json!({"python":"print(6 * 7)","expect":"42","isolation":opts.isolation});
