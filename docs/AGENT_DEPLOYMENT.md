@@ -2,7 +2,7 @@
 
 Useless OS exposes a typed deployment surface for an agent runtime or service that lives on the same Debian computer. The runtime can be a gateway, worker, evaluator, local API or another long-running agent program. OpenClaw is one possible consumer, but it is not bundled, installed, or required by Useless OS.
 
-This is an experimental first implementation. It gives an agent a stable lifecycle API while keeping the executable boundary explicit.
+This feature is experimental on `main`. A connected agent can prepare a handoff. The operator runs it locally.
 
 ## What is implemented
 
@@ -41,7 +41,7 @@ The manifest has these important fields.
 | `command` | yes | Executable path relative to the staged artifact directory. |
 | `args` | no | Arguments passed directly to the executable. |
 | `env` | no | Environment values. Do not put credentials here. |
-| `workspace` | no | Workspace relative to the deployment workspace root. |
+| `workspace` | no | Relative directory under the deployment workspace root. Defaults to the deployment name. Absolute paths, parent traversal and symlinks are rejected. |
 | `start` | no | Start immediately when `true`. Defaults to `true`. |
 
 Example artifact on a development home:
@@ -51,7 +51,8 @@ mkdir -p "$DEMO/home/deployments/artifacts/researcher"
 cat > "$DEMO/home/deployments/artifacts/researcher/agent" <<'SH'
 #!/bin/sh
 echo "runtime started"
-sleep 3600
+trap 'exit 0' TERM
+for second in $(seq 1 60); do sleep 1; done
 SH
 chmod 755 "$DEMO/home/deployments/artifacts/researcher/agent"
 ```
@@ -71,7 +72,9 @@ target/debug/useless --home "$DEMO/home" do agent.logs researcher --text stdout
 target/debug/useless --home "$DEMO/home" do agent.stop researcher
 ```
 
-In the current web console, open **Agents → Local deployments**. When `agent.list` is permitted, check the name, kind, architecture, process state and PID. This view does not show logs or launch processes. **Features** shows the separate, restricted A2C view.
+In the current web console, open **Agents → Local deployments**. When `agent.list` is permitted, check the name, kind, process state and PID. Architecture appears when supplied in the manifest. This view does not show logs or launch processes. **Features** shows the separate, restricted A2C view.
+
+Use `agent.restart` for an approved start of a prepared manifest or a restart with the saved settings. A second deployment request for a running name is rejected and leaves those settings unchanged.
 
 ## Agent-to-agent handoff
 
@@ -85,7 +88,7 @@ The same contract is intended to hide host details across small devices and Debi
 
 | Target | Current status | Requirement |
 | --- | --- | --- |
-| Raspberry Pi running Debian or a Debian-derived Useless OS image | Supported for local staged runtimes | Build the executable for the Pi architecture, usually `arm64`/`aarch64`, and keep artifact storage persistent. |
+| Raspberry Pi running Debian or a Debian-derived Useless OS image | Intended for a matching CPU. Physical image boot remains unverified. | Build the executable for the Pi architecture, usually `arm64`/`aarch64`, and keep artifact storage persistent. |
 | Other small Debian SBC or mini PC | Supported for local staged runtimes | Use an executable built for the device architecture and enough storage for its workspace and logs. |
 | Debian cloud VM | Supported for local staged runtimes | Run Useless OS inside the VM and stage the executable on that VM. The process sees the VM's kernel and permissions. |
 | Debian container | Supported within the container scope | Mount or copy the artifact into the deployment root. The process cannot control the physical host outside the container's permissions. |

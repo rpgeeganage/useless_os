@@ -21,6 +21,12 @@ async function test() {
     fs.cpSync("trusted", trusted, {recursive:true});
     run("--trusted",trusted,"init");
     run("boot");
+    const artifact = path.join(home, "deployments/artifacts/sample");
+    fs.mkdirSync(artifact, {recursive:true});
+    fs.writeFileSync(path.join(artifact, "worker"), "#!/bin/sh\nexit 0\n", {mode:0o755});
+    run("do", "agent.deploy", "sample", "--text", JSON.stringify({
+      name:"sample", runtime:"example", kind:"service", command:"worker", start:false
+    }));
     fs.copyFileSync("examples/bench/run-27.log",path.join(home,"workspace/run-27.log"));
     fs.writeFileSync(path.join(home,"workspace","a".repeat(80)+".txt"),"<b>literal</b>\n" + "0123456789".repeat(32));
     const port = createServer().listen(0,"127.0.0.1");
@@ -45,7 +51,7 @@ async function test() {
     await el("#capabilities summary").first().waitFor();
     await el("#device-state").filter({hasText:"Device online"}).waitFor();
     assert.match(await el("#features-board").innerText(),/Operator A2C/);
-    assert.match(await el("#capabilities").innerText(),/Policy denied/);
+    assert.match(await el("#capabilities summary").filter({hasText:"agent.deployments"}).innerText(),/Policy denied/);
     assert.match(await el("#inference-state").textContent(),/Stub \/ Test only/);
     assert.equal(await el("#profile-name").textContent(),"Development");
     await tab("talk");
@@ -73,7 +79,12 @@ async function test() {
           await el("#source-lines").filter({hasText:"disk full"}).waitFor();
         }
         if (id === "features") await el("#capabilities summary").first().waitFor();
-        if (id === "agents") await el("#doors li").first().waitFor();
+        if (id === "agents") {
+          await el("#doors li").first().waitFor();
+          await el("#deployments li").filter({hasText:"sample"}).waitFor();
+          assert.match(await el("#deployments").innerText(),/service · prepared/);
+          assert.doesNotMatch(await el("#deployments").innerText(),/artifacts|worker/);
+        }
         if (id === "device") assert.match(await el("#evaluation").innerText(),/Collection off/);
         assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1),id+" at "+width);
         assert.ok(await el("#tabs-more").evaluate(button => button.hidden ||

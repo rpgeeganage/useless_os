@@ -14,11 +14,11 @@ This page is the short answer to “what can I rely on today?” Keep it beside 
 | Supported OS direction | Debian-first |
 | Evaluation | Experimental. Run the evaluation guide for evidence from the build you are using. |
 
-The published release does not contain the newer Debian capability contract or the OpenClaw MCP bridge. Those features are current `main` work and must be checked from that checkout.
+Use a current `main` checkout to try the Debian capability contract, OpenClaw MCP bridge, local deployment workflow and updated [operator console](GUIDE.md#web-console). These changes came after the published release.
 
 ## Current main work
 
-The current branch adds a typed A2C capability catalog for Debian devices, an experimental OpenClaw MCP bridge and an experimental agent deployment lifecycle. The bridge forwards approved capabilities through the authenticated A2C protocol. The deployment lifecycle can supervise a reviewed executable staged under the device deployment root, including on a matching Raspberry Pi or Debian cloud host. Neither feature runs a shell, installs OpenClaw from the network or certifies third-party skills.
+The bridge forwards permitted actions through authenticated A2C. A2C excludes [deployment actions](AGENT_DEPLOYMENT.md). A connected agent can prepare a manifest for the operator, who reviews and stages the executable locally. The executable runs with the service’s permissions. Useless OS provides no artifact verification or sandbox.
 
 The useful proof for this work is a read, a write, a readback and a trace showing the approved tool calls. A live OpenClaw Gateway run on your target configuration still needs to be performed. The earlier peer trial used a development stub and should not be described as a release-level OpenClaw certification.
 

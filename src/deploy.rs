@@ -92,20 +92,20 @@ fn deploy(home: &Home, target: Option<&str>, text: Option<&str>) -> Result<Strin
     validate_runtime(&manifest.runtime)?;
     validate_kind(&manifest.kind)?;
     validate_architecture(manifest.architecture.as_deref())?;
+    // A rejected handoff must leave the running service's restart manifest intact.
+    if read_status(home, name)?
+        .and_then(|status| status.pid)
+        .is_some_and(pid_alive)
+    {
+        return Err(format!("deployment {name} is already running"));
+    }
     let command = resolve_command(home, name, &manifest.command)?;
     let workspace = resolve_workspace(home, name, manifest.workspace.as_deref())?;
-    fs::create_dir_all(&workspace).map_err(|err| err.to_string())?;
     let dir = instance_dir(home, name);
     fs::create_dir_all(&dir).map_err(|err| err.to_string())?;
     let manifest_path = dir.join("manifest.json");
     write_json(&manifest_path, &manifest)?;
 
-    let existing = read_status(home, name)?;
-    if let Some(existing) = existing {
-        if existing.pid.is_some() && pid_alive(existing.pid.unwrap()) {
-            return Err(format!("deployment {name} is already running"));
-        }
-    }
     if manifest.start {
         let pid = spawn(&command, &manifest, &workspace, &dir)?;
         write_status(
@@ -317,22 +317,9 @@ fn artifact_root(home: &Home, name: &str) -> Result<PathBuf, String> {
 
 fn resolve_workspace(home: &Home, name: &str, requested: Option<&str>) -> Result<PathBuf, String> {
     let root = home.root.join("deployments").join("workspaces");
-    fs::create_dir_all(&root).map_err(|err| err.to_string())?;
-    let path = requested
-        .map(PathBuf::from)
-        .unwrap_or_else(|| root.join(name));
-    let path = if path.is_absolute() {
-        path
-    } else {
-        root.join(path)
-    };
-    let canonical_root = fs::canonicalize(&root).map_err(|err| err.to_string())?;
+    let path = crate::paths::confined_join(&root, Path::new(requested.unwrap_or(name)))?;
     fs::create_dir_all(&path).map_err(|err| err.to_string())?;
-    let canonical = fs::canonicalize(&path).map_err(|err| err.to_string())?;
-    if !canonical.starts_with(&canonical_root) {
-        return Err("deployment workspace escapes the deployment workspace root".into());
-    }
-    Ok(canonical)
+    fs::canonicalize(&path).map_err(|err| err.to_string())
 }
 
 fn refresh(mut status: DeploymentStatus) -> DeploymentStatus {
@@ -488,6 +475,40 @@ mod tests {
         )
         .unwrap_err();
         assert!(error.contains("relative executable"));
+    }
+
+    #[test]
+    fn duplicate_handoff_keeps_the_saved_manifest() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = Home::new(dir.path());
+        let artifact = artifact_root(&home, "worker").unwrap().join("program");
+        fs::write(&artifact, b"#!/bin/sh\nexit 0\n").unwrap();
+        fs::set_permissions(&artifact, fs::Permissions::from_mode(0o755)).unwrap();
+        let mut request = serde_json::json!({
+            "name":"worker", "runtime":"example", "command":"program", "start":false
+        });
+        deploy(&home, Some("worker"), Some(&request.to_string())).unwrap();
+        let record = instance_dir(&home, "worker");
+        let manifest = record.join("manifest.json");
+        let original = fs::read(&manifest).unwrap();
+        let mut active = read_status(&home, "worker").unwrap().unwrap();
+        active.pid = Some(std::process::id());
+        active.state = "running".into();
+        write_status(&record, &active).unwrap();
+        request["args"] = serde_json::json!(["changed"]);
+        let error = deploy(&home, Some("worker"), Some(&request.to_string())).unwrap_err();
+        assert!(error.contains("already running"));
+        assert_eq!(fs::read(manifest).unwrap(), original);
+    }
+
+    #[test]
+    fn workspace_is_validated_before_creation() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = Home::new(dir.path());
+        assert!(resolve_workspace(&home, "worker", Some("../outside")).is_err());
+        assert!(!dir.path().join("deployments/outside").exists());
+        let path = resolve_workspace(&home, "worker", Some("jobs/current")).unwrap();
+        assert!(path.is_dir() && path.ends_with("deployments/workspaces/jobs/current"));
     }
 
     #[test]

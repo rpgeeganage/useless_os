@@ -11,7 +11,7 @@
 | Track | Truth to use |
 | --- | --- |
 | Published release | `v0.1.2`, released from `27e9463` |
-| Current `main` | Adds the Debian capability contract and experimental OpenClaw bridge after `v0.1.2` |
+| Current `main` | Adds the Debian capability contract, experimental OpenClaw bridge, local deployment and updated [operator console](GUIDE.md#web-console). See [current status](CURRENT_STATUS.md) for the limits. |
 | Live OpenClaw | No blanket certification. Follow `OPENCLAW.md` on the target configuration and retain the trace and readback |
 | Physical Raspberry Pi | Unverified |
 | Model quality | Must be measured with the evaluation guide. Runtime and capability tests do not establish model quality |
