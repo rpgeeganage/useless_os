@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise a real OpenShell project through two temporary, named A2C clients."""
+"""Exercise a real managed project through two temporary, named A2C clients."""
 import argparse
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from threading import Thread
@@ -57,8 +57,11 @@ def verify(root, options):
     else:
         source = stage(root, factory / "sources/logs", options.failing)
     source["build"] = options.builder
-    (factory / "openshell.json").write_text(json.dumps({
-        "gateway": options.gateway, "image": options.image, "repositories": [source["repo"]],
+    source["backend"]=options.backend
+    profile = "runtime.json" if options.backend == "docker" else "openshell.json"
+    (factory / profile).write_text(json.dumps({
+        "backend": options.backend, "gateway": options.gateway or ("openshell" if options.backend == "openshell" else ""),
+        "image": options.image, "repositories": [source["repo"]],
         "inline_python": True, "generate_python": True
     }))
     server = subprocess.Popen([*binary, "web", "--listen", "127.0.0.1:0"],
@@ -161,6 +164,14 @@ def verify(root, options):
             raise RuntimeError("unexpected job disclosure")
         wait("to-cancel", "cancelled")
         result = wait("repo-run", "failed" if options.failing else "completed")
+        monitor = json.loads(subprocess.check_output([*binary, "do", "factory.monitor"], text=True))
+        row = next(j for j in monitor["jobs"] if j["name"] == "repo-run")
+        if (row["caller"] != "builder" or row["backend"] != options.backend
+                or row["cleanup"] != "clear" or row["status"] != result["status"]
+                or not row["submitted_ms"] <= row["started_ms"] <= row["finished_ms"]
+                or not row["steps"] or not all(s["duration_ms"] >= 0 for s in row["steps"])
+                or {"output", "solution", "error", "tests"}.intersection(row)):
+            raise RuntimeError(f"wrong factory monitor projection: {row}")
         if options.failing:
             if result["stage"] != "factory.test" or "output" in result:
                 raise RuntimeError(f"failed tests did not block the task: {result}")
@@ -228,7 +239,8 @@ def verify(root, options):
                   "factory.plan", "factory.run", "factory.remove", "sandbox.remove"}
         if needed - tools:
             raise RuntimeError(f"missing agent tools: {sorted(needed - tools)}")
-        call("sandbox.status", "connected", target=False)
+        if call("sandbox.status", "connected", target=False)["backend"] != options.backend:
+            raise RuntimeError("wrong runtime selected")
         jobs()
         spec = json.dumps(source)
         call("factory.plan", "sandbox_required", spec)
@@ -275,7 +287,8 @@ def verify(root, options):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--gateway", required=True)
+    parser.add_argument("--backend", choices=("openshell","docker"), default="openshell")
+    parser.add_argument("--gateway", help="Registered OpenShell gateway name or local Docker socket path.")
     parser.add_argument("--image", required=True)
     parser.add_argument("--binary", type=Path, default=ROOT / "target/debug/useless")
     parser.add_argument("--builder", choices=("python", "make"), default="python")

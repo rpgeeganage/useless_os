@@ -41,12 +41,38 @@ On current `main`, [start the listener](LEARN.md#3-start-the-device) and open th
 | Desktop | Open a URL on the device or request a capture. Close stops frame requests. A denied or unavailable source stays unavailable. |
 | Files | Browse the operator workspace. Select a text file for a read-only preview. Use **Refresh** to read it again. Named caller files stay in their own workspaces. |
 | Features | Expand an [A2C capability](DEBIAN_AGENT_API.md) to inspect advertised actions and limits for the operator’s A2C channel. A named caller must discover its own tools. Expand **Hardware capacity** for the separate machine assessment. |
-| Agents | See recent operator job stages and cleanup. Named callers inspect their own jobs with `factory.jobs` and `factory.status`. Check [factory prerequisites](SOFTWARE_FACTORY.md), [OpenShell diagnostics](OPENSHELL.md#limits-and-recovery), the listener, protocol paths, named callers and permitted [local deployments](AGENT_DEPLOYMENT.md). Use one enrollment per agent for [separate workspaces](LIMITS.md#isolation-between-agents). Approve pairing locally. Revoking an enrollment ends its access. |
-| Device | Review provider settings, [evaluation collection](ONLINE_EVAL.md), guests, operator prompts and device facts. Collection is opt-in. |
+| Factory | [Monitor jobs](#monitor-the-factory), verify runtime connectivity, open configured dashboards and recover incomplete cleanup. |
+| Agents | Check the listener, protocol paths, named callers and permitted [local deployments](AGENT_DEPLOYMENT.md). Use one enrollment per agent for [separate workspaces](LIMITS.md#isolation-between-agents). Approve pairing locally. Revoking an enrollment ends its access. |
+| Device | Review provider settings, [evaluation collection](ONLINE_EVAL.md), guests and device health. Collection is opt-in. |
 
 **Device online** means the status request succeeded. **Last seen** marks retained information after a failed refresh. The action profile compares permitted names and the guest limit against the standard profiles. Check the installed policy for filesystem, network and driver rules.
 
 In Talk, try “Write report.txt with the result.” For a recognized output name in the operator workspace root, the server checks the file before and after the turn. **Earlier report** means it was already present. **Report found** means a new nonempty file appeared. Inspect the contents in Files. A failed check, an empty file and a missing file have separate states. These observations cannot establish authorship or correctness. [A2A job checks](HOW_IT_WORKS.md) are separate.
+
+### Monitor the factory
+
+Sign in as the operator and open **Factory**. Use **Check runtime** to probe the configured engine. Expand **Runtime details** for Python opt-ins, model mode and registered environments. A registration records the last known phase. Docker checks that the image is present and has no declared volumes. Neither probe starts a sandbox or executes the worker. See [runtime setup](OPENSHELL.md#prepare-the-device) if a check fails.
+
+Filter the 64 most recently updated jobs by state or search by caller, name, tool or runtime. Select a job for UTC timestamps, stage durations, attempts, answer verification and cleanup. **Pause updates** holds the view while work continues. A missing verification means there was no expected-answer check. The original caller uses `factory.status` for full test output, code and results.
+
+Use the offered action and confirm once to request cancellation between stages or retry incomplete cleanup. Refresh to verify the outcome. If an operation is unavailable, check the current state and [operator policy](POLICY.md#allow-list). Jobs from revoked enrollments appear under **Former caller**. The job name is visible to operators, so keep secrets out of names.
+
+The same view is available via `useless do factory.monitor`. Use `useless do factory.intervene <id> --text cancel` or `--text cleanup` only when that operation is offered. A queued cancellation can appear before its final outcome. Paired agents use `factory.jobs`, `factory.status` and `factory.cancel` for their own jobs.
+
+#### Connect dashboards
+
+A maintainer can add up to eight trusted web tools in `factory/interfaces.json` in the device state directory. The file is optional and limited to 16 KiB. For example, replace these example URLs with reachable dashboards you operate.
+
+```json
+[
+  {"label":"Runtime dashboard","url":"https://runtime.example.org/"},
+  {"label":"Metrics","url":"https://metrics.example.org/factory"}
+]
+```
+
+Links appear in **Factory** and open in a new tab with their own sign-in. Use HTTPS or HTTP on browser loopback. Loopback points to the machine running the browser. Do not include credentials, tokens, queries or fragments. No port, proxy or login is created. An invalid list disables all links and displays a warning.
+
+For OpenShell, the console provides the runtime probe and registration view directly. The [upstream terminal dashboard](https://github.com/NVIDIA/OpenShell/blob/main/deploy/man/openshell.1.md) runs with `openshell term` on a configured client. The browser console does not expose a host terminal. Add a web dashboard link if you operate one.
 
 ## 4. Talk to the mind
 

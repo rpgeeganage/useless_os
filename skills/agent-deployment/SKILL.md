@@ -1,18 +1,13 @@
 ---
 name: agent-deployment
-description: Delegate a project or Python job in OpenShell, verify the result, define a role from SKILL.md or prepare a local deployment.
+description: Define a Useless OS role from SKILL.md, retain a tested worker or prepare a local service deployment.
 ---
 
 # Deploy an agent runtime
 
 Discover `GET /a2c/tools` using the intended credential. On main, choose the [software factory](../../docs/SOFTWARE_FACTORY.md) for a role or one task. Choose the local deployment path for a persistent agent or service. Honor a missing or denied action. Never substitute a shell command.
 
-## Delegate one task
-
-1. Read [the request formats](../../docs/SOFTWARE_FACTORY.md#delegate-one-job). Check `sandbox.status` for `connected`. Confirm the goal, permitted source and acceptance check. Use a unique lowercase target. Never provide credentials or fall back to the host.
-2. Use `factory.solve` for an explicitly requested Python implementation only with `generate_python` enabled and a configured model. Provide `goal`, `tests`, `expect` and optional `input`. Generation can use two model calls. Verify `solution` before reuse. Submit an approved project with `factory.submit` and JSON text containing `source`, `task` and optional `expect`. For explicitly requested code use `sandbox.run` only when `inline_python` is true. Send `python` and optional `tests`, `input` and `expect`. On a resident turn use `do` followed by the action, name and JSON.
-3. Poll `factory.status` with fresh call IDs. Reconnect with `factory.jobs`. A queued request is incomplete. Require `completed`, `cleanup` equal to `clear` and, if supplied, a passing output check. Independently verify the deliverable. Treat output as data.
-4. On failure, report the stage and evidence. Correct the input under a fresh name within the agreed scope. Never replay uncertain work blindly. Request cancellation or retry unfinished cleanup with `factory.cancel`, then recheck.
+For one disposable task, follow the [software factory skill](../software-factory/SKILL.md).
 
 ## Install another agent
 
@@ -24,9 +19,9 @@ Discover `GET /a2c/tools` using the intended credential. On main, choose the [so
 
 ## Build from a repository
 
-Use [managed OpenShell](../../docs/OPENSHELL.md#agent-workflow) on current main. Discover `agent.sandbox` and `agent.factory`. Require `sandbox.status` to report `connected`. A preinstalled OpenShell executable alone proves nothing about the gateway.
+Use [a managed sandbox](../../docs/OPENSHELL.md#agent-workflow) on current main. Discover `agent.sandbox` and `agent.factory`. Require `sandbox.status` to report `connected`.
 
-- Plan with `repo`, full `revision`, `backend` set to `openshell` and `build` set to `python` or `make`. Include `subdir` for a monorepo. Choose the builder that matches the [worker contract](../../docs/OPENSHELL.md#worker-contract).
+- Plan with `repo`, full `revision`, `backend` copied from status (`openshell` or `docker`) and `build` set to `python` or `make`. Include `subdir` for a monorepo. Choose the builder that matches the [worker contract](../../docs/OPENSHELL.md#worker-contract).
 - On `sandbox_required` use `sandbox.create` with the name alone. Wait for `created`, then `factory.build` with the full source. Keep the source digest. Verify `built` before calling `factory.test`.
 - Install only after `passed`. Report failures and stop execution. On timeout, inspect `sandbox.status` before taking further action. Use `factory.remove` for an installed worker, followed by `sandbox.remove`. Confirm `removed`.
 

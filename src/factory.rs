@@ -1,5 +1,6 @@
 //! Agent-facing installation. A role is caller-supplied task context. Executable
 //! authority comes from device approvals, outside all caller workspaces.
+mod docker;
 mod jobs;
 mod managed;
 mod openshell;
@@ -13,6 +14,8 @@ use std::io::{Read, Seek, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
+
+pub(crate) const OPERATOR_ACTIONS: &[&str] = &["factory.monitor", "factory.intervene"];
 
 pub const ACTIONS: &[&str] = &[
     "factory.plan",
@@ -54,6 +57,7 @@ pub(crate) fn mutates(action: &str) -> bool {
             | "factory.solve"
             | "factory.submit"
             | "factory.cancel"
+            | "factory.intervene"
             | "sandbox.run"
             | "factory.run"
             | "factory.remove"
@@ -156,9 +160,12 @@ fn architecture() -> String {
 }
 
 fn openshell() -> Option<PathBuf> {
+    executable("openshell")
+}
+fn executable(name: &str) -> Option<PathBuf> {
     std::env::split_paths(&std::env::var_os("PATH")?)
         .filter(|dir| dir.is_absolute())
-        .map(|dir| dir.join("openshell"))
+        .map(|dir| dir.join(name))
         .find(|p| p.is_file())
 }
 
@@ -340,6 +347,12 @@ pub(crate) fn execute(
     if text.len() > MAX_TEXT {
         return Err("factory input exceeds 16 KiB".into());
     }
+    if OPERATOR_ACTIONS.contains(&action) {
+        if home.guest.is_some() || caller::current_caller().is_some() {
+            return Err("operator_only".into());
+        }
+        return jobs::monitor::execute(home, bundle, action, target, text).map(|v| v.to_string());
+    }
     if DELEGATED.contains(&action) {
         return jobs::execute(home, bundle, &dir, action, target, text).map(|v| v.to_string());
     }
@@ -375,10 +388,10 @@ fn step(
             "next":"Call factory.plan with target set to the agent name and text set to one JSON string.",
             "sources":[{"skill":"full SKILL.md including name and description"},{"repo":"https://host/team/project","revision":"reviewed-ref","backend":"native"}],
             "architecture":architecture(),"model":crate::provider::active_mode(home,bundle),
-            "backends":["native","openshell"],"lookup":"Supply only repo to find a reviewed revision and backend.",
-            "openshell_cli_present":openshell().is_some(),"native_sandbox":false,
-            "requires_catalog_approval":"prebuilt workers","sandbox":"Call sandbox.status to check the gateway. Managed builds require a device-approved repository.",
-            "project":{"repo":"https://github.com/owner/project","revision":"full commit ID","backend":"openshell","build":"python"},
+            "backends":["native","openshell","docker"],"managed_backend":managed::backend(home).ok(),"lookup":"Supply only repo to find a reviewed revision and backend.",
+            "openshell_cli_present":openshell().is_some(),"docker_cli_present":executable("docker").is_some(),"native_sandbox":false,
+            "requires_catalog_approval":"prebuilt workers","sandbox":"Call sandbox.status to check the device runtime and use its backend. Managed builds require a device-approved repository.",
+            "project":{"repo":"https://github.com/owner/project","revision":"full commit ID","backend":managed::backend(home).ok(),"build":"python"},
             "autonomous":{"factory.solve":"When generate_python is enabled, supply goal, unittest tests, expect and optional input. Returns checked Python source after up to two attempts.",
             "factory.submit":"Supply a unique job target and JSON text with source (the project above), task, and optional expect. The device builds, tests, runs, and cleans up.",
             "sandbox.run":"With inline Python enabled, supply a unique target and JSON text with python, optional input, tests, and expect.",

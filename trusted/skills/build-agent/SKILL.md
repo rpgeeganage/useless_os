@@ -1,12 +1,9 @@
 ---
 name: build-agent
-description: Builds a guest agent for a job. Use when the user says build an agent, make an agent, or create a helper.
+description: Plan a role or reusable worker from a skill file or repository, or request a local guest.
 compatibility: Useless OS. The mind requests typed body actions. There is no shell.
 ---
 
 # build-agent
 
-When the user says build an agent, make an agent, or create a helper, ask for the job if it is missing.
-Choose a short lowercase name.
-Ask the body for guest.build with that name and the job text.
-Tell the user the agent is ready and that they can ask it to work.
+For a role or reusable worker, use `factory.plan` without arguments and ask for a SKILL.md file or repository. Explain the returned requirements. Leave installation to an authorized direct or paired caller. For a single repository task load `build-worker`. For a local guest, confirm its job and use `guest.build` only if permitted. Report readiness only after a successful response.

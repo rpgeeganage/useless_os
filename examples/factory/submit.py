@@ -62,7 +62,14 @@ def run(device, name, job, timeout):
             raise RuntimeError("missing factory permissions")
         gateway = device.call("sandbox.status")
         if gateway["status"] != "connected":
-            raise RuntimeError("OpenShell gateway unavailable")
+            raise RuntimeError("sandbox runtime unavailable")
+        if tool == "factory.submit" and isinstance(job.get("source"), dict):
+            backend = gateway.get("backend")
+            if backend not in ("docker", "openshell"):
+                raise RuntimeError("unknown sandbox backend")
+            if job["source"].get("backend", backend) != backend:
+                raise RuntimeError("requested backend does not match the device")
+            job = {**job, "source": {**job["source"], "backend": backend}}
         if tool == "factory.solve" and gateway.get("generate_python") is not True:
             raise RuntimeError("Python generation is disabled")
         if tool == "sandbox.run" and gateway.get("inline_python") is not True:

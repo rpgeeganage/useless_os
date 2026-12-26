@@ -29,9 +29,20 @@ async function test() {
     }));
     const jobs = path.join(home,"factory/installed/operator/jobs");
     fs.mkdirSync(jobs,{recursive:true});
-    fs.writeFileSync(path.join(jobs,"demo-job.json"),JSON.stringify({
-      fingerprint:"example",sandbox:"",report:{name:"demo-job",status:"completed",stage:"run",cleanup:"clear",output:"private-output"}
-    }));
+    const seed = (name,status,verified,cleanup,offset) => {
+      const submitted_ms=Date.now()-offset;
+      fs.writeFileSync(path.join(jobs,name+".json"),JSON.stringify({fingerprint:"example",sandbox:"",
+        report:{name,status,stage:"run",cleanup,verified,output:"private-output",error:status==="failed"?"private-error":null,
+          started_ms:submitted_ms+400,submitted_ms,finished_ms:submitted_ms+5200,backend:"docker",tool:"sandbox.run",
+          steps:["sandbox.create","upload","test","run","sandbox.remove"].map((action,i)=>({
+            action,status:i===0?"created":i===4?"removed":"passed",duration_ms:800,at_ms:submitted_ms+1200+i*800
+          }))}
+      }));
+    };
+    seed("cleanup-check","interrupted",null,"unknown",120000);
+    seed("log-review","failed",false,"clear",80000);
+    seed("demo-job","completed",true,"clear",6000);
+    fs.writeFileSync(path.join(home,"factory/interfaces.json"),JSON.stringify([{label:"Runtime UI",url:"https://dashboard.example.org/"}]));
     fs.copyFileSync("examples/bench/run-27.log",path.join(home,"workspace/run-27.log"));
     fs.writeFileSync(path.join(home,"workspace","a".repeat(80)+".txt"),"<b>literal</b>\n" + "0123456789".repeat(32));
     const port = createServer().listen(0,"127.0.0.1");
@@ -72,6 +83,43 @@ async function test() {
     assert.match(await el("#capabilities summary").filter({hasText:"agent.deployments"}).innerText(),/Policy denied/);
     assert.match(await el("#inference-state").textContent(),/Stub \/ Test only/);
     assert.equal(await el("#profile-name").textContent(),"Development");
+    await tab("factory");
+    await el("#factory-jobs li").filter({hasText:"demo-job"}).waitFor();
+    assert.equal(await el("#factory-jobs li").count(),3);
+    assert.equal(await el("#engine-links a").getAttribute("href"),"https://dashboard.example.org/");
+    assert.equal(await el("#engine-links a").getAttribute("rel"),"noopener noreferrer");
+    await el("#engine-check").click();
+    await el("#engine-config").filter({hasText:"No usable runtime profile"}).waitFor();
+    const profile = path.join(home,"factory/runtime.json");
+    // Change the selected profile without contacting either runtime.
+    for (const backend of ["openshell","docker"]) {
+      fs.writeFileSync(profile,JSON.stringify({backend,image:"test",inline_python:true,
+        gateway:backend==="docker"?"/var/run/docker.sock":"local"}));
+      await el("#factory-refresh").click();
+      await el("#engine-help").filter({hasText:backend==="docker"?"local Linux engine":"openshell term"}).waitFor();
+    }
+    fs.unlinkSync(profile);
+    await el("#factory-refresh").click();
+    await el("#engine-name").filter({hasText:"Not configured"}).waitFor();
+    await el("#engine-inspector summary").click();
+    await el("#factory-pause").click();
+    assert.match(await el("#factory-note").innerText(),/Paused/);
+    await el("#factory-pause").click();
+    await el('[data-jobs="attention"]').click();
+    assert.equal(await el("#factory-jobs li").count(),2);
+    await el("#job-find").fill("log-review");
+    assert.match(await el("#job-report").innerText(),/Mismatch/);
+    assert.doesNotMatch(await el("#panel-factory").innerText(),/private-error|private-output|fingerprint/);
+    await el("#job-find").fill("cleanup");
+    await el("#job-action").click();
+    await el("#job-back").click();
+    await el("#job-action").click();
+    await el("#job-apply").click();
+    await el("#job-feedback").filter({hasText:"cleanup confirmed"}).waitFor();
+    await el("#job-find").fill("");
+    await el('[data-jobs="all"]').click();
+    await el("#factory-jobs button").filter({hasText:"demo-job"}).click();
+    assert.match(await el("#job-report").innerText(),/Matched/);
     await tab("talk");
     await el("#prompt").fill("Read run-27.log");
     await page.keyboard.press("Enter");
@@ -87,7 +135,7 @@ async function test() {
     await el("#prompt").fill("Unsent draft");
     for (const width of [1280,901,900,390,320]) {
       await page.setViewportSize({width,height:width < 400 ? 844 : 740});
-      for (const id of ["desktop","features","agents","device","files","talk"]) {
+      for (const id of ["desktop","features","agents","device","factory","files","talk"]) {
         await tab(id);
         if (id === "files") {
           await el('[data-name$=".txt"]').click();
@@ -96,12 +144,16 @@ async function test() {
           await el('[data-name="run-27.log"]').click();
           await el("#source-lines").filter({hasText:"disk full"}).waitFor();
         }
+        if (id === "factory"){
+          await el("#job-details h2").filter({hasText:"demo-job"}).waitFor();
+          assert.equal(await el("#job-report .job-timeline li").count(),5);
+          assert.ok(await el("#panel-factory").evaluate(n=>n.scrollWidth<=n.clientWidth+1));
+          await el("#panel-factory").evaluate(n=>{n.scrollTop=0;});
+        }
         if (id === "features") await el("#capabilities summary").first().waitFor();
         if (id === "agents") {
           await el("#doors li").first().waitFor();
-          await el("#factory-jobs li").filter({hasText:"demo-job"}).waitFor();
-          assert.match(await el("#factory-jobs").innerText(),/completed · run · cleanup clear/);
-          assert.doesNotMatch(await el("#factory-jobs").innerText(),/private-output/);
+          assert.equal(await el("#panel-agents #factory-jobs").count(),0);
           await el("#deployments li").filter({hasText:"sample"}).waitFor();
           assert.match(await el("#deployments").innerText(),/service · prepared/);
           assert.doesNotMatch(await el("#deployments").innerText(),/artifacts|worker/);

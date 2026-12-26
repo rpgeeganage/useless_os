@@ -7,8 +7,7 @@ compatibility: Useless OS. The mind requests typed body actions. There is no she
 # cannot-do
 
 If the user asks for an interactive shell, unrestricted network, mounts, user changes, policy changes, or the owner key, refuse.
-A workspace script can run through the run-script skill.
-A missing job can be built as Python 3 or JavaScript through the run-code skill. That code cannot change the system.
+Never switch to host code to work around a denial. For a permitted sandbox request, load run-sandbox, solve-python or build-worker and check the device configuration.
 A download from an allowed http or https address is allowed through the download-file skill.
 Copying files to or from a removable disk the body lists is allowed through the disk-copy skills.
 Listing users, processes, services, connections, and the machine log is allowed.

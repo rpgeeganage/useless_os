@@ -1,0 +1,263 @@
+//! Optional local Linux container engine. Only device configuration selects
+//! the daemon and preloaded image. No client-supplied CLI flags or host mounts.
+use super::{error, executable, managed::Engine, openshell::ROOT};
+use serde_json::{json, Value};
+use std::{
+    fs::File,
+    io::{Seek, Write},
+    path::Path,
+    process::{Command, Stdio},
+    time::Duration,
+};
+
+const MEMORY: u64 = 512 * 1024 * 1024;
+const OUTPUT: usize = 32 * 1024;
+const WORK: &str = "/workspace:rw,exec,nosuid,nodev,size=128m,uid=1000,gid=1000,mode=0700";
+const TEMP: &str = "/tmp:rw,noexec,nosuid,nodev,size=64m,mode=1777";
+pub(super) const PROFILE: &[&str] = &[
+    "--detach",
+    "--rm",
+    "--pull=never",
+    "--network=none",
+    "--read-only",
+    "--user=1000:1000",
+    "--cap-drop=ALL",
+    "--security-opt=no-new-privileges:true",
+    "--pids-limit=96",
+    "--cpus=1",
+    "--memory=512m",
+    "--memory-swap=512m",
+    "--no-healthcheck",
+    "--log-driver=none",
+    "--tmpfs",
+    WORK,
+    "--tmpfs",
+    TEMP,
+    "--workdir",
+    ROOT,
+    "--entrypoint=/bin/sleep",
+];
+pub(super) struct Docker<'a> {
+    pub socket: &'a str,
+    pub id: Option<&'a str>,
+}
+
+fn valid_id(id: &str) -> bool {
+    id.len() == 64 && id.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+pub(super) fn verify(info: &Value) -> Result<(), String> {
+    let h = &info["host"];
+    if info["user"] != "1000:1000"
+        || h["Privileged"] != false
+        || h["NetworkMode"] != "none"
+        || h["ReadonlyRootfs"] != true
+        || h["PidsLimit"] != 96
+        || h["Memory"] != MEMORY
+        || h["MemorySwap"] != MEMORY
+        || h["NanoCpus"] != 1_000_000_000
+        || h["CapDrop"] != json!(["ALL"]) && h["CapDrop"] != json!(["CAP_ALL"])
+        || !h["SecurityOpt"].as_array().is_some_and(|opts| {
+            opts.iter()
+                .any(|v| v == "no-new-privileges:true" || v == "no-new-privileges")
+        })
+        || h["Tmpfs"][ROOT] != WORK.split_once(':').unwrap().1
+        || h["Tmpfs"]["/tmp"] != TEMP.split_once(':').unwrap().1
+        || h["Tmpfs"].as_object().map(|v| v.len()) != Some(2)
+        || ["Binds", "Devices", "CapAdd", "VolumesFrom", "Mounts"]
+            .iter()
+            .any(|key| !h[key].is_null() && h[key] != json!([]))
+        || !info["mounts"]
+            .as_array()
+            .is_some_and(|m| m.iter().all(|x| x["Type"] == "tmpfs"))
+    {
+        return Err("sandbox_policy_changed".into());
+    }
+    Ok(())
+}
+
+impl Docker<'_> {
+    pub(super) fn image_id(&self, image: &str) -> Result<String, String> {
+        // Resolve once. Do not pull, honor a mutable tag after inspection,
+        // or let image VOLUME instructions create writable storage.
+        let raw = self
+            .invoke(
+                &[
+                    "image",
+                    "inspect",
+                    "--format",
+                    r#"{"id":{{json .Id}},"volumes":{{json .Config.Volumes}}}"#,
+                    image,
+                ],
+                10,
+            )
+            .map_err(|err| {
+                if err.contains("No such image") || err.contains("No such object") {
+                    "local_image_required"
+                } else {
+                    "image_lookup_failed"
+                }
+            })?;
+        let meta: Value = serde_json::from_str(&raw).map_err(|_| "invalid_image_metadata")?;
+        let id = meta["id"]
+            .as_str()
+            .filter(|s| s.strip_prefix("sha256:").is_some_and(valid_id))
+            .ok_or("invalid_image_identity")?;
+        if !meta["volumes"].is_null() && meta["volumes"] != json!({}) {
+            return Err("image_volumes_denied".into());
+        }
+        Ok(id.to_owned())
+    }
+    fn cmd(&self) -> Result<(Command, tempfile::TempDir), String> {
+        // Avoid inheriting the service user's Docker credentials, proxy
+        // variables and contexts through the CLI's default configuration.
+        let config = tempfile::tempdir().map_err(error)?;
+        let mut cmd = Command::new(executable("docker").ok_or("docker_cli_missing")?);
+        cmd.env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .env("DOCKER_CONFIG", config.path())
+            .arg("--host")
+            .arg(format!("unix://{}", self.socket));
+        Ok((cmd, config))
+    }
+    fn invoke(&self, args: &[&str], timeout: u64) -> Result<String, String> {
+        let (mut cmd, _config) = self.cmd()?;
+        cmd.args(args);
+        crate::process::worker_output(cmd, Duration::from_secs(timeout), 128 * 1024, Stdio::null())
+    }
+    fn run(&self, cwd: &str, args: &[&str], stdin: Stdio, task: bool) -> Result<String, String> {
+        let id = self
+            .id
+            .filter(|s| valid_id(s))
+            .ok_or("invalid_sandbox_identity")?;
+        let (mut cmd, _config) = self.cmd()?;
+        cmd.args(["exec", "--interactive", "--workdir", cwd, id])
+            .args(args);
+        if task {
+            crate::process::worker_output(cmd, Duration::from_secs(30), OUTPUT, stdin)
+        } else {
+            crate::process::run_with_input(cmd, Duration::from_secs(90), OUTPUT, stdin)
+        }
+    }
+}
+
+impl Engine for Docker<'_> {
+    fn check(&self) -> Result<(), String> {
+        if self
+            .invoke(&["version", "--format", "{{.Server.Os}}"], 10)
+            .map_err(|_| "docker_unavailable")?
+            .trim()
+            != "linux"
+        {
+            return Err("linux_containers_required".into());
+        }
+        Ok(())
+    }
+    fn create(&self, name: &str, image: &str) -> Result<Value, String> {
+        let id = self.image_id(image)?;
+        let tag = format!("useless.os.sandbox={name}");
+        let mut args = vec!["run", "--name", name, "--label", &tag];
+        args.extend_from_slice(PROFILE);
+        args.extend([id.as_str(), "3600"]);
+        let created = self.invoke(&args, 60).map_err(|_| "provisioning_failed")?;
+        let info = self.get(name)?.ok_or("sandbox_missing")?;
+        if info["id"] != created.trim() {
+            return Err("sandbox_identity_changed".into());
+        }
+        Ok(info)
+    }
+    fn get(&self, name: &str) -> Result<Option<Value>, String> {
+        let format = r#"{"id":{{json .Id}},"name":{{json .Name}},"owner":{{json (index .Config.Labels "useless.os.sandbox")}},"running":{{json .State.Running}},"host":{{json .HostConfig}},"user":{{json .Config.User}},"mounts":{{json .Mounts}}}"#;
+        let raw = match self.invoke(&["container", "inspect", "--format", format, name], 10) {
+            Ok(s) => s,
+            Err(e) if e.contains("No such container:") || e.contains("No such object:") => {
+                return Ok(None)
+            }
+            Err(_) => return Err("sandbox_lookup_failed".into()),
+        };
+        let mut info: Value = serde_json::from_str(&raw).map_err(|_| "invalid_sandbox_response")?;
+        if info["name"] != format!("/{name}")
+            || info["owner"] != name
+            || !info["id"].as_str().is_some_and(valid_id)
+            || self.id.is_some_and(|id| info["id"] != id)
+        {
+            return Err("sandbox_identity_changed".into());
+        }
+        info["phase"] = json!(if info["running"] == true {
+            "Ready"
+        } else {
+            "Stopped"
+        });
+        Ok(Some(info))
+    }
+    fn remove(&self, name: &str) -> Result<bool, String> {
+        if let Some(info) = self.get(name)? {
+            let id = info["id"].as_str().ok_or("invalid_sandbox_identity")?;
+            self.invoke(&["container", "rm", "--force", id], 25)
+                .map_err(|_| "sandbox_delete_failed")?;
+        }
+        Ok(self.get(name)?.is_none())
+    }
+    fn upload(&self, _name: &str, source: &Path, destination: &str) -> Result<(), String> {
+        let file = File::open(source).map_err(error)?;
+        self.run(
+            ROOT,
+            &["dd", &format!("of={destination}"), "status=none"],
+            file.into(),
+            false,
+        )
+        .map(|_| ())
+        .map_err(|_| "source_upload_failed".into())
+    }
+    fn exec(
+        &self,
+        _name: &str,
+        cwd: &str,
+        argv: &[&str],
+        task: Option<&str>,
+    ) -> Result<String, String> {
+        let input = if let Some(data) = task {
+            let mut f = tempfile::tempfile().map_err(error)?;
+            f.write_all(data.as_bytes()).map_err(error)?;
+            f.rewind().map_err(error)?;
+            f.into()
+        } else {
+            Stdio::null()
+        };
+        self.run(cwd, argv, input, task.is_some())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn refuse_weakened_container_profiles() {
+        let expected = json!({
+            "user": "1000:1000", "mounts": [],
+            "host": {
+                "Privileged": false, "NetworkMode":"none", "ReadonlyRootfs":true,
+                "PidsLimit":96,"Memory": MEMORY,"MemorySwap": MEMORY,"NanoCpus":1_000_000_000,
+                "CapDrop":["ALL"], "SecurityOpt":["no-new-privileges:true"],
+                "Tmpfs":{"/workspace":WORK.split_once(':').unwrap().1,"/tmp":TEMP.split_once(':').unwrap().1}
+            }
+        });
+        assert!(verify(&expected).is_ok());
+        for (path, value) in [
+            ("/host/Privileged", json!(true)),
+            ("/user", json!("root")),
+            ("/host/NetworkMode", json!("bridge")),
+            ("/host/ReadonlyRootfs", json!(false)),
+            ("/host/CapDrop", json!([])),
+            ("/host/SecurityOpt", json!([])),
+            ("/host/Tmpfs", json!({})),
+            ("/host/PidsLimit", json!(0)),
+            ("/mounts", json!([{"Type":"bind"}])),
+        ] {
+            let mut info = expected.clone();
+            *info.pointer_mut(path).unwrap() = value;
+            assert!(verify(&info).is_err(), "{path}");
+        }
+    }
+}

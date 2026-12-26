@@ -14,7 +14,7 @@ class Fixture:
     def __init__(self):
         self.calls = []
         self.tools = ["sandbox.status", "factory.solve", "factory.submit", "factory.status", "sandbox.run"]
-        self.config = {"status": "connected", "inline_python": True, "generate_python": True}
+        self.config = {"status": "connected", "backend": "openshell", "inline_python": True, "generate_python": True}
 
     def request(self, path):
         assert path == "/a2c/tools"
@@ -48,6 +48,18 @@ class FactoryClientTests(unittest.TestCase):
                 self.assertEqual([name for name, _ in device.calls], ["sandbox.status", tool, "factory.status"])
                 self.assertEqual(json.loads(device.calls[1][1]["text"]), job)
                 self.assertEqual(device.calls[2][1], {"target": "answer-demo"})
+
+    def test_uses_selected_backend_without_overriding_caller_constraints(self):
+        job = {"source": {"repo": "local:example"}, "task": "demo"}
+        for backend in ("openshell", "docker"):
+            device = Fixture()
+            device.config["backend"] = backend
+            submit.run(device, "example", job, 0)
+            self.assertEqual(json.loads(device.calls[1][1]["text"])["source"]["backend"], backend)
+            self.assertNotIn("backend", job["source"])
+        with self.assertRaisesRegex(RuntimeError, "does not match"):
+            submit.run(device, "wrong", {"source": {"backend": "openshell"}}, 0)
+        self.assertEqual(device.calls[-1][0], "sandbox.status")
 
     def test_resume_never_resubmits(self):
         device = Fixture()

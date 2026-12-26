@@ -53,6 +53,11 @@ pub fn effective(home: &Home, policy: &Policy, actor: Actor) -> EffectiveRights 
         }
     };
     allowed.retain(|action| {
+        if crate::factory::OPERATOR_ACTIONS.contains(&action.as_str())
+            && !matches!(actor, Actor::Owner)
+        {
+            return false;
+        }
         if matches!(actor, Actor::RemoteBody) {
             crate::caller::allows(policy, action)
         } else {
@@ -76,7 +81,10 @@ pub fn advertised(
     let mut actions = effective(home, policy, actor).allowed_actions;
     if !matches!(origin, crate::context::Origin::Direct) {
         actions.retain(|action| {
-            action != "script.run" && action != "code.run" && action != "code.write"
+            !crate::factory::OPERATOR_ACTIONS.contains(&action.as_str())
+                && action != "script.run"
+                && action != "code.run"
+                && action != "code.write"
         });
     }
     if matches!(actor, Actor::RemoteMind | Actor::Guest | Actor::Owner)

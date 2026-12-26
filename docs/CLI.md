@@ -138,12 +138,14 @@ These tables describe the development policy's action names. The [bench list](PO
 | `agent.restart` | deployment name | — | Restarts the saved manifest |
 | `agent.remove` | deployment name | — | Stops and removes the deployment record |
 | `factory.solve` | job name | JSON with `goal`, `tests`, `expect` and optional `input` | [Generate and check Python](SOFTWARE_FACTORY.md#ask-for-an-implementation) with at most one repair |
-| `factory.submit` | job name | JSON with `source`, `task` and optional `expect` | [Build, test, run and clean up](SOFTWARE_FACTORY.md#delegate-one-job) in OpenShell |
+| `factory.submit` | job name | JSON with `source`, `task` and optional `expect` | [Build, test, run and clean up](SOFTWARE_FACTORY.md#delegate-one-job) in the configured sandbox |
 | `sandbox.run` | job name | JSON with `python` and optional `input`, `tests` and `expect` | Run Python in a fresh sandbox when enabled |
 | `factory.status` | job name | — | Read progress, results and cleanup |
 | `factory.jobs` | — | — | List up to 32 recently updated jobs for this caller |
+| `factory.monitor` | — | — | Direct operator only. [Inspect activity](GUIDE.md#monitor-the-factory) across enrollments |
+| `factory.intervene` | ID from monitor | `cancel` or `cleanup` | Direct operator only. Request the operation offered for this job |
 | `factory.cancel` | job name | — | Request cancellation between stages or retry cleanup |
-| `sandbox.status` | optional name | — | Check the authenticated OpenShell gateway or a [managed build](SOFTWARE_FACTORY.md) |
+| `sandbox.status` | optional name | — | Check the selected Docker engine or OpenShell gateway or a [managed build](SOFTWARE_FACTORY.md) |
 | `sandbox.create` | project name | — | Allocate a fresh sandbox under the device policy |
 | `factory.build` | project name | source JSON | Stage a pinned repository and build inside its sandbox |
 | `factory.test` | project name | — | Test the built project before installation |
@@ -364,8 +366,10 @@ Inspect the preview ID. The preview stores a plan and leaves the report unwritte
 | `sandbox.run` | Same job report as `factory.submit` |
 | `factory.status` | JSON with `status`, `stage`, `steps`, `verified`, `cleanup` and any output or error |
 | `factory.jobs` | JSON with a `jobs` array of recent summaries |
+| `factory.monitor` | Up to 64 recent job summaries, registrations, runtime choice, dashboard links and available interventions |
+| `factory.intervene` | Job ID and `cancellation_requested` or `cleanup_confirmed` |
 | `factory.cancel` | `cancellation_requested` or a terminal job report |
-| `sandbox.status` | Gateway status or managed project phase and source digest |
+| `sandbox.status` | Runtime connectivity, backend and opt-ins or managed project phase and source digest |
 | `sandbox.create` | JSON with provisioning outcome and next step |
 | `factory.build` | JSON with build result, source digest and bounded output |
 | `factory.test` | JSON with `passed` or `failed` and bounded output |

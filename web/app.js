@@ -15,8 +15,6 @@ let lastSeen = "";
 let sending = false;
 let deviceBusy = false;
 let eventSeq = 0;
-let sessionTurns = [];
-let showAllTurns = false;
 
 // The session owns all in-flight work. On authentication loss discard the
 // entire protected document, including deferred responses and credentials.
@@ -210,28 +208,14 @@ function records(id, rows, empty = "") {
   }));
 }
 
-function renderSession() {
-  const prompts = sessionTurns.filter(line => line.startsWith("user: ")).reverse();
-  label("session-count", String(prompts.length));
-  records("session-list", (showAllTurns ? prompts : prompts.slice(0, 6)).map(line => [line.slice(6), ""]), "No turns yet");
-  get("show-more").hidden = prompts.length <= 6;
-  label("show-more", showAllTurns ? "Show less" : "Show more");
-}
-
-get("show-more").addEventListener("click", () => {
-  showAllTurns = !showAllTurns;
-  renderSession();
-});
-
 async function loadHistory() {
   try {
     const data = await request("/api/history");
-    sessionTurns = data.turns.flatMap(line => line.split(/\n(?=user: |agent: )/));
+    const sessionTurns = data.turns.flatMap(line => line.split(/\n(?=user: |agent: )/));
     for (const line of sessionTurns) {
       if (line.startsWith("user: ")) addLine("user", line.slice(6), false, "");
       if (line.startsWith("agent: ")) addLine("agent", line.slice(7), false, "");
     }
-    renderSession();
   } catch {
     addLine("status", "Conversation history unavailable.", true);
   }
@@ -277,8 +261,6 @@ get("composer").addEventListener("submit", async event => {
     const data = await request("/api/turn", {text: line});
     const following = transcript.scrollHeight - transcript.scrollTop - transcript.clientHeight < 40;
     addLine("agent", data.reply);
-    sessionTurns.push("user: " + line, "agent: " + data.reply);
-    renderSession();
     showCheck(data.file_check);
     if (following) transcript.scrollTop = transcript.scrollHeight;
     if (visibleTool() === "files") refreshFiles(true);
@@ -509,7 +491,7 @@ function renderTools(data) {
     label("features-meta", "Contract " + data.capability_contract);
     const scope = [target.scope, target.distribution, target.architecture, target.support].filter(Boolean).join(" · ");
     const isolated = data.isolation?.per_agent_sandbox;
-    const boundary = isolated === false ? "No per-agent sandbox by default. Managed factory jobs use OpenShell." :
+    const boundary = isolated === false ? "No per-agent sandbox by default. Managed factory jobs use the configured sandbox runtime." :
       isolated === true ? "Per-agent sandbox reported." : "Execution isolation unknown.";
     label("features-board", scope + "\nOperator A2C access. Named callers must discover their own tools. " + boundary);
     const key = JSON.stringify(capabilities);
@@ -580,11 +562,6 @@ async function refreshAgents() {
         return row;
       }));
     }
-    label("factory-note", !data.factory_access ? "Factory history unavailable under this policy." :
-      !Array.isArray(data.factory_jobs) ? "Could not read factory history." : data.factory_jobs.length ?
-      "Operator jobs only · Named agents have their own history." : "No operator jobs yet. Named agents have their own history.");
-    records("factory-jobs", (data.factory_jobs || []).map(job => [job.name,
-      [job.status, job.stage, "cleanup " + job.cleanup.replaceAll("_", " ")].join(" · ")]));
     label("deployment-note", !data.deployment_access ? "Deployment listing is unavailable under this policy." :
       !data.deployments ? "Could not read deployment status." : data.deployments.length ?
       "Operator view · Manage staged runtimes locally on the device." : "No local agents or services deployed.");
@@ -596,8 +573,6 @@ async function refreshAgents() {
     get("caller-form").hidden = true;
     get("agents-list").replaceChildren();
     get("agents-list").renderKey = null;
-    records("factory-jobs", []);
-    label("factory-note", "Factory history unavailable.");
     records("deployments", []);
     label("deployment-note", "Deployment status unavailable.");
   }
@@ -869,21 +844,6 @@ get("shot-go").addEventListener("click", async () => {
 });
 get("viewer-close").addEventListener("click", () => stopViewer());
 
-async function refreshWorld() {
-  try {
-    const data = await request("/api/world");
-    label("world-meta", data.patrol?.health || "Unknown");
-    records("world-list", [
-      ...data.devices.map(name => [name, "Attached"]),
-      ...data.world.slice(0,8).map(fact => [fact.key, "Fact"]),
-      ...data.reminders.filter(item => !item.fired).slice(0,6).map(item => [item.id, "Reminder"]),
-      ...(data.watch?.guest ? [[data.watch.guest, "Watcher"]] : [])
-    ], "No devices, facts or reminders");
-  } catch {
-    label("world-meta", "Unavailable");
-  }
-}
-
 const desktop = window.matchMedia("(min-width: 901px)");
 function wideLayout() {
   return desktop.matches;
@@ -898,7 +858,7 @@ function refreshTool(force = false) {
     case "features": return refreshFeatures();
     case "agents": return refreshAgents();
     case "files": return refreshFiles(force);
-    case "device": return refreshWorld();
+    case "factory": return refreshFactory(force);
     case "desktop": if (force) return loadView(false);
   }
 }
@@ -910,6 +870,8 @@ function setTab(next, mode = "push") {
   const active = tabs.find(button => button.getAttribute("data-tab") === next) || tabs[0];
   currentTab = active.dataset.tab;
   if (currentTab !== "talk") toolTab = currentTab;
+  else if (toolTab === "factory") toolTab = "files";
+  if (currentTab !== "factory") closeConfirmation();
   const shown = visibleTool();
   if (shown !== "agents") hideToken();
   if (oldTool === "desktop" && shown !== "desktop") stopViewer();
@@ -1033,6 +995,280 @@ get("login").addEventListener("submit", async event => {
     showLogin(errorText(error, "Cannot reach the device."));
   } finally {
     get("login-go").disabled = false;
+  }
+});
+
+
+
+// The operator sees lifecycle metadata only. Runtime probes and changes are explicit.
+let factoryData = null, chosenJob = "", jobFilter = "all", pendingAction = null;
+let updatesPaused = false, factoryLoading = false, factoryStale = true, jobWriting = false;
+let engineLoading = false;
+function uiNode(tag, text, cls = "") {
+  const item = document.createElement(tag);
+  item.textContent = text;
+  item.className = cls;
+  return item;
+}
+function engineName(value) {
+  return {docker:"Docker", openshell:"OpenShell"}[value] || "Not configured";
+}
+function readable(value) {
+  return value ? value.replaceAll("_", " ") : "Unknown";
+}
+function stamp(ms) {
+  return ms ? new Date(ms).toISOString().slice(0,19).replace("T"," ") + " UTC" : "Unavailable";
+}
+function duration(ms) {
+  if (!(ms >= 0)) return "—";
+  if (ms < 1000) return Math.round(ms) + " ms";
+  if (ms < 60000) return Math.round(ms/100)/10 + " s";
+  return Math.floor(ms/60000) + "m " + Math.floor(ms/1000 % 60) + "s";
+}
+const activeJob = job => ["running","queued"].includes(job.status);
+const needsHelp = job => ["failed","interrupted"].includes(job.status) ||
+  ["pending","unknown"].includes(job.cleanup) || job.verified === false;
+const stateLabel = job => job.cancel_requested ? "Stopping" : readable(job.status);
+const tone = job => needsHelp(job) ? "bad" : activeJob(job) ? "live" : job.status === "completed" ? "good" : "quiet";
+function closeConfirmation() {
+  pendingAction = null;
+  get("job-confirm").hidden = true;
+}
+function renderJob(job) {
+  if (pendingAction && (pendingAction.id !== job?.id || pendingAction.operation !== job?.operation)) closeConfirmation();
+  get("job-details").hidden = !job;
+  if (!job) return;
+  const end = job.finished_ms || job.interrupted_ms || factoryData.observed_ms;
+  const title = uiNode("div","","report-title");
+  title.append(uiNode("h2",job.name),uiNode("span",stateLabel(job),"job-state "+tone(job)));
+  const about = uiNode("p",[job.caller,job.tool, job.backend && engineName(job.backend)].filter(Boolean).join(" · "));
+  const detail = uiNode("dl","","job-facts");
+  const facts = [
+    ["Submitted",stamp(job.submitted_ms)],
+    ["Elapsed",duration(end-job.submitted_ms)],
+    ["Queue wait",duration((job.started_ms || end)-job.submitted_ms)],
+    ["Last stage",job.stage || "—"],
+    ["Output check",job.verified === true ? "Matched" : job.verified === false ? "Mismatch" : "Unverified"],
+    ["Cleanup",readable(job.cleanup)]
+  ];
+  if (job.attempt) facts.push(["Attempt",job.attempt + " of 2"]);
+  if (activeJob(job) && job.stage_started_ms) facts.push(["In stage",duration(end-job.stage_started_ms)]);
+  if (job.finished_ms) facts.push(["Finished",stamp(job.finished_ms)]);
+  if (job.recovered_ms) facts.push(["Recovered",stamp(job.recovered_ms)]);
+  for (const [key,value] of facts) detail.append(uiNode("dt",key),uiNode("dd",value));
+  const events = uiNode("ol","","job-timeline");
+  for (const step of job.steps) {
+    const row = uiNode("li","");
+    const title = step.action === "factory.solve" && step.attempt ? "Attempt " + step.attempt : step.action;
+    row.append(uiNode("code",title),uiNode("span",readable(step.status)),
+      uiNode("small",Number.isFinite(step.duration_ms) ? duration(step.duration_ms) : ""));
+    if (step.at_ms) row.title = stamp(step.at_ms);
+    row.classList.toggle("problem",["failed","tests_failed","output_mismatch","execution_failed"].includes(step.status));
+    events.append(row);
+  }
+  const report = [title,about,detail];
+  if (job.reason) report.push(uiNode("p","Failure · " + readable(job.reason),"job-error"));
+  if (job.cancel_requested) report.push(uiNode("p","Stop requested. The current stage can still finish."));
+  if (["pending","unknown"].includes(job.cleanup)) report.push(uiNode("p","Cleanup needs confirmation. Check the runtime before retrying cleanup.","job-error"));
+  if (job.steps.length) report.push(uiNode("h3","Stage history"),events);
+  else report.push(uiNode("p",activeJob(job) ? "Waiting for the first stage to finish." : "No recorded stages."));
+  get("job-report").replaceChildren(...report);
+  const control = get("job-action");
+  control.hidden = !job.operation || !!pendingAction;
+  control.disabled = factoryStale || jobWriting || updatesPaused;
+  control.textContent = job.operation === "cancel" ? "Request cancellation" : "Retry cleanup";
+}
+function renderJobs() {
+  if (!factoryData) return;
+  const query = get("job-find").value.trim().toLowerCase();
+  const jobs = factoryData.jobs.filter(job => [job.name,job.caller,job.tool,job.backend].join(" ").toLowerCase().includes(query));
+  const groups = {all:jobs,active:jobs.filter(activeJob),attention:jobs.filter(needsHelp)};
+  for (const button of document.querySelectorAll("[data-jobs]")) {
+    button.setAttribute("aria-pressed",String(button.dataset.jobs === jobFilter));
+    button.querySelector("b").textContent = groups[button.dataset.jobs].length;
+  }
+  const rows = groups[jobFilter];
+  const selected = rows.find(job => job.id === chosenJob) || rows[0];
+  chosenJob = selected?.id || "";
+  get("jobs-empty").hidden = rows.length > 0;
+  label("jobs-empty",factoryData.total ? "No jobs match this view." : "No jobs recorded. Submit a job from a paired agent or Talk to see its progress here.");
+  const list = get("factory-jobs");
+  const focus = list.contains(document.activeElement) && document.activeElement.dataset.job;
+  const key = JSON.stringify([chosenJob,rows.map(j=>[j.id,j.status,j.stage,j.cleanup,j.cancel_requested])]);
+  if (key !== list.renderKey) {
+    list.renderKey = key;
+    list.replaceChildren(...rows.map(job=>{
+      const row = document.createElement("li");
+      const button = document.createElement("button");
+      button.type = "button";
+      button.dataset.job = job.id;
+      button.setAttribute("aria-pressed",String(job.id === chosenJob));
+      button.append(uiNode("strong",job.name),uiNode("span",stateLabel(job),"job-state "+tone(job)),
+        uiNode("small",[job.caller,job.stage,["pending","unknown"].includes(job.cleanup) && "check cleanup"].filter(Boolean).join(" · ")));
+      row.append(button);
+      return row;
+    }));
+    if (focus) list.querySelector('[data-job="'+focus+'"]')?.focus({preventScroll:true});
+  }
+  renderJob(selected);
+}
+function updateFactoryNote() {
+  if (!factoryData) return;
+  label("factory-note",(updatesPaused ? "Paused" : factoryStale ? "Last read" : "Updated") + " · " +
+    stamp(factoryData.observed_ms) + " · " + factoryData.jobs.length + " of " + factoryData.total + " jobs");
+}
+function renderEngine(data) {
+  if (factoryData?.runtime !== data.runtime) {
+    label("engine-status","Connection unchecked");
+    label("engine-config","Check the runtime to see its capabilities.");
+  }
+  label("engine-name",engineName(data.runtime));
+  get("engine-check").disabled = !data.can_check || engineLoading;
+  label("engine-count",data.environments.length + " registered");
+  records("engine-list",data.environments.map(e=>[e.name,[e.caller,engineName(e.backend),readable(e.phase)].join(" · ")]),
+    "No registered sandboxes on this device.");
+  const links=get("engine-links");
+  const key=JSON.stringify(data.interfaces);
+  if (links.renderKey!==key) {
+    links.renderKey=key;
+    links.replaceChildren(...data.interfaces.map(item=>{
+      const link=uiNode("a",item.label+" ↗");
+      link.href=item.url;
+      link.target="_blank";
+      link.rel="noopener noreferrer";
+      link.title=item.origin+" · opens in a new tab";
+      return link;
+    }));
+  }
+  label("engine-help",{
+    openshell:"OpenShell · Use this view for managed jobs and registrations. For the terminal dashboard, run openshell term on a configured client.",
+    docker:"Docker · Check runtime verifies the local Linux engine and inspects the worker image. Keep daemon access out of worker containers."
+  }[data.runtime] || "Set up a managed sandbox runtime in factory/runtime.json on the device.");
+  label("engine-guide",data.interfaces_invalid ? "Dashboard configuration invalid. Check factory/interfaces.json." :
+    "Registrations reflect device records. " + (data.interfaces.length ? "Dashboards open separately with their own sign-in." :
+    "A maintainer can add dashboard links in factory/interfaces.json."));
+}
+async function refreshFactory(force = false) {
+  if (factoryLoading || jobWriting || (!force && updatesPaused)) return;
+  factoryLoading=true;
+  get("factory-refresh").disabled=true;
+  try {
+    const data = await request("/api/factory");
+    if (!unlocked) return;
+    renderEngine(data);
+    factoryData=data;
+    factoryStale=false;
+    const alert=get("factory-alert");
+    alert.hidden=!data.unreadable;
+    alert.textContent=data.unreadable ? data.unreadable+" unreadable records. The list may be incomplete." : "";
+    renderJobs();
+  } catch {
+    if (!unlocked) return;
+    factoryStale=true;
+    closeConfirmation();
+    label("factory-alert","Factory unavailable. Check the device connection and operator policy. Displayed data may be stale.");
+    get("factory-alert").hidden=false;
+    get("job-action").disabled=true;
+    if (!factoryData) label("factory-note","No data available");
+    get("jobs-empty").hidden=true;
+  } finally {
+    factoryLoading=false;
+    if (unlocked) {
+      get("factory-refresh").disabled=false;
+      updateFactoryNote();
+    }
+  }
+}
+get("factory-pause").addEventListener("click",()=>{
+  updatesPaused=!updatesPaused;
+  closeConfirmation();
+  get("factory-pause").setAttribute("aria-pressed",String(updatesPaused));
+  label("factory-pause",updatesPaused ? "Resume updates" : "Pause updates");
+  updateFactoryNote();
+  renderJobs();
+  if (!updatesPaused) refreshFactory(true);
+});
+get("factory-refresh").addEventListener("click",()=>refreshFactory(true));
+get("job-find").addEventListener("input",renderJobs);
+for (const button of document.querySelectorAll("[data-jobs]")) button.addEventListener("click",()=>{
+  jobFilter=button.dataset.jobs;
+  renderJobs();
+});
+get("factory-jobs").addEventListener("click",event=>{
+  const button=event.target.closest("button[data-job]");
+  if (!button) return;
+  chosenJob=button.dataset.job;
+  renderJobs();
+  if (window.innerWidth<=760) get("job-details").scrollIntoView({block:"start"});
+});
+get("job-action").addEventListener("click",()=>{
+  const job=factoryData.jobs.find(j=>j.id===chosenJob);
+  if (!job?.operation || jobWriting || factoryStale || updatesPaused) return;
+  pendingAction={id:job.id,operation:job.operation};
+  const cancel=job.operation==="cancel";
+  label("job-warning",(cancel ? "Request a stop at the next stage boundary for " : "Retry removal of the temporary sandbox for ")+
+    job.name+" ("+job.caller+")? This does not undo completed work.");
+  label("job-apply",cancel ? "Confirm cancellation" : "Confirm cleanup");
+  get("job-action").hidden=true;
+  get("job-confirm").hidden=false;
+  get("job-back").focus();
+});
+get("job-back").addEventListener("click",()=>{
+  closeConfirmation();
+  renderJobs();
+  get("job-action").focus();
+});
+get("job-apply").addEventListener("click",async()=>{
+  if (!pendingAction || jobWriting || factoryStale || updatesPaused) return;
+  jobWriting=true;
+  const action=pendingAction;
+  closeConfirmation();
+  label("job-feedback","Waiting for confirmation…");
+  try {
+    const reply=await request("/api/factory/intervene",action);
+    if (unlocked) label("job-feedback",readable(reply.status)+". Check the updated job.");
+  } catch {
+    if (unlocked) label("job-feedback","Change unconfirmed. Inspect job status before retrying.");
+  } finally {
+    jobWriting=false;
+    if (unlocked) await refreshFactory(true);
+  }
+});
+get("engine-check").addEventListener("click",async()=>{
+  engineLoading=true;
+  get("engine-check").disabled=true;
+  get("engine-inspector").open=true;
+  label("engine-status","Checking…");
+  try {
+    const r=await request("/api/factory/runtime");
+    if (!unlocked) return;
+    if (factoryData.runtime !== (r.backend || null)) {
+      label("engine-status","Configuration changed");
+      await refreshFactory(true);
+      return;
+    }
+    label("engine-status",!r.backend ? "Setup required" : r.status==="connected" ? "Connected · "+utcStamp(true) : readable(r.status));
+    const hint = {
+      docker_cli_missing:"Install the Docker CLI for the service account.",
+      openshell_cli_missing:"Install the OpenShell CLI for the service account.",
+      local_image_required:"Load the reviewed worker image on the selected engine.",
+      image_lookup_failed:"Check the worker image on the selected engine.",
+      image_volumes_denied:"Use a worker image without declared volumes.",
+      docker_unavailable:"Check the local Docker engine and service account’s socket access.",
+      gateway_unavailable:"Check the service account’s OpenShell gateway registration and connectivity."
+    }[r.status];
+    const flags = r.backend ? "Python input "+(r.inline_python ? "enabled" : "off")+
+      " · Generation "+(r.generate_python ? "enabled" : "off")+" · Model mode "+r.model_mode :
+      "No usable runtime profile. Check factory/runtime.json on the device.";
+    label("engine-config",[hint,flags].filter(Boolean).join(" "));
+  } catch {
+    if (unlocked) {
+      label("engine-status","Check failed");
+      label("engine-config","Cannot verify the configured runtime.");
+    }
+  } finally {
+    engineLoading=false;
+    if (unlocked) get("engine-check").disabled=!factoryData?.can_check;
   }
 });
 

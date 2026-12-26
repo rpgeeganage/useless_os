@@ -19,7 +19,7 @@ actions that the Useless OS caller cannot use.
 
 ## Delegate a factory job
 
-If the paired catalog includes them, use `useless_os__sandbox_status` and `useless_os__factory_submit` for an approved project. `useless_os__sandbox_run` requires explicit inline Python opt-in. `useless_os__factory_solve` also needs model generation enabled. Read `useless_os__factory_status` with the same target. Follow the [job contract](SOFTWARE_FACTORY.md#delegate-one-job). The bridge forwards these calls. OpenShell runs on the configured gateway.
+If the paired catalog includes them, use `useless_os__sandbox_status` and `useless_os__factory_submit` for an approved project. `useless_os__sandbox_run` requires explicit inline Python opt-in. `useless_os__factory_solve` also needs model generation enabled. Read `useless_os__factory_status` with the same target. Follow the [job contract](SOFTWARE_FACTORY.md#delegate-one-job). The bridge forwards these calls. The device selects Docker or OpenShell. Use the reported backend for managed source builds.
 
 ## What this proves
 

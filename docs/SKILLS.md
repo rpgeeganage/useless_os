@@ -8,7 +8,7 @@
 
 **Need a computer first?** The [client image guides](AGENT_SETUP.md#prepare-an-image) cover source builds, GHCR pulls and verified GitHub release downloads. The device’s `download-file` transfers a file on a running computer. Use the client for release selection and verification.
 
-The [deployment skill](../skills/agent-deployment/SKILL.md) covers [factory roles and reviewed workers](SOFTWARE_FACTORY.md), [sandboxed repository builds](OPENSHELL.md) as well as [local services](AGENT_DEPLOYMENT.md#what-is-implemented). A caller-installed role supplies user instructions. It stays outside the signed device pack.
+The [software factory skill](../skills/software-factory/SKILL.md) routes one-off jobs and verifies the report. The [deployment skill](../skills/agent-deployment/SKILL.md) covers [factory roles and reviewed workers](SOFTWARE_FACTORY.md), [sandboxed repository builds](OPENSHELL.md) as well as [local services](AGENT_DEPLOYMENT.md#what-is-implemented). A caller-installed role supplies user instructions. It stays outside the signed device pack.
 
 Try this in the [development demo](LEARN.md#1-what-this-os-is).
 
@@ -19,7 +19,16 @@ target/debug/useless --home "$DEMO/home" do skill.read read-file
 
 The catalog below links to the signed skill sources. The running device reads its installed copy. A catalog entry may describe work unavailable to a particular model, guest or profile. The [access rules](POLICY.md#allow-list) take precedence.
 
-[Conversation](#start-a-conversation) · [Files](#find-and-manage-files) · [Diagnostics](#investigate-the-machine) · [Memory](#remember-and-schedule) · [Desktop](#use-the-desktop-and-network) · [Development](#manage-the-development-environment) · [Companion](#work-with-a-companion)
+[Factory](#run-the-software-factory) · [Conversation](#start-a-conversation) · [Files](#find-and-manage-files) · [Diagnostics](#investigate-the-machine) · [Memory](#remember-and-schedule) · [Desktop](#use-the-desktop-and-network) · [Development](#manage-the-development-environment) · [Companion](#work-with-a-companion)
+
+### Run the software factory
+
+| Skill file | What the guidance covers |
+| --- | --- |
+| [`build-worker`](../trusted/skills/build-worker/SKILL.md) | Build and test an approved project |
+| [`run-sandbox`](../trusted/skills/run-sandbox/SKILL.md) | Run supplied Python in a fresh sandbox |
+| [`solve-python`](../trusted/skills/solve-python/SKILL.md) | Generate a worker from a goal with tests and expected output |
+| [`check-factory-job`](../trusted/skills/check-factory-job/SKILL.md) | Resume, verify, cancel or recover a job |
 
 ### Start a conversation
 
@@ -128,9 +137,9 @@ The catalog below links to the signed skill sources. The running device reads it
 | [`use-frontier`](../trusted/skills/use-frontier/SKILL.md) | Describe optional external assistance under the development policy |
 | [`encrypt-vault`](../trusted/skills/encrypt-vault/SKILL.md) | Explain the owner memory lock |
 | [`want-package`](../trusted/skills/want-package/SKILL.md) | Find a package and show its source. Follow the local package decision process |
-| [`run-code`](../trusted/skills/run-code/SKILL.md) | Describe workspace Python or JavaScript. Only direct local operators can run code |
+| [`run-code`](../trusted/skills/run-code/SKILL.md) | Route coding requests to sandbox jobs and explain direct host execution |
 | [`run-script`](../trusted/skills/run-script/SKILL.md) | Explain local operator scripts. Model requests cannot execute them |
-| [`build-agent`](../trusted/skills/build-agent/SKILL.md) | Describe a guest's job. Creation from a model request requires approval |
+| [`build-agent`](../trusted/skills/build-agent/SKILL.md) | Plan a role or worker, or request a guest under policy |
 | [`list-agents`](../trusted/skills/list-agents/SKILL.md) | Lists guest agents and their jobs |
 | [`ask-agent`](../trusted/skills/ask-agent/SKILL.md) | Sends work to a named guest agent |
 | [`stop-agent`](../trusted/skills/stop-agent/SKILL.md) | Stops a guest agent |

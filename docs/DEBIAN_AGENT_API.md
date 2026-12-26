@@ -59,7 +59,7 @@ Example shape:
 | `network.status` | Inspect interfaces, route state and connections | `net.status`, `net.conn` |
 | `packages.debian` | Search or install Debian-family packages | `pkg.search`, `pkg.install` |
 | `agent.factory` | [Define roles and build, test and run workers](SOFTWARE_FACTORY.md) | `factory.solve`, `factory.submit`, `factory.status`, `factory.jobs`, `factory.cancel`, `factory.plan`, `factory.build`, `factory.test`, `factory.install`, `factory.list`, `factory.run`, `factory.remove` |
-| `agent.sandbox` | [Manage OpenShell environments](OPENSHELL.md) | `sandbox.run`, `sandbox.status`, `sandbox.create`, `sandbox.remove` |
+| `agent.sandbox` | [Manage Docker or OpenShell sandboxes](OPENSHELL.md) | `sandbox.run`, `sandbox.status`, `sandbox.create`, `sandbox.remove` |
 | `agent.deployments` | Launch and supervise staged agent or local service runtimes | `agent.deploy`, `agent.list`, `agent.status`, `agent.stop`, `agent.restart`, `agent.remove`, `agent.logs` |
 | `jobs` | Submit and inspect durable work | `job.*` |
 
@@ -71,7 +71,7 @@ This table maps the action vocabulary. Check the returned `actions` array before
 
 For a [disposable factory job](SOFTWARE_FACTORY.md#delegate-one-job), first call `sandbox.status`. `connected` verifies the gateway. Check `inline_python` and `generate_python` separately. Use `factory.solve` for a Python goal with acceptance checks, `factory.submit` for a repository or `sandbox.run` for supplied Python. Query `factory.status` with the same target and a fresh call ID. Require a terminal result and confirmed cleanup.
 
-The ordinary A2C handshake and discovery response include the same `isolation` object. The workspace follows the named enrollment (`named_caller`) or the local operator (`operator`). A new session with the same token keeps that workspace. `per_agent_sandbox: false` means the device provides no separate execution sandbox for each agent. Treat a missing field on older devices as unknown. For managed project execution, check [OpenShell readiness](OPENSHELL.md#agent-workflow) and use the sandbox lifecycle. Stop if isolated execution is required and unavailable. [Isolation between agents](LIMITS.md#isolation-between-agents)
+The ordinary A2C handshake and discovery response include the same `isolation` object. The workspace follows the named enrollment (`named_caller`) or the local operator (`operator`). A new session with the same token keeps that workspace. `per_agent_sandbox: false` means the device provides no separate execution sandbox for each agent. Treat a missing field on older devices as unknown. For managed project execution, check [runtime readiness](OPENSHELL.md#agent-workflow) and use the sandbox lifecycle. Stop if isolated execution is required and unavailable. [Isolation between agents](LIMITS.md#isolation-between-agents)
 
 The target scope is part of every discovery response. A Docker deployment normally exposes the container scope. Process, disk, service and network facts can therefore differ from the physical host. The agent must not describe a container observation as a host observation.
 

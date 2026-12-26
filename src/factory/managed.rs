@@ -1,4 +1,4 @@
-//! Device-owned OpenShell lifecycle. One fresh sandbox per source build.
+//! Device-owned sandbox lifecycle. One fresh sandbox per source build.
 //! A project never becomes a host executable or accepts a caller command.
 use super::openshell::{Gateway, POLICY, ROOT};
 use super::{digest, error, name_of, Installed, Source, MAX_TEXT};
@@ -30,10 +30,53 @@ enum Builder {
     Make,
 }
 
-#[derive(Serialize, Deserialize, Clone, PartialEq)]
+pub(super) trait Engine {
+    fn check(&self) -> Result<(), String>;
+    fn create(&self, name: &str, image: &str) -> Result<Value, String>;
+    fn get(&self, name: &str) -> Result<Option<Value>, String>;
+    fn remove(&self, name: &str) -> Result<bool, String>;
+    fn upload(&self, name: &str, source: &Path, destination: &str) -> Result<(), String>;
+    fn exec(
+        &self,
+        name: &str,
+        cwd: &str,
+        argv: &[&str],
+        task: Option<&str>,
+    ) -> Result<String, String>;
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Default)]
 #[serde(rename_all = "lowercase")]
-enum Backend {
+pub(super) enum Backend {
+    #[default]
     Openshell,
+    Docker,
+}
+impl Backend {
+    fn is_openshell(&self) -> bool {
+        *self == Self::Openshell
+    }
+    fn client<'a>(self, gateway: &'a str, id: Option<&'a str>) -> Box<dyn Engine + 'a> {
+        match self {
+            Self::Openshell => Box::new(Gateway(gateway)),
+            Self::Docker => Box::new(super::docker::Docker {
+                socket: gateway,
+                id,
+            }),
+        }
+    }
+    fn cli(self) -> Result<(), String> {
+        let name = match self {
+            Self::Openshell => "openshell",
+            Self::Docker => "docker",
+        };
+        super::executable(name)
+            .map(|_| ())
+            .ok_or_else(|| format!("{name}_cli_missing"))
+    }
+}
+pub(super) fn backend(home: &Home) -> Result<Backend, String> {
+    Ok(config(home)?.backend)
 }
 
 #[derive(Serialize, Deserialize, Clone, PartialEq)]
@@ -50,6 +93,9 @@ pub(super) struct Project {
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Config {
+    #[serde(default, skip_serializing_if = "Backend::is_openshell")]
+    backend: Backend,
+    #[serde(default)]
     gateway: String,
     image: String,
     #[serde(default)]
@@ -62,6 +108,8 @@ struct Config {
 
 #[derive(Serialize, Deserialize)]
 struct Environment {
+    #[serde(default)]
+    backend: Backend,
     sandbox: String,
     id: Option<String>,
     gateway: String,
@@ -89,18 +137,42 @@ fn is_false(flag: &bool) -> bool {
 }
 
 fn config(home: &Home) -> Result<Config, String> {
-    let file = paths::open_read(&home.root, Path::new("factory/openshell.json"))
-        .map_err(|_| "openshell_not_configured")?;
-    let cfg: Config = serde_json::from_reader(file.take(MAX_TEXT as u64))
-        .map_err(|_| "invalid_openshell_config")?;
-    if name_of(Some(&cfg.gateway)).is_err()
+    let path = Path::new("factory/runtime.json");
+    let current = paths::confined_join(&home.root, path)?
+        .try_exists()
+        .map_err(error)?;
+    let file = if current {
+        paths::open_read(&home.root, path).map_err(|_| "invalid_runtime_config")?
+    } else {
+        paths::open_read(&home.root, Path::new("factory/openshell.json"))
+            .map_err(|_| "openshell_not_configured")?
+    };
+    let invalid = if current {
+        "invalid_runtime_config"
+    } else {
+        "invalid_openshell_config"
+    };
+    let mut cfg: Config =
+        serde_json::from_reader(file.take(MAX_TEXT as u64)).map_err(|_| invalid)?;
+    if cfg.backend == Backend::Docker {
+        if !current {
+            return Err(invalid.into());
+        }
+        if cfg.gateway.is_empty() {
+            cfg.gateway = "/var/run/docker.sock".into();
+        }
+        if !Path::new(&cfg.gateway).is_absolute() || cfg.gateway.contains(['\0', '\n', '\r']) {
+            return Err(invalid.into());
+        }
+    }
+    if (cfg.backend == Backend::Openshell && name_of(Some(&cfg.gateway)).is_err())
         || cfg.image.is_empty()
         || cfg.image.starts_with('-')
         || cfg.image.contains(char::is_whitespace)
         || (cfg.repositories.is_empty() && !cfg.inline_python)
         || (cfg.generate_python && !cfg.inline_python)
     {
-        return Err("invalid_openshell_config".into());
+        return Err(invalid.into());
     }
     Ok(cfg)
 }
@@ -109,7 +181,10 @@ impl Config {
     fn fingerprint(&self) -> Result<String, String> {
         let mut hash = Sha256::new();
         hash.update(serde_json::to_vec(self).map_err(error)?);
-        hash.update(POLICY.as_bytes());
+        match self.backend {
+            Backend::Openshell => hash.update(POLICY.as_bytes()),
+            Backend::Docker => hash.update(super::docker::PROFILE.join(" ").as_bytes()),
+        }
         Ok(hex::encode(hash.finalize()))
     }
     fn approves(&self, repo: &str) -> bool {
@@ -138,12 +213,13 @@ fn valid_part(s: &str) -> bool {
 }
 
 pub(super) fn lookup(home: &Home, repo: &str) -> Option<Value> {
-    if !config(home).ok()?.approves(repo) {
+    let cfg = config(home).ok()?;
+    if !cfg.approves(repo) {
         return None;
     }
     Some(
-        json!({"status":"revision_required","repo":repo,"backend":"openshell","build":["python","make"],
-        "next":"Plan again with repo, full revision, backend openshell, build, and optional subdir."}),
+        json!({"status":"revision_required","repo":repo,"backend":cfg.backend,"build":["python","make"],
+        "next":"Plan again with repo, full revision, the returned backend, build, and optional subdir."}),
     )
 }
 
@@ -156,6 +232,9 @@ impl Project {
         cfg: &Config,
         bundle: &Bundle,
     ) -> Result<Option<PathBuf>, String> {
+        if self.backend != cfg.backend {
+            return Err("backend_mismatch".into());
+        }
         if self.revision.len() != 40
             || !self
                 .revision
@@ -257,6 +336,9 @@ fn read(path: &Path) -> Result<Environment, String> {
         .map_err(|_| "invalid_sandbox_record".into())
 }
 impl Environment {
+    fn client(&self) -> Box<dyn Engine + '_> {
+        self.backend.client(&self.gateway, self.id.as_deref())
+    }
     fn save(&self, path: &Path) -> Result<(), String> {
         crate::state::write_private(path, &serde_json::to_string(self).map_err(error)?)
             .map_err(error)
@@ -267,6 +349,9 @@ impl Environment {
         }
         if info["phase"] != "Ready" {
             return Err("sandbox_not_ready".into());
+        }
+        if self.backend == Backend::Docker {
+            return super::docker::verify(info);
         }
         let policy = &info["policy"];
         let files = &policy["filesystem_policy"];
@@ -286,15 +371,18 @@ impl Environment {
     }
 
     fn verify(&self, cfg: &Config) -> Result<(), String> {
-        if self.config != cfg.fingerprint()? || self.gateway != cfg.gateway {
+        if self.backend != cfg.backend
+            || self.config != cfg.fingerprint()?
+            || self.gateway != cfg.gateway
+        {
             return Err("sandbox_configuration_changed".into());
         }
-        let gateway = Gateway(&self.gateway);
+        let gateway = self.client();
         gateway.check()?;
         self.check(&gateway.get(&self.sandbox)?.ok_or("sandbox_missing")?)
     }
     fn summary(&self, name: &str) -> Value {
-        json!({"name":name,"backend":"openshell","phase":self.phase,"project":self.project,"source_sha256":self.source_sha256,
+        json!({"name":name,"backend":self.backend,"phase":self.phase,"project":self.project,"source_sha256":self.source_sha256,
         "next":match self.phase {
             Phase::Empty=>"factory.build",
             Phase::Built=>"factory.test",
@@ -335,7 +423,7 @@ pub(super) fn plan(
         return Err("different_sandbox_source".into());
     }
     Ok((
-        json!({"status":"ready","name":name,"backend":"openshell","kind":"project","next":"factory.install","source_sha256":env.source_sha256}),
+        json!({"status":"ready","name":name,"backend":env.backend,"kind":"project","next":"factory.install","source_sha256":env.source_sha256}),
         Some(Installed {
             source: Source::Project(project),
             approval: env.id,
@@ -361,7 +449,7 @@ pub(super) fn run(
     env.verify(&config(home)?)?;
     let mut result = env.summary(name);
     result["next"] = json!("factory.run");
-    match Gateway(&env.gateway).exec(
+    match env.client().exec(
         &env.sandbox,
         &project.cwd(),
         project.command("factory.run"),
@@ -379,6 +467,26 @@ pub(super) fn run(
     Ok(result)
 }
 
+pub(super) fn profile(home: &Home) -> Result<(Backend, String), String> {
+    let cfg = config(home)?;
+    Ok((cfg.backend, cfg.fingerprint()?))
+}
+
+// Provision using exactly the configuration checked here, even if an
+// operator changes runtime.json while a job waits in the queue.
+pub(super) fn create_for_job(
+    home: &Home,
+    dir: &Path,
+    name: &str,
+    profile: &str,
+) -> Result<Value, String> {
+    let cfg = config(home)?;
+    if cfg.fingerprint()? != profile {
+        return Err("runtime_changed".into());
+    }
+    create(dir, &state_path(dir, name)?, name, &cfg)
+}
+
 fn create(dir: &Path, path: &Path, name: &str, cfg: &Config) -> Result<Value, String> {
     if path.exists() {
         return Err("sandbox_already_registered".into());
@@ -393,9 +501,10 @@ fn create(dir: &Path, path: &Path, name: &str, cfg: &Config) -> Result<Value, St
     {
         return Err("sandbox_limit_reached".into());
     }
-    let gateway = Gateway(&cfg.gateway);
+    let gateway = cfg.backend.client(&cfg.gateway, None);
     gateway.check()?;
     let mut env = Environment {
+        backend: cfg.backend,
         // OpenShell accepts at most 19 characters including the prefix.
         sandbox: caller::new_id("os"),
         id: None,
@@ -435,7 +544,7 @@ fn remove(dir: &Path, path: &Path, name: &str, mut env: Environment) -> Result<V
     ) {
         return Err("remove_the_installed_agent_first".into());
     }
-    let gateway = Gateway(&env.gateway);
+    let gateway = env.backend.client(&env.gateway, env.id.as_deref());
     gateway.check()?;
     if let Some(info) = gateway.get(&env.sandbox)? {
         if env.id.as_deref().is_some_and(|id| info["id"] != id) {
@@ -446,7 +555,9 @@ fn remove(dir: &Path, path: &Path, name: &str, mut env: Environment) -> Result<V
         }
         env.phase = Phase::Removing;
         env.save(path)?;
-        if !gateway.remove(&env.sandbox).inspect_err(|_| {
+        let removed = gateway.remove(&env.sandbox);
+        drop(gateway);
+        if !removed.inspect_err(|_| {
             env.phase = Phase::Failed;
             let _ = env.save(path);
         })? {
@@ -455,6 +566,25 @@ fn remove(dir: &Path, path: &Path, name: &str, mut env: Environment) -> Result<V
     }
     fs::remove_file(path).map_err(error)?;
     Ok(json!({"name":name,"status":"removed"}))
+}
+
+// Device registrations only. No sandbox IDs, image names or source details.
+pub(super) fn inventory(dir: &Path, owner: &str, rows: &mut Vec<Value>) -> Result<(), String> {
+    for entry in fs::read_dir(dir).map_err(error)? {
+        let path = entry.map_err(error)?.path();
+        if path.extension().is_none_or(|s| s != "box") {
+            continue;
+        }
+        let name = name_of(path.file_stem().and_then(|s| s.to_str()))?;
+        let env = read(&state_path(dir, name)?)?;
+        let label = if super::jobs::reserved(name) {
+            "Temporary job"
+        } else {
+            name
+        };
+        rows.push(json!({"name":label,"caller":owner,"backend":env.backend,"phase":env.phase}));
+    }
+    Ok(())
 }
 
 pub(super) fn execute(
@@ -480,14 +610,24 @@ pub(super) fn execute(
         let config = config(home);
         let status = match &config {
             Err(reason) => reason.clone(),
-            Ok(_) if super::openshell().is_none() => "openshell_cli_missing".into(),
-            Ok(cfg) => Gateway(&cfg.gateway)
-                .check()
+            Ok(cfg) => cfg
+                .backend
+                .cli()
+                .and_then(|_| cfg.backend.client(&cfg.gateway, None).check())
+                .and_then(|_| match cfg.backend {
+                    Backend::Openshell => Ok(()),
+                    Backend::Docker => super::docker::Docker {
+                        socket: &cfg.gateway,
+                        id: None,
+                    }
+                    .image_id(&cfg.image)
+                    .map(|_| ()),
+                })
                 .err()
                 .unwrap_or_else(|| "connected".into()),
         };
         return Ok(
-            json!({"backend":"openshell","status":status,"build":["python","make"],"inline_python":config.as_ref().is_ok_and(|c|c.inline_python),
+            json!({"backend":config.as_ref().ok().map(|cfg|cfg.backend),"status":status,"build":["python","make"],"inline_python":config.as_ref().is_ok_and(|c|c.inline_python),
              "generate_python":config.as_ref().is_ok_and(|c|c.generate_python),"model_mode":crate::provider::active_mode(home,bundle),
              "projects":projects,"next":"factory.plan","native_fallback":false}),
         );
@@ -523,7 +663,7 @@ pub(super) fn execute(
         return Ok(result);
     }
     env.verify(&cfg)?;
-    let gw = Gateway(&cfg.gateway);
+    let gw = env.backend.client(&env.gateway, env.id.as_deref());
     let outcome = match action {
         "factory.build" if env.phase == Phase::Empty => {
             let project: Project =
@@ -605,7 +745,7 @@ pub(super) fn generation_enabled(home: &Home, check_gateway: bool) -> Result<(),
         return Err("generation_disabled".into());
     }
     if check_gateway {
-        Gateway(&cfg.gateway).check()?;
+        cfg.backend.client(&cfg.gateway, None).check()?;
     }
     Ok(())
 }
@@ -621,13 +761,10 @@ pub(super) fn validate_job(
     } else if !cfg.inline_python {
         return Err("inline_python_disabled".into());
     }
-    if super::openshell().is_none() {
-        return Err("openshell_cli_missing".into());
-    }
-    Ok(())
+    cfg.backend.cli()
 }
 
-// Inline code is data until OpenShell executes it. The client chooses neither
+// Inline code is data until the configured sandbox executes it. The client chooses neither
 // a path, a gateway identity, nor an interpreter on the host.
 pub(super) fn python(
     home: &Home,
@@ -650,7 +787,7 @@ pub(super) fn python(
     if env.phase != Phase::Empty {
         return Err("fresh_sandbox_required".into());
     }
-    let gw = Gateway(&env.gateway);
+    let gw = env.client();
     match stage {
         "upload" => {
             let temp = tempfile::tempdir().map_err(error)?;
@@ -684,8 +821,45 @@ mod tests {
     use super::*;
 
     #[test]
+    fn runtime_selection_fails_closed_and_binds_queued_jobs() {
+        let root = tempfile::tempdir().unwrap();
+        let home = Home::new(root.path());
+        let dir = root.path().join("factory");
+        fs::create_dir(&dir).unwrap();
+        fs::write(
+            dir.join("openshell.json"),
+            r#"{"gateway":"local","image":"builder","inline_python":true}"#,
+        )
+        .unwrap();
+        let (backend, old) = profile(&home).unwrap();
+        assert!(backend == Backend::Openshell);
+        let runtime = dir.join("runtime.json");
+        fs::write(
+            &runtime,
+            r#"{"backend":"docker","image":"builder","inline_python":true}"#,
+        )
+        .unwrap();
+        let cfg = config(&home).unwrap();
+        assert!(cfg.backend == Backend::Docker);
+        assert_eq!(cfg.gateway, "/var/run/docker.sock");
+        assert_eq!(
+            create_for_job(&home, &dir, "demo", &old).unwrap_err(),
+            "runtime_changed"
+        );
+        for invalid in [
+            r#"{"backend":"docker","gateway":"tcp://remote","image":"x","inline_python":true}"#,
+            r#"{"backend":"other","gateway":"local","image":"x","inline_python":true}"#,
+            r#"{"backend":"docker","image":"x","generate_python":true}"#,
+        ] {
+            fs::write(&runtime, invalid).unwrap();
+            assert!(matches!(config(&home),Err(e) if e=="invalid_runtime_config"));
+        }
+    }
+
+    #[test]
     fn only_explicit_sources_and_safe_subdirectories() {
         let mut cfg = Config {
+            backend: Backend::Openshell,
             gateway: "local".into(),
             image: "reviewed-image".into(),
             repositories: vec!["local:example".into()],
@@ -735,6 +909,7 @@ mod tests {
     #[test]
     fn reject_replaced_sandbox_or_changed_policy() {
         let env = Environment {
+            backend: Backend::Openshell,
             sandbox: caller::new_id("os"),
             id: Some("only-this".into()),
             gateway: "local".into(),

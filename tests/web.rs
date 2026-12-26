@@ -3038,6 +3038,7 @@ fn software_factory_accepts_roles_and_only_reviewed_workers() {
         useless_os::factory::ACTIONS
             .iter()
             .chain(useless_os::factory::SANDBOX_ACTIONS)
+            .chain(&["factory.monitor", "factory.intervene"])
             .map(|v| json!(v)),
     );
     fs::write(path, serde_json::to_vec(&policy).unwrap()).unwrap();
@@ -3256,5 +3257,68 @@ fn software_factory_accepts_roles_and_only_reviewed_workers() {
     assert!(call(&token, "revoked", "factory.run", task)
         .to_string()
         .contains("approval_required"));
+
+    // Simulate a named agent's active job, then loss of its worker.
+    let operator = json_token(&post_json(
+        &addr,
+        "/api/login",
+        "",
+        r#"{"passphrase":"caller-pass"}"#,
+    ));
+    let who = useless_os::auth::enrollment_id(&home, &token).unwrap();
+    let jobs = home
+        .root
+        .join(format!("factory/installed/caller-{who}/jobs"));
+    fs::create_dir_all(&jobs).unwrap();
+    let lock = fs::File::create(jobs.join("active.lease")).unwrap();
+    lock.lock().unwrap();
+    let record = json!({"fingerprint":"private","sandbox":"","report":{"status":"running","stage":"run","submitted_ms":42,"cleanup":"not_started","steps":[{"action":"test","status":"passed","output":"private"}],"error":"private","solution":"private"}});
+    fs::write(jobs.join("active.json"), record.to_string()).unwrap();
+    for tool in ["factory.monitor", "factory.intervene"] {
+        assert!(!discovery.contains(tool));
+        let denied = call(&token, tool, tool, json!({}));
+        assert_ne!(denied["status"], "success", "{denied}");
+        assert!(
+            denied.get("jobs").is_none() && denied.get("output").is_none_or(Value::is_null),
+            "{denied}"
+        );
+    }
+    for path in ["/api/factory", "/api/factory/runtime"] {
+        let denied = get_auth(&addr, path, &other);
+        assert!(denied.contains("403"), "{denied}");
+    }
+    let inspect = || {
+        let view = get_auth(&addr, "/api/factory", &operator);
+        assert!(!view.contains("private") && !view.contains(&who), "{view}");
+        let body: Value = serde_json::from_str(view.split_once("\r\n\r\n").unwrap().1).unwrap();
+        assert_eq!(body["jobs"][0]["caller"], "builder", "{body}");
+        body["jobs"][0].clone()
+    };
+    let active = inspect();
+    assert_eq!(active["operation"], "cancel");
+    let cancel = json!({"id":active["id"],"operation":"cancel"});
+    let api = "/api/factory/intervene";
+    assert!(post_json(&addr, api, &other, &cancel.to_string()).contains("403"));
+    assert!(!jobs.join("active.cancel").exists());
+    assert_eq!(
+        send(&operator, api, cancel.clone())["status"],
+        "cancellation_requested"
+    );
+    assert!(jobs.join("active.cancel").exists());
+    assert_eq!(inspect()["cancel_requested"], true);
+    drop(lock);
+    let stopped = inspect();
+    assert_eq!(stopped["status"], "interrupted");
+    assert_eq!(stopped["operation"], "cleanup");
+    assert!(post_json(&addr, api, &operator, &cancel.to_string()).contains("409"));
+    assert_eq!(
+        send(
+            &operator,
+            api,
+            json!({"id":stopped["id"],"operation":"cleanup"})
+        )["status"],
+        "cleanup_confirmed"
+    );
+    assert_eq!(inspect()["cleanup"], "clear");
     useless_os::owner::stop(&home);
 }

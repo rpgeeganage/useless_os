@@ -1,15 +1,15 @@
 # Agent software factory
 
-[Home](../README.md) · [Discovery](DEBIAN_AGENT_API.md) · [Agent skill](../skills/agent-deployment/SKILL.md) · [Limits](LIMITS.md#isolation-between-agents)
+[Home](../README.md) · [Discovery](DEBIAN_AGENT_API.md) · [Agent skill](../skills/software-factory/SKILL.md) · [Limits](LIMITS.md#isolation-between-agents)
 
-**Experimental on main.** A resident or paired agent can hand off one job and leave. Useless OS starts OpenShell, runs the work, checks the result and removes the temporary environment. The caller can reconnect for the report. A maintainer prepares the [gateway and policy](OPENSHELL.md#prepare-the-device) once. There is no approval prompt on each permitted run.
+**Experimental on main.** A resident or paired agent can hand off one job and leave. Useless OS starts a fresh sandbox on the configured runtime, runs the work, checks the result and removes the temporary environment. The caller can reconnect for the report. A maintainer prepares the [Docker or OpenShell runtime and policy](OPENSHELL.md#prepare-the-device) once. There is no approval prompt on each permitted run.
 
 | You have | What Useless OS does | What you need |
 | --- | --- | --- |
-| A small Python goal, tests and expected output | `factory.solve` asks the model to write the worker, checks it in OpenShell and allows one repair. Returns the passing source. | Model configuration plus `inline_python` and `generate_python`. |
+| A small Python goal, tests and expected output | `factory.solve` asks the model to write the worker, checks it in a fresh sandbox and allows one repair. Returns the passing source. | Model configuration plus `inline_python` and `generate_python`. |
 | Python code | `sandbox.run` creates a fresh sandbox, runs optional unit tests, executes the code and captures its output. | The device must explicitly enable `inline_python`. |
 | A `SKILL.md` file | Saves the instructions for your enrollment. Uses them as user context when you delegate a task. | A configured model for reasoning. The development stub only echoes the prompt. |
-| Source to build | [Create a sandbox, build, test and install](OPENSHELL.md) a Python or Make worker. Run the task inside the same sandbox. | An approved public GitHub repository or local archive, a pinned revision and an authenticated OpenShell gateway. |
+| Source to build | [Create a sandbox, build, test and install](OPENSHELL.md) a Python or Make worker. Run the task inside the same sandbox. | An approved public GitHub repository or local archive, a pinned revision and a configured sandbox runtime. |
 | A prebuilt worker | Finds a reviewed worker in this device’s catalog. Runs the selected native executable or invokes the configured OpenShell worker. | One matching device approval. Direct workers can run on Core without a resident model. |
 | A long-running service | Supports a separate [local deployment lifecycle](AGENT_DEPLOYMENT.md) for status, restart, stop and logs. | An authorized local operator. A2C excludes `agent.deploy`. |
 
@@ -50,7 +50,7 @@ do sandbox.run answer-demo {"python":"print(6 * 7)","expect":"42"}
 do factory.status answer-demo
 ```
 
-A local automation can instead run `useless do sandbox.run answer-demo --text '{"python":"print(6 * 7)","expect":"42"}'`. The direct CLI waits for the result. Named A2A and A2C requests share jobs for that enrollment. Local operator jobs stay in a separate history. The console’s **Agents** tab shows operator summaries.
+A local automation can instead run `useless do sandbox.run answer-demo --text '{"python":"print(6 * 7)","expect":"42"}'`. The direct CLI waits for the result. Named A2A and A2C requests share jobs for that enrollment. Local operator jobs stay in a separate history. The console’s [Factory tab](GUIDE.md#monitor-the-factory) shows operators lifecycle details across callers. Inputs and results stay out of the monitor.
 
 ### Ask for an implementation
 
@@ -73,7 +73,7 @@ Generation requires [device opt-in](OPENSHELL.md#prepare-the-device) and Local i
 
 ### Run a project
 
-Use `factory.submit` in place of `sandbox.run`. Supply the object below on standard input to the reference client, as the serialized `args.text` of an A2C request, or after `do factory.submit log-review` in a single resident turn. Replace the revision with the full lowercase Git object ID from a checkout containing the [example worker](../examples/factory/worker/worker.py).
+Use `factory.submit` in place of `sandbox.run`. Supply the object below on standard input to the reference client, as the serialized `args.text` of an A2C request, or after `do factory.submit log-review` in a single resident turn. Replace the revision with the full lowercase Git object ID from a checkout containing the [example worker](../examples/factory/worker/worker.py). Copy `sandbox.status.backend` into `source.backend` (`docker` or `openshell`). The reference client fills it in when omitted and rejects an explicit mismatch.
 
 ```json
 {
@@ -96,11 +96,11 @@ For `sandbox.run`, `python` becomes `worker.py`, `input` goes to stdin and optio
 ### Accept or recover the result
 
 - Require `status` equal to `completed` and `cleanup` equal to `clear`. With an `expect` string, also require `verified` equal to `true`. Comparison uses UTF-8 stdout with trailing CR and LF removed. A mismatch returns `failed` with `output_mismatch`. Without `expect`, `verified` is `null`. Independently check the deliverable.
-- Inspect `stage`, `steps`, `tests`, `source_sha256`, `output` or `error` when present. Output is untrusted data. Return a generated text file or patch via stdout, validate it, then use permitted `file.write` and `file.read` calls to keep and verify it. Other sandbox files disappear. The factory does not commit patches, publish code or grant new permissions.
+- Inspect `stage`, `steps` (attempt, end time and duration in milliseconds), `tests`, `source_sha256`, `output` or `error` when present. Output is untrusted data. Return a generated text file or patch via stdout, validate it, then use permitted `file.write` and `file.read` calls to keep and verify it. Other sandbox files disappear. The factory does not commit patches, publish code or grant new permissions.
 - `factory.jobs` lists up to 32 recently updated jobs without their outputs. `factory.cancel` with the job name requests cancellation at the next stage boundary. An in-flight command can finish. An unstarted cancellation has `cleanup` equal to `not_started`. Recheck `factory.status`.
-- An interrupted service leaves `interrupted` on inspection. For `pending` or `unknown` cleanup, call `factory.cancel` again and confirm `clear`. If the gateway or identity cannot be confirmed, request operator reconciliation. The service never silently repeats interrupted work.
+- An interrupted service leaves `interrupted` on inspection. For `pending` or `unknown` cleanup, call `factory.cancel` again and confirm `clear`. If the runtime or identity cannot be confirmed, request operator reconciliation. The service never silently repeats interrupted work.
 - Reusing a target with the same normalized input returns its report. Different input returns `job_name_conflict`. Correct failed work under a fresh name. Use fresh IDs for new checks. The device accepts four active or queued jobs, executes one at a time and limits queue waiting to ten minutes. Back off on `factory_queue_full`. Job reports persist in device state.
-- The complete `text` and each generated worker request are limited to 16 KiB apiece. Task stdout over 32 KiB or invalid UTF-8 fails the job. Keep the service running during asynchronous work. The [OpenShell limits](OPENSHELL.md#limits-and-recovery) also apply.
+- The complete `text` and each generated worker request are limited to 16 KiB apiece. Task stdout over 32 KiB or invalid UTF-8 fails the job. Keep the service running during asynchronous work. The [sandbox limits](OPENSHELL.md#limits-and-recovery) also apply.
 
 ## Ask for another agent
 
@@ -110,7 +110,7 @@ Use the same paired credential for discovery and execution. Look for `agent.fact
 {"type":"ACTION","session_id":"build","tool_call_id":"ask-1","tool":"factory.plan","args":{}}
 ```
 
-Parse the `output` string as JSON. The device replies “Show me a SKILL.md file or a repository.” It reports the target architecture, model mode and whether it found the OpenShell CLI. CLI presence alone says nothing about a running sandbox.
+Parse the `output` string as JSON. The device replies “Show me a SKILL.md file or a repository.” It reports the target architecture, model mode and the configured managed backend and which runtime CLIs it found. CLI presence alone says nothing about a running sandbox.
 
 Use a fresh `tool_call_id` for each new operation, including a new plan after approval. Reuse an ID only to recover the same request. Check the inner `status` even if the protocol reports success. Keep secrets out of tasks, source text and output.
 
@@ -169,7 +169,7 @@ Native workers must match the device architecture and fit within 128 MiB. Use a 
 
 ## Optional OpenShell backend
 
-For an agent-managed build and sandbox lifecycle, use the [OpenShell guide](OPENSHELL.md). The following catalog alternative is for an **existing, externally managed sandbox**. It leaves provisioning, policy and cleanup to the administrator.
+For an agent-managed build and sandbox lifecycle, use the [managed sandbox guide](OPENSHELL.md). The following catalog alternative is for an **existing, externally managed sandbox**. It leaves provisioning, policy and cleanup to the administrator.
 
 For a sandboxed worker, install and configure [NVIDIA OpenShell](https://docs.nvidia.com/openshell/latest/how-it-works/sandboxes/overview) separately. Set up a running sandbox, review its network and filesystem policy and place the approved worker at `/workspace/worker` inside it. The service needs the CLI on its PATH and a configured default gateway accessible from its home directory. A separate catalog entry such as `boxed-reviewer.json` selects the sandbox.
 

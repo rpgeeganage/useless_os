@@ -291,6 +291,9 @@ fn handle(session: Arc<Session>, mut request: Request) {
         },
         (Method::Get, "/api/features") => json_ok(crate::capacity::board(&session.runtime.home)),
         (Method::Get, "/api/agents") => json_ok(agent_channel(&session, &request)),
+        (Method::Get, "/api/factory") => factory_view(&session, false),
+        (Method::Get, "/api/factory/runtime") => factory_view(&session, true),
+        (Method::Post, "/api/factory/intervene") => factory_intervene(&session, &mut request),
         (Method::Post, "/api/callers") => match read_body(&mut request) {
             Ok(body) => issue_caller_http(&session, &body),
             Err(err) => body_err(&err),
@@ -671,6 +674,81 @@ fn world_map(session: &Session) -> Value {
     })
 }
 
+fn factory_view(session: &Session, probe: bool) -> Response<std::io::Cursor<Vec<u8>>> {
+    let tool = if probe {
+        "sandbox.status"
+    } else {
+        "factory.monitor"
+    };
+    let mut result = fact(session, tool);
+    if result.get("error").is_some() {
+        return json_err(
+            403,
+            "Factory view unavailable. Check device policy and state.",
+        );
+    }
+    if probe {
+        // The console needs readiness flags, never the caller's inventory.
+        if let Some(obj) = result.as_object_mut() {
+            obj.retain(|k, _| {
+                matches!(
+                    k.as_str(),
+                    "backend"
+                        | "status"
+                        | "build"
+                        | "inline_python"
+                        | "generate_python"
+                        | "model_mode"
+                )
+            });
+        }
+    }
+    json_ok(result)
+}
+
+fn factory_intervene(
+    session: &Session,
+    request: &mut Request,
+) -> Response<std::io::Cursor<Vec<u8>>> {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Action {
+        id: String,
+        operation: String,
+    }
+    if !request.headers().iter().any(|h| {
+        h.field.equiv("Content-Type")
+            && h.value.as_str().split(';').next() == Some("application/json")
+    }) {
+        return json_err(415, "Send an application/json request");
+    }
+    let body = match read_body(request) {
+        Ok(body) => body,
+        Err(err) => return body_err(&err),
+    };
+    let Ok(change) = serde_json::from_str::<Action>(&body) else {
+        return json_err(400, "Expected job id and operation");
+    };
+    if change.id.len() != 24
+        || !change.id.bytes().all(|c| c.is_ascii_hexdigit())
+        || !matches!(change.operation.as_str(), "cleanup" | "cancel")
+    {
+        return json_err(400, "Unknown job or operation");
+    }
+    let result = session.runtime.execute(
+        "factory.intervene",
+        Some(&change.id),
+        Some(&change.operation),
+    );
+    match result {
+        Ok(raw) => json_ok(serde_json::from_str(&raw).unwrap_or(Value::Null)),
+        Err(_) => json_err(
+            409,
+            "Intervention not confirmed. Refresh the job and check permission and runtime readiness.",
+        ),
+    }
+}
+
 fn agent_channel(session: &Session, request: &Request) -> Value {
     let base = request_base(request);
     let callers = crate::auth::list_callers(&session.runtime.home)
@@ -695,8 +773,6 @@ fn agent_channel(session: &Session, request: &Request) -> Value {
             .collect::<Vec<_>>()
     });
     json!({
-        "factory_jobs": allows("factory.jobs").then(||fact(session,"factory.jobs")["jobs"].clone()),
-        "factory_access": allows("factory.jobs"),
         "deployments": summaries,
         "deployment_access": allows("agent.list"),
         "can_issue": allows("caller.add"),

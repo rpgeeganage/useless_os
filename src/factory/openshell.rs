@@ -31,8 +31,9 @@ impl Gateway<'_> {
         cmd.args(args);
         crate::process::run_with_input(cmd, Duration::from_secs(limit), cap, Stdio::null())
     }
-
-    pub fn check(&self) -> Result<(), String> {
+}
+impl super::managed::Engine for Gateway<'_> {
+    fn check(&self) -> Result<(), String> {
         let raw = self
             .invoke(&["status", "-o", "json"], 10, MAX_TEXT)
             .map_err(|_| "gateway_unavailable")?;
@@ -51,7 +52,7 @@ impl Gateway<'_> {
 
     // Return None only on an explicit not-found response. A transport
     // failure never authorizes dropping the device's ownership record.
-    pub fn get(&self, name: &str) -> Result<Option<Value>, String> {
+    fn get(&self, name: &str) -> Result<Option<Value>, String> {
         match self.invoke(&["sandbox", "get", name, "-o", "json"], 10, 256 * 1024) {
             Ok(raw) => {
                 let info: Value =
@@ -69,7 +70,7 @@ impl Gateway<'_> {
         }
     }
 
-    pub fn create(&self, name: &str, image: &str) -> Result<Value, String> {
+    fn create(&self, name: &str, image: &str) -> Result<Value, String> {
         let mut file = tempfile::Builder::new()
             .suffix(".yaml")
             .tempfile()
@@ -120,7 +121,7 @@ impl Gateway<'_> {
         }
     }
 
-    pub fn remove(&self, name: &str) -> Result<bool, String> {
+    fn remove(&self, name: &str) -> Result<bool, String> {
         self.invoke(&["sandbox", "delete", name], 25, MAX_TEXT)
             .map_err(|_| "sandbox_delete_failed")?;
         for _ in 0..12 {
@@ -132,7 +133,7 @@ impl Gateway<'_> {
         Ok(false)
     }
 
-    pub fn upload(&self, name: &str, source: &Path, destination: &str) -> Result<(), String> {
+    fn upload(&self, name: &str, source: &Path, destination: &str) -> Result<(), String> {
         self.invoke(
             &[
                 "sandbox",
@@ -149,7 +150,7 @@ impl Gateway<'_> {
         .map_err(|_| "source_upload_failed".into())
     }
 
-    pub fn exec(
+    fn exec(
         &self,
         name: &str,
         cwd: &str,

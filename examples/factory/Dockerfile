@@ -1,4 +1,4 @@
-# Build with the container engine backing a development OpenShell gateway.
+# Build with the local Docker engine or the engine backing an OpenShell gateway.
 FROM python:3.12-slim AS base
 RUN groupadd --gid 1000 sandbox \
  && useradd --uid 1000 --gid 1000 --create-home --shell /bin/bash sandbox \

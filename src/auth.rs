@@ -371,6 +371,13 @@ pub fn named_token(home: &Home, offered: &str) -> bool {
     enrollment_id(home, offered).is_some()
 }
 
+pub(crate) fn enrollment_labels(home: &Home) -> Result<BTreeMap<String, String>, String> {
+    Ok(load_store(home)?
+        .into_iter()
+        .map(|(label, record)| (record.id, label))
+        .collect())
+}
+
 pub(crate) fn active_enrollment(home: &Home, id: &str) -> bool {
     load_records(home).values().any(|record| record.id == id)
 }

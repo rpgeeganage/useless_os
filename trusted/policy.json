@@ -100,6 +100,8 @@
     "guest.tell",
     "guest.list",
     "guest.kill",
+    "factory.monitor",
+    "factory.intervene",
     "factory.plan",
     "factory.solve",
     "factory.submit",

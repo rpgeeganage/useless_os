@@ -267,7 +267,8 @@ pub(crate) fn execute_with_decision(
         "guest.list" => list_guests(home),
         "guest.kill" => kill_guest(home, request.target),
         action
-            if crate::factory::ACTIONS.contains(&action)
+            if crate::factory::OPERATOR_ACTIONS.contains(&action)
+                || crate::factory::ACTIONS.contains(&action)
                 || crate::factory::SANDBOX_ACTIONS.contains(&action) =>
         {
             // Native model tools can execute on another thread. The request
@@ -2023,6 +2024,10 @@ fn model_decision(
 }
 
 fn model_execution_denied(context: &crate::context::RequestContext, action: &str) -> bool {
+    if crate::factory::OPERATOR_ACTIONS.contains(&action) {
+        return context.origin != crate::context::Origin::Direct
+            || context.actor != crate::context::Actor::Operator;
+    }
     if crate::factory::mutates(action) && !crate::factory::DELEGATED.contains(&action) {
         return !matches!(
             context.origin,

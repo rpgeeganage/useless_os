@@ -23,7 +23,9 @@ Give each external agent its own enrollment for separate files, history and task
 
 On current `main`, agents can [discover the target and its capabilities](docs/DEBIAN_AGENT_API.md) before acting. The response identifies the host or container and lists the actions available to that caller. The [current status](docs/CURRENT_STATUS.md) separates this work from the published release.
 
-**[Use the agent software factory](docs/SOFTWARE_FACTORY.md#delegate-one-job).** On `main`, a resident or paired agent can [ask for a Python implementation](docs/SOFTWARE_FACTORY.md#ask-for-an-implementation) with `factory.solve`. Give it a goal, tests and an expected answer. A configured model can write the worker and try one correction. For existing code, send one `factory.submit` request with an approved project and a task. Useless OS starts [OpenShell](docs/OPENSHELL.md), builds the worker, runs tests, runs the passing worker and cleans up. Supply `expect` to check the output. Running supplied Python with `sandbox.run` and enabling model generation each require device opt-in. Collect the result with `factory.status` or the [reference client](examples/factory/submit.py).
+**[Use the agent software factory](docs/SOFTWARE_FACTORY.md#delegate-one-job).** On `main`, a resident or paired agent can [ask for a Python implementation](docs/SOFTWARE_FACTORY.md#ask-for-an-implementation) with `factory.solve`. Give it a goal, tests and an expected answer. A configured model can write the worker and try one correction. For existing code, send one `factory.submit` request with an approved project and a task. Useless OS starts a fresh [sandbox on Docker or OpenShell](docs/OPENSHELL.md), builds the worker, runs tests, runs the passing worker and cleans up. Supply `expect` to check the output. Running supplied Python with `sandbox.run` and enabling model generation each require device opt-in. Collect the result with `factory.status` or the [reference client](examples/factory/submit.py).
+
+Start with the [software factory skill](skills/software-factory/SKILL.md). Operators can [follow jobs in the console](docs/GUIDE.md#monitor-the-factory), check the runtime, open dashboards and retry cleanup without seeing private code or output.
 
 Use a `SKILL.md` to [define a role](docs/SOFTWARE_FACTORY.md#define-a-role). Small devices can use a remote gateway or a prebuilt native worker with service permissions. Long-running services use the [local deployment API](docs/AGENT_DEPLOYMENT.md).
 
@@ -86,7 +88,7 @@ Keep using the same terminal so `DEMO` points to the home you just created.
 target/debug/useless --home "$DEMO/home" web --listen 127.0.0.1:8787
 ```
 
-Open [the console](http://127.0.0.1:8787). Try **Talk**. In the [current console](docs/GUIDE.md#web-console), **Features** shows A2C discovery separately from hardware capacity. Inspect the public agent card from a second terminal.
+Open [the console](http://127.0.0.1:8787). Try **Talk**. Open **Factory** for [job activity and dashboard links](docs/GUIDE.md#monitor-the-factory). In the [current console](docs/GUIDE.md#web-console), **Features** shows A2C discovery separately from hardware capacity. Inspect the public agent card from a second terminal.
 
 ```sh
 curl -fsS http://127.0.0.1:8787/.well-known/agent-card.json

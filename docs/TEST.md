@@ -36,7 +36,7 @@ python3 -B examples/bench/client.py --dry-run
 
 ### Check the web console
 
-The [browser test](../tests/console.cjs) opens a disposable loopback device with the stub driver. It checks all six views at five widths, reads a sample file, checks a missing report and simulates a provider key failure. It uses synthetic credentials and intercepts provider writes. Linux CI runs it with Node and Chrome. For a local run set `CHROME_BIN` to your Chrome executable.
+The [browser test](../tests/console.cjs) opens a disposable loopback device with the stub driver. It checks all seven views at five widths, reads a sample file, checks a missing report and simulates a provider key failure. Synthetic jobs exercise dashboard links, filtering, pause and cleanup. Reproduce the [factory runtime checks](OPENSHELL.md#verify-a-live-deployment) separately. It uses synthetic credentials and intercepts provider writes. Linux CI runs it with Node and Chrome. For a local run set `CHROME_BIN` to your Chrome executable.
 
 ```sh
 cargo build --locked

@@ -134,6 +134,10 @@ Use [A2C for actions](../skills/connection/SKILL.md) and [the evaluation skill](
 
 `ready_for_work` covers the requested direct tool checks. A verified file readback does not test a second caller, a restart or model inference. The Docker step reports checked mounts. An HTTP client reports storage as unknown. Core starts without inference. See [model readiness](LLM.md#readiness) and [how to verify persistence and isolation](TEST.md).
 
+### Delegate software work
+
+On a device with the experimental factory enabled, use the [software factory skill](../skills/software-factory/SKILL.md) for a goal, supplied code or an approved source build. Read `sandbox.status` first. The [reference client](../examples/factory/submit.py) can select the device’s runtime and resume a job after disconnecting. For a role from `SKILL.md` or a reusable worker, use [agent deployment](../skills/agent-deployment/SKILL.md). Operators can [monitor jobs in the console](GUIDE.md#monitor-the-factory).
+
 ## Keep control of access
 
 - The client keeps generated bearer credentials under `~/.config/useless-os/PROFILE.json` with private directory and file permissions. The file contains plaintext credentials. Keep it outside source control, chats and shared backups. Use a different profile for each computer. The device stores the fingerprints for paired credentials.

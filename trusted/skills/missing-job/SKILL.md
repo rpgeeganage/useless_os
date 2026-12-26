@@ -7,8 +7,8 @@ compatibility: Useless OS. The mind requests typed body actions. There is no she
 # missing-job
 
 When the user asks for real work and no skill matches, try to compose existing typed actions first.
+For code, a Python goal or an approved repository, load run-sandbox, solve-python or build-worker respectively. Never substitute a host script for denied work.
 If a Debian package would add the missing host tool, use the want-package skill and wait for agreement.
 If a guest agent with a narrow job would do the work, offer to build that agent.
-If the job can be done with a small Python 3 or JavaScript program, load run-code and write that program in the workspace.
 If none of those can do it, ask the body for gap.record with the wanted job in target and what you tried in text.
 Tell the user this device cannot do that job yet. Do not invent a shell or an unlisted action.

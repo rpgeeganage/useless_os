@@ -453,7 +453,8 @@ pub fn tool_schema(action: &str) -> serde_json::Value {
         | "peer.status" | "agent.status" | "agent.stop" | "agent.restart" | "agent.remove" => {
             schema_target(true, "Required deployment name or identifier")
         }
-        "agent.list" | "factory.list" | "factory.jobs" => schema_none(),
+        "agent.list" | "factory.list" | "factory.jobs" | "factory.monitor" => schema_none(),
+        "factory.intervene" => schema_target_text(true, true, "Operator job ID from factory.monitor", "Offered operation, cancel or cleanup"),
         "factory.status" | "factory.cancel" => {
             schema_target(true, "Job name from factory.solve, factory.submit or sandbox.run")
         }
@@ -465,7 +466,7 @@ pub fn tool_schema(action: &str) -> serde_json::Value {
             true,
             true,
             "Unique job name in lowercase kebab case",
-            r#"JSON string with source (repo, full revision, backend openshell, build python or make, optional subdir), task string and optional expect for exact output. Poll factory.status."#,
+            r#"JSON string with source (repo, full revision, backend from sandbox.status (openshell or docker), build python or make, optional subdir), task string and optional expect for exact output. Poll factory.status."#,
         ),
         "sandbox.run" => schema_target_text(
             true,
@@ -484,7 +485,7 @@ pub fn tool_schema(action: &str) -> serde_json::Value {
             action != "factory.plan",
             action != "factory.plan",
             "Lowercase agent name matching SKILL.md or the approved repository",
-            r#"JSON string with {"skill":"<full SKILL.md>"} or {"repo":"https://host/team/project","revision":"reviewed-ref","backend":"native"} (or openshell). For a managed build, use {"repo":"https://github.com/owner/project","revision":"full commit ID","backend":"openshell","build":"python"} with optional subdir. Builders: python or make. For factory.plan, pass only repo to look it up or omit both arguments to ask for help."#,
+            r#"JSON string with {"skill":"<full SKILL.md>"} or {"repo":"https://host/team/project","revision":"reviewed-ref","backend":"native"} (or openshell). For a managed build, use {"repo":"https://github.com/owner/project","revision":"full commit ID","backend":"openshell","build":"python"} with optional subdir. Set backend to the value returned by sandbox.status (docker or openshell). Builders: python or make. For factory.plan, pass only repo to look it up or omit both arguments to ask for help."#,
         ),
         "factory.run" => schema_target_text(true, true, "Installed name", "Task as plain text"),
         "factory.remove" => schema_target(true, "Installed name"),

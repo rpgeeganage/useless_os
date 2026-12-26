@@ -104,15 +104,15 @@ const SPECS: &[CapabilitySpec] = &[
         effect: "read_write",
         actions: crate::factory::ACTIONS,
         backend: "useless_runtime",
-        limitation: Some("Roles need a model for reasoning. Native workers share service permissions. Managed builds require an authenticated OpenShell gateway and approved sources."),
+        limitation: Some("Roles need a model for reasoning. Native workers share service permissions. Managed builds require a configured sandbox runtime and approved sources."),
     },
     CapabilitySpec {
         name:"agent.sandbox",
-        description:"Run Python in a fresh OpenShell sandbox with sandbox.run when inline_python is enabled, or manage a repository build environment.",
+        description:"Run Python in a fresh managed sandbox with sandbox.run when inline_python is enabled, or manage a repository build environment.",
         effect:"read_write",
         actions:crate::factory::SANDBOX_ACTIONS,
-        backend:"openshell",
-        limitation:Some("Check sandbox.status for device configuration and gateway authentication. No host execution fallback."),
+        backend:"managed_sandbox",
+        limitation:Some("Check sandbox.status for the selected runtime, readiness and opt-ins. No host execution fallback."),
     },
     CapabilitySpec {
         name: "agent.deployments",
@@ -218,7 +218,7 @@ fn target_metadata() -> Value {
 
 fn backend_available(name: &str, target: &Value) -> bool {
     match name {
-        "agent.sandbox" => executable_available("openshell"),
+        "agent.sandbox" => executable_available("openshell") || executable_available("docker"),
         "runtime.services" => {
             target.get("platform").and_then(Value::as_str) == Some("linux")
                 && executable_available("systemctl")
