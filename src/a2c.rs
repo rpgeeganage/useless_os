@@ -39,6 +39,10 @@ pub fn tools(runtime: &Runtime) -> Value {
         "role": "body",
         "capability_contract": crate::capability::CONTRACT_VERSION,
         "target": capability_info["target"].clone(),
+        "isolation": {
+            "workspace": if caller::current_caller().is_some() { "named_caller" } else { "operator" },
+            "per_agent_sandbox": false
+        },
         "capabilities": capability_info["capabilities"].clone(),
         "tools": tools,
         "client_info": { "name": "useless-os", "version": env!("CARGO_PKG_VERSION") }
@@ -91,6 +95,7 @@ fn handshake(runtime: &Runtime, parsed: &Value, seq: u64) -> Value {
             .cloned()
             .unwrap_or(json!(crate::capability::CONTRACT_VERSION)),
         "target": advertised.get("target").cloned().unwrap_or(json!({})),
+        "isolation": advertised.get("isolation").cloned().unwrap_or(Value::Null),
         "agent_capabilities": advertised.get("capabilities").cloned().unwrap_or(json!([])),
         "device_id": device_id(runtime),
         "mode": "daemon",

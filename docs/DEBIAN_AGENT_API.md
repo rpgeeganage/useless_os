@@ -6,11 +6,14 @@
 
 The first supported target is the Debian appliance and Debian-based Linux containers. The same A2C discovery response also reports the target scope, platform, distribution, architecture and support level.
 
-An agent must call `GET /a2c/tools` before using the device. The response contains:
+The A2A agent card and ACP initialization give a conservative preview in `useless.direct_actions`. The list omits local-only actions and additional grants. Installed skills describe workflows. Neither list grants permission. Use `useless.tools_path` to find the direct tools endpoint.
+
+Call `GET /a2c/tools` with the intended caller’s credentials before using the device. The response includes
 
 - `capability_contract`, which is currently `1.0`
 - `target.scope`, such as `container` or `host`
 - `target.platform`, `target.distribution` and `target.architecture`
+- `isolation.workspace` and `isolation.per_agent_sandbox` for the workspace and execution boundary
 - `capabilities`, which contain status, effect, backend and limitations
 - `tools`, which contain the policy-approved action names and their canonical capability
 
@@ -19,6 +22,10 @@ Example shape:
 ```json
 {
   "capability_contract": "1.0",
+  "isolation": {
+    "workspace": "named_caller",
+    "per_agent_sandbox": false
+  },
   "target": {
     "scope": "container",
     "platform": "linux",
@@ -59,6 +66,8 @@ The action names remain available for compatibility. The canonical capability na
 This table maps the action vocabulary. Check the returned `actions` array before making a request. For example, the [deployment lifecycle](AGENT_DEPLOYMENT.md) is available to a permitted local operator. The current A2C caller filter excludes `agent.*`, package actions and machine log reads. A capability can appear with an empty list.
 
 ## Scope rule
+
+The ordinary A2C handshake and discovery response include the same `isolation` object. The workspace follows the named enrollment (`named_caller`) or the local operator (`operator`). A new session with the same token keeps that workspace. `per_agent_sandbox: false` means the device provides no separate execution sandbox for each agent. Treat a missing field on older devices as unknown. If the task requires isolated code execution, stop. [Isolation between agents](LIMITS.md#isolation-between-agents)
 
 The target scope is part of every discovery response. A Docker deployment normally exposes the container scope. Process, disk, service and network facts can therefore differ from the physical host. The agent must not describe a container observation as a host observation.
 

@@ -959,6 +959,83 @@ fn post_json(addr: &str, path: &str, token: &str, payload: &str) -> String {
 }
 
 #[test]
+fn discovery_distinguishes_guides_caller_access_and_execution_isolation() {
+    let root = temp_root();
+    std::env::set_var("USELESS_BIN", env!("CARGO_BIN_EXE_useless"));
+    let path = root.join("trusted/policy.json");
+    let mut policy: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    policy["actions"].as_array_mut().unwrap().extend(
+        [
+            "script.run",
+            "code.run",
+            "agent.deploy",
+            "caller.add",
+            "wifi.join",
+            "watch.rehearse",
+        ]
+        .map(serde_json::Value::from),
+    );
+    fs::write(&path, serde_json::to_vec(&policy).unwrap()).unwrap();
+    let runtime = Runtime::new(root.join("var"), root.join("trusted"));
+    runtime.init().unwrap();
+    runtime.boot().unwrap();
+    write_caller_hash(&root.join("var"), "caller-pass");
+    let addr = format!("127.0.0.1:{}", free_port());
+    let listen = addr.clone();
+    thread::spawn(move || {
+        let _ = web::run(runtime, &listen);
+    });
+    wait_http(&addr);
+    let body = |response: String| -> serde_json::Value {
+        assert!(response.starts_with("HTTP/1.1 200"));
+        serde_json::from_str(response.split_once("\r\n\r\n").unwrap().1).unwrap()
+    };
+    let card = body(get_auth(&addr, "/.well-known/agent-card.json", ""));
+    let token = json_token(&post_json(
+        &addr,
+        "/api/login",
+        "",
+        r#"{"passphrase":"caller-pass","caller":"reader"}"#,
+    ));
+    let acp = body(post_json(
+        &addr,
+        "/acp",
+        &token,
+        r#"{"jsonrpc":"2.0","id":3,"method":"initialize","params":{}}"#,
+    ));
+    let tools = body(get_auth(&addr, "/a2c/tools", &token));
+    let handshake = body(post_json(
+        &addr,
+        "/a2c",
+        &token,
+        r#"{"type":"HANDSHAKE","seq":1,"session_id":"reader"}"#,
+    ));
+    let baseline = &card["useless"]["direct_actions"];
+    assert_eq!(card["useless"]["tools_path"], "/a2c/tools");
+    assert_eq!(acp["result"]["useless"]["direct_actions"], *baseline);
+    let hints = baseline.as_array().unwrap();
+    assert!(hints.iter().any(|name| name == "file.read"));
+    for action in [
+        "script.run",
+        "code.run",
+        "agent.deploy",
+        "caller.add",
+        "wifi.join",
+        "watch.rehearse",
+    ] {
+        assert!(!hints.iter().any(|name| name == action), "{action}");
+    }
+    let available = handshake["direct_actions"].as_array().unwrap();
+    assert!(hints.iter().all(|name| available.contains(name)));
+    assert!(available.iter().any(|name| name == "watch.rehearse"));
+    assert!(!available.iter().any(|name| name == "wifi.join"));
+    assert_eq!(tools["isolation"], handshake["isolation"]);
+    assert_eq!(tools["isolation"]["workspace"], "named_caller");
+    assert_eq!(tools["isolation"]["per_agent_sandbox"], false);
+    useless_os::owner::stop(&useless_os::state::Home::new(root.join("var")));
+}
+
+#[test]
 fn web_protocol_isolates_callers_and_checks_sessions() {
     let root = temp_root();
     std::env::set_var("USELESS_BIN", env!("CARGO_BIN_EXE_useless"));
@@ -3114,6 +3191,7 @@ fn t47_console_shows_truthful_first_minutes() {
     assert!(status.contains(r#""evaluation_enabled":false"#));
     assert!(!root.join("var/evaluation.sqlite3").exists());
     let discovery = get_auth(&addr, "/a2c/tools", "");
+    assert!(discovery.contains(r#""workspace":"operator""#));
     assert!(discovery.contains("storage.files"));
     assert!(discovery.contains("agent.deployments"));
     assert!(!discovery.contains(r#""name":"agent.deploy""#));

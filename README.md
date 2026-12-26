@@ -17,7 +17,9 @@
   <a href="docs/EVALUATION.md">Evaluate</a>
 </p>
 
-**Useless OS gives an AI agent a Debian computer of its own.** It can keep files and memory between sessions, use a local model or a configured provider, and answer requests from other agents. You choose which actions the device permits.
+**Useless OS presents a Debian computer as an agent.** Another agent can delegate a task with A2A or call a permitted tool with A2C. Useless OS handles the OS details. You choose which actions the device permits. Direct tools work on Core without a model. Delegated reasoning needs a configured provider or a Local build.
+
+Give each external agent its own enrollment for separate files, history and task access. The current implementation provides [workspace isolation](docs/LIMITS.md#isolation-between-agents). Programs launched locally share the service account. Only run code you trust.
 
 On current `main`, agents can [discover the target and its capabilities](docs/DEBIAN_AGENT_API.md) before acting. The response identifies the host or container and lists the actions available to that caller. The [current status](docs/CURRENT_STATUS.md) separates this work from the published release.
 

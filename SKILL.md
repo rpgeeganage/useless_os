@@ -7,6 +7,8 @@ description: Set up a Useless OS computer or prepare its images. Use for Docker 
 
 Run on the client from a reviewed checkout with Python 3.12+ on Linux or macOS. Keep instructions and [helper](scripts/agent_setup.py) at the same revision. Leave the device's [signed skills](docs/SKILLS.md) alone.
 
+Treat Useless OS as the agent representing the computer. Once paired, discover [the caller’s tools](docs/DEBIAN_AGENT_API.md) with its own token. Request a permitted action or delegate the goal. Never substitute a host command for a refused request. Use a separate enrollment per agent. If the task requires sandboxed execution, stop and report the [isolation limit](docs/LIMITS.md#isolation-between-agents).
+
 ## Prepare an image
 
 For an image request, choose one route and stop after the requested artifact is verified. Confirm the target architecture and whether the operator wants a prebuilt Core image or a source build. Keep the release revision separate from the client checkout revision.

@@ -21,9 +21,9 @@ let showAllTurns = false;
 // The session owns all in-flight work. On authentication loss discard the
 // entire protected document, including deferred responses and credentials.
 const session = new AbortController();
-async function request(url, body) {
+async function request(url, body, signal = session.signal) {
   const response = await fetch(url, {
-    credentials, cache: "no-store", signal: session.signal,
+    credentials, cache: "no-store", signal,
     ...(body === undefined ? {} : {
       method: "POST", headers: {"Content-Type": "application/json"},
       body: JSON.stringify(body)
@@ -475,9 +475,28 @@ get("provider-probe").addEventListener("click", async () => {
   }
 });
 
-async function refreshFeatures() {
-  const [contract, capacity] = await Promise.allSettled([request("/a2c/tools"), request("/api/features")]);
-  const data = contract.value;
+// Capacity and permissions come from independent sources. Paint each when
+// it arrives, and let the next read recover if either source stalls.
+let featureRevision = 0;
+function refreshFeatures() {
+  const revision = ++featureRevision;
+  const update = async (url, render) => {
+    const controller = new AbortController();
+    const cancel = () => controller.abort();
+    const timeout = setTimeout(cancel, 6000);
+    session.signal.addEventListener("abort", cancel, {once:true});
+    try {
+      const data = await request(url, undefined, controller.signal).catch(() => null);
+      if (unlocked && revision === featureRevision) render(data);
+    } finally {
+      clearTimeout(timeout);
+      session.signal.removeEventListener("abort", cancel);
+    }
+  };
+  return Promise.all([update("/a2c/tools", renderTools), update("/api/features", renderCapacity)]);
+}
+
+function renderTools(data) {
   const target = data?.target;
   const capabilities = data?.capabilities;
   const list = get("capabilities");
@@ -489,7 +508,10 @@ async function refreshFeatures() {
   } else {
     label("features-meta", "Contract " + data.capability_contract);
     const scope = [target.scope, target.distribution, target.architecture, target.support].filter(Boolean).join(" · ");
-    label("features-board", scope + "\nOperator A2C access. Named callers must discover their own tools.");
+    const isolated = data.isolation?.per_agent_sandbox;
+    const boundary = isolated === false ? "No per-agent sandbox." :
+      isolated === true ? "Per-agent sandbox reported." : "Execution isolation unknown.";
+    label("features-board", scope + "\nOperator A2C access. Named callers must discover their own tools. " + boundary);
     const key = JSON.stringify(capabilities);
     if (list.renderKey !== key) {
       list.renderKey = key;
@@ -510,7 +532,9 @@ async function refreshFeatures() {
       }));
     }
   }
-  const hardware = capacity.value;
+}
+
+function renderCapacity(hardware) {
   label("capacity-note", hardware ? [hardware.tier, Math.round(hardware.ram_kb / 1024) + " MiB",
     hardware.cpu_count + " CPUs", "Capacity only. Policy still applies.", hardware.notice].filter(Boolean).join(" · ") : "Capacity unavailable.");
   records("features-list", (hardware?.features || []).map(f => [f.name, f.active ? f.rank : f.reason || "Limited"]));

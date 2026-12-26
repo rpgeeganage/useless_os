@@ -200,6 +200,19 @@ pub fn allows(policy: &Policy, action: &str) -> bool {
     reduced_actions(policy).iter().any(|item| item == action)
 }
 
+/// Public discovery is a hint, never a grant. Both the agent card and ACP
+/// advertise the same conservative A2C baseline, even to a local operator.
+pub(crate) fn discovery_actions(runtime: &Runtime, policy: &Policy) -> Vec<String> {
+    let mut actions = crate::rights::advertised(
+        &runtime.home,
+        policy,
+        crate::rights::Actor::RemoteBody,
+        crate::context::Origin::A2c,
+    );
+    actions.retain(|name| !needs_provisioning(name) && name != "watch.rehearse");
+    actions
+}
+
 pub fn mind_actions(policy: &Policy) -> Vec<String> {
     let mut actions: Vec<String> = policy
         .guest_subset()

@@ -18,6 +18,8 @@ Use a current `main` checkout to try the Debian capability contract, OpenClaw MC
 
 ## Current main work
 
+Useless OS represents the computer as an agent. Its public card advertises a conservative preview. Each named caller checks the tools available to its own credential. [Workspace separation](LIMITS.md#isolation-between-agents) applies to named protocol clients. There is no per-agent process sandbox.
+
 The bridge forwards permitted actions through authenticated A2C. A2C excludes [deployment actions](AGENT_DEPLOYMENT.md). A connected agent can prepare a manifest for the operator, who reviews and stages the executable locally. The executable runs with the service’s permissions. Useless OS provides no artifact verification or sandbox.
 
 The useful proof for this work is a read, a write, a readback and a trace showing the approved tool calls. A live OpenClaw Gateway run on your target configuration still needs to be performed. The earlier peer trial used a development stub and should not be described as a release-level OpenClaw certification.

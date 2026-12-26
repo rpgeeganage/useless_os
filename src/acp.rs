@@ -89,7 +89,8 @@ fn initialize(runtime: &Runtime) -> Value {
         "useless": {
             "mode": bundle.as_ref().map(|item| crate::provider::active_mode(&runtime.home, item)),
             "reasoning": bundle.as_ref().map(|item| crate::provider::status(&runtime.home, item)["reasoning"].clone()),
-            "direct_actions": bundle.as_ref().map(|item| item.policy.actions.clone())
+            "tools_path": "/a2c/tools",
+            "direct_actions": bundle.as_ref().map(|item| caller::discovery_actions(runtime, &item.policy))
         }
     })
 }

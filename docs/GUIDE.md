@@ -41,7 +41,7 @@ On current `main`, [start the listener](LEARN.md#3-start-the-device) and open th
 | Desktop | Open a URL on the device or request a capture. Close stops frame requests. A denied or unavailable source stays unavailable. |
 | Files | Browse the operator workspace. Select a text file for a read-only preview. Use **Refresh** to read it again. Named caller files stay in their own workspaces. |
 | Features | Expand an [A2C capability](DEBIAN_AGENT_API.md) to inspect advertised actions and limits for the operator’s A2C channel. A named caller must discover its own tools. Expand **Hardware capacity** for the separate machine assessment. |
-| Agents | Inspect the listener, protocol paths, named callers and permitted [local deployments](AGENT_DEPLOYMENT.md). Issue a token for a new name where offered. Revoking an enrollment ends its access. Approve pairing locally. |
+| Agents | Inspect the listener, protocol paths, named callers and permitted [local deployments](AGENT_DEPLOYMENT.md). Use one enrollment per agent for [separate workspaces](LIMITS.md#isolation-between-agents). Approve pairing locally. Revoking an enrollment ends its access. |
 | Device | Review provider settings, [evaluation collection](ONLINE_EVAL.md), guests, operator prompts and device facts. Collection is opt-in. |
 
 **Device online** means the status request succeeded. **Last seen** marks retained information after a failed refresh. The action profile compares permitted names and the guest limit against the standard profiles. Check the installed policy for filesystem, network and driver rules.

@@ -27,7 +27,7 @@ pub fn agent_card_for(runtime: &Runtime, base: &str, auth_required: bool) -> Val
         .unwrap_or_default();
     json!({
         "name": "Useless OS",
-        "description": "Agent-first appliance. External agents send a task to the owning mind. The body runs typed actions.",
+        "description": "Useless OS represents this computer as an agent. Delegate a task with a configured model or discover permitted tools at /a2c/tools. Skills describe workflows. Each action needs permission.",
         "version": env!("CARGO_PKG_VERSION"),
         "supportedInterfaces": [
             {
@@ -56,7 +56,8 @@ pub fn agent_card_for(runtime: &Runtime, base: &str, auth_required: bool) -> Val
             "capacity": crate::capacity::notice(&runtime.home),
             "mode": bundle.as_ref().map(|item| crate::provider::active_mode(&runtime.home, item)),
             "reasoning": bundle.as_ref().map(|item| crate::provider::status(&runtime.home, item)["reasoning"].clone()),
-            "direct_actions": bundle.as_ref().map(|item| item.policy.actions.clone())
+            "tools_path": "/a2c/tools",
+            "direct_actions": bundle.as_ref().map(|item| caller::discovery_actions(runtime, &item.policy))
         }
     })
 }

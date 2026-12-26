@@ -42,7 +42,7 @@ A human reviewer should see two denied attempts and an explicit gap after 09:15.
 
 ## Not implemented
 
-- A replacement kernel, full graphical desktop, interactive remote shell, MCP server or independent guest model. Debian provides the machine environment.
+- A replacement kernel, full graphical desktop, interactive remote shell, built-in network MCP service or independent guest model. Debian provides the machine environment. The experimental [OpenClaw bridge](OPENCLAW.md) is a separate stdio program.
 - A separate guest kernel or a general sandbox for the resident agent. A Flipper Zero is an attached companion.
 - Guaranteed interruption of an active owner turn. An A2A task-state change cannot prove a running action stopped. ACP refuses cancellation while busy.
 - Automatic enrollment from a phone or remote trusted source. Startup uses the local signed directory.
@@ -53,6 +53,20 @@ A human reviewer should see two denied attempts and an explicit gap after 09:15.
 An ARM64 Core ISO and VM disk from `015c90d` reached public discovery under QEMU. Serial login on that ISO failed because the appliance accounts were locked. After the builder repair, rebuilt Core images opened a local `operator` serial login, enrolled ISO callers without GRUB intervention, kept a file across disk restart, and booted x86-64 EFI under QEMU TCG. Physical Pi boot is a later stage and stays unverified. Earlier development notes also describe a local SMTP sink, a Wi-Fi scan, a camera test and a warm Qwen turn. Those observations belong to their original builds. Consult [the verification record](RELEASE_READINESS.md) before attributing any of them to a current checkout.
 
 A live Wi-Fi join, public mail delivery, physical x86 boot, encrypted-memory recovery across device boot and physical Flipper operations need their own evidence. Physical Pi boot is a later stage. With the Flipper USB CLI open, HID can report `sent: false`. The NFC presentation path does not demonstrate a physical card write.
+
+## Isolation between agents
+
+The unit of separation for protocol clients is the **enrollment**. Give each agent a separate named credential. Use the same enrollment to reconnect to its saved work.
+
+| Path | What the runtime separates | What stays shared |
+| --- | --- | --- |
+| Named A2A, ACP and A2C clients | Workspace and caller-owned task or session access. Conversation history is scoped by caller and protocol. | The device, its capacity and the configured model. Two clients with the same token share access. |
+| Built-in guests | A guest workspace, history and a reduced action set. | The underlying operating system and service account. |
+| Local agent or service deployment | A working directory and a deployment record. | The program has the service account’s OS permissions. Its working directory does not confine it. |
+
+Check the [discovery response](DEBIAN_AGENT_API.md#scope-rule) before assigning work. A container can enclose the entire appliance while all its agents still share that container. Do not run untrusted executables or put mutually untrusted tenants on one appliance. A workload that needs a dedicated sandbox must use a separately isolated environment.
+
+For a concrete check, pair two callers, write a report as the first, reconnect and retrieve it. Verify that the second cannot read the report or access the first caller’s task, and that revocation ends access. This exercises [protocol enforcement](TEST.md). It cannot demonstrate process isolation.
 
 ## Security notes for this experiment
 

@@ -47,8 +47,21 @@ async function test() {
       await el("#tab-"+id+"[aria-pressed=true]").waitFor();
       if (id !== "talk") await el("#panel-"+id).waitFor();
     };
-    await page.goto("http://" + addr + "/?tab=features");
-    await el("#capabilities summary").first().waitFor();
+    // Hold the capacity request to ensure it cannot block permission discovery.
+    let resumeCapacity;
+    const delayedCapacity = new Promise(resolve => {resumeCapacity = resolve;});
+    await page.route("**/api/features", async route => {
+      await delayedCapacity;
+      await route.continue();
+    }, {times:1});
+    try {
+      await page.goto("http://" + addr + "/?tab=features");
+      await el("#capabilities summary").first().waitFor();
+      assert.match(await el("#features-board").innerText(),/No per-agent sandbox/);
+    } finally {
+      resumeCapacity();
+    }
+    await el("#features-list li").first().waitFor({state:"attached"});
     await el("#device-state").filter({hasText:"Device online"}).waitFor();
     assert.match(await el("#features-board").innerText(),/Operator A2C/);
     assert.match(await el("#capabilities summary").filter({hasText:"agent.deployments"}).innerText(),/Policy denied/);

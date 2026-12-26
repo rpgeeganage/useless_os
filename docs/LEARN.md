@@ -101,6 +101,8 @@ curl -fsS http://127.0.0.1:8787/.well-known/agent-card.json
 
 Check `auth_required`. These public routes tell you where to connect. The operator logs in through `POST /api/login` and gets an HttpOnly `useless_web` cookie and token. The client uses its own named bearer token. Supplying a caller name at login can rotate that enrollment's token, so use the token you just issued.
 
+The card describes Useless OS as an agent. Its installed skills are guides. For a specific agent, use its own token with [`GET /a2c/tools`](DEBIAN_AGENT_API.md). Check workspace scope, permitted tools and backend availability. A new session does not separate two agents using the same enrollment.
+
 ### A2C · use a typed action
 
 Try reading the clock without asking the model. This example prompts for a named token and uses the standard Python library. Each new operation has its own ID.
