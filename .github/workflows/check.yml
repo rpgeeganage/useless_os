@@ -64,6 +64,7 @@ jobs:
           python3 -B -m unittest discover -s tests -p 'test_docs.py' -v
           python3 -B -m unittest discover -s tests -p 'test_agent_setup.py' -v
           python3 -B -m unittest discover -s tests -p 'test_openclaw_mcp.py' -v
+          python3 -B -m unittest discover -s tests -p 'test_factory.py' -v
           python3 -B scripts/check_docs.py
 
       - name: Run demo dry runs

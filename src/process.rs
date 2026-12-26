@@ -15,10 +15,31 @@ pub fn run_capped(
 }
 
 pub(crate) fn run_with_input(
+    command: Command,
+    timeout: Duration,
+    cap: usize,
+    stdin: Stdio,
+) -> Result<String, String> {
+    capture(command, timeout, cap, stdin, false)
+}
+
+// Job checks must compare actual stdout, including the empty string. Never
+// replace it with a human diagnostic or a prefix of a larger result.
+pub(crate) fn worker_output(
+    command: Command,
+    timeout: Duration,
+    cap: usize,
+    stdin: Stdio,
+) -> Result<String, String> {
+    capture(command, timeout, cap, stdin, true)
+}
+
+fn capture(
     mut command: Command,
     timeout: Duration,
     cap: usize,
     stdin: Stdio,
+    worker: bool,
 ) -> Result<String, String> {
     command
         .stdin(stdin)
@@ -70,7 +91,14 @@ pub(crate) fn run_with_input(
     }
     let _ = out_thread.join();
     let _ = err_thread.join();
-    let mut text = String::from_utf8_lossy(&out_buf.lock().unwrap()).to_string();
+    let stdout = out_buf.lock().unwrap();
+    if worker && status.success() {
+        if stdout.len() > cap {
+            return Err("worker_output_too_large".into());
+        }
+        return String::from_utf8(stdout.clone()).map_err(|_| "invalid_worker_utf8".into());
+    }
+    let mut text = String::from_utf8_lossy(&stdout).to_string();
     let err_guard = err_buf.lock().unwrap();
     let err = String::from_utf8_lossy(&err_guard);
     if !err.trim().is_empty() {

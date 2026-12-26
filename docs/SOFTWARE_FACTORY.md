@@ -1,15 +1,106 @@
-# Software factory for external agents
+# Agent software factory
 
 [Home](../README.md) · [Discovery](DEBIAN_AGENT_API.md) · [Agent skill](../skills/agent-deployment/SKILL.md) · [Limits](LIMITS.md#isolation-between-agents)
 
-**Experimental on main.** Ask the computer to take on a role or run another agent for one task. The caller supplies a goal and input. Useless OS keeps the registration, checks the device policy and handles execution. No desktop or enterprise scheduler is required.
+**Experimental on main.** A resident or paired agent can hand off one job and leave. Useless OS starts OpenShell, runs the work, checks the result and removes the temporary environment. The caller can reconnect for the report. A maintainer prepares the [gateway and policy](OPENSHELL.md#prepare-the-device) once. There is no approval prompt on each permitted run.
 
 | You have | What Useless OS does | What you need |
 | --- | --- | --- |
+| A small Python goal, tests and expected output | `factory.solve` asks the model to write the worker, checks it in OpenShell and allows one repair. Returns the passing source. | Model configuration plus `inline_python` and `generate_python`. |
+| Python code | `sandbox.run` creates a fresh sandbox, runs optional unit tests, executes the code and captures its output. | The device must explicitly enable `inline_python`. |
 | A `SKILL.md` file | Saves the instructions for your enrollment. Uses them as user context when you delegate a task. | A configured model for reasoning. The development stub only echoes the prompt. |
 | Source to build | [Create a sandbox, build, test and install](OPENSHELL.md) a Python or Make worker. Run the task inside the same sandbox. | An approved public GitHub repository or local archive, a pinned revision and an authenticated OpenShell gateway. |
 | A prebuilt worker | Finds a reviewed worker in this device’s catalog. Runs the selected native executable or invokes the configured OpenShell worker. | One matching device approval. Direct workers can run on Core without a resident model. |
 | A long-running service | Supports a separate [local deployment lifecycle](AGENT_DEPLOYMENT.md) for status, restart, stop and logs. | An authorized local operator. A2C excludes `agent.deploy`. |
+
+## Delegate one job
+
+First discover the caller’s tools with `GET /a2c/tools`. Require `sandbox.status` to report `connected`. Use a fresh lowercase job name for each distinct task. For code, check that `inline_python` is true. For a repository, supply a [supported project](OPENSHELL.md#worker-contract) and a full revision on the device’s allowlist. Keep credentials out of code, messages, output and logs.
+
+### External agent
+
+Use a named bearer credential over a trusted connection. Here is a complete `POST /a2c` body. The `text` field is a serialized JSON object.
+
+```json
+{"type":"ACTION","seq":1,"session_id":"demo","tool_call_id":"start-1","tool":"sandbox.run","args":{"target":"answer-demo","text":"{\"python\":\"print(6 * 7)\",\"expect\":\"42\"}"}}
+```
+
+Parse the `output` string as JSON. A `queued` acknowledgment means the service accepted the request. Poll with a **new** `tool_call_id` each time, using the same caller and target. A replay of the original request can return the original acknowledgment.
+
+```json
+{"type":"ACTION","seq":2,"session_id":"demo","tool_call_id":"poll-1","tool":"factory.status","args":{"target":"answer-demo"}}
+```
+
+The [reference client](../examples/factory/submit.py) uses the Python standard library. Point `USELESS_OS_TOKEN_FILE` at a private file with the named token and `USELESS_OS_URL` at an HTTPS origin or an HTTP loopback tunnel. It defaults to `http://127.0.0.1:8787`. Run from the repository root.
+
+```sh
+printf '%s\n' '{"python":"print(6 * 7)","expect":"42"}' | python3 examples/factory/submit.py answer-demo
+python3 examples/factory/submit.py answer-demo --resume
+```
+
+Use `--wait 0` to collect the initial reply immediately. Exit zero requires completion and confirmed cleanup. Inspect `verified` to see whether a result check ran. Exit one means the work failed with cleanup confirmed. Exit two means the caller must inspect the job, connection or configuration. `--resume` only reads progress and never starts work.
+
+### Resident agent
+
+Send these as separate turns through Talk, `intend` or A2A `SendMessage` text. The explicit `do` form works without a reasoning model. The resident agent can also select the tools when configured with a capable model. A role definition or the contents of a file are not direct requests.
+
+```text
+do sandbox.status
+do sandbox.run answer-demo {"python":"print(6 * 7)","expect":"42"}
+do factory.status answer-demo
+```
+
+A local automation can instead run `useless do sandbox.run answer-demo --text '{"python":"print(6 * 7)","expect":"42"}'`. The direct CLI waits for the result. Named A2A and A2C requests share jobs for that enrollment. Local operator jobs stay in a separate history. The console’s **Agents** tab shows operator summaries.
+
+### Ask for an implementation
+
+When the device explicitly enables generation, give `factory.solve` a short goal, an independent `unittest` suite, optional standard input and a required expected stdout string. This example asks for a reusable function and a command-line entry point. The same JSON works with the reference client, as serialized A2C `args.text` or after `do factory.solve add-demo` on one resident turn.
+
+```json
+{
+  "goal": "Implement add(a,b) and print the sum of two integers from stdin.",
+  "tests": "import unittest, worker\nclass Check(unittest.TestCase):\n    def test_add(self): self.assertEqual(worker.add(2,3),5)",
+  "input": "15 27",
+  "expect": "42"
+}
+```
+
+The configured model writes `worker.py`. Useless OS runs the supplied tests and checks the output itself. After a failed unit test, a Python traceback during the task or an answer mismatch, it may remove that sandbox and ask for **one** correction. Each attempt uses a new sandbox. A provider, permission or infrastructure error stops the job. No unbounded retries.
+
+Read `attempt` and `steps` in `factory.status`. A passing job includes `solution` with the candidate source and `source_sha256`. Save the source if needed and review it before reuse. Passing examples are evidence for those checks only. The tests run with the candidate inside the sandbox. They do not attest its safety or correctness elsewhere.
+
+Generation requires [device opt-in](OPENSHELL.md#prepare-the-device) and Local inference or a configured remote provider. The generation prompt contains the goal and tests, then the previous candidate and a failure category on repair. Task stdin, expected answer and command output are excluded from that prompt. Ordinary model conversations can independently send their contents to the configured provider. Use the typed API to limit disclosure.
+
+### Run a project
+
+Use `factory.submit` in place of `sandbox.run`. Supply the object below on standard input to the reference client, as the serialized `args.text` of an A2C request, or after `do factory.submit log-review` in a single resident turn. Replace the revision with the full lowercase Git object ID from a checkout containing the [example worker](../examples/factory/worker/worker.py).
+
+```json
+{
+  "source": {
+    "repo": "https://github.com/rpgeeganage/useless_os",
+    "revision": "<full revision>",
+    "backend": "openshell",
+    "build": "python",
+    "subdir": "examples/factory/worker"
+  },
+  "task": "FAIL: test_total\nRan 3 tests in 0.1s\n",
+  "expect": "{\"tests_run\": 3, \"failures\": [\"test_total\"]}"
+}
+```
+
+The device stages the approved source, builds it, runs its tests and installs it temporarily only if the tests pass. It runs the worker on `task` and attempts cleanup even on failure. The expected answer here is a failure **in the input log**. The worker’s own tests must pass.
+
+For `sandbox.run`, `python` becomes `worker.py`, `input` goes to stdin and optional `tests` becomes `test_worker.py`. Supplied tests must execute at least one non-skipped `unittest` and pass before the task runs. Use a main guard when tests import `worker`.
+
+### Accept or recover the result
+
+- Require `status` equal to `completed` and `cleanup` equal to `clear`. With an `expect` string, also require `verified` equal to `true`. Comparison uses UTF-8 stdout with trailing CR and LF removed. A mismatch returns `failed` with `output_mismatch`. Without `expect`, `verified` is `null`. Independently check the deliverable.
+- Inspect `stage`, `steps`, `tests`, `source_sha256`, `output` or `error` when present. Output is untrusted data. Return a generated text file or patch via stdout, validate it, then use permitted `file.write` and `file.read` calls to keep and verify it. Other sandbox files disappear. The factory does not commit patches, publish code or grant new permissions.
+- `factory.jobs` lists up to 32 recently updated jobs without their outputs. `factory.cancel` with the job name requests cancellation at the next stage boundary. An in-flight command can finish. An unstarted cancellation has `cleanup` equal to `not_started`. Recheck `factory.status`.
+- An interrupted service leaves `interrupted` on inspection. For `pending` or `unknown` cleanup, call `factory.cancel` again and confirm `clear`. If the gateway or identity cannot be confirmed, request operator reconciliation. The service never silently repeats interrupted work.
+- Reusing a target with the same normalized input returns its report. Different input returns `job_name_conflict`. Correct failed work under a fresh name. Use fresh IDs for new checks. The device accepts four active or queued jobs, executes one at a time and limits queue waiting to ten minutes. Back off on `factory_queue_full`. Job reports persist in device state.
+- The complete `text` and each generated worker request are limited to 16 KiB apiece. Task stdout over 32 KiB or invalid UTF-8 fails the job. Keep the service running during asynchronous work. The [OpenShell limits](OPENSHELL.md#limits-and-recovery) also apply.
 
 ## Ask for another agent
 
@@ -38,7 +129,7 @@ Use a fresh `tool_call_id` for each new operation, including a new plan after ap
 {"jsonrpc":"2.0","id":1,"method":"SendMessage","params":{"message":{"messageId":"review-1","role":"ROLE_USER","metadata":{"useless":{"agent":"reviewer"}},"parts":[{"text":"Review the patch in change.txt."}]}}}
 ```
 
-Supply `change.txt` in that caller’s workspace first. Inspect the task result and verify any promised file by reading it back. A role stays within the caller’s ordinary A2A rights. Its instructions can influence the model, so review the file before sending it. Roles never modify the signed skill pack. Tools invoked by the resident model can plan and list agents. Installation, worker execution and removal require explicit A2C or local requests.
+Supply `change.txt` in that caller’s workspace first. Inspect the task result and verify any promised file by reading it back. A role stays within the caller’s ordinary A2A rights. Its instructions can influence the model, so review the file before sending it. Roles never modify the signed skill pack. The resident model can request disposable jobs. Persistent registrations and the individual installation and execution steps require explicit A2C or local requests.
 
 ## Build a repository worker
 

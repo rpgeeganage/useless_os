@@ -695,6 +695,8 @@ fn agent_channel(session: &Session, request: &Request) -> Value {
             .collect::<Vec<_>>()
     });
     json!({
+        "factory_jobs": allows("factory.jobs").then(||fact(session,"factory.jobs")["jobs"].clone()),
+        "factory_access": allows("factory.jobs"),
         "deployments": summaries,
         "deployment_access": allows("agent.list"),
         "can_issue": allows("caller.add"),

@@ -52,7 +52,12 @@ pub(super) struct Project {
 struct Config {
     gateway: String,
     image: String,
+    #[serde(default)]
     repositories: Vec<String>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    inline_python: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    generate_python: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -79,6 +84,10 @@ enum Phase {
     Removing,
 }
 
+fn is_false(flag: &bool) -> bool {
+    !*flag
+}
+
 fn config(home: &Home) -> Result<Config, String> {
     let file = paths::open_read(&home.root, Path::new("factory/openshell.json"))
         .map_err(|_| "openshell_not_configured")?;
@@ -88,7 +97,8 @@ fn config(home: &Home) -> Result<Config, String> {
         || cfg.image.is_empty()
         || cfg.image.starts_with('-')
         || cfg.image.contains(char::is_whitespace)
-        || cfg.repositories.is_empty()
+        || (cfg.repositories.is_empty() && !cfg.inline_python)
+        || (cfg.generate_python && !cfg.inline_python)
     {
         return Err("invalid_openshell_config".into());
     }
@@ -467,8 +477,9 @@ pub(super) fn execute(
                 }
             }
         }
-        let status = match config(home) {
-            Err(reason) => reason,
+        let config = config(home);
+        let status = match &config {
+            Err(reason) => reason.clone(),
             Ok(_) if super::openshell().is_none() => "openshell_cli_missing".into(),
             Ok(cfg) => Gateway(&cfg.gateway)
                 .check()
@@ -476,7 +487,8 @@ pub(super) fn execute(
                 .unwrap_or_else(|| "connected".into()),
         };
         return Ok(
-            json!({"backend":"openshell","status":status,"build":["python","make"],
+            json!({"backend":"openshell","status":status,"build":["python","make"],"inline_python":config.as_ref().is_ok_and(|c|c.inline_python),
+             "generate_python":config.as_ref().is_ok_and(|c|c.generate_python),"model_mode":crate::provider::active_mode(home,bundle),
              "projects":projects,"next":"factory.plan","native_fallback":false}),
         );
     }
@@ -523,7 +535,7 @@ pub(super) fn execute(
             env.project = Some(project.clone());
             env.phase = Phase::Building;
             env.save(&path)?;
-            gw.upload(&env.sandbox, &archive)
+            gw.upload(&env.sandbox, &archive, "/workspace/source.tar.gz")
                 .and_then(|_| {
                     gw.exec(
                         &env.sandbox,
@@ -587,6 +599,86 @@ pub(super) fn execute(
     Ok(result)
 }
 
+pub(super) fn generation_enabled(home: &Home, check_gateway: bool) -> Result<(), String> {
+    let cfg = config(home)?;
+    if !cfg.generate_python || !cfg.inline_python {
+        return Err("generation_disabled".into());
+    }
+    if check_gateway {
+        Gateway(&cfg.gateway).check()?;
+    }
+    Ok(())
+}
+
+pub(super) fn validate_job(
+    home: &Home,
+    bundle: &Bundle,
+    source: Option<&Project>,
+) -> Result<(), String> {
+    let cfg = config(home)?;
+    if let Some(project) = source {
+        project.validate(home, &cfg, bundle)?;
+    } else if !cfg.inline_python {
+        return Err("inline_python_disabled".into());
+    }
+    if super::openshell().is_none() {
+        return Err("openshell_cli_missing".into());
+    }
+    Ok(())
+}
+
+// Inline code is data until OpenShell executes it. The client chooses neither
+// a path, a gateway identity, nor an interpreter on the host.
+pub(super) fn python(
+    home: &Home,
+    dir: &Path,
+    name: &str,
+    stage: &str,
+    req: &super::jobs::Python,
+) -> Result<String, String> {
+    let (code, tests, input) = (
+        req.python.as_str(),
+        req.tests.as_deref(),
+        req.input.as_str(),
+    );
+    let cfg = config(home)?;
+    if !cfg.inline_python {
+        return Err("inline_python_disabled".into());
+    }
+    let env = read(&state_path(dir, name)?)?;
+    env.verify(&cfg)?;
+    if env.phase != Phase::Empty {
+        return Err("fresh_sandbox_required".into());
+    }
+    let gw = Gateway(&env.gateway);
+    match stage {
+        "upload" => {
+            let temp = tempfile::tempdir().map_err(error)?;
+            for (file, data) in [("worker.py", Some(code)), ("test_worker.py", tests)] {
+                if let Some(text) = data {
+                    let path = temp.path().join(file);
+                    fs::write(&path, text).map_err(error)?;
+                    gw.upload(&env.sandbox, &path, &format!("{ROOT}/{file}"))?;
+                }
+            }
+            Ok("uploaded".into())
+        }
+        "test" => gw.exec(
+            &env.sandbox,
+            ROOT,
+            &["python3", "-E", "-s", "-c", PYTHON_TEST],
+            None,
+        ),
+        "run" => gw.exec(
+            &env.sandbox,
+            ROOT,
+            &["python3", "-E", "-s", "worker.py"],
+            Some(input),
+        ),
+        _ => Err("invalid_python_stage".into()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -597,6 +689,8 @@ mod tests {
             gateway: "local".into(),
             image: "reviewed-image".into(),
             repositories: vec!["local:example".into()],
+            inline_python: false,
+            generate_python: false,
         };
         assert!(cfg.approves("local:example"));
         assert!(!cfg.approves("https://github.com/owner/project"));

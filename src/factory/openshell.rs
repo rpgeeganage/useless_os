@@ -132,7 +132,7 @@ impl Gateway<'_> {
         Ok(false)
     }
 
-    pub fn upload(&self, name: &str, source: &Path) -> Result<(), String> {
+    pub fn upload(&self, name: &str, source: &Path, destination: &str) -> Result<(), String> {
         self.invoke(
             &[
                 "sandbox",
@@ -140,7 +140,7 @@ impl Gateway<'_> {
                 "--no-git-ignore",
                 name,
                 source.to_str().ok_or("invalid_source_path")?,
-                "/workspace/source.tar.gz",
+                destination,
             ],
             60,
             MAX_TEXT,
@@ -180,6 +180,11 @@ impl Gateway<'_> {
         } else {
             Stdio::null()
         };
-        crate::process::run_with_input(cmd, Duration::from_secs(timeout + 5), OUTPUT, stdin)
+        let run = if task.is_some() {
+            crate::process::worker_output
+        } else {
+            crate::process::run_with_input
+        };
+        run(cmd, Duration::from_secs(timeout + 5), OUTPUT, stdin)
     }
 }

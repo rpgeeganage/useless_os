@@ -1,7 +1,9 @@
 //! Agent-facing installation. A role is caller-supplied task context. Executable
 //! authority comes from device approvals, outside all caller workspaces.
+mod jobs;
 mod managed;
 mod openshell;
+mod solve;
 use crate::{bundle::Bundle, caller, paths, runtime::Runtime, state::Home};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -14,6 +16,11 @@ use std::time::Duration;
 
 pub const ACTIONS: &[&str] = &[
     "factory.plan",
+    "factory.solve",
+    "factory.submit",
+    "factory.status",
+    "factory.jobs",
+    "factory.cancel",
     "factory.install",
     "factory.list",
     "factory.build",
@@ -22,12 +29,32 @@ pub const ACTIONS: &[&str] = &[
     "factory.remove",
 ];
 
-pub const SANDBOX_ACTIONS: &[&str] = &["sandbox.status", "sandbox.create", "sandbox.remove"];
+pub const SANDBOX_ACTIONS: &[&str] = &[
+    "sandbox.status",
+    "sandbox.create",
+    "sandbox.remove",
+    "sandbox.run",
+];
+
+// A model can delegate a disposable job while the device retains control
+// of the individual build, deployment and cleanup operations.
+pub(crate) const DELEGATED: &[&str] = &[
+    "factory.solve",
+    "factory.submit",
+    "factory.status",
+    "factory.jobs",
+    "factory.cancel",
+    "sandbox.run",
+];
 
 pub(crate) fn mutates(action: &str) -> bool {
     matches!(
         action,
         "factory.install"
+            | "factory.solve"
+            | "factory.submit"
+            | "factory.cancel"
+            | "sandbox.run"
             | "factory.run"
             | "factory.remove"
             | "factory.build"
@@ -313,6 +340,12 @@ pub(crate) fn execute(
     if text.len() > MAX_TEXT {
         return Err("factory input exceeds 16 KiB".into());
     }
+    if DELEGATED.contains(&action) {
+        return jobs::execute(home, bundle, &dir, action, target, text).map(|v| v.to_string());
+    }
+    if mutates(action) && target.is_some_and(jobs::reserved) {
+        return Err("reserved_job_sandbox".into());
+    }
     let _guard = if mutates(action) {
         // The web listener and direct CLI can share the same device home.
         let lock = paths::open_append(&home.root, Path::new("factory.lock"))?;
@@ -322,8 +355,20 @@ pub(crate) fn execute(
     } else {
         None
     };
+    step(home, bundle, &dir, action, target, text)
+}
+
+// The caller holds factory.lock for any mutation, including a whole job.
+fn step(
+    home: &Home,
+    bundle: &Bundle,
+    dir: &Path,
+    action: &str,
+    target: Option<&str>,
+    text: &str,
+) -> Result<String, String> {
     if SANDBOX_ACTIONS.contains(&action) || matches!(action, "factory.build" | "factory.test") {
-        return managed::execute(home, bundle, &dir, action, target, text).map(|v| v.to_string());
+        return managed::execute(home, bundle, dir, action, target, text).map(|v| v.to_string());
     }
     if action == "factory.plan" && text.trim().is_empty() {
         return Ok(json!({"status":"source_required","message":"Show me a SKILL.md file or a repository.",
@@ -334,10 +379,15 @@ pub(crate) fn execute(
             "openshell_cli_present":openshell().is_some(),"native_sandbox":false,
             "requires_catalog_approval":"prebuilt workers","sandbox":"Call sandbox.status to check the gateway. Managed builds require a device-approved repository.",
             "project":{"repo":"https://github.com/owner/project","revision":"full commit ID","backend":"openshell","build":"python"},
+            "autonomous":{"factory.solve":"When generate_python is enabled, supply goal, unittest tests, expect and optional input. Returns checked Python source after up to two attempts.",
+            "factory.submit":"Supply a unique job target and JSON text with source (the project above), task, and optional expect. The device builds, tests, runs, and cleans up.",
+            "sandbox.run":"With inline Python enabled, supply a unique target and JSON text with python, optional input, tests, and expect.",
+            "example":{"tool":"sandbox.run","args":{"target":"answer-demo","text":json!({"python":"print(6 * 7)","expect":"42"}).to_string()}},
+            "poll":"Call factory.status with the same target and a fresh call ID. Use factory.cancel to request cleanup."},
             "steps":["sandbox.create","factory.build","factory.test","factory.install","factory.run","factory.remove","sandbox.remove"]}).to_string());
     }
     if action == "factory.list" {
-        return Ok(json!({"agents":list(&dir)?}).to_string());
+        return Ok(json!({"agents":list(dir)?}).to_string());
     }
     let name = name_of(target)?;
     if action == "factory.plan" {
@@ -345,7 +395,7 @@ pub(crate) fn execute(
             return Ok(lookup(home, name, &query.repo).to_string());
         }
     }
-    let record = paths::confined_join(&dir, Path::new(&format!("{name}.json")))?;
+    let record = paths::confined_join(dir, Path::new(&format!("{name}.json")))?;
     let response = match action {
         "factory.plan" | "factory.install" => {
             let (mut result, install) = plan(home, bundle, name, text)?;
@@ -353,11 +403,11 @@ pub(crate) fn execute(
                 result["status"] = json!("already_installed");
                 result["next"] = json!("factory.list");
             } else if let (Some(agent), "factory.install") = (install, action) {
-                if list(&dir)?.len() >= MAX_AGENTS {
+                if list(dir)?.len() >= MAX_AGENTS {
                     return Err("remove an agent before installing another".into());
                 }
-                fs::create_dir_all(&dir).map_err(error)?;
-                let mut file = tempfile::NamedTempFile::new_in(&dir).map_err(error)?;
+                fs::create_dir_all(dir).map_err(error)?;
+                let mut file = tempfile::NamedTempFile::new_in(dir).map_err(error)?;
                 serde_json::to_writer(&mut file, &agent).map_err(error)?;
                 file.persist_noclobber(record).map_err(error)?;
                 result["status"] = json!("installed");
@@ -371,7 +421,7 @@ pub(crate) fn execute(
         }
         "factory.run" if text.trim().is_empty() => return Err("supply task text".into()),
         "factory.run" => {
-            let installed = load(&dir, name)?;
+            let installed = load(dir, name)?;
             match installed.source {
                 Source::Role { .. } => {
                     json!({"status":"delegation_required","next":"SendMessage","path":"/a2a",
@@ -379,7 +429,7 @@ pub(crate) fn execute(
                 }
                 Source::Project(ref project) => managed::run(
                     home,
-                    &dir,
+                    dir,
                     name,
                     project,
                     installed.approval.as_deref(),

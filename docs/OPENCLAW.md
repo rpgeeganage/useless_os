@@ -17,6 +17,10 @@ action to an MCP tool, and forwards calls through the authenticated A2C
 handshake and action protocol. It does not execute a shell and does not expose
 actions that the Useless OS caller cannot use.
 
+## Delegate a factory job
+
+If the paired catalog includes them, use `useless_os__sandbox_status` and `useless_os__factory_submit` for an approved project. `useless_os__sandbox_run` requires explicit inline Python opt-in. `useless_os__factory_solve` also needs model generation enabled. Read `useless_os__factory_status` with the same target. Follow the [job contract](SOFTWARE_FACTORY.md#delegate-one-job). The bridge forwards these calls. OpenShell runs on the configured gateway.
+
 ## What this proves
 
 The test checks whether a real OpenClaw Gateway can use Useless OS as its Debian

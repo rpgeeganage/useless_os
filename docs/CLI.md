@@ -137,6 +137,12 @@ These tables describe the development policy's action names. The [bench list](PO
 | `agent.stop` | deployment name | — | Sends `SIGTERM` to the recorded runtime |
 | `agent.restart` | deployment name | — | Restarts the saved manifest |
 | `agent.remove` | deployment name | — | Stops and removes the deployment record |
+| `factory.solve` | job name | JSON with `goal`, `tests`, `expect` and optional `input` | [Generate and check Python](SOFTWARE_FACTORY.md#ask-for-an-implementation) with at most one repair |
+| `factory.submit` | job name | JSON with `source`, `task` and optional `expect` | [Build, test, run and clean up](SOFTWARE_FACTORY.md#delegate-one-job) in OpenShell |
+| `sandbox.run` | job name | JSON with `python` and optional `input`, `tests` and `expect` | Run Python in a fresh sandbox when enabled |
+| `factory.status` | job name | — | Read progress, results and cleanup |
+| `factory.jobs` | — | — | List up to 32 recently updated jobs for this caller |
+| `factory.cancel` | job name | — | Request cancellation between stages or retry cleanup |
 | `sandbox.status` | optional name | — | Check the authenticated OpenShell gateway or a [managed build](SOFTWARE_FACTORY.md) |
 | `sandbox.create` | project name | — | Allocate a fresh sandbox under the device policy |
 | `factory.build` | project name | source JSON | Stage a pinned repository and build inside its sandbox |
@@ -353,6 +359,12 @@ Inspect the preview ID. The preview stores a plan and leaves the report unwritte
 | `agent.stop` | `stopped <name>` |
 | `agent.restart` | `restarted <name> pid <pid>` |
 | `agent.remove` | `removed <name>` |
+| `factory.solve` | Job report with attempt count and `solution` source on success |
+| `factory.submit` | JSON job report. Direct CLI waits for the result. Service calls normally return `queued`. |
+| `sandbox.run` | Same job report as `factory.submit` |
+| `factory.status` | JSON with `status`, `stage`, `steps`, `verified`, `cleanup` and any output or error |
+| `factory.jobs` | JSON with a `jobs` array of recent summaries |
+| `factory.cancel` | `cancellation_requested` or a terminal job report |
 | `sandbox.status` | Gateway status or managed project phase and source digest |
 | `sandbox.create` | JSON with provisioning outcome and next step |
 | `factory.build` | JSON with build result, source digest and bounded output |

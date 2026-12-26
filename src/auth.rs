@@ -371,6 +371,10 @@ pub fn named_token(home: &Home, offered: &str) -> bool {
     enrollment_id(home, offered).is_some()
 }
 
+pub(crate) fn active_enrollment(home: &Home, id: &str) -> bool {
+    load_records(home).values().any(|record| record.id == id)
+}
+
 pub fn provisioning_for(home: &Home, account_id: &str) -> bool {
     load_records(home)
         .values()

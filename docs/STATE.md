@@ -76,6 +76,18 @@ All paths below are relative to the home. Some appear only after a specific feat
 | `guests.json` | guest actions | Guest name, pid, alive flag, and job |
 | `audit.jsonl` | Gate | Structured request and decision records. A write can produce multiple lines. |
 
+### Software factory
+
+| Path | Created by | Contents |
+| --- | --- | --- |
+| `factory/openshell.json` | Maintainer | Gateway registration name, image, approved repositories and opt-ins. OpenShell keeps its credentials separately. |
+| `factory/catalog/` and `factory/sources/` | Maintainer | Reviewed prebuilt artifacts and local Git archives. Keep these outside caller workspaces. |
+| `factory/installed/<scope>/` | Factory | Role and worker registrations, managed sandbox identity and build state. The scope is `operator` or `caller-<enrollment-id>`. |
+| `factory/installed/<scope>/jobs/` | Disposable jobs | Job fingerprints, stage reports, output and passing generated source. Lease files and cancellation markers support [recovery](SOFTWARE_FACTORY.md#accept-or-recover-the-result). |
+| `factory.lock` and `factory-slot-*.lock` | Factory | File locks limit concurrent mutations and queue depth. A file’s presence alone does not indicate activity. |
+
+Sandbox cleanup leaves the job report on the device. The 32-entry list is a display limit. Protect stored results, conversation history, protocol records and backups as potentially sensitive. A restored record does not restore the gateway or restart an interrupted job.
+
 ### Workspaces and memory
 
 | Path | Created by | Contents |

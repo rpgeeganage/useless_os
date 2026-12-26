@@ -270,8 +270,16 @@ pub(crate) fn execute_with_decision(
             if crate::factory::ACTIONS.contains(&action)
                 || crate::factory::SANDBOX_ACTIONS.contains(&action) =>
         {
-            crate::factory::execute(home, bundle, action, request.target, request.text)
-                .map_err(GateError::Denied)
+            // Native model tools can execute on another thread. The request
+            // actor still identifies the enrollment when thread locals do not.
+            let actor = match &context.actor {
+                crate::context::Actor::Named(id) => Some(id.clone()),
+                _ => crate::caller::current_caller(),
+            };
+            crate::caller::with_caller(actor, || {
+                crate::factory::execute(home, bundle, action, request.target, request.text)
+            })
+            .map_err(GateError::Denied)
         }
         "agent.deploy" | "agent.list" | "agent.status" | "agent.stop" | "agent.restart"
         | "agent.remove" | "agent.logs" => {
@@ -1859,7 +1867,10 @@ fn model_decision(
     ) {
         return Ok(());
     }
-    if crate::agentjob::handles(action) || matches!(action, "watch.rehearse" | "factory.plan") {
+    if crate::agentjob::handles(action)
+        || crate::factory::DELEGATED.contains(&action)
+        || matches!(action, "watch.rehearse" | "factory.plan")
+    {
         return Ok(());
     }
     if matches!(
@@ -2012,7 +2023,7 @@ fn model_decision(
 }
 
 fn model_execution_denied(context: &crate::context::RequestContext, action: &str) -> bool {
-    if crate::factory::mutates(action) {
+    if crate::factory::mutates(action) && !crate::factory::DELEGATED.contains(&action) {
         return !matches!(
             context.origin,
             crate::context::Origin::Direct | crate::context::Origin::A2c

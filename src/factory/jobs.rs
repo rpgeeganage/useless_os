@@ -1,0 +1,636 @@
+//! Each execution attempt owns a fresh OpenShell sandbox. Job records live
+//! under the caller's registration directory, outside the writable workspace.
+//! The job queue keeps inputs in memory and never replays work after a crash.
+use super::{error, managed, name_of, solve::Goal, step};
+use crate::{bundle::Bundle, caller, context::Origin, paths, state::Home};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    thread,
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
+
+const CAPACITY: usize = 4;
+const QUEUE_TIMEOUT: Duration = Duration::from_secs(600);
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Submission {
+    source: managed::Project,
+    task: String,
+    expect: Option<String>,
+}
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Python {
+    pub python: String,
+    #[serde(default)]
+    pub input: String,
+    pub tests: Option<String>,
+    pub expect: Option<String>,
+}
+#[derive(Serialize)]
+enum Request {
+    Solve(Goal),
+    Project(Submission),
+    Python(Python),
+}
+impl Request {
+    fn parse(action: &str, text: &str) -> Result<Self, String> {
+        match action {
+            "factory.solve" => Goal::parse(text).map(Self::Solve),
+            "factory.submit" => {
+                let req: Submission = serde_json::from_str(text)
+                    .map_err(|_| "provide source, task and optional expect")?;
+                if req.task.trim().is_empty() {
+                    return Err("task_required".into());
+                }
+                Ok(Self::Project(req))
+            }
+            "sandbox.run" => {
+                let req: Python = serde_json::from_str(text)
+                    .map_err(|_| "provide python and optional input, tests and expect")?;
+                if req.python.trim().is_empty()
+                    || req.tests.as_ref().is_some_and(|t| t.trim().is_empty())
+                {
+                    return Err("empty_python_source".into());
+                }
+                Ok(Self::Python(req))
+            }
+            _ => Err("unknown_job_action".into()),
+        }
+    }
+    fn fingerprint(&self) -> Result<String, String> {
+        Ok(hex::encode(Sha256::digest(
+            serde_json::to_vec(self).map_err(error)?,
+        )))
+    }
+    fn validate(&self, home: &Home, bundle: &Bundle) -> Result<(), String> {
+        let (action, source) = match self {
+            Self::Solve(_) => ("factory.solve", None),
+            Self::Project(job) => ("factory.submit", Some(&job.source)),
+            Self::Python(_) => ("sandbox.run", None),
+        };
+        let mut required = vec![action, "factory.status", "sandbox.create", "sandbox.remove"];
+        if matches!(self, Self::Solve(_)) {
+            required.extend(["sandbox.run", "mind.ask"]);
+        }
+        if source.is_some() {
+            required.extend([
+                "factory.build",
+                "factory.test",
+                "factory.install",
+                "factory.run",
+                "factory.remove",
+            ]);
+        }
+        for tool in required {
+            if !bundle.policy.allows(tool) {
+                return Err(format!("policy_denied: {tool}"));
+            }
+            crate::capacity::allows(home, tool)?;
+        }
+        if matches!(self, Self::Solve(_)) {
+            Goal::ready(home, bundle)?;
+        }
+        managed::validate_job(home, bundle, source)
+    }
+    fn expected(&self) -> Option<&str> {
+        match self {
+            Self::Solve(g) => Some(&g.expect),
+            Self::Project(p) => p.expect.as_deref(),
+            Self::Python(p) => p.expect.as_deref(),
+        }
+    }
+}
+
+pub(super) fn reserved(name: &str) -> bool {
+    name.strip_prefix("uos-job-")
+        .is_some_and(|id| id.len() == 16 && id.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
+fn matches_output(output: &str, expected: &str) -> bool {
+    output.trim_end_matches(['\r', '\n']) == expected
+}
+
+fn now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64
+}
+fn lease(path: &Path) -> Result<Option<fs::File>, String> {
+    let lock = paths::open_append(
+        path.parent().ok_or("missing job directory")?,
+        Path::new(path.file_name().ok_or("missing lock name")?),
+    )?;
+    match lock.try_lock() {
+        Ok(()) => Ok(Some(lock)),
+        Err(fs::TryLockError::WouldBlock) => Ok(None),
+        Err(err) => Err(error(err)),
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+struct Job {
+    fingerprint: String,
+    sandbox: String,
+    report: Value,
+    #[serde(skip)]
+    path: PathBuf,
+}
+impl Job {
+    fn read(path: &Path) -> Result<Self, String> {
+        let bytes = fs::read(path).map_err(|_| "job_not_found")?;
+        let mut job: Self = serde_json::from_slice(&bytes).map_err(|_| "invalid_job_record")?;
+        job.path = path.to_owned();
+        Ok(job)
+    }
+    fn save(&self) -> Result<(), String> {
+        crate::state::write_private(&self.path, &serde_json::to_string(self).map_err(error)?)
+            .map_err(error)
+    }
+    fn active(&self) -> bool {
+        matches!(self.report["status"].as_str(), Some("queued" | "running"))
+    }
+    fn inspect(path: &Path) -> Result<Self, String> {
+        let mut job = Self::read(path)?;
+        if job.active() {
+            if let Some(_lock) = lease(&path.with_extension("lease"))? {
+                job = Self::read(path)?;
+                if job.active() {
+                    job.report["status"] = json!("interrupted");
+                    job.report["cleanup"] = json!("unknown");
+                    job.report["next"] = json!("factory.cancel");
+                    job.save()?;
+                }
+            }
+        }
+        Ok(job)
+    }
+    fn cancelled(&self) -> bool {
+        self.path.with_extension("cancel").exists()
+    }
+    fn stage(&mut self, home: &Home, bundle: &Bundle, action: &str) -> Result<(), String> {
+        if self.cancelled() {
+            return Err("cancelled".into());
+        }
+        if let Some(id) = caller::current_caller() {
+            if !crate::auth::active_enrollment(home, &id) {
+                return Err("caller_revoked".into());
+            }
+        }
+        let current = crate::gate::load_vault_bundle(home).map_err(error)?;
+        if current.policy_hash != bundle.policy_hash {
+            return Err("policy_changed".into());
+        }
+        crate::capacity::allows(home, action)?;
+        self.report["status"] = json!("running");
+        self.report["stage"] = json!(action);
+        self.save()
+    }
+    fn note(&mut self, action: &str, status: &str) {
+        if let Some(steps) = self.report["steps"].as_array_mut() {
+            steps.push(json!({"action":action,"status":status}));
+        }
+    }
+
+    fn solve(
+        &mut self,
+        home: &Home,
+        bundle: &Bundle,
+        dir: &Path,
+        goal: &Goal,
+    ) -> Result<String, String> {
+        let mut retry: Option<(String, &str)> = None;
+        for attempt in 1..=2 {
+            self.report["attempt"] = json!(attempt);
+            self.stage(home, bundle, "factory.solve")?;
+            crate::capacity::allows(home, "mind.ask")?;
+            let previous = retry
+                .as_ref()
+                .map(|(code, reason)| (code.as_str(), *reason));
+            let worker = goal.generate(home, bundle, previous)?;
+            self.note("factory.solve", "generated");
+            let source = worker.python.clone();
+            let result = self.perform(home, bundle, dir, &Request::Python(worker));
+            let reason = match &result {
+                Ok(output) if matches_output(output, &goal.expect) => {
+                    self.report["solution"] = json!(source);
+                    return result;
+                }
+                Ok(_) => "output_mismatch",
+                Err(err) if self.report["stage"] == "test" && err.contains("FAILED (") => {
+                    "tests_failed"
+                }
+                Err(err)
+                    if self.report["stage"] == "run"
+                        && err.contains("Traceback (most recent call last)") =>
+                {
+                    "execution_failed"
+                }
+                Err(_) => return result,
+            };
+            self.note("acceptance", reason);
+            if attempt == 2 {
+                return result;
+            }
+            // Never repair in a modified environment or retry a provisioning
+            // error. Stop if we could not confirm removal of the first box.
+            self.cleanup(home, bundle, dir)?;
+            self.sandbox.clear();
+            self.report["tests"] = Value::Null;
+            retry = Some((source, reason));
+        }
+        Err("attempt_limit".into())
+    }
+
+    fn perform(
+        &mut self,
+        home: &Home,
+        bundle: &Bundle,
+        dir: &Path,
+        req: &Request,
+    ) -> Result<String, String> {
+        // Allocate under the global lock. A job interrupted before allocation
+        // has nothing to reconcile. Keep aliases private from manual mutations.
+        let alias = caller::new_id("uos-job");
+        if ["json", "box"]
+            .iter()
+            .any(|ext| dir.join(format!("{alias}.{ext}")).exists())
+        {
+            return Err("sandbox_name_conflict".into());
+        }
+        self.sandbox = alias;
+        self.stage(home, bundle, "sandbox.create")?;
+        let result =
+            managed::execute(home, bundle, dir, "sandbox.create", Some(&self.sandbox), "")?;
+        self.note(
+            "sandbox.create",
+            result["status"].as_str().unwrap_or("failed"),
+        );
+        if result["status"] != "created" {
+            return Err(result["status"]
+                .as_str()
+                .unwrap_or("sandbox_provisioning_failed")
+                .to_string());
+        }
+        match req {
+            Request::Solve(_) => Err("generated_worker_required".into()),
+            Request::Project(p) => {
+                let source = serde_json::to_string(&p.source).map_err(error)?;
+                for (action, text, expected) in [
+                    ("factory.build", source.as_str(), "built"),
+                    ("factory.test", "", "passed"),
+                    ("factory.install", source.as_str(), "installed"),
+                    ("factory.run", p.task.as_str(), "completed"),
+                ] {
+                    self.stage(home, bundle, action)?;
+                    let raw = step(home, bundle, dir, action, Some(&self.sandbox), text)?;
+                    let result: Value = serde_json::from_str(&raw).map_err(error)?;
+                    let status = result["status"].as_str().unwrap_or("failed");
+                    self.note(action, status);
+                    if action == "factory.build" {
+                        self.report["source_sha256"] = result["source_sha256"].clone();
+                    }
+                    if action == "factory.test" {
+                        self.report["tests"] =
+                            result.get("output").unwrap_or(&result["error"]).clone();
+                    }
+                    if status != expected {
+                        return Err(result["error"].as_str().unwrap_or(status).to_owned());
+                    }
+                    if action == "factory.run" {
+                        return Ok(result["output"].as_str().unwrap_or_default().to_owned());
+                    }
+                }
+                Err("missing_worker_result".into())
+            }
+            Request::Python(p) => {
+                self.report["source_sha256"] =
+                    json!(hex::encode(Sha256::digest(p.python.as_bytes())));
+                for stage in ["upload", "test", "run"] {
+                    if stage == "test" && p.tests.is_none() {
+                        continue;
+                    }
+                    self.stage(home, bundle, "sandbox.run")?;
+                    self.report["stage"] = json!(stage);
+                    self.save()?;
+                    let output = managed::python(home, dir, &self.sandbox, stage, p)
+                        .inspect_err(|_| self.note(stage, "failed"))?;
+                    self.note(stage, "passed");
+                    if stage == "test" {
+                        self.report["tests"] = json!(output);
+                    }
+                    if stage == "run" {
+                        return Ok(output);
+                    }
+                }
+                Err("missing_python_result".into())
+            }
+        }
+    }
+
+    // Cleanup is allowed even after policy or caller revocation. This code
+    // never operates on a user-provided name or an existing installation.
+    fn cleanup(&mut self, home: &Home, bundle: &Bundle, dir: &Path) -> Result<(), String> {
+        if self.sandbox.is_empty() {
+            return Ok(());
+        }
+        name_of(Some(&self.sandbox))?;
+        if !reserved(&self.sandbox) {
+            return Err("invalid_job_sandbox".into());
+        }
+        if dir.join(format!("{}.json", self.sandbox)).exists() {
+            step(home, bundle, dir, "factory.remove", Some(&self.sandbox), "")?;
+            self.note("factory.remove", "removed");
+        }
+        for _ in 0..5 {
+            if !dir.join(format!("{}.box", self.sandbox)).exists() {
+                return Ok(());
+            }
+            let result =
+                managed::execute(home, bundle, dir, "sandbox.remove", Some(&self.sandbox), "")?;
+            if result["status"] == "removed" {
+                self.note("sandbox.remove", "removed");
+                return Ok(());
+            }
+            thread::sleep(Duration::from_millis(500));
+        }
+        Err("cleanup_pending".into())
+    }
+
+    fn finish(&mut self, result: Result<String, String>, expected: Option<&str>) {
+        let status = match result {
+            Ok(output) => {
+                let verified = expected.map(|s| matches_output(&output, s));
+                self.report["verified"] = json!(verified);
+                self.report["output"] = json!(output);
+                if verified == Some(false) {
+                    self.report["error"] = json!("output_mismatch");
+                    "failed"
+                } else {
+                    "completed"
+                }
+            }
+            Err(msg) if msg == "cancelled" && self.cancelled() => "cancelled",
+            Err(msg) => {
+                self.report["error"] = json!(msg);
+                "failed"
+            }
+        };
+        self.report["status"] = json!(status);
+        self.report["finished_ms"] = json!(now());
+        self.report["next"] = Value::Null;
+    }
+
+    fn run(
+        &mut self,
+        home: &Home,
+        bundle: &Bundle,
+        dir: &Path,
+        req: Request,
+    ) -> Result<Value, String> {
+        let start = Instant::now();
+        let _lock = loop {
+            if self.cancelled() || start.elapsed() > QUEUE_TIMEOUT {
+                let reason = if self.cancelled() {
+                    "cancelled"
+                } else {
+                    "queue_timeout"
+                };
+                self.finish(Err(reason.into()), None);
+                self.save()?;
+                return Ok(self.report.clone());
+            }
+            if let Some(lock) = lease(&home.root.join("factory.lock"))? {
+                break lock;
+            }
+            thread::sleep(Duration::from_millis(100));
+        };
+        let result = req.validate(home, bundle).and_then(|_| match &req {
+            Request::Solve(goal) => self.solve(home, bundle, dir, goal),
+            _ => self.perform(home, bundle, dir, &req),
+        });
+        self.finish(result, req.expected());
+        match self.cleanup(home, bundle, dir) {
+            Ok(()) => self.report["cleanup"] = json!("clear"),
+            Err(err) => {
+                self.report["cleanup"] = json!("pending");
+                self.report["cleanup_error"] = json!(err);
+                self.report["next"] = json!("factory.cancel");
+            }
+        }
+        self.save()?;
+        Ok(self.report.clone())
+    }
+}
+
+fn list(root: &Path) -> Result<Value, String> {
+    let mut candidates = Vec::new();
+    if root.exists() {
+        for entry in fs::read_dir(root).map_err(error)? {
+            let path = entry.map_err(error)?.path();
+            if path.extension().is_some_and(|s| s == "json") {
+                let name = name_of(path.file_stem().and_then(|s| s.to_str()))?;
+                let safe = paths::confined_join(root, Path::new(&format!("{name}.json")))?;
+                candidates.push((
+                    fs::metadata(&safe)
+                        .and_then(|m| m.modified())
+                        .map_err(error)?,
+                    name.to_owned(),
+                    safe,
+                ));
+            }
+        }
+    }
+    // Avoid deserializing each historic worker result on a small device.
+    candidates.sort_unstable_by(|a, b| b.cmp(a));
+    let mut entries = Vec::new();
+    for (_, name, path) in candidates.into_iter().take(32) {
+        let r = Job::inspect(&path)?.report;
+        entries.push(json!({"name":name,"status":r["status"],"stage":r["stage"],"cleanup":r["cleanup"],"submitted_ms":r["submitted_ms"]}));
+    }
+    Ok(json!({"jobs":entries}))
+}
+
+pub(super) fn execute(
+    home: &Home,
+    bundle: &Bundle,
+    dir: &Path,
+    action: &str,
+    target: Option<&str>,
+    text: &str,
+) -> Result<Value, String> {
+    let root = paths::confined_join(dir, Path::new("jobs"))?;
+    if action == "factory.jobs" {
+        return list(&root);
+    }
+    let name = name_of(target)?;
+    let path = paths::confined_join(&root, Path::new(&format!("{name}.json")))?;
+    if action == "factory.status" {
+        return Ok(Job::inspect(&path)?.report);
+    }
+    if action == "factory.cancel" {
+        let mut job = Job::inspect(&path)?;
+        if job.active() {
+            paths::open_append(&root, Path::new(&format!("{name}.cancel")))?;
+            return Ok(
+                json!({"status":"cancellation_requested","name":name,"next":"factory.status"}),
+            );
+        }
+        if matches!(job.report["cleanup"].as_str(), Some("pending" | "unknown")) {
+            let _guard = lease(&home.root.join("factory.lock"))?.ok_or("factory_busy")?;
+            job.cleanup(home, bundle, dir)?;
+            job.report["cleanup"] = json!("clear");
+            job.report["cleanup_error"] = Value::Null;
+            job.report["next"] = Value::Null;
+            job.save()?;
+        }
+        return Ok(job.report);
+    }
+    let request = Request::parse(action, text)?;
+    let fingerprint = request.fingerprint()?;
+    if path.exists() {
+        let old = Job::inspect(&path)?;
+        if old.fingerprint != fingerprint {
+            return Err("job_name_conflict".into());
+        }
+        return Ok(old.report);
+    }
+    request.validate(home, bundle)?;
+    fs::create_dir_all(&root).map_err(error)?;
+    let mut ticket = None;
+    for slot in 0..CAPACITY {
+        ticket = lease(&home.root.join(format!("factory-slot-{slot}.lock")))?;
+        if ticket.is_some() {
+            break;
+        }
+    }
+    let ticket = ticket.ok_or("factory_queue_full")?;
+    let active = lease(&path.with_extension("lease"))?.ok_or("job_being_submitted")?;
+    if path.exists() {
+        return Err("job_name_conflict".into());
+    }
+    let mut job = Job {
+        path,
+        fingerprint,
+        sandbox: String::new(),
+        report: json!({
+            "name":name,"status":"queued","stage":"queue","tool":action,"backend":"openshell","submitted_ms":now(),
+            "steps":[],"verified":null,"cleanup":"not_started","next":"factory.status"
+        }),
+    };
+    job.save()?;
+    let accepted = job.report.clone();
+    let home = home.clone();
+    let bundle = bundle.clone();
+    let dir = dir.to_owned();
+    let id = caller::current_caller();
+    let pinned = matches!(request, Request::Solve(_)).then(|| crate::provider::snapshot(&home));
+    let run = move || {
+        let _pin = pinned.map(|config| crate::provider::pin_snapshot(&home, config));
+        let _leases = (active, ticket);
+        caller::with_caller(id, || job.run(&home, &bundle, &dir, request))
+    };
+    if matches!(caller::current_origin(), None | Some(Origin::Direct)) {
+        run()
+    } else {
+        thread::Builder::new()
+            .name("factory-job".into())
+            .spawn(run)
+            .map_err(error)?;
+        Ok(accepted)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn record(path: PathBuf) -> Job {
+        Job {
+            path,
+            sandbox: String::new(),
+            fingerprint: "example".into(),
+            report: json!({"status":"queued","stage":"queue","cleanup":"not_started","verified":null,"steps":[]}),
+        }
+    }
+
+    #[test]
+    fn request_shape_limits_execution_and_makes_retries_stable() {
+        for text in [
+            r#"{"python":" "}"#,
+            r#"{"python":"pass","tests":" "}"#,
+            r#"{"python":"pass","image":"caller"}"#,
+            r#"{"python":"pass","backend":"native"}"#,
+            r#"{"python":"pass","command":"custom"}"#,
+        ] {
+            assert!(Request::parse("sandbox.run", text).is_err());
+        }
+        assert!(Request::parse("factory.submit",r#"{"source":{"repo":"local:logs","revision":"rev","backend":"native","build":"python"},"task":"test"}"#).is_err());
+        let fingerprint = |text| {
+            Request::parse("sandbox.run", text)
+                .unwrap()
+                .fingerprint()
+                .unwrap()
+        };
+        let original = fingerprint(r#"{"python":"print(42)","expect":"42"}"#);
+        assert_eq!(
+            original,
+            fingerprint(r#"{"expect":"42","input":"","python":"print(42)"}"#)
+        );
+        assert_ne!(
+            original,
+            fingerprint(r#"{"python":"print(42)","expect":"41"}"#)
+        );
+        assert!(reserved("uos-job-0abcdef012345678"));
+        assert!(!reserved("reviewer"));
+    }
+
+    #[test]
+    fn interrupted_job_cannot_be_silently_replayed() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("work.json");
+        let lock = lease(&path.with_extension("lease")).unwrap().unwrap();
+        record(path.clone()).save().unwrap();
+        assert_eq!(Job::inspect(&path).unwrap().report["status"], "queued");
+        drop(lock);
+        let report = Job::inspect(&path).unwrap().report;
+        assert_eq!(report["status"], "interrupted");
+        assert_eq!(report["cleanup"], "unknown");
+        assert_eq!(report["next"], "factory.cancel");
+        assert_eq!(Job::read(&path).unwrap().report, report);
+    }
+
+    #[test]
+    fn successful_exit_and_acceptance_are_distinct() {
+        for (expected, status, verified) in [
+            (Some("42"), "completed", json!(true)),
+            (Some(" 42"), "failed", json!(false)),
+            (None, "completed", Value::Null),
+        ] {
+            let mut job = record(PathBuf::new());
+            job.finish(Ok("42\r\n".into()), expected);
+            assert_eq!(job.report["status"], status);
+            assert_eq!(job.report["verified"], verified);
+            assert_eq!(job.report["output"], "42\r\n");
+        }
+    }
+
+    #[test]
+    fn history_lists_only_the_latest_summaries() {
+        let dir = tempfile::tempdir().unwrap();
+        for i in 0..34 {
+            let mut job = record(dir.path().join(format!("job-{i}.json")));
+            job.finish(Ok("private".into()), None);
+            job.save().unwrap();
+        }
+        let summary = list(dir.path()).unwrap();
+        assert_eq!(summary["jobs"].as_array().unwrap().len(), 32);
+        assert!(!summary.to_string().contains("private"));
+    }
+}

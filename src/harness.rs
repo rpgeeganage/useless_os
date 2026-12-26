@@ -453,7 +453,26 @@ pub fn tool_schema(action: &str) -> serde_json::Value {
         | "peer.status" | "agent.status" | "agent.stop" | "agent.restart" | "agent.remove" => {
             schema_target(true, "Required deployment name or identifier")
         }
-        "agent.list" | "factory.list" => schema_none(),
+        "agent.list" | "factory.list" | "factory.jobs" => schema_none(),
+        "factory.status" | "factory.cancel" => {
+            schema_target(true, "Job name from factory.solve, factory.submit or sandbox.run")
+        }
+        "factory.solve" => schema_target_text(
+            true,true,"Unique job name in lowercase kebab case",
+            "JSON string with goal, tests (unittest source importing worker), expect (exact stdout) and optional input. Requires generate_python and a configured model. Poll factory.status."
+        ),
+        "factory.submit" => schema_target_text(
+            true,
+            true,
+            "Unique job name in lowercase kebab case",
+            r#"JSON string with source (repo, full revision, backend openshell, build python or make, optional subdir), task string and optional expect for exact output. Poll factory.status."#,
+        ),
+        "sandbox.run" => schema_target_text(
+            true,
+            true,
+            "Unique disposable job name in lowercase kebab case",
+            r#"JSON string with python source, optional input on stdin, optional tests as unittest source and optional expect for exact output. Requires inline_python. Poll factory.status."#,
+        ),
         "sandbox.status" => schema_target(
             false,
             "Optional managed sandbox name. Omit to check gateway readiness.",

@@ -100,7 +100,7 @@ const SPECS: &[CapabilitySpec] = &[
     },
     CapabilitySpec {
         name: "agent.factory",
-        description: "Define an agent with SKILL.md or run a reviewed repository worker on this computer.",
+        description: "Request tested Python with factory.solve or delegate a project build, tests, task and cleanup with factory.submit. Check factory.status for output. Define roles from SKILL.md or use approved workers.",
         effect: "read_write",
         actions: crate::factory::ACTIONS,
         backend: "useless_runtime",
@@ -108,7 +108,7 @@ const SPECS: &[CapabilitySpec] = &[
     },
     CapabilitySpec {
         name:"agent.sandbox",
-        description:"Create, inspect and retire caller-owned OpenShell environments for software builds.",
+        description:"Run Python in a fresh OpenShell sandbox with sandbox.run when inline_python is enabled, or manage a repository build environment.",
         effect:"read_write",
         actions:crate::factory::SANDBOX_ACTIONS,
         backend:"openshell",

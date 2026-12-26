@@ -58,8 +58,8 @@ Example shape:
 | `system.health` | Read health, time, disk and capacity facts | `health.read`, `time.read`, `disk.read`, `capacity.read` |
 | `network.status` | Inspect interfaces, route state and connections | `net.status`, `net.conn` |
 | `packages.debian` | Search or install Debian-family packages | `pkg.search`, `pkg.install` |
-| `agent.factory` | [Define roles and build, test and run workers](SOFTWARE_FACTORY.md) | `factory.plan`, `factory.build`, `factory.test`, `factory.install`, `factory.list`, `factory.run`, `factory.remove` |
-| `agent.sandbox` | [Manage OpenShell environments](OPENSHELL.md) | `sandbox.status`, `sandbox.create`, `sandbox.remove` |
+| `agent.factory` | [Define roles and build, test and run workers](SOFTWARE_FACTORY.md) | `factory.solve`, `factory.submit`, `factory.status`, `factory.jobs`, `factory.cancel`, `factory.plan`, `factory.build`, `factory.test`, `factory.install`, `factory.list`, `factory.run`, `factory.remove` |
+| `agent.sandbox` | [Manage OpenShell environments](OPENSHELL.md) | `sandbox.run`, `sandbox.status`, `sandbox.create`, `sandbox.remove` |
 | `agent.deployments` | Launch and supervise staged agent or local service runtimes | `agent.deploy`, `agent.list`, `agent.status`, `agent.stop`, `agent.restart`, `agent.remove`, `agent.logs` |
 | `jobs` | Submit and inspect durable work | `job.*` |
 
@@ -68,6 +68,8 @@ The action names remain available for compatibility. The canonical capability na
 This table maps the action vocabulary. Check the returned `actions` array before making a request. For example, the [deployment lifecycle](AGENT_DEPLOYMENT.md) is available to a permitted local operator. The current A2C caller filter excludes `agent.*`, package actions and machine log reads. A capability can appear with an empty list.
 
 ## Scope rule
+
+For a [disposable factory job](SOFTWARE_FACTORY.md#delegate-one-job), first call `sandbox.status`. `connected` verifies the gateway. Check `inline_python` and `generate_python` separately. Use `factory.solve` for a Python goal with acceptance checks, `factory.submit` for a repository or `sandbox.run` for supplied Python. Query `factory.status` with the same target and a fresh call ID. Require a terminal result and confirmed cleanup.
 
 The ordinary A2C handshake and discovery response include the same `isolation` object. The workspace follows the named enrollment (`named_caller`) or the local operator (`operator`). A new session with the same token keeps that workspace. `per_agent_sandbox: false` means the device provides no separate execution sandbox for each agent. Treat a missing field on older devices as unknown. For managed project execution, check [OpenShell readiness](OPENSHELL.md#agent-workflow) and use the sandbox lifecycle. Stop if isolated execution is required and unavailable. [Isolation between agents](LIMITS.md#isolation-between-agents)
 

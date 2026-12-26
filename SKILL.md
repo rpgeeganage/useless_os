@@ -34,4 +34,4 @@ A working direct tool does not establish model quality, persistence after reboot
 
 ## Deploy an agent runtime
 
-Use the [agent deployment skill](skills/agent-deployment/SKILL.md). Ask `factory.plan` how to add another agent. For a role, supply `SKILL.md`. For a source build, follow the [OpenShell workflow](docs/OPENSHELL.md) from discovery through cleanup. Stop on missing permission or failing tests. For long-running services, prepare the `agent.deploy` handoff for the local operator.
+Use the [agent deployment skill](skills/agent-deployment/SKILL.md). Ask `factory.plan` how to add another agent. For a role, supply `SKILL.md`. For one task, [delegate a job](docs/SOFTWARE_FACTORY.md#delegate-one-job) with `factory.submit` or, when explicitly enabled, `sandbox.run` for code or `factory.solve` for a goal with tests and an expected answer. Check `factory.status` for the result, verification and cleanup. Follow the [manual OpenShell workflow](docs/OPENSHELL.md#keep-a-worker-for-repeated-tasks) to retain a tested worker. Stop on missing permission or failing tests. For long-running services, prepare the `agent.deploy` handoff for the local operator.

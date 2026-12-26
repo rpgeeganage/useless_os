@@ -27,6 +27,11 @@ async function test() {
     run("do", "agent.deploy", "sample", "--text", JSON.stringify({
       name:"sample", runtime:"example", kind:"service", command:"worker", start:false
     }));
+    const jobs = path.join(home,"factory/installed/operator/jobs");
+    fs.mkdirSync(jobs,{recursive:true});
+    fs.writeFileSync(path.join(jobs,"demo-job.json"),JSON.stringify({
+      fingerprint:"example",sandbox:"",report:{name:"demo-job",status:"completed",stage:"run",cleanup:"clear",output:"private-output"}
+    }));
     fs.copyFileSync("examples/bench/run-27.log",path.join(home,"workspace/run-27.log"));
     fs.writeFileSync(path.join(home,"workspace","a".repeat(80)+".txt"),"<b>literal</b>\n" + "0123456789".repeat(32));
     const port = createServer().listen(0,"127.0.0.1");
@@ -94,6 +99,9 @@ async function test() {
         if (id === "features") await el("#capabilities summary").first().waitFor();
         if (id === "agents") {
           await el("#doors li").first().waitFor();
+          await el("#factory-jobs li").filter({hasText:"demo-job"}).waitFor();
+          assert.match(await el("#factory-jobs").innerText(),/completed · run · cleanup clear/);
+          assert.doesNotMatch(await el("#factory-jobs").innerText(),/private-output/);
           await el("#deployments li").filter({hasText:"sample"}).waitFor();
           assert.match(await el("#deployments").innerText(),/service · prepared/);
           assert.doesNotMatch(await el("#deployments").innerText(),/artifacts|worker/);

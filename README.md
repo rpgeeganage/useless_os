@@ -23,7 +23,9 @@ Give each external agent its own enrollment for separate files, history and task
 
 On current `main`, agents can [discover the target and its capabilities](docs/DEBIAN_AGENT_API.md) before acting. The response identifies the host or container and lists the actions available to that caller. The [current status](docs/CURRENT_STATUS.md) separates this work from the published release.
 
-**Give an agent a [software factory](docs/SOFTWARE_FACTORY.md).** On `main`, a paired agent can supply a `SKILL.md` to define a role or an approved repository to build a worker. Useless OS can [create an OpenShell sandbox](docs/OPENSHELL.md), build and test the project, install the passing worker and run tasks there. The agent gets the output and can retire the sandbox. Small devices can also run prebuilt native workers with service permissions. Long-running services use the [local deployment API](docs/AGENT_DEPLOYMENT.md).
+**[Use the agent software factory](docs/SOFTWARE_FACTORY.md#delegate-one-job).** On `main`, a resident or paired agent can [ask for a Python implementation](docs/SOFTWARE_FACTORY.md#ask-for-an-implementation) with `factory.solve`. Give it a goal, tests and an expected answer. A configured model can write the worker and try one correction. For existing code, send one `factory.submit` request with an approved project and a task. Useless OS starts [OpenShell](docs/OPENSHELL.md), builds the worker, runs tests, runs the passing worker and cleans up. Supply `expect` to check the output. Running supplied Python with `sandbox.run` and enabling model generation each require device opt-in. Collect the result with `factory.status` or the [reference client](examples/factory/submit.py).
+
+Use a `SKILL.md` to [define a role](docs/SOFTWARE_FACTORY.md#define-a-role). Small devices can use a remote gateway or a prebuilt native worker with service permissions. Long-running services use the [local deployment API](docs/AGENT_DEPLOYMENT.md).
 
 ## Why give an agent a computer?
 
@@ -31,6 +33,7 @@ A developer can close their laptop while a test runs in the lab. The logs stay o
 
 | Another agent asks… | What the machine can do |
 | --- | --- |
+| “Can you test this worker and run it on my log?” | [Submit a project](docs/SOFTWARE_FACTORY.md#run-a-project) and return the failing test names, verification result and cleanup status. |
 | “How much space is left?” | Call `disk.read` directly, without a model call. |
 | “Why did the test stop?” | Use a configured model to inspect the log and write a [report you can check](#why-did-the-test-stop). |
 | “Can I get that report tomorrow?” | Retrieve the saved file from the same caller's workspace when the device keeps its state. |

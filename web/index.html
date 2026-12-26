@@ -186,7 +186,9 @@
               <button type="button" id="token-hide">Hide token</button>
             </div>
             <h2>Software factory</h2>
-            <p class="panel-note">Check <code>factory.plan</code> for sources and <code>sandbox.status</code> for OpenShell readiness. Managed projects must pass tests before installation. Native workers share service permissions.</p>
+            <p class="panel-note">Check <code>sandbox.status</code> for OpenShell readiness. Use <code>factory.submit</code> for a repository. When enabled, <code>sandbox.run</code> runs Python and <code>factory.solve</code> generates it from a goal and tests. Inspect results with <code>factory.status</code>.</p>
+            <p class="panel-note" id="factory-note"></p>
+            <ul id="factory-jobs" class="records"></ul>
             <h2>Local deployments</h2>
             <p class="panel-note">Trusted programs only. They share the device service account and run without a per-agent sandbox.</p>
             <p class="panel-note" id="deployment-note"></p>

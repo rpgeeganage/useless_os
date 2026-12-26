@@ -83,7 +83,10 @@ pub fn advertised(
         && !matches!(origin, crate::context::Origin::Direct)
     {
         actions.retain(|action| {
-            action != "secret.store" && action != "mind.ask" && !crate::factory::mutates(action)
+            action != "secret.store"
+                && action != "mind.ask"
+                && (!crate::factory::mutates(action)
+                    || crate::factory::DELEGATED.contains(&action.as_str()))
         });
     }
     actions

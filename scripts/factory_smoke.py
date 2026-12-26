@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Exercise a real OpenShell project through two temporary, named A2C clients."""
 import argparse
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from threading import Thread
 import json
 import os
 from pathlib import Path
@@ -56,9 +58,11 @@ def verify(root, options):
         source = stage(root, factory / "sources/logs", options.failing)
     source["build"] = options.builder
     (factory / "openshell.json").write_text(json.dumps({
-        "gateway": options.gateway, "image": options.image, "repositories": [source["repo"]]
+        "gateway": options.gateway, "image": options.image, "repositories": [source["repo"]],
+        "inline_python": True, "generate_python": True
     }))
     server = subprocess.Popen([*binary, "web", "--listen", "127.0.0.1:0"],
+                              env={k: v for k, v in os.environ.items() if not k.startswith("USELESS_FRONTIER_")},
                               stdout=subprocess.PIPE, start_new_session=True)
     session = uuid.uuid4().hex
     name = "log-reviewer"
@@ -70,8 +74,8 @@ def verify(root, options):
         with client.open(urllib.request.Request("http://" + addr + path, body, headers), timeout=360) as response:
             return json.load(response)
 
-    def call(tool, expected, text=None, *, user="builder", target=True, call_id=None):
-        args = {"target": name} if target else {}
+    def call(tool, expected, text=None, *, user="builder", target=True, call_id=None, alias=None):
+        args = {"target": alias or name} if target else {}
         if text is not None:
             args["text"] = text
         response = request("/a2c", {"type": "ACTION", "session_id": session, "seq": 1,
@@ -84,10 +88,133 @@ def verify(root, options):
         if response.get("status") != "success":
             raise RuntimeError(f"{tool} failed: {response.get('error', response.get('message'))}")
         value = json.loads(response["output"])
+        if expected == "list":
+            return value["jobs"]
         if value.get("status") not in expected.split():
             raise RuntimeError(f"{tool} returned {value}")
-        print(tool, value["status"], flush=True)
+        if tool != "factory.status" or value["status"] not in ("queued", "running"):
+            print(tool, value["status"], flush=True)
         return value
+
+    def wait(job, expected):
+        deadline = time.monotonic() + 360
+        while time.monotonic() < deadline:
+            result = call("factory.status", "queued running completed failed cancelled interrupted", alias=job)
+            if result["status"] in ("queued", "running"):
+                time.sleep(0.25)
+                continue
+            if result["status"] != expected or result["cleanup"] not in ("clear", "not_started"):
+                raise RuntimeError(f"unexpected job result: {result}")
+            return result
+        raise RuntimeError(f"job {job} timed out")
+
+    def generation(code):
+        # A scripted loopback provider exercises generation and repair without
+        # any API keys, external inference, model downloads or variable spend.
+        prompts = []
+
+        class Provider(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_POST(self):
+                message = json.loads(self.rfile.read(int(self.headers["Content-Length"])))["messages"][-1]["content"]
+                prompts.append(json.loads(message))
+                candidate = code["python"] if len(prompts) == 2 else code["python"].replace("a+b", "a-b")
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(json.dumps({"choices": [{"message": {"content": candidate}}]}).encode())
+
+        spec = json.dumps({"goal": "Implement add(a,b) and print the sum of two integers from stdin.",
+                           "input": code["input"], "tests": code["tests"], "expect": code["expect"]})
+        call("factory.solve", "denied", spec, alias="no-model")
+        with HTTPServer(("127.0.0.1", 0), Provider) as provider:
+            Thread(target=provider.serve_forever, daemon=True).start()
+            try:
+                profile = {"mode": "remote", "model": "fixture", "key_required": False,
+                           "endpoint": f"http://127.0.0.1:{provider.server_port}/v1"}
+                subprocess.check_output([*binary, "do", "llm.configure", "--text", json.dumps(profile)])
+                call("factory.solve", "queued", spec, alias="make-adder")
+                report = wait("make-adder", "completed")
+                if (report["verified"] is not True or report["attempt"] != 2 or report["solution"] != code["python"]
+                        or sum(step["action"] == "sandbox.remove" for step in report["steps"]) != 2
+                        or len(prompts) != 2 or prompts[-1]["failed_check"] != "tests_failed"
+                        or any("input" in p or "expect" in p for p in prompts)):
+                    raise RuntimeError("repair or provider input did not match the contract")
+                call("factory.solve", "queued", spec, alias="stop-after-two")
+                failed = wait("stop-after-two", "failed")
+                if "solution" in failed or len(prompts) != 4 or failed["attempt"] != 2:
+                    raise RuntimeError("repair was not bounded")
+            finally:
+                provider.shutdown()
+                subprocess.check_output([*binary, "do", "llm.configure", "--text", '{"mode":"stub"}'])
+
+    def jobs():
+        spec = json.dumps({"source": source, "task": "FAIL: test_total\nRan 3 tests in 0.1s\n",
+                           "expect": json.dumps({"tests_run": 3, "failures": ["test_total"]})})
+        call("factory.submit", "queued", spec, alias="repo-run")
+        call("factory.submit", "queued", spec, alias="to-cancel")
+        call("factory.cancel", "cancellation_requested", alias="to-cancel")
+        call("factory.status", "denied", alias="repo-run", user="observer")
+        call("factory.cancel", "denied", alias="repo-run", user="observer")
+        if call("factory.jobs", "list", target=False, user="observer"):
+            raise RuntimeError("unexpected job disclosure")
+        wait("to-cancel", "cancelled")
+        result = wait("repo-run", "failed" if options.failing else "completed")
+        if options.failing:
+            if result["stage"] != "factory.test" or "output" in result:
+                raise RuntimeError(f"failed tests did not block the task: {result}")
+            return
+        if result["verified"] is not True or result["cleanup"] != "clear":
+            raise RuntimeError(f"unverified job: {result}")
+        if call("factory.submit", "completed", spec, alias="repo-run") != result:
+            raise RuntimeError("duplicate submission changed the result")
+        direct = json.loads(subprocess.check_output(
+            [*binary, "do", "factory.submit", "local-agent", "--text", spec], text=True, timeout=360))
+        if direct["status"] != "completed" or direct["verified"] is not True or direct["cleanup"] != "clear":
+            raise RuntimeError(f"unexpected direct result: {direct}")
+        call("factory.status", "denied", alias="local-agent")
+        if options.builder != "python":
+            return
+        code = {"python": "def add(a,b): return a+b\nif __name__ == '__main__': print(add(*map(int,input().split())))",
+                "input": "15 27", "tests": "import unittest, worker\nclass Check(unittest.TestCase):\n"
+                "    def test_add(self): self.assertEqual(worker.add(2,3),5)", "expect": "42"}
+        token_file = root / "agent.token"
+        with token_file.open("x") as token:
+            token_file.chmod(0o600)
+            token.write(tokens["builder"])
+        cmd = [os.sys.executable, str(ROOT / "examples/factory/submit.py"), "client-run"]
+        env = {**os.environ, "USELESS_OS_URL": "http://" + addr, "USELESS_OS_TOKEN_FILE": str(token_file)}
+        sample = {"python": "print(6 * 7)", "expect": "42"}
+        collected = json.loads(subprocess.check_output(cmd, input=json.dumps(sample), text=True, env=env, timeout=360))
+        if collected["verified"] is not True or collected != json.loads(subprocess.check_output(
+                [*cmd, "--resume"], env=env, text=True, timeout=45)):
+            raise RuntimeError("example client failed to collect a verified result")
+        command = "do sandbox.run via-mind " + json.dumps(code)
+        response = request("/a2a", {"jsonrpc": "2.0", "id": 5, "method": "SendMessage",
+                                     "params": {"message": {"messageId": uuid.uuid4().hex, "role": "ROLE_USER",
+                                                            "parts": [{"text": command}]}}})
+        if "error" in response:
+            raise RuntimeError(f"resident request failed: {response}")
+        accepted = json.loads(response["result"]["task"]["artifacts"][0]["parts"][0]["text"])
+        if accepted["status"] != "queued":
+            raise RuntimeError(f"resident request failed: {accepted}")
+        result = wait("via-mind", "completed")
+        if result["verified"] is not True or "tests" not in result or result["cleanup"] != "clear":
+            raise RuntimeError(f"wrong resident result: {result}")
+        call("sandbox.run", "denied", json.dumps({"python": "print(1)"}), alias="via-mind")
+        call("sandbox.run", "queued", json.dumps({"python": "print(6 * 7)", "expect": "41"}), alias="mismatch")
+        if wait("mismatch", "failed").get("error") != "output_mismatch":
+            raise RuntimeError("expected a failed output check")
+        call("sandbox.run", "queued", json.dumps({**code, "tests": code["tests"].replace("3),5", "3),6")}),
+             alias="bad-tests")
+        blocked = wait("bad-tests", "failed")
+        if blocked["stage"] != "test" or "output" in blocked:
+            raise RuntimeError(f"Python ran despite failing tests: {blocked}")
+        if {job["name"] for job in call("factory.jobs", "list", target=False)} != {
+                "mismatch", "via-mind", "repo-run", "to-cancel", "bad-tests", "client-run"}:
+            raise RuntimeError("wrong job history")
+        generation(code)
 
     created = installed = False
     try:
@@ -96,11 +223,13 @@ def verify(root, options):
             raise RuntimeError("listener failed")
         addr = banner.removeprefix("web http://")
         tools = {item["name"] for item in request("/a2c/tools")["tools"]}
-        needed = {"sandbox.status", "sandbox.create", "factory.build", "factory.test", "factory.install",
+        needed = {"factory.solve", "factory.submit", "factory.status", "factory.jobs", "factory.cancel", "sandbox.run",
+                  "sandbox.status", "sandbox.create", "factory.build", "factory.test", "factory.install",
                   "factory.plan", "factory.run", "factory.remove", "sandbox.remove"}
         if needed - tools:
             raise RuntimeError(f"missing agent tools: {sorted(needed - tools)}")
         call("sandbox.status", "connected", target=False)
+        jobs()
         spec = json.dumps(source)
         call("factory.plan", "sandbox_required", spec)
         created = True

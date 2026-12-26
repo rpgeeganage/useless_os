@@ -509,7 +509,7 @@ function renderTools(data) {
     label("features-meta", "Contract " + data.capability_contract);
     const scope = [target.scope, target.distribution, target.architecture, target.support].filter(Boolean).join(" · ");
     const isolated = data.isolation?.per_agent_sandbox;
-    const boundary = isolated === false ? "No per-agent sandbox." :
+    const boundary = isolated === false ? "No per-agent sandbox by default. Managed factory jobs use OpenShell." :
       isolated === true ? "Per-agent sandbox reported." : "Execution isolation unknown.";
     label("features-board", scope + "\nOperator A2C access. Named callers must discover their own tools. " + boundary);
     const key = JSON.stringify(capabilities);
@@ -580,6 +580,11 @@ async function refreshAgents() {
         return row;
       }));
     }
+    label("factory-note", !data.factory_access ? "Factory history unavailable under this policy." :
+      !Array.isArray(data.factory_jobs) ? "Could not read factory history." : data.factory_jobs.length ?
+      "Operator jobs only · Named agents have their own history." : "No operator jobs yet. Named agents have their own history.");
+    records("factory-jobs", (data.factory_jobs || []).map(job => [job.name,
+      [job.status, job.stage, "cleanup " + job.cleanup.replaceAll("_", " ")].join(" · ")]));
     label("deployment-note", !data.deployment_access ? "Deployment listing is unavailable under this policy." :
       !data.deployments ? "Could not read deployment status." : data.deployments.length ?
       "Operator view · Manage staged runtimes locally on the device." : "No local agents or services deployed.");
@@ -591,6 +596,8 @@ async function refreshAgents() {
     get("caller-form").hidden = true;
     get("agents-list").replaceChildren();
     get("agents-list").renderKey = null;
+    records("factory-jobs", []);
+    label("factory-note", "Factory history unavailable.");
     records("deployments", []);
     label("deployment-note", "Deployment status unavailable.");
   }

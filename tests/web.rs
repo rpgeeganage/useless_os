@@ -3080,6 +3080,12 @@ fn software_factory_accepts_roles_and_only_reviewed_workers() {
         "sandbox.status",
         "sandbox.create",
         "sandbox.remove",
+        "sandbox.run",
+        "factory.solve",
+        "factory.submit",
+        "factory.status",
+        "factory.jobs",
+        "factory.cancel",
         "factory.build",
         "factory.test",
     ] {
@@ -3091,7 +3097,7 @@ fn software_factory_accepts_roles_and_only_reviewed_workers() {
             .unwrap();
         assert_eq!(
             tool["effect"],
-            if name == "sandbox.status" {
+            if matches!(name, "sandbox.status" | "factory.jobs" | "factory.status") {
                 "read"
             } else {
                 "write"
@@ -3123,6 +3129,39 @@ fn software_factory_accepts_roles_and_only_reviewed_workers() {
     )
     .to_string()
     .contains("openshell_not_configured"));
+    let example = json!({"target":"demo","text":r#"{"python":"print(6 * 7)","expect":"42"}"#});
+    assert!(call(&token, "", "sandbox.run", example.clone())
+        .to_string()
+        .contains("INVALID_MESSAGE"));
+    assert!(call(&token, "unconfigured", "sandbox.run", example.clone())
+        .to_string()
+        .contains("openshell_not_configured"));
+    fs::create_dir_all(home.root.join("factory")).unwrap();
+    fs::write(
+        home.root.join("factory/openshell.json"),
+        r#"{"gateway":"example","image":"builder","repositories":["local:logs"]}"#,
+    )
+    .unwrap();
+    assert!(call(&token, "disabled", "sandbox.run", example)
+        .to_string()
+        .contains("inline_python_disabled"));
+    let job = json!({"target":"demo","text":json!({"source":{"repo":"local:unknown","revision":"a".repeat(40),"backend":"openshell","build":"python"},"task":"demo"}).to_string()});
+    assert!(call(&token, "unapproved", "factory.submit", job)
+        .to_string()
+        .contains("approval_required"));
+    assert_eq!(
+        call(&token, "jobs", "factory.jobs", json!({}))["jobs"],
+        json!([])
+    );
+    let response = send(
+        &token,
+        "/a2a",
+        json!({"jsonrpc":"2.0","id":5,"method":"SendMessage","params":{"message":{"messageId":"jobs-1","role":"ROLE_USER","parts":[{"text":"do factory.jobs"}]}}}),
+    );
+    assert_eq!(
+        response["result"]["task"]["artifacts"][0]["parts"][0]["text"], r#"{"jobs":[]}"#,
+        "{response}"
+    );
     let start = call(&token, "ask", "factory.plan", json!({}));
     assert_eq!(start["status"], "source_required", "{start}");
     let role = json!({"target":"reviewer","text":json!({"skill":"---\nname: reviewer\ndescription: Inspect a change.\n---\nCheck for missing tests."}).to_string()});
