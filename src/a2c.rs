@@ -148,6 +148,18 @@ fn action(runtime: &Runtime, parsed: &Value, seq: u64) -> Value {
         .get("durable_id")
         .and_then(|value| value.as_str())
         .or_else(|| args.get("durable_id").and_then(|value| value.as_str()));
+    if crate::factory::mutates(tool)
+        && !durable_id.is_some_and(|s| !s.trim().is_empty())
+        && (session_id.trim().is_empty() || tool_call_id.trim().is_empty())
+    {
+        return tool_error(
+            seq + 1,
+            session_id,
+            tool_call_id,
+            "INVALID_MESSAGE",
+            "factory changes require session_id and tool_call_id or a durable_id",
+        );
+    }
     let op_id = crate::agentjob::a2c_op_id(session_id, tool_call_id, durable_id);
     let payload = if tool == "secret.store" || tool == "secret.ask" {
         format!("{tool}|{}", target.unwrap_or(""))
@@ -422,6 +434,11 @@ fn tool_help(name: &str) -> String {
         "guest.tell" => "Asks a running guest to do work and returns its reply".into(),
         "guest.list" => "Returns guest records".into(),
         "guest.kill" => "Sends SIGTERM only if the stored pid is still that guest".into(),
+        "sandbox.status" => "Check OpenShell configuration and gateway access, or inspect one of your managed builds.".into(),
+        "sandbox.create" => "Create a fresh OpenShell sandbox for one repository worker. Use the same name for factory.build.".into(),
+        "sandbox.remove" => "Delete your managed sandbox after removing its installed worker.".into(),
+        "factory.build" => "Stage an approved repository revision in a fresh sandbox and build it there.".into(),
+        "factory.test" => "Run the built project's test suite inside its sandbox. Only a passing project may be installed.".into(),
         "factory.plan" => "Ask how to install another agent. Omit args for instructions or supply a name and a SKILL.md or repository descriptor.".into(),
         "factory.install" => "Install a role or approved worker for this caller after factory.plan.".into(),
         "factory.list" => "List this caller’s installed roles and workers.".into(),

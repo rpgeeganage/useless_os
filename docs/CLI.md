@@ -137,6 +137,11 @@ These tables describe the development policy's action names. The [bench list](PO
 | `agent.stop` | deployment name | — | Sends `SIGTERM` to the recorded runtime |
 | `agent.restart` | deployment name | — | Restarts the saved manifest |
 | `agent.remove` | deployment name | — | Stops and removes the deployment record |
+| `sandbox.status` | optional name | — | Check the authenticated OpenShell gateway or a [managed build](SOFTWARE_FACTORY.md) |
+| `sandbox.create` | project name | — | Allocate a fresh sandbox under the device policy |
+| `factory.build` | project name | source JSON | Stage a pinned repository and build inside its sandbox |
+| `factory.test` | project name | — | Test the built project before installation |
+| `sandbox.remove` | project name | — | Retire this enrollment’s uninstalled environment |
 | `factory.plan` | optional agent name | optional source JSON | Ask for installation instructions or check a [role or worker](SOFTWARE_FACTORY.md) |
 | `factory.install` | agent name | source JSON | Register a role or approved worker for this caller |
 | `factory.list` | — | — | List this caller’s installed agents |
@@ -348,6 +353,11 @@ Inspect the preview ID. The preview stores a plan and leaves the report unwritte
 | `agent.stop` | `stopped <name>` |
 | `agent.restart` | `restarted <name> pid <pid>` |
 | `agent.remove` | `removed <name>` |
+| `sandbox.status` | Gateway status or managed project phase and source digest |
+| `sandbox.create` | JSON with provisioning outcome and next step |
+| `factory.build` | JSON with build result, source digest and bounded output |
+| `factory.test` | JSON with `passed` or `failed` and bounded output |
+| `sandbox.remove` | JSON with `removing` or `removed` |
 | `factory.plan` | JSON with source instructions, readiness or a reason to stop |
 | `factory.install` | JSON with installation status and next action |
 | `factory.list` | JSON with an `agents` array |

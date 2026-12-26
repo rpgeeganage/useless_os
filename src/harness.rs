@@ -454,11 +454,18 @@ pub fn tool_schema(action: &str) -> serde_json::Value {
             schema_target(true, "Required deployment name or identifier")
         }
         "agent.list" | "factory.list" => schema_none(),
-        "factory.plan" | "factory.install" => schema_target_text(
-            action == "factory.install",
-            action == "factory.install",
+        "sandbox.status" => schema_target(
+            false,
+            "Optional managed sandbox name. Omit to check gateway readiness.",
+        ),
+        "sandbox.create" | "sandbox.remove" | "factory.test" => {
+            schema_target(true, "Scoped project name, never a gateway ID")
+        }
+        "factory.plan" | "factory.install" | "factory.build" => schema_target_text(
+            action != "factory.plan",
+            action != "factory.plan",
             "Lowercase agent name matching SKILL.md or the approved repository",
-            r#"JSON string with {"skill":"<full SKILL.md>"} or {"repo":"https://host/team/project","revision":"reviewed-ref","backend":"native"} (or openshell). For factory.plan, pass only repo to look it up or omit both arguments to ask for help."#,
+            r#"JSON string with {"skill":"<full SKILL.md>"} or {"repo":"https://host/team/project","revision":"reviewed-ref","backend":"native"} (or openshell). For a managed build, use {"repo":"https://github.com/owner/project","revision":"full commit ID","backend":"openshell","build":"python"} with optional subdir. Builders: python or make. For factory.plan, pass only repo to look it up or omit both arguments to ask for help."#,
         ),
         "factory.run" => schema_target_text(true, true, "Installed name", "Task as plain text"),
         "factory.remove" => schema_target(true, "Installed name"),

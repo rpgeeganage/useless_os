@@ -23,7 +23,7 @@ Give each external agent its own enrollment for separate files, history and task
 
 On current `main`, agents can [discover the target and its capabilities](docs/DEBIAN_AGENT_API.md) before acting. The response identifies the host or container and lists the actions available to that caller. The [current status](docs/CURRENT_STATUS.md) separates this work from the published release.
 
-**Turn the computer into a [software factory](docs/SOFTWARE_FACTORY.md).** On `main`, a paired agent can ask `factory.plan` how to add another agent. Send a `SKILL.md` to define a role or a repository URL to find a reviewed worker. Useless OS can run the worker on a Pi, in a development container or on a Debian server. Native workers share service permissions. An optional OpenShell adapter targets a separately configured sandbox. Long-running services use the [local deployment API](docs/AGENT_DEPLOYMENT.md).
+**Give an agent a [software factory](docs/SOFTWARE_FACTORY.md).** On `main`, a paired agent can supply a `SKILL.md` to define a role or an approved repository to build a worker. Useless OS can [create an OpenShell sandbox](docs/OPENSHELL.md), build and test the project, install the passing worker and run tasks there. The agent gets the output and can retire the sandbox. Small devices can also run prebuilt native workers with service permissions. Long-running services use the [local deployment API](docs/AGENT_DEPLOYMENT.md).
 
 ## Why give an agent a computer?
 

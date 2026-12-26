@@ -266,7 +266,10 @@ pub(crate) fn execute_with_decision(
         "guest.tell" => tell_guest(home, request.target, request.text, context),
         "guest.list" => list_guests(home),
         "guest.kill" => kill_guest(home, request.target),
-        action if crate::factory::ACTIONS.contains(&action) => {
+        action
+            if crate::factory::ACTIONS.contains(&action)
+                || crate::factory::SANDBOX_ACTIONS.contains(&action) =>
+        {
             crate::factory::execute(home, bundle, action, request.target, request.text)
                 .map_err(GateError::Denied)
         }

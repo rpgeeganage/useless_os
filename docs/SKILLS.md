@@ -8,7 +8,7 @@
 
 **Need a computer first?** The [client image guides](AGENT_SETUP.md#prepare-an-image) cover source builds, GHCR pulls and verified GitHub release downloads. The device’s `download-file` transfers a file on a running computer. Use the client for release selection and verification.
 
-The [deployment skill](../skills/agent-deployment/SKILL.md) covers [factory roles and reviewed workers](SOFTWARE_FACTORY.md) as well as [local services](AGENT_DEPLOYMENT.md#what-is-implemented). A caller-installed role supplies user instructions. It stays outside the signed device pack.
+The [deployment skill](../skills/agent-deployment/SKILL.md) covers [factory roles and reviewed workers](SOFTWARE_FACTORY.md), [sandboxed repository builds](OPENSHELL.md) as well as [local services](AGENT_DEPLOYMENT.md#what-is-implemented). A caller-installed role supplies user instructions. It stays outside the signed device pack.
 
 Try this in the [development demo](LEARN.md#1-what-this-os-is).
 

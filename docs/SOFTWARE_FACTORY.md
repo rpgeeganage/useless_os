@@ -7,7 +7,8 @@
 | You have | What Useless OS does | What you need |
 | --- | --- | --- |
 | A `SKILL.md` file | Saves the instructions for your enrollment. Uses them as user context when you delegate a task. | A configured model for reasoning. The development stub only echoes the prompt. |
-| A repository URL | Finds a reviewed worker in this device’s catalog. Runs the selected native executable or invokes the configured OpenShell worker. | One matching device approval. Direct workers can run on Core without a resident model. |
+| Source to build | [Create a sandbox, build, test and install](OPENSHELL.md) a Python or Make worker. Run the task inside the same sandbox. | An approved public GitHub repository or local archive, a pinned revision and an authenticated OpenShell gateway. |
+| A prebuilt worker | Finds a reviewed worker in this device’s catalog. Runs the selected native executable or invokes the configured OpenShell worker. | One matching device approval. Direct workers can run on Core without a resident model. |
 | A long-running service | Supports a separate [local deployment lifecycle](AGENT_DEPLOYMENT.md) for status, restart, stop and logs. | An authorized local operator. A2C excludes `agent.deploy`. |
 
 ## Ask for another agent
@@ -39,16 +40,20 @@ Use a fresh `tool_call_id` for each new operation, including a new plan after ap
 
 Supply `change.txt` in that caller’s workspace first. Inspect the task result and verify any promised file by reading it back. A role stays within the caller’s ordinary A2A rights. Its instructions can influence the model, so review the file before sending it. Roles never modify the signed skill pack. Tools invoked by the resident model can plan and list agents. Installation, worker execution and removal require explicit A2C or local requests.
 
+## Build a repository worker
+
+For a new build, call `sandbox.status` and use the [agent workflow](OPENSHELL.md#agent-workflow). Supply the revision, builder and optional project directory to `factory.plan`. A successful build still requires `factory.test` to pass. Try the [live smoke test](OPENSHELL.md#verify-a-live-deployment) to exercise a passing worker, a failing suite and caller boundaries.
+
 ## Run a repository worker
 
-Send `factory.plan` with `{"target":"reviewer","text":"{\"repo\":\"https://example.org/team/reviewer\"}"}`. A `source_found` reply supplies a revision and backend. Confirm both before proceeding. For `approval_required`, request a reviewed catalog entry for that name and repository. Useless OS does not fetch repositories, build arbitrary source or run install scripts.
+Send `factory.plan` with `{"target":"reviewer","text":"{\"repo\":\"https://example.org/team/reviewer\"}"}`. A `source_found` reply supplies a revision and backend. Confirm both before proceeding. For `approval_required`, request a reviewed catalog entry for that name and repository. This prebuilt path uses only the reviewed artifact. For GitHub sources use the managed build path above.
 
 1. Plan again with the exact source, for example `{"target":"reviewer","text":"{\"repo\":\"https://example.org/team/reviewer\",\"revision\":\"reviewed-build\",\"backend\":\"native\"}"}`. Use a distinct name if a role already occupies it.
 2. On `ready`, install with the same arguments. The registration pins the approval. A changed binding requires a new installation.
 3. Call `factory.run` with the name and the task as plain text. The worker receives the text on standard input. Inspect `completed` or `failed` and check the output against your acceptance criteria. A successful exit alone cannot prove correctness.
 4. Send `factory.remove` with `{"target":"reviewer"}` when finished. This removes only the registration. The shared approval and any external effects remain.
 
-Use lowercase letters, digits and single interior hyphens for names, up to 64 characters. Each enrollment can register 32 agents. Source JSON and task input are each limited to 16 KiB. Run one foreground worker per server process at a time. The local runner limits waiting to 30 seconds and combined output to 32 KiB. A timeout can leave external effects or remote work in progress. Inspect before retrying.
+Use lowercase letters, digits and single interior hyphens for names, up to 64 characters. Each enrollment can register 32 agents. Source JSON and task input are each limited to 16 KiB. The device serializes factory changes. Worker tasks have a 30-second execution timeout and a 32 KiB output limit. A timeout can leave external effects or remote work in progress. Inspect before retrying.
 
 ## Prepare a device catalog
 
@@ -73,10 +78,12 @@ Native workers must match the device architecture and fit within 128 MiB. Use a 
 
 ## Optional OpenShell backend
 
-For a sandboxed worker, install and configure [NVIDIA OpenShell](https://docs.nvidia.com/openshell/dev/how-it-works/sandboxes/overview) separately. Set up a running sandbox, review its network and filesystem policy and place the approved worker at `/workspace/worker` inside it. The service needs the CLI on its PATH and a configured default gateway accessible from its home directory. A separate catalog entry such as `boxed-reviewer.json` selects the sandbox.
+For an agent-managed build and sandbox lifecycle, use the [OpenShell guide](OPENSHELL.md). The following catalog alternative is for an **existing, externally managed sandbox**. It leaves provisioning, policy and cleanup to the administrator.
+
+For a sandboxed worker, install and configure [NVIDIA OpenShell](https://docs.nvidia.com/openshell/latest/how-it-works/sandboxes/overview) separately. Set up a running sandbox, review its network and filesystem policy and place the approved worker at `/workspace/worker` inside it. The service needs the CLI on its PATH and a configured default gateway accessible from its home directory. A separate catalog entry such as `boxed-reviewer.json` selects the sandbox.
 
 ```json
 {"repo":"https://example.org/team/reviewer","revision":"reviewed-build","backend":"openshell","sandbox":"review-box"}
 ```
 
-Use the same plan, install and run calls with `backend` set to `openshell`. The adapter passes task text through stdin to `openshell sandbox exec --no-login-shell -n review-box -- /workspace/worker`. There is no fallback to native execution. The sandbox administrator controls the worker contents, isolation, state and gateway. Useless OS does not create or attest the sandbox. The automated adapter test uses a stand-in CLI. Validate a real gateway and the policy on the target before relying on it.
+Use the same plan, install and run calls with `backend` set to `openshell`. The adapter passes task text through stdin to `openshell sandbox exec --no-login-shell -n review-box -- /workspace/worker`. There is no fallback to native execution. The sandbox administrator controls the worker contents, isolation, state and gateway. Useless OS does not create or attest the sandbox. The prebuilt adapter test uses a stand-in CLI. The managed build path has separate [live verification](CURRENT_STATUS.md).

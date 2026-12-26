@@ -1,6 +1,6 @@
 ---
 name: agent-deployment
-description: Install an agent role from SKILL.md, run an approved repository worker or prepare a local service deployment.
+description: Define a role from SKILL.md, build and test a repository in OpenShell, run a reviewed worker or prepare a local service deployment.
 ---
 
 # Deploy an agent runtime
@@ -9,11 +9,19 @@ Discover `GET /a2c/tools` using the intended credential. On main, choose the [so
 
 ## Install another agent
 
-1. Call `factory.plan` with no arguments. Request a `SKILL.md` file or the repository URL. Confirm the task, device and whether it must run in a sandbox.
-2. Set `target` to the agent name. In `text` send JSON with `skill` set to the file contents or `repo` set to the HTTPS URL. On `source_found`, review the revision and backend and plan again with the returned source. Stop on `approval_required`. Request device review of the exact worker. Never silently switch from OpenShell to native.
-3. On `ready` use `factory.install` with the same arguments. Check `factory.list`. Use a fresh operation ID for each step.
-4. Call `factory.run` with the name and task text. For `delegation_required` send the returned message with a fresh message ID over A2A using the same enrollment. A role needs a configured model. For a worker check exit outcome and output. Verify the deliverable separately.
-5. Report the actual result, any missing approvals and any unverified isolation. Use `factory.remove` to forget a registration when requested.
+1. Call `factory.plan` without arguments. Request a `SKILL.md` file or repository. Confirm the task, device, required isolation and acceptance criteria.
+2. Choose a lowercase `target`. Send the source JSON as a string in `text`. Use a fresh session and tool call ID pair for each new operation. Reuse the pair only to recover the same request.
+3. For a role, set `skill` to the complete file. For a prebuilt worker, plan with `repo`, check the returned revision and backend, then plan with the full source. For a source build follow the next section. Stop on missing approval. Never replace sandbox execution with native execution.
+4. On `ready` use `factory.install` with the identical source. Check `factory.list`. Use `factory.run` with the agent name and plain task text. For `delegation_required` send the returned message with a fresh message ID over A2A using the same credential.
+5. Check the output against the acceptance criteria. Keep the evidence and report missing checks. Remove temporary installations and their managed sandboxes when the agreed work is finished.
+
+## Build from a repository
+
+Use [managed OpenShell](../../docs/OPENSHELL.md#agent-workflow) on current main. Discover `agent.sandbox` and `agent.factory`. Require `sandbox.status` to report `connected`. A preinstalled OpenShell executable alone proves nothing about the gateway.
+
+- Plan with `repo`, full `revision`, `backend` set to `openshell` and `build` set to `python` or `make`. Include `subdir` for a monorepo. Choose the builder that matches the [worker contract](../../docs/OPENSHELL.md#worker-contract).
+- On `sandbox_required` use `sandbox.create` with the name alone. Wait for `created`, then `factory.build` with the full source. Keep the source digest. Verify `built` before calling `factory.test`.
+- Install only after `passed`. Report failures and stop execution. On timeout, inspect `sandbox.status` before taking further action. Use `factory.remove` for an installed worker, followed by `sandbox.remove`. Confirm `removed`.
 
 ## Hand off a long-running service
 

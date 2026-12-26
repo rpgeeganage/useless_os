@@ -1,5 +1,7 @@
 //! Agent-facing installation. A role is caller-supplied task context. Executable
-//! authority comes only from the device catalog, outside all agent workspaces.
+//! authority comes from device approvals, outside all caller workspaces.
+mod managed;
+mod openshell;
 use crate::{bundle::Bundle, caller, paths, runtime::Runtime, state::Home};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -14,17 +16,31 @@ pub const ACTIONS: &[&str] = &[
     "factory.plan",
     "factory.install",
     "factory.list",
+    "factory.build",
+    "factory.test",
     "factory.run",
     "factory.remove",
 ];
 
+pub const SANDBOX_ACTIONS: &[&str] = &["sandbox.status", "sandbox.create", "sandbox.remove"];
+
 pub(crate) fn mutates(action: &str) -> bool {
-    matches!(action, "factory.install" | "factory.run" | "factory.remove")
+    matches!(
+        action,
+        "factory.install"
+            | "factory.run"
+            | "factory.remove"
+            | "factory.build"
+            | "factory.test"
+            | "sandbox.create"
+            | "sandbox.remove"
+    )
 }
 
 #[derive(Serialize, Deserialize)]
 #[serde(untagged, deny_unknown_fields)]
 enum Source {
+    Project(managed::Project),
     Role {
         skill: String,
     },
@@ -62,7 +78,6 @@ struct Installed {
 const MAX_TEXT: usize = 16 * 1024;
 const MAX_WORKER: u64 = 128 * 1024 * 1024;
 const MAX_AGENTS: usize = 32;
-static RUNNING: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 fn error(err: impl std::fmt::Display) -> String {
     err.to_string()
@@ -99,6 +114,7 @@ fn list(dir: &Path) -> Result<Vec<Value>, String> {
             }
             let name = name_of(path.file_stem().and_then(|s| s.to_str()))?;
             agents.push(match load(dir, name)?.source {
+                Source::Project(project) =>json!({"name":name,"kind":"project","source":project}),
                 Source::Role { .. } => json!({"name":name, "kind":"role"}),
                 Source::Worker {repo,revision,backend} => json!({"name":name, "kind":"worker","repo":repo,"revision":revision,"backend":backend}),
             });
@@ -159,8 +175,10 @@ fn lookup(home: &Home, name: &str, repo: &str) -> Value {
         Ok(item) if item.repo == repo => json!({"status":"source_found","name":name,
             "source":{"repo":repo,"revision":item.revision,"backend":item.backend},
             "next":"Confirm the revision and backend, then pass source as JSON text to factory.plan."}),
-        _ => json!({"status":"approval_required","name":name,
-            "next":"Request a reviewed repository worker in the device catalog, then plan again."}),
+        _ => managed::lookup(home, repo).unwrap_or_else(|| {
+            json!({"status":"approval_required","name":name,
+            "next":"Request a reviewed repository worker in the device catalog, then plan again."})
+        }),
     }
 }
 
@@ -234,8 +252,15 @@ fn plan(
     text: &str,
 ) -> Result<(Value, Option<Installed>), String> {
     let source: Source = serde_json::from_str(text)
-        .map_err(|_| "supply only skill, or repo with revision and backend".to_string())?;
+        .map_err(|_| "supply skill or repo with revision and backend. Managed projects also need build set to python or make".to_string())?;
+    let dir = directory(home)?;
+    if !matches!(source, Source::Project(_)) && dir.join(format!("{name}.box")).exists() {
+        return Err("sandbox_name_reserved".into());
+    }
     let (kind, approval) = match &source {
+        Source::Project(project) => {
+            return managed::plan(home, bundle, &dir, name, project.clone())
+        }
         Source::Role { skill } => {
             crate::skills::validate_role(skill, name)?;
             ("role", None)
@@ -288,6 +313,18 @@ pub(crate) fn execute(
     if text.len() > MAX_TEXT {
         return Err("factory input exceeds 16 KiB".into());
     }
+    let _guard = if mutates(action) {
+        // The web listener and direct CLI can share the same device home.
+        let lock = paths::open_append(&home.root, Path::new("factory.lock"))?;
+        lock.try_lock()
+            .map_err(|_| "another factory operation is running")?;
+        Some(lock)
+    } else {
+        None
+    };
+    if SANDBOX_ACTIONS.contains(&action) || matches!(action, "factory.build" | "factory.test") {
+        return managed::execute(home, bundle, &dir, action, target, text).map(|v| v.to_string());
+    }
     if action == "factory.plan" && text.trim().is_empty() {
         return Ok(json!({"status":"source_required","message":"Show me a SKILL.md file or a repository.",
             "next":"Call factory.plan with target set to the agent name and text set to one JSON string.",
@@ -295,7 +332,9 @@ pub(crate) fn execute(
             "architecture":architecture(),"model":crate::provider::active_mode(home,bundle),
             "backends":["native","openshell"],"lookup":"Supply only repo to find a reviewed revision and backend.",
             "openshell_cli_present":openshell().is_some(),"native_sandbox":false,
-            "requires_catalog_approval":"repository workers"}).to_string());
+            "requires_catalog_approval":"prebuilt workers","sandbox":"Call sandbox.status to check the gateway. Managed builds require a device-approved repository.",
+            "project":{"repo":"https://github.com/owner/project","revision":"full commit ID","backend":"openshell","build":"python"},
+            "steps":["sandbox.create","factory.build","factory.test","factory.install","factory.run","factory.remove","sandbox.remove"]}).to_string());
     }
     if action == "factory.list" {
         return Ok(json!({"agents":list(&dir)?}).to_string());
@@ -338,10 +377,15 @@ pub(crate) fn execute(
                     json!({"status":"delegation_required","next":"SendMessage","path":"/a2a",
                     "message":{"role":"ROLE_USER","metadata":{"useless":{"agent":name}},"parts":[{"text":text}]}})
                 }
+                Source::Project(ref project) => managed::run(
+                    home,
+                    &dir,
+                    name,
+                    project,
+                    installed.approval.as_deref(),
+                    text,
+                )?,
                 Source::Worker { .. } => {
-                    let _lock = RUNNING
-                        .try_lock()
-                        .map_err(|_| "another factory worker is running".to_string())?;
                     let item = recipe(home, name, &installed.source)?;
                     if Some(fingerprint(&item)?) != installed.approval {
                         return Err("approval changed, remove and reinstall the worker".into());

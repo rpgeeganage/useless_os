@@ -81,7 +81,9 @@ class A2CClient:
             data = json.dumps(payload).encode("utf-8")
         request = urllib.request.Request(url, data=data, headers=headers, method="POST" if data else "GET")
         try:
-            with urllib.request.urlopen(request, timeout=self.timeout) as response:
+            action = (payload or {}).get("tool", "")
+            timeout = max(self.timeout, 360.0) if action.startswith(("sandbox.", "factory.")) else self.timeout
+            with urllib.request.urlopen(request, timeout=timeout) as response:
                 body = response.read()
         except urllib.error.HTTPError as exc:
             if exc.code == 401:

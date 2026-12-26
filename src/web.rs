@@ -34,16 +34,31 @@ pub fn listen_addr(flag: Option<&str>) -> String {
 }
 
 pub fn run(runtime: Runtime, listen: &str) -> Result<String, RuntimeError> {
+    let listener = std::net::TcpListener::bind(listen)
+        .map_err(|err| RuntimeError::Message(err.to_string()))?;
+    run_bound(runtime, listener)
+}
+
+/// Serve on an already reserved address, including an OS-assigned port.
+pub fn run_bound(
+    runtime: Runtime,
+    listener: std::net::TcpListener,
+) -> Result<String, RuntimeError> {
+    let listen = listener
+        .local_addr()
+        .map_err(|err| RuntimeError::Message(err.to_string()))?
+        .to_string();
     runtime.current_bundle()?;
     crate::owner::ensure(&runtime)?;
-    crate::discover::advertise(&runtime.home, listen);
-    let server = Server::http(listen).map_err(|err| RuntimeError::Message(err.to_string()))?;
+    let server = Server::from_listener(listener, None)
+        .map_err(|err| RuntimeError::Message(err.to_string()))?;
+    crate::discover::advertise(&runtime.home, &listen);
     println!("web http://{listen}");
     let session = Arc::new(Session {
         runtime,
         busy: AtomicBool::new(false),
         handlers: AtomicUsize::new(0),
-        listen: listen.to_string(),
+        listen,
     });
     for request in server.incoming_requests() {
         let path = request.url().split('?').next().unwrap_or("/").to_string();

@@ -20,7 +20,9 @@ Use a current `main` checkout to try the [software factory](SOFTWARE_FACTORY.md)
 
 Useless OS represents the computer as an agent. Its public card advertises a conservative preview. Each named caller checks the tools available to its own credential. [Workspace separation](LIMITS.md#isolation-between-agents) applies to named protocol clients. There is no per-agent process sandbox.
 
-An external agent can now plan, install and run a role or reviewed repository worker through `factory.*`. Use A2A for role execution. Automated tests cover the role handoff with a stub model, a native test worker and the OpenShell command adapter with a stand-in CLI. Live sandbox execution remains unverified. Repository URLs identify preapproved catalog entries. The device does not build arbitrary repositories.
+A paired agent can define a role, select a prebuilt worker or [build an approved repository in OpenShell](OPENSHELL.md). Only the managed project path provisions a sandbox and gates installation on tests. Native workers use service permissions. The role handoff uses A2A and needs a model for reasoning.
+
+**Live factory check.** Two named A2C clients exercised an authenticated OpenShell gateway in a Debian ARM64 VM. Python and Make builds from local Git archives passed and returned the expected failing test name from a sample log. A broken test suite blocked installation. The second caller could not inspect, run or remove the first caller’s project. The test also checked a replayed build and confirmed cleanup. See the [reproduction steps](OPENSHELL.md#verify-a-live-deployment). This exercises the managed backend on a VM. Physical Pi boot remains unverified.
 
 The bridge forwards permitted actions through authenticated A2C. A2C excludes the separate [local deployment lifecycle](AGENT_DEPLOYMENT.md). The operator reviews and stages long-running programs. That supervisor provides no artifact verification or sandbox.
 

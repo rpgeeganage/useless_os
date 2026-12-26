@@ -71,12 +71,14 @@ fn temp_root() -> PathBuf {
     root
 }
 
-fn free_port() -> u16 {
-    TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port()
+fn start_web(runtime: Runtime, interface: &str) -> String {
+    let listener = TcpListener::bind((interface, 0)).unwrap();
+    let addr = format!("127.0.0.1:{}", listener.local_addr().unwrap().port());
+    thread::spawn(move || {
+        web::run_bound(runtime, listener).unwrap();
+    });
+    wait_http(&addr);
+    addr
 }
 
 fn caller_histories(dir: &std::path::Path) -> String {
@@ -146,14 +148,7 @@ fn web_console_serves_the_ui_and_runs_a_stub_turn() {
     let runtime = Runtime::new(root.join("var"), root.join("trusted"));
     runtime.init().unwrap();
     runtime.boot().unwrap();
-    let port = free_port();
-    let addr = format!("127.0.0.1:{port}");
-    let listen = addr.clone();
-    thread::spawn(move || {
-        let _ = web::run(runtime, &listen);
-    });
-
-    wait_http(&addr);
+    let addr = start_web(runtime, "127.0.0.1");
 
     let page = http(
         &addr,
@@ -289,14 +284,7 @@ fn web_console_asks_for_the_caller_passphrase() {
     runtime.init().unwrap();
     runtime.boot().unwrap();
     write_caller_hash(&root.join("var"), "caller-pass");
-    let port = free_port();
-    let addr = format!("127.0.0.1:{port}");
-    let listen = addr.clone();
-    thread::spawn(move || {
-        let _ = web::run(runtime, &listen);
-    });
-
-    wait_http(&addr);
+    let addr = start_web(runtime, "127.0.0.1");
 
     let hello = http(
         &addr,
@@ -380,14 +368,7 @@ fn web_serves_a2a_acp_and_a2c_without_a_shell() {
     runtime.init().unwrap();
     runtime.boot().unwrap();
     write_caller_hash(&root.join("var"), "caller-pass");
-    let port = free_port();
-    let addr = format!("127.0.0.1:{port}");
-    let listen = addr.clone();
-    thread::spawn(move || {
-        let _ = web::run(runtime, &listen);
-    });
-
-    wait_http(&addr);
+    let addr = start_web(runtime, "127.0.0.1");
 
     let card = http(
         &addr,
@@ -624,14 +605,7 @@ fn public_web_listen_requires_caller_authentication() {
     let runtime = Runtime::new(root.join("var"), root.join("trusted"));
     runtime.init().unwrap();
     runtime.boot().unwrap();
-    let port = free_port();
-    let addr = format!("127.0.0.1:{port}");
-    let listen = format!("0.0.0.0:{port}");
-    thread::spawn(move || {
-        let _ = web::run(runtime, &listen);
-    });
-
-    wait_http(&addr);
+    let addr = start_web(runtime, "0.0.0.0");
 
     let card = http(
         &addr,
@@ -676,13 +650,7 @@ fn web_agents_can_configure_wifi_and_smtp_and_chat_can_provide_a_secret() {
     runtime.init().unwrap();
     runtime.boot().unwrap();
     fs::write(root.join("var/wifi.stub"), "home-net\n").unwrap();
-    let port = free_port();
-    let addr = format!("127.0.0.1:{port}");
-    let listen = addr.clone();
-    thread::spawn(move || {
-        let _ = web::run(runtime, &listen);
-    });
-    wait_http(&addr);
+    let addr = start_web(runtime, "127.0.0.1");
 
     let handshake = r#"{"type":"HANDSHAKE","seq":1,"session_id":"cfg"}"#;
     let hello = http(
@@ -827,13 +795,8 @@ fn external_agent_pairs_checks_its_workspace_and_observes_revocation() {
     runtime.init().unwrap();
     runtime.boot().unwrap();
     let home = runtime.home.clone();
-    let addr = format!("127.0.0.1:{}", free_port());
+    let addr = start_web(runtime, "127.0.0.1");
     let url = format!("http://{addr}");
-    let listen = addr.clone();
-    thread::spawn(move || {
-        let _ = web::run(runtime, &listen);
-    });
-    wait_http(&addr);
     let operator = |args: &str, success: bool| {
         let output = Command::new(env!("CARGO_BIN_EXE_useless"))
             .arg("--home")
@@ -980,12 +943,7 @@ fn discovery_distinguishes_guides_caller_access_and_execution_isolation() {
     runtime.init().unwrap();
     runtime.boot().unwrap();
     write_caller_hash(&root.join("var"), "caller-pass");
-    let addr = format!("127.0.0.1:{}", free_port());
-    let listen = addr.clone();
-    thread::spawn(move || {
-        let _ = web::run(runtime, &listen);
-    });
-    wait_http(&addr);
+    let addr = start_web(runtime, "127.0.0.1");
     let body = |response: String| -> serde_json::Value {
         assert!(response.starts_with("HTTP/1.1 200"));
         serde_json::from_str(response.split_once("\r\n\r\n").unwrap().1).unwrap()
@@ -1044,13 +1002,7 @@ fn web_protocol_isolates_callers_and_checks_sessions() {
     runtime.init().unwrap();
     runtime.boot().unwrap();
     write_caller_hash(&root.join("var"), "caller-pass");
-    let port = free_port();
-    let addr = format!("127.0.0.1:{port}");
-    let listen = addr.clone();
-    thread::spawn(move || {
-        let _ = web::run(runtime, &listen);
-    });
-    wait_http(&addr);
+    let addr = start_web(runtime, "127.0.0.1");
 
     let operator = json_token(&post_json(
         &addr,
@@ -1216,13 +1168,7 @@ fn f08_named_caller_cannot_use_console_turn_and_revoke_resets_identity() {
     runtime.init().unwrap();
     runtime.boot().unwrap();
     write_caller_hash(&root.join("var"), "caller-pass");
-    let port = free_port();
-    let addr = format!("127.0.0.1:{port}");
-    let listen = addr.clone();
-    thread::spawn(move || {
-        let _ = web::run(runtime, &listen);
-    });
-    wait_http(&addr);
+    let addr = start_web(runtime, "127.0.0.1");
     let desk = json_token(&post_json(
         &addr,
         "/api/login",
@@ -1342,13 +1288,7 @@ fn peer_login_stores_a_named_caller_token() {
     peer.init().unwrap();
     peer.boot().unwrap();
     write_caller_hash(&peer_root.join("var"), "caller-pass");
-    let port = free_port();
-    let addr = format!("127.0.0.1:{port}");
-    let listen = addr.clone();
-    thread::spawn(move || {
-        let _ = web::run(peer, &listen);
-    });
-    wait_http(&addr);
+    let addr = start_web(peer, "127.0.0.1");
 
     let local_root = temp_root();
     fs::write(
@@ -1433,13 +1373,7 @@ fn f26_named_a2c_discovers_and_rehearses() {
     runtime.init().unwrap();
     runtime.boot().unwrap();
     write_caller_hash(&root.join("var"), "caller-pass");
-    let port = free_port();
-    let addr = format!("127.0.0.1:{port}");
-    let listen = addr.clone();
-    thread::spawn(move || {
-        let _ = web::run(runtime, &listen);
-    });
-    wait_http(&addr);
+    let addr = start_web(runtime, "127.0.0.1");
     let card = http(
         &addr,
         "GET /.well-known/agent-card.json HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
@@ -1547,13 +1481,7 @@ fn ten_named_a2c_discovers_granted_observe_and_replays() {
         .unwrap()
         .expect("live stub run");
     write_caller_hash(&root.join("var"), "caller-pass");
-    let port = free_port();
-    let addr = format!("127.0.0.1:{port}");
-    let listen = addr.clone();
-    thread::spawn(move || {
-        let _ = web::run(runtime, &listen);
-    });
-    wait_http(&addr);
+    let addr = start_web(runtime, "127.0.0.1");
     let token = json_token(&post_json(
         &addr,
         "/api/login",
@@ -1634,13 +1562,7 @@ fn t04_identity_table_rejects_unknown_and_revoked_credentials() {
     let runtime = Runtime::new(root.join("var"), root.join("trusted"));
     runtime.init().unwrap();
     runtime.boot().unwrap();
-    let port = free_port();
-    let addr = format!("127.0.0.1:{port}");
-    let listen = addr.clone();
-    thread::spawn(move || {
-        let _ = web::run(runtime, &listen);
-    });
-    wait_http(&addr);
+    let addr = start_web(runtime, "127.0.0.1");
     let open = get_auth(&addr, "/api/status", "");
     assert!(open.contains("200"), "{open}");
     let offered = get_auth(&addr, "/api/status", "not-a-real-token");
@@ -1651,13 +1573,7 @@ fn t04_identity_table_rejects_unknown_and_revoked_credentials() {
     let public_runtime = Runtime::new(public_root.join("var"), public_root.join("trusted"));
     public_runtime.init().unwrap();
     public_runtime.boot().unwrap();
-    let public_port = free_port();
-    let public_addr = format!("127.0.0.1:{public_port}");
-    let public_listen = format!("0.0.0.0:{public_port}");
-    thread::spawn(move || {
-        let _ = web::run(public_runtime, &public_listen);
-    });
-    wait_http(&public_addr);
+    let public_addr = start_web(public_runtime, "0.0.0.0");
     let public_denied = get_auth(&public_addr, "/api/status", "");
     assert!(public_denied.contains("401"), "{public_denied}");
     useless_os::owner::stop(&useless_os::state::Home::new(public_root.join("var")));
@@ -1667,13 +1583,7 @@ fn t04_identity_table_rejects_unknown_and_revoked_credentials() {
     auth_runtime.init().unwrap();
     auth_runtime.boot().unwrap();
     write_caller_hash(&auth_root.join("var"), "caller-pass");
-    let auth_port = free_port();
-    let auth_addr = format!("127.0.0.1:{auth_port}");
-    let auth_listen = auth_addr.clone();
-    thread::spawn(move || {
-        let _ = web::run(auth_runtime, &auth_listen);
-    });
-    wait_http(&auth_addr);
+    let auth_addr = start_web(auth_runtime, "127.0.0.1");
     let login = post_json(
         &auth_addr,
         "/api/login",
@@ -1757,12 +1667,7 @@ fn evaluation_bearer_reads_only_its_own_activity_over_http_and_a2c() {
     let reader = grant["token"].as_str().unwrap();
     assert_eq!(cli(&["grants"])[0]["caller"], "desk");
     runtime.execute("time.read", None, None).unwrap();
-    let addr = format!("127.0.0.1:{}", free_port());
-    let listen = addr.clone();
-    thread::spawn(move || {
-        let _ = web::run(runtime, &listen);
-    });
-    wait_http(&addr);
+    let addr = start_web(runtime, "127.0.0.1");
     for token in ["", ordinary] {
         assert_eq!(http_status(&get_auth(&addr, "/eval/v1/status", token)), 401);
     }
@@ -1822,13 +1727,7 @@ fn t05_named_tokens_reach_protocol_routes_only() {
     runtime.init().unwrap();
     runtime.boot().unwrap();
     write_caller_hash(&root.join("var"), "caller-pass");
-    let port = free_port();
-    let addr = format!("127.0.0.1:{port}");
-    let listen = addr.clone();
-    thread::spawn(move || {
-        let _ = web::run(runtime, &listen);
-    });
-    wait_http(&addr);
+    let addr = start_web(runtime, "127.0.0.1");
     let operator = json_token(&post_json(
         &addr,
         "/api/login",
@@ -2036,13 +1935,7 @@ fn t08_owner_receives_identity_origin_and_ids() {
     runtime.init().unwrap();
     runtime.boot().unwrap();
     write_caller_hash(&root.join("var"), "caller-pass");
-    let port = free_port();
-    let addr = format!("127.0.0.1:{port}");
-    let listen = addr.clone();
-    thread::spawn(move || {
-        let _ = web::run(runtime, &listen);
-    });
-    wait_http(&addr);
+    let addr = start_web(runtime, "127.0.0.1");
     let operator = json_token(&post_json(
         &addr,
         "/api/login",
@@ -2245,13 +2138,7 @@ fn t12_prompts_use_only_the_scoped_history() {
     runtime.init().unwrap();
     runtime.boot().unwrap();
     write_caller_hash(&root.join("var"), "caller-pass");
-    let port = free_port();
-    let addr = format!("127.0.0.1:{port}");
-    let listen = addr.clone();
-    thread::spawn(move || {
-        let _ = web::run(runtime, &listen);
-    });
-    wait_http(&addr);
+    let addr = start_web(runtime, "127.0.0.1");
     let operator = json_token(&post_json(
         &addr,
         "/api/login",
@@ -2415,13 +2302,7 @@ fn t16_http_tokens_limit_setup_actions() {
     runtime.boot().unwrap();
     write_caller_hash(&root.join("var"), "caller-pass");
     fs::write(root.join("var/wifi.stub"), "lab\n").ok();
-    let port = free_port();
-    let addr = format!("127.0.0.1:{port}");
-    let listen = addr.clone();
-    thread::spawn(move || {
-        let _ = web::run(runtime, &listen);
-    });
-    wait_http(&addr);
+    let addr = start_web(runtime, "127.0.0.1");
     let operator = json_token(&post_json(
         &addr,
         "/api/login",
@@ -2504,13 +2385,7 @@ fn t31_http_body_limit_rejects_oversized_json() {
     let runtime = Runtime::new(root.join("var"), root.join("trusted"));
     runtime.init().unwrap();
     runtime.boot().unwrap();
-    let port = free_port();
-    let addr = format!("127.0.0.1:{port}");
-    let listen = addr.clone();
-    thread::spawn(move || {
-        let _ = web::run(runtime, &listen);
-    });
-    wait_http(&addr);
+    let addr = start_web(runtime, "127.0.0.1");
     let exact = format!("{{\"text\":\"{}\"}}", "a".repeat(64 * 1024 - 11));
     assert_eq!(exact.len(), 64 * 1024);
     let ok = http(
@@ -2620,13 +2495,7 @@ fn t23_pending_preview_is_operator_only() {
         useless_os::context::Actor::Operator,
     ));
     let _ = chat.execute("pkg.install", Some("curl"), None);
-    let port = free_port();
-    let addr = format!("127.0.0.1:{port}");
-    let listen = addr.clone();
-    thread::spawn(move || {
-        let _ = web::run(runtime, &listen);
-    });
-    wait_http(&addr);
+    let addr = start_web(runtime, "127.0.0.1");
     let operator = json_token(&post_json(
         &addr,
         "/api/login",
@@ -2694,13 +2563,7 @@ fn t25_http_login_migrates_legacy_hash() {
     runtime.init().unwrap();
     runtime.boot().unwrap();
     write_caller_hash(&root.join("var"), "caller-pass");
-    let port = free_port();
-    let addr = format!("127.0.0.1:{port}");
-    let listen = addr.clone();
-    thread::spawn(move || {
-        let _ = web::run(runtime, &listen);
-    });
-    wait_http(&addr);
+    let addr = start_web(runtime, "127.0.0.1");
     let bad = post_json(&addr, "/api/login", "", r#"{"passphrase":"wrong"}"#);
     assert!(bad.contains("401") || bad.contains("failed"), "{bad}");
     let ok = post_json(&addr, "/api/login", "", r#"{"passphrase":"caller-pass"}"#);
@@ -2720,13 +2583,7 @@ fn t31_http_saturation_keeps_health_light() {
     runtime.boot().unwrap();
     fs::write(root.join("var/http.cap"), "1\n").unwrap();
     fs::write(root.join("var/turn.sleep"), "400\n").unwrap();
-    let port = free_port();
-    let addr = format!("127.0.0.1:{port}");
-    let listen = addr.clone();
-    thread::spawn(move || {
-        let _ = web::run(runtime, &listen);
-    });
-    wait_http(&addr);
+    let addr = start_web(runtime, "127.0.0.1");
     let addr_turn = addr.clone();
     let turn = thread::spawn(move || {
         http(
@@ -2764,13 +2621,7 @@ fn t34_task_is_persisted_before_the_turn() {
     runtime.init().unwrap();
     runtime.boot().unwrap();
     write_caller_hash(&root.join("var"), "caller-pass");
-    let port = free_port();
-    let addr = format!("127.0.0.1:{port}");
-    let listen = addr.clone();
-    thread::spawn(move || {
-        let _ = web::run(runtime, &listen);
-    });
-    wait_http(&addr);
+    let addr = start_web(runtime, "127.0.0.1");
     let desk = json_token(&post_json(
         &addr,
         "/api/login",
@@ -2821,13 +2672,7 @@ fn t35_duplicate_a2c_runs_once() {
     runtime.init().unwrap();
     runtime.boot().unwrap();
     write_caller_hash(&root.join("var"), "caller-pass");
-    let port = free_port();
-    let addr = format!("127.0.0.1:{port}");
-    let listen = addr.clone();
-    thread::spawn(move || {
-        let _ = web::run(runtime, &listen);
-    });
-    wait_http(&addr);
+    let addr = start_web(runtime, "127.0.0.1");
     let desk = json_token(&post_json(
         &addr,
         "/api/login",
@@ -2888,13 +2733,7 @@ fn t37_ui_file_list_follows_policy() {
     let runtime = Runtime::new(root.join("var"), root.join("trusted"));
     runtime.init().unwrap();
     runtime.boot().unwrap();
-    let port = free_port();
-    let addr = format!("127.0.0.1:{port}");
-    let listen = addr.clone();
-    thread::spawn(move || {
-        let _ = web::run(runtime, &listen);
-    });
-    wait_http(&addr);
+    let addr = start_web(runtime, "127.0.0.1");
     let files = http(
         &addr,
         "GET /api/files HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
@@ -2942,13 +2781,7 @@ fn t26_web_secret_form_requires_pending_id() {
         r#"{"id":"sec-web","target":"wifi","expires_ms":9999999999999,"request_id":"req-web"}"#,
     )
     .unwrap();
-    let port = free_port();
-    let addr = format!("127.0.0.1:{port}");
-    let listen = addr.clone();
-    thread::spawn(move || {
-        let _ = web::run(runtime, &listen);
-    });
-    wait_http(&addr);
+    let addr = start_web(runtime, "127.0.0.1");
     let operator = json_token(&post_json(
         &addr,
         "/api/login",
@@ -2999,13 +2832,7 @@ fn t34_restart_reports_interrupted_and_acp_write_fail() {
             .unwrap()
     };
     let _ = desk_issued;
-    let port = free_port();
-    let addr = format!("127.0.0.1:{port}");
-    let listen = addr.clone();
-    thread::spawn(move || {
-        let _ = web::run(runtime, &listen);
-    });
-    wait_http(&addr);
+    let addr = start_web(runtime, "127.0.0.1");
     let desk = json_token(&post_json(
         &addr,
         "/api/login",
@@ -3068,13 +2895,7 @@ fn t35_retries_are_safe_across_restart_and_absent_ids() {
     runtime.init().unwrap();
     runtime.boot().unwrap();
     write_caller_hash(&root.join("var"), "caller-pass");
-    let port = free_port();
-    let addr = format!("127.0.0.1:{port}");
-    let listen = addr.clone();
-    thread::spawn(move || {
-        let _ = web::run(runtime, &listen);
-    });
-    wait_http(&addr);
+    let addr = start_web(runtime, "127.0.0.1");
     let desk = json_token(&post_json(
         &addr,
         "/api/login",
@@ -3109,13 +2930,7 @@ fn t35_retries_are_safe_across_restart_and_absent_ids() {
     useless_os::owner::stop(&home);
     let runtime = Runtime::new(root.join("var"), root.join("trusted"));
     runtime.boot().unwrap();
-    let port = free_port();
-    let addr = format!("127.0.0.1:{port}");
-    let listen = addr.clone();
-    thread::spawn(move || {
-        let _ = web::run(runtime, &listen);
-    });
-    wait_http(&addr);
+    let addr = start_web(runtime, "127.0.0.1");
     let replay = post_json(&addr, "/a2c", &desk, body);
     assert!(
         replay.contains("wrote") || replay.contains("success") || replay.contains("one"),
@@ -3169,13 +2984,7 @@ fn t47_console_shows_truthful_first_minutes() {
     let runtime = Runtime::new(root.join("var"), root.join("trusted"));
     runtime.init().unwrap();
     runtime.boot().unwrap();
-    let port = free_port();
-    let addr = format!("127.0.0.1:{port}");
-    let listen = addr.clone();
-    thread::spawn(move || {
-        let _ = web::run(runtime, &listen);
-    });
-    wait_http(&addr);
+    let addr = start_web(runtime, "127.0.0.1");
     let html = http(
         &addr,
         "GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
@@ -3225,22 +3034,19 @@ fn software_factory_accepts_roles_and_only_reviewed_workers() {
     std::env::set_var("USELESS_BIN", env!("CARGO_BIN_EXE_useless"));
     let path = root.join("trusted/policy.json");
     let mut policy: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-    policy["actions"]
-        .as_array_mut()
-        .unwrap()
-        .extend(useless_os::factory::ACTIONS.iter().map(|v| json!(v)));
+    policy["actions"].as_array_mut().unwrap().extend(
+        useless_os::factory::ACTIONS
+            .iter()
+            .chain(useless_os::factory::SANDBOX_ACTIONS)
+            .map(|v| json!(v)),
+    );
     fs::write(path, serde_json::to_vec(&policy).unwrap()).unwrap();
     let runtime = Runtime::new(root.join("var"), root.join("trusted"));
     runtime.init().unwrap();
     runtime.boot().unwrap();
     let home = runtime.home.clone();
     write_caller_hash(&home.root, "caller-pass");
-    let addr = format!("127.0.0.1:{}", free_port());
-    let listen = addr.clone();
-    thread::spawn(move || {
-        let _ = web::run(runtime, &listen);
-    });
-    wait_http(&addr);
+    let addr = start_web(runtime, "127.0.0.1");
     let login = |name: &str| {
         json_token(&post_json(
             &addr,
@@ -3267,6 +3073,56 @@ fn software_factory_accepts_roles_and_only_reviewed_workers() {
             value
         }
     };
+    let discovery = get_auth(&addr, "/a2c/tools", &token);
+    let advertised: Value =
+        serde_json::from_str(discovery.split_once("\r\n\r\n").unwrap().1).unwrap();
+    for name in [
+        "sandbox.status",
+        "sandbox.create",
+        "sandbox.remove",
+        "factory.build",
+        "factory.test",
+    ] {
+        let tool = advertised["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|t| t["name"] == name)
+            .unwrap();
+        assert_eq!(
+            tool["effect"],
+            if name == "sandbox.status" {
+                "read"
+            } else {
+                "write"
+            }
+        );
+        assert_eq!(
+            tool["capability"],
+            if name.starts_with("sandbox.") {
+                "agent.sandbox"
+            } else {
+                "agent.factory"
+            }
+        );
+    }
+    assert_eq!(
+        call(&token, "os", "sandbox.status", json!({}))["status"],
+        "openshell_not_configured"
+    );
+    assert!(
+        call(&token, "", "sandbox.create", json!({"target":"reviewer"}))
+            .to_string()
+            .contains("INVALID_MESSAGE")
+    );
+    assert!(call(
+        &token,
+        "create",
+        "sandbox.create",
+        json!({"target":"reviewer"})
+    )
+    .to_string()
+    .contains("openshell_not_configured"));
     let start = call(&token, "ask", "factory.plan", json!({}));
     assert_eq!(start["status"], "source_required", "{start}");
     let role = json!({"target":"reviewer","text":json!({"skill":"---\nname: reviewer\ndescription: Inspect a change.\n---\nCheck for missing tests."}).to_string()});

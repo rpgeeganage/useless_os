@@ -137,4 +137,4 @@ The work is complete when all of these are true:
 
 ## Product boundary
 
-The computer abstraction now includes an experimental [software factory](SOFTWARE_FACTORY.md) for caller-defined roles and reviewed workers. Swarms, tenant isolation and Windows support remain outside this plan.
+The computer abstraction now includes an experimental [software factory](SOFTWARE_FACTORY.md) for caller-defined roles, reviewed workers and [sandboxed builds](OPENSHELL.md). Swarms, tenant isolation and Windows support remain outside this plan.

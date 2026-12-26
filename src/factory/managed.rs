@@ -1,0 +1,672 @@
+//! Device-owned OpenShell lifecycle. One fresh sandbox per source build.
+//! A project never becomes a host executable or accepts a caller command.
+use super::openshell::{Gateway, POLICY, ROOT};
+use super::{digest, error, name_of, Installed, Source, MAX_TEXT};
+use crate::{bundle::Bundle, caller, paths, state::Home};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::fs;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::Duration;
+
+const PYTHON_TEST: &str = r#"import pathlib, sys, unittest
+if not pathlib.Path('worker.py').is_file():
+    sys.exit('missing worker.py')
+results = unittest.TextTestRunner().run(unittest.defaultTestLoader.discover('.'))
+if results.testsRun <= len(results.skipped):
+    sys.exit('no tests executed')
+sys.exit(0 if results.wasSuccessful() else 1)
+"#;
+
+const MAX_SOURCE: u64 = 24 * 1024 * 1024;
+
+#[derive(Serialize, Deserialize, Clone, PartialEq)]
+#[serde(rename_all = "lowercase")]
+enum Builder {
+    Python,
+    Make,
+}
+
+#[derive(Serialize, Deserialize, Clone, PartialEq)]
+#[serde(rename_all = "lowercase")]
+enum Backend {
+    Openshell,
+}
+
+#[derive(Serialize, Deserialize, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Project {
+    repo: String,
+    revision: String,
+    backend: Backend,
+    build: Builder,
+    #[serde(default)]
+    subdir: String,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Config {
+    gateway: String,
+    image: String,
+    repositories: Vec<String>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Environment {
+    sandbox: String,
+    id: Option<String>,
+    gateway: String,
+    config: String,
+    project: Option<Project>,
+    source_sha256: Option<String>,
+    phase: Phase,
+}
+
+#[derive(Serialize, Deserialize, Copy, Clone, PartialEq)]
+#[serde(rename_all = "snake_case")]
+enum Phase {
+    Provisioning,
+    Empty,
+    Building,
+    Built,
+    Testing,
+    Passed,
+    Failed,
+    Removing,
+}
+
+fn config(home: &Home) -> Result<Config, String> {
+    let file = paths::open_read(&home.root, Path::new("factory/openshell.json"))
+        .map_err(|_| "openshell_not_configured")?;
+    let cfg: Config = serde_json::from_reader(file.take(MAX_TEXT as u64))
+        .map_err(|_| "invalid_openshell_config")?;
+    if name_of(Some(&cfg.gateway)).is_err()
+        || cfg.image.is_empty()
+        || cfg.image.starts_with('-')
+        || cfg.image.contains(char::is_whitespace)
+        || cfg.repositories.is_empty()
+    {
+        return Err("invalid_openshell_config".into());
+    }
+    Ok(cfg)
+}
+
+impl Config {
+    fn fingerprint(&self) -> Result<String, String> {
+        let mut hash = Sha256::new();
+        hash.update(serde_json::to_vec(self).map_err(error)?);
+        hash.update(POLICY.as_bytes());
+        Ok(hex::encode(hash.finalize()))
+    }
+    fn approves(&self, repo: &str) -> bool {
+        self.repositories
+            .iter()
+            .any(|r| r == repo || (r == "https://github.com/*" && github_path(repo).is_some()))
+    }
+}
+
+fn github_path(repo: &str) -> Option<&str> {
+    let path = repo.strip_prefix("https://github.com/")?;
+    let (owner, project) = path.split_once('/')?;
+    if !valid_part(owner) || !valid_part(project) || project.ends_with(".git") {
+        return None;
+    }
+    Some(path)
+}
+
+fn valid_part(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= 100
+        && !matches!(s, "." | "..")
+        && !s.starts_with('-')
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'))
+}
+
+pub(super) fn lookup(home: &Home, repo: &str) -> Option<Value> {
+    if !config(home).ok()?.approves(repo) {
+        return None;
+    }
+    Some(
+        json!({"status":"revision_required","repo":repo,"backend":"openshell","build":["python","make"],
+        "next":"Plan again with repo, full revision, backend openshell, build, and optional subdir."}),
+    )
+}
+
+impl Project {
+    // Only fetch public GitHub tarballs at an exact revision. All other
+    // source input must be staged by a device maintainer outside workspaces.
+    fn validate(
+        &self,
+        home: &Home,
+        cfg: &Config,
+        bundle: &Bundle,
+    ) -> Result<Option<PathBuf>, String> {
+        if self.revision.len() != 40
+            || !self
+                .revision
+                .bytes()
+                .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+        {
+            return Err("full_lowercase_git_revision_required".into());
+        }
+        if self.subdir.len() > 240
+            || (!self.subdir.is_empty() && !self.subdir.split('/').all(valid_part))
+        {
+            return Err("invalid_project_subdirectory".into());
+        }
+        if !cfg.approves(&self.repo) {
+            return Err("approval_required".into());
+        }
+        if let Some(alias) = self.repo.strip_prefix("local:") {
+            name_of(Some(alias))?;
+            let path = paths::confined_join(
+                &home.root,
+                Path::new(&format!("factory/sources/{alias}/{}.tar.gz", self.revision)),
+            )?;
+            if !path.is_file() || fs::metadata(&path).map_err(error)?.len() > MAX_SOURCE {
+                return Err("archive_unavailable".into());
+            }
+            return Ok(Some(path));
+        }
+        if github_path(&self.repo).is_none() {
+            return Err("invalid_repository".into());
+        }
+        if !bundle.policy.allows("net.fetch") || !bundle.policy.allows_host("codeload.github.com") {
+            return Err("repository_network_denied".into());
+        }
+        Ok(None)
+    }
+
+    fn stage(&self, local: Option<PathBuf>, dest: &Path) -> Result<String, String> {
+        if let Some(path) = local {
+            let mut file = fs::File::open(path).map_err(error)?.take(MAX_SOURCE + 1);
+            std::io::copy(&mut file, &mut fs::File::create(dest).map_err(error)?).map_err(error)?;
+        } else {
+            let repo = github_path(&self.repo).ok_or("invalid_repository")?;
+            let mut cmd = Command::new("curl");
+            cmd.env_clear()
+                .env("PATH", "/usr/bin:/bin")
+                .args([
+                    "--disable",
+                    "--silent",
+                    "--fail",
+                    "--proto",
+                    "=https",
+                    "--max-time",
+                    "45",
+                    "--max-filesize",
+                    &MAX_SOURCE.to_string(),
+                    "--output",
+                ])
+                .arg(dest)
+                .arg(format!(
+                    "https://codeload.github.com/{repo}/tar.gz/{}",
+                    self.revision
+                ));
+            crate::process::run_with_input(cmd, Duration::from_secs(48), 1024, Stdio::null())
+                .map_err(|_| "repository_fetch_failed")?;
+        }
+        if !(1..=MAX_SOURCE).contains(&fs::metadata(dest).map_err(error)?.len()) {
+            return Err("archive_size_invalid".into());
+        }
+        digest(dest)
+    }
+
+    fn cwd(&self) -> String {
+        if self.subdir.is_empty() {
+            ROOT.into()
+        } else {
+            format!("{ROOT}/{}", self.subdir)
+        }
+    }
+    fn command(&self, action: &str) -> &'static [&'static str] {
+        match (&self.build, action) {
+            (Builder::Python, "factory.build") => {
+                &["python3", "-E", "-s", "-m", "compileall", "-q", "."]
+            }
+            (Builder::Python, "factory.test") => &["python3", "-E", "-s", "-c", PYTHON_TEST],
+            (Builder::Python, "factory.run") => &["python3", "-E", "-s", "worker.py"],
+            (Builder::Make, "factory.build") => &["make", "build"],
+            (Builder::Make, "factory.test") => &["make", "test"],
+            (Builder::Make, "factory.run") => &["./worker"],
+            _ => unreachable!(),
+        }
+    }
+}
+
+fn state_path(dir: &Path, name: &str) -> Result<PathBuf, String> {
+    paths::confined_join(dir, Path::new(&format!("{name}.box")))
+}
+fn read(path: &Path) -> Result<Environment, String> {
+    serde_json::from_slice(&fs::read(path).map_err(|_| "sandbox_not_registered")?)
+        .map_err(|_| "invalid_sandbox_record".into())
+}
+impl Environment {
+    fn save(&self, path: &Path) -> Result<(), String> {
+        crate::state::write_private(path, &serde_json::to_string(self).map_err(error)?)
+            .map_err(error)
+    }
+    fn check(&self, info: &Value) -> Result<(), String> {
+        if self.id.as_deref().is_none() || self.id.as_deref() != info["id"].as_str() {
+            return Err("sandbox_identity_changed".into());
+        }
+        if info["phase"] != "Ready" {
+            return Err("sandbox_not_ready".into());
+        }
+        let policy = &info["policy"];
+        let files = &policy["filesystem_policy"];
+        if policy["landlock"]["compatibility"] != "hard_requirement"
+            || files["include_workdir"] != true
+            || files["read_write"] != json!(["/tmp", "/dev/null"])
+            || files["read_only"]
+                != json!(["/bin", "/usr", "/lib", "/proc", "/dev/urandom", "/etc"])
+            || !policy["network_policies"].is_null()
+                && !policy["network_policies"]
+                    .as_object()
+                    .is_some_and(|o| o.is_empty())
+        {
+            return Err("sandbox_policy_changed".into());
+        }
+        Ok(())
+    }
+
+    fn verify(&self, cfg: &Config) -> Result<(), String> {
+        if self.config != cfg.fingerprint()? || self.gateway != cfg.gateway {
+            return Err("sandbox_configuration_changed".into());
+        }
+        let gateway = Gateway(&self.gateway);
+        gateway.check()?;
+        self.check(&gateway.get(&self.sandbox)?.ok_or("sandbox_missing")?)
+    }
+    fn summary(&self, name: &str) -> Value {
+        json!({"name":name,"backend":"openshell","phase":self.phase,"project":self.project,"source_sha256":self.source_sha256,
+        "next":match self.phase {
+            Phase::Empty=>"factory.build",
+            Phase::Built=>"factory.test",
+            Phase::Passed=>"factory.install",
+            Phase::Failed|Phase::Removing=>"sandbox.remove",
+            _=>"sandbox.status",
+        }})
+    }
+}
+
+pub(super) fn plan(
+    home: &Home,
+    bundle: &Bundle,
+    dir: &Path,
+    name: &str,
+    project: Project,
+) -> Result<(Value, Option<Installed>), String> {
+    let cfg = config(home)?;
+    project.validate(home, &cfg, bundle)?;
+    let path = state_path(dir, name)?;
+    if !path.exists() {
+        return Ok((
+            json!({"name":name,"status":"sandbox_required","next":"sandbox.create","source":project}),
+            None,
+        ));
+    }
+    let env = read(&path)?;
+    if env.project.as_ref().is_some_and(|p| p != &project) {
+        return Err("different_sandbox_source".into());
+    }
+    if env.phase != Phase::Passed {
+        let mut result = env.summary(name);
+        result["status"] = json!("build_incomplete");
+        return Ok((result, None));
+    }
+    env.verify(&cfg)?;
+    if env.project.as_ref() != Some(&project) {
+        return Err("different_sandbox_source".into());
+    }
+    Ok((
+        json!({"status":"ready","name":name,"backend":"openshell","kind":"project","next":"factory.install","source_sha256":env.source_sha256}),
+        Some(Installed {
+            source: Source::Project(project),
+            approval: env.id,
+        }),
+    ))
+}
+
+pub(super) fn run(
+    home: &Home,
+    dir: &Path,
+    name: &str,
+    project: &Project,
+    approved: Option<&str>,
+    text: &str,
+) -> Result<Value, String> {
+    let env = read(&state_path(dir, name)?)?;
+    if env.id.as_deref() != approved
+        || env.phase != Phase::Passed
+        || env.project.as_ref() != Some(project)
+    {
+        return Err("tested_sandbox_required".into());
+    }
+    env.verify(&config(home)?)?;
+    let mut result = env.summary(name);
+    result["next"] = json!("factory.run");
+    match Gateway(&env.gateway).exec(
+        &env.sandbox,
+        &project.cwd(),
+        project.command("factory.run"),
+        Some(text),
+    ) {
+        Ok(output) => {
+            result["status"] = json!("completed");
+            result["output"] = json!(output);
+        }
+        Err(message) => {
+            result["status"] = json!("failed");
+            result["error"] = json!(message);
+        }
+    }
+    Ok(result)
+}
+
+fn create(dir: &Path, path: &Path, name: &str, cfg: &Config) -> Result<Value, String> {
+    if path.exists() {
+        return Err("sandbox_already_registered".into());
+    }
+    fs::create_dir_all(dir).map_err(error)?;
+    if fs::read_dir(dir)
+        .map_err(error)?
+        .flatten()
+        .filter(|e| e.path().extension().is_some_and(|ext| ext == "box"))
+        .count()
+        >= 2
+    {
+        return Err("sandbox_limit_reached".into());
+    }
+    let gateway = Gateway(&cfg.gateway);
+    gateway.check()?;
+    let mut env = Environment {
+        // OpenShell accepts at most 19 characters including the prefix.
+        sandbox: caller::new_id("os"),
+        id: None,
+        config: cfg.fingerprint()?,
+        gateway: cfg.gateway.clone(),
+        project: None,
+        source_sha256: None,
+        phase: Phase::Provisioning,
+    };
+    // Keep the generated name through an interrupted create so a failed
+    // provision can be reconciled without accepting a caller's gateway ID.
+    let mut file = tempfile::NamedTempFile::new_in(dir).map_err(error)?;
+    serde_json::to_writer(&mut file, &env).map_err(error)?;
+    file.persist_noclobber(path).map_err(error)?;
+    let attempt = gateway.create(&env.sandbox, &cfg.image).and_then(|info| {
+        env.id = info["id"].as_str().map(str::to_owned);
+        env.check(&info)
+    });
+    env.phase = if attempt.is_ok() {
+        Phase::Empty
+    } else {
+        Phase::Failed
+    };
+    env.save(path)?;
+    let mut result = env.summary(name);
+    result["status"] = json!(attempt.err().unwrap_or_else(|| "created".into()));
+    Ok(result)
+}
+
+fn remove(dir: &Path, path: &Path, name: &str, mut env: Environment) -> Result<Value, String> {
+    if matches!(
+        super::load(dir, name),
+        Ok(Installed {
+            source: Source::Project(_),
+            ..
+        })
+    ) {
+        return Err("remove_the_installed_agent_first".into());
+    }
+    let gateway = Gateway(&env.gateway);
+    gateway.check()?;
+    if let Some(info) = gateway.get(&env.sandbox)? {
+        if env.id.as_deref().is_some_and(|id| info["id"] != id) {
+            return Err("sandbox_identity_changed".into());
+        }
+        if info["phase"] == "Deleting" {
+            return Ok(json!({"status":"removing","next":"sandbox.remove"}));
+        }
+        env.phase = Phase::Removing;
+        env.save(path)?;
+        if !gateway.remove(&env.sandbox).inspect_err(|_| {
+            env.phase = Phase::Failed;
+            let _ = env.save(path);
+        })? {
+            return Ok(json!({"status":"removing","next":"sandbox.remove"}));
+        }
+    }
+    fs::remove_file(path).map_err(error)?;
+    Ok(json!({"name":name,"status":"removed"}))
+}
+
+pub(super) fn execute(
+    home: &Home,
+    bundle: &Bundle,
+    dir: &Path,
+    action: &str,
+    target: Option<&str>,
+    text: &str,
+) -> Result<Value, String> {
+    if action == "sandbox.status" && target.is_none() {
+        let mut projects = Vec::new();
+        if dir.exists() {
+            for entry in fs::read_dir(dir).map_err(error)? {
+                let path = entry.map_err(error)?.path();
+                if path.extension().is_some_and(|ext| ext == "box") {
+                    let name = name_of(path.file_stem().and_then(|s| s.to_str()))?;
+                    let env = read(&state_path(dir, name)?)?;
+                    projects.push(json!({"name":name,"phase":env.phase}));
+                }
+            }
+        }
+        let status = match config(home) {
+            Err(reason) => reason,
+            Ok(_) if super::openshell().is_none() => "openshell_cli_missing".into(),
+            Ok(cfg) => Gateway(&cfg.gateway)
+                .check()
+                .err()
+                .unwrap_or_else(|| "connected".into()),
+        };
+        return Ok(
+            json!({"backend":"openshell","status":status,"build":["python","make"],
+             "projects":projects,"next":"factory.plan","native_fallback":false}),
+        );
+    }
+    let name = name_of(target)?;
+    let path = state_path(dir, name)?;
+    if action == "sandbox.remove" {
+        return remove(dir, &path, name, read(&path)?);
+    }
+    let cfg = config(home)?;
+    if action == "sandbox.create" {
+        if !text.is_empty() {
+            return Err("sandbox.create accepts a name only".into());
+        }
+        if dir.join(format!("{name}.json")).exists() {
+            return Err("name_already_installed".into());
+        }
+        return create(dir, &path, name, &cfg);
+    }
+    let mut env = read(&path)?;
+    if action == "sandbox.status" {
+        let mut result = env.summary(name);
+        result["status"] = json!(env.verify(&cfg).err().unwrap_or_else(|| "ready".into()));
+        if matches!(
+            super::load(dir, name),
+            Ok(Installed {
+                source: Source::Project(_),
+                ..
+            })
+        ) {
+            result["next"] = json!("factory.run");
+        }
+        return Ok(result);
+    }
+    env.verify(&cfg)?;
+    let gw = Gateway(&cfg.gateway);
+    let outcome = match action {
+        "factory.build" if env.phase == Phase::Empty => {
+            let project: Project =
+                serde_json::from_str(text).map_err(|_| "invalid_project_source")?;
+            let local = project.validate(home, &cfg, bundle)?;
+            let temp = tempfile::tempdir().map_err(error)?;
+            let archive = temp.path().join("source.tar.gz");
+            env.source_sha256 = Some(project.stage(local, &archive)?);
+            env.project = Some(project.clone());
+            env.phase = Phase::Building;
+            env.save(&path)?;
+            gw.upload(&env.sandbox, &archive)
+                .and_then(|_| {
+                    gw.exec(
+                        &env.sandbox,
+                        ROOT,
+                        &[
+                            "tar",
+                            "--no-same-owner",
+                            "--no-same-permissions",
+                            "--strip-components=1",
+                            "-xzf",
+                            "/workspace/source.tar.gz",
+                        ],
+                        None,
+                    )
+                })
+                .and_then(|_| gw.exec(&env.sandbox, &project.cwd(), project.command(action), None))
+        }
+        "factory.test" if env.phase == Phase::Built => {
+            let project = env.project.as_ref().ok_or("project_missing")?;
+            env.phase = Phase::Testing;
+            env.save(&path)?;
+            let output = gw.exec(&env.sandbox, &project.cwd(), project.command(action), None);
+            if project.build == Builder::Make {
+                output.and_then(|msg| {
+                    gw.exec(
+                        &env.sandbox,
+                        &project.cwd(),
+                        &["test", "-f", "worker"],
+                        None,
+                    )
+                    .and_then(|_| {
+                        gw.exec(
+                            &env.sandbox,
+                            &project.cwd(),
+                            &["test", "-x", "worker"],
+                            None,
+                        )
+                    })
+                    .map(|_| msg)
+                })
+            } else {
+                output
+            }
+        }
+        "factory.build" => return Err("fresh_sandbox_required".into()),
+        "factory.test" => return Err("successful_build_required".into()),
+        _ => return Err("unknown sandbox operation".into()),
+    };
+    env.phase = match (&outcome, action) {
+        (Ok(_), "factory.build") => Phase::Built,
+        (Ok(_), _) => Phase::Passed,
+        _ => Phase::Failed,
+    };
+    env.save(&path)?;
+    let mut result = env.summary(name);
+    result["status"] = result["phase"].clone();
+    match outcome {
+        Ok(output) => result["output"] = json!(output),
+        Err(err) => result["error"] = json!(err),
+    }
+    Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_explicit_sources_and_safe_subdirectories() {
+        let mut cfg = Config {
+            gateway: "local".into(),
+            image: "reviewed-image".into(),
+            repositories: vec!["local:example".into()],
+        };
+        assert!(cfg.approves("local:example"));
+        assert!(!cfg.approves("https://github.com/owner/project"));
+        cfg.repositories = vec!["https://github.com/*".into()];
+        assert!(cfg.approves("https://github.com/owner/project"));
+        for repo in [
+            "local:example",
+            "https://github.com/team/../project",
+            "https://github.com/team/..",
+            "https://github.com/team/repo.git",
+            "https://github.com/team/repo?x",
+            "https://github.com/team/repo#main",
+            "https://github.com/team/repo/dir",
+            "https://github.com.evil.invalid/team/repo",
+            "http://github.com/a/b",
+        ] {
+            assert!(!cfg.approves(repo), "{repo}");
+        }
+        for part in ["..", ".", "", "--path", "dir;cmd", "a/b", "a b", "a\\b"] {
+            assert!(!valid_part(part), "{part}");
+        }
+    }
+
+    #[test]
+    fn managed_sources_require_typed_build_and_backend() {
+        let mut spec = json!({"repo":"local:logs","revision":"a".repeat(40),"build":"python","backend":"openshell"});
+        let p = serde_json::from_value::<Project>(spec.clone()).unwrap();
+        assert_eq!(
+            p.command("factory.run"),
+            ["python3", "-E", "-s", "worker.py"]
+        );
+        spec["backend"] = json!("native");
+        assert!(serde_json::from_value::<Source>(spec.clone()).is_err());
+        spec["backend"] = json!("openshell");
+        spec["build"] = json!("make");
+        let p = serde_json::from_value::<Project>(spec.clone()).unwrap();
+        assert_eq!(p.command("factory.test"), ["make", "test"]);
+        spec["command"] = json!("external");
+        assert!(serde_json::from_value::<Source>(spec).is_err());
+    }
+
+    #[test]
+    fn reject_replaced_sandbox_or_changed_policy() {
+        let env = Environment {
+            sandbox: caller::new_id("os"),
+            id: Some("only-this".into()),
+            gateway: "local".into(),
+            config: String::new(),
+            project: None,
+            source_sha256: None,
+            phase: Phase::Empty,
+        };
+        assert!(env.sandbox.len() <= 19);
+        let info = json!({"id":"only-this","phase":"Ready","policy":{"version":1,
+            "landlock":{"compatibility":"hard_requirement"},
+            "filesystem_policy":{"include_workdir":true,"read_write":["/tmp","/dev/null"],
+            "read_only":["/bin","/usr","/lib","/proc","/dev/urandom","/etc"]}}});
+        assert!(env.check(&info).is_ok());
+        for (pointer, value) in [
+            ("/id", json!("changed")),
+            ("/phase", json!("Stopped")),
+            ("/policy/landlock/compatibility", json!("best_effort")),
+            ("/policy/filesystem_policy/read_write", json!(["/"])),
+        ] {
+            let mut changed = info.clone();
+            *changed.pointer_mut(pointer).unwrap() = value;
+            assert!(env.check(&changed).is_err());
+        }
+        let mut network = info;
+        network["policy"]["network_policies"] = json!({"new-rule":{}});
+        assert!(env.check(&network).is_err());
+    }
+}
