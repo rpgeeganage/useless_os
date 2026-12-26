@@ -62,6 +62,7 @@ The unit of separation for protocol clients is the **enrollment**. Give each age
 | --- | --- | --- |
 | Named A2A, ACP and A2C clients | Workspace and caller-owned task or session access. Conversation history is scoped by caller and protocol. | The device, its capacity and the configured model. Two clients with the same token share access. |
 | Built-in guests | A guest workspace, history and a reduced action set. | The underlying operating system and service account. |
+| [Software factory](SOFTWARE_FACTORY.md) | Registrations by enrollment and a temporary directory per native run. | Roles use existing model permissions. Native workers share OS permissions. OpenShell workers use a separately configured, potentially shared sandbox. |
 | Local agent or service deployment | A working directory and a deployment record. | The program has the service account’s OS permissions. Its working directory does not confine it. |
 
 Check the [discovery response](DEBIAN_AGENT_API.md#scope-rule) before assigning work. A container can enclose the entire appliance while all its agents still share that container. Do not run untrusted executables or put mutually untrusted tenants on one appliance. A workload that needs a dedicated sandbox must use a separately isolated environment.

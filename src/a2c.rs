@@ -291,7 +291,8 @@ fn action(runtime: &Runtime, parsed: &Value, seq: u64) -> Value {
 }
 
 fn effect_of(name: &str) -> &'static str {
-    if name.starts_with("file.write")
+    if crate::factory::mutates(name)
+        || name.starts_with("file.write")
         || name.starts_with("file.append")
         || name.starts_with("file.delete")
         || name.contains("join")
@@ -421,6 +422,11 @@ fn tool_help(name: &str) -> String {
         "guest.tell" => "Asks a running guest to do work and returns its reply".into(),
         "guest.list" => "Returns guest records".into(),
         "guest.kill" => "Sends SIGTERM only if the stored pid is still that guest".into(),
+        "factory.plan" => "Ask how to install another agent. Omit args for instructions or supply a name and a SKILL.md or repository descriptor.".into(),
+        "factory.install" => "Install a role or approved worker for this caller after factory.plan.".into(),
+        "factory.list" => "List this caller’s installed roles and workers.".into(),
+        "factory.run" => "Run an approved worker with task input or return the A2A message for an installed role.".into(),
+        "factory.remove" => "Forget this caller’s installed role or worker.".into(),
         "agent.deploy" => "Starts an agent runtime from a manifest and a staged executable".into(),
         "agent.list" => "Lists deployed agent runtimes".into(),
         "agent.status" => "Returns deployment state for one agent runtime".into(),

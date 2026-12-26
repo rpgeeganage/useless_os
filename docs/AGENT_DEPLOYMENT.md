@@ -1,5 +1,7 @@
 # Agent runtime deployment
 
+For a paired agent that needs a role or a one-shot worker, start with the [software factory](SOFTWARE_FACTORY.md). This page covers the operator’s long-running process supervisor.
+
 Useless OS exposes a typed deployment surface for an agent runtime or service that lives on the same Debian computer. The runtime can be a gateway, worker, evaluator, local API or another long-running agent program. OpenClaw is one possible consumer, but it is not bundled, installed, or required by Useless OS.
 
 This feature is experimental on `main`. A connected agent can prepare a handoff. The operator runs it locally.

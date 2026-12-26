@@ -5,14 +5,23 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 pub fn run_capped(
-    mut command: Command,
+    command: Command,
     timeout: Duration,
     cap: usize,
     env_home: &std::path::Path,
 ) -> Result<String, String> {
     let timeout = fs_timeout(env_home).unwrap_or(timeout);
+    run_with_input(command, timeout, cap, Stdio::null())
+}
+
+pub(crate) fn run_with_input(
+    mut command: Command,
+    timeout: Duration,
+    cap: usize,
+    stdin: Stdio,
+) -> Result<String, String> {
     command
-        .stdin(Stdio::null())
+        .stdin(stdin)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     #[cfg(unix)]
@@ -39,8 +48,6 @@ pub fn run_capped(
     let status = loop {
         if started.elapsed() > timeout {
             terminate_tree(&mut child);
-            let _ = out_thread.join();
-            let _ = err_thread.join();
             return Err("command timed out".into());
         }
         match child.try_wait() {
@@ -52,6 +59,15 @@ pub fn run_capped(
             }
         }
     };
+    // A worker can exit while another process still holds the inherited
+    // pipes. Keep the same deadline for draining them as for execution.
+    while !out_thread.is_finished() || !err_thread.is_finished() {
+        if started.elapsed() > timeout {
+            terminate_tree(&mut child);
+            return Err("command output timed out".into());
+        }
+        thread::sleep(Duration::from_millis(5));
+    }
     let _ = out_thread.join();
     let _ = err_thread.join();
     let mut text = String::from_utf8_lossy(&out_buf.lock().unwrap()).to_string();

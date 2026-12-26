@@ -137,4 +137,4 @@ The work is complete when all of these are true:
 
 ## Product boundary
 
-This capability work proves the computer abstraction. Software-factory orchestration, agent swarms, multi-tenancy and Windows support are separate projects. Do not add them while completing this plan.
+The computer abstraction now includes an experimental [software factory](SOFTWARE_FACTORY.md) for caller-defined roles and reviewed workers. Swarms, tenant isolation and Windows support remain outside this plan.

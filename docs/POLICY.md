@@ -77,6 +77,8 @@ These constraints combine. An exact action name is required. The `*` wildcard pe
 
 The [caller filters](../src/caller.rs) remove private operations from the guest-derived baseline and add eligible agent jobs. `watch.rehearse` requires an explicit signed grant and a named caller on A2C. Both development policies omit it. Development can expose redacted provider status through `llm.read` on A2C. Inspect `GET /a2c/tools` using the actual credential. The runtime checks again at execution.
 
+[Factory actions](SOFTWARE_FACTORY.md) require explicit policy entries. A2C and direct local requests can install, run and remove agents. The model can only plan and list. Each enrollment has its own registrations. The device catalog authorizes worker code for all permitted callers. The optional OpenShell backend depends on a separately configured sandbox.
+
 The [local deployment actions](AGENT_DEPLOYMENT.md) are outside the remote caller filters. A policy entry for `agent.deploy` alone cannot grant an A2C caller permission to start a process.
 
 ## Approvals

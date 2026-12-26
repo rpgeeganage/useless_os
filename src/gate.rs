@@ -266,6 +266,10 @@ pub(crate) fn execute_with_decision(
         "guest.tell" => tell_guest(home, request.target, request.text, context),
         "guest.list" => list_guests(home),
         "guest.kill" => kill_guest(home, request.target),
+        action if crate::factory::ACTIONS.contains(&action) => {
+            crate::factory::execute(home, bundle, action, request.target, request.text)
+                .map_err(GateError::Denied)
+        }
         "agent.deploy" | "agent.list" | "agent.status" | "agent.stop" | "agent.restart"
         | "agent.remove" | "agent.logs" => {
             crate::deploy::execute(home, request.action, request.target, request.text)
@@ -1852,7 +1856,7 @@ fn model_decision(
     ) {
         return Ok(());
     }
-    if crate::agentjob::handles(action) || action == "watch.rehearse" {
+    if crate::agentjob::handles(action) || matches!(action, "watch.rehearse" | "factory.plan") {
         return Ok(());
     }
     if matches!(
@@ -2005,6 +2009,12 @@ fn model_decision(
 }
 
 fn model_execution_denied(context: &crate::context::RequestContext, action: &str) -> bool {
+    if crate::factory::mutates(action) {
+        return !matches!(
+            context.origin,
+            crate::context::Origin::Direct | crate::context::Origin::A2c
+        );
+    }
     if action != "script.run" && action != "code.run" {
         return false;
     }
@@ -2028,7 +2038,8 @@ fn reason_code(detail: &str) -> &'static str {
 }
 
 fn state_change(action: &str) -> bool {
-    action.ends_with(".write")
+    crate::factory::mutates(action)
+        || action.ends_with(".write")
         || action.ends_with(".append")
         || action.ends_with(".delete")
         || action.ends_with(".install")

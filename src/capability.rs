@@ -99,6 +99,14 @@ const SPECS: &[CapabilitySpec] = &[
         limitation: Some("This capability is Debian-family specific and package installation needs policy approval."),
     },
     CapabilitySpec {
+        name: "agent.factory",
+        description: "Define an agent with SKILL.md or run a reviewed repository worker on this computer.",
+        effect: "read_write",
+        actions: crate::factory::ACTIONS,
+        backend: "useless_runtime",
+        limitation: Some("Roles need a model for reasoning. Native workers share service permissions. OpenShell requires a configured sandbox."),
+    },
+    CapabilitySpec {
         name: "agent.deployments",
         description: "Prepare, start, inspect, stop, and remove agent runtimes from staged artifacts.",
         effect: "read_write",

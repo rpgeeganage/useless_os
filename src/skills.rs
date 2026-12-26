@@ -122,6 +122,14 @@ pub fn install_pack(source_root: &Path, vault_root: &Path) -> Result<(), SkillEr
     Ok(())
 }
 
+pub(crate) fn validate_role(raw: &str, target: &str) -> Result<String, String> {
+    let (meta, body) = parse_skill_md(raw).map_err(|err| err.to_string())?;
+    if meta.name != target || body.trim().is_empty() {
+        return Err("SKILL.md needs a matching name and non-empty instructions".into());
+    }
+    Ok(body)
+}
+
 fn parse_skill_md(raw: &str) -> Result<(SkillFrontmatter, String), SkillError> {
     let raw = raw.strip_prefix('\u{feff}').unwrap_or(raw);
     let normalized = raw.replace("\r\n", "\n");
@@ -303,7 +311,7 @@ fn empty_pack() -> SkillPack {
     }
 }
 
-fn valid_name(name: &str) -> bool {
+pub(crate) fn valid_name(name: &str) -> bool {
     let len = name.chars().count();
     (1..=64).contains(&len)
         && !name.starts_with('-')

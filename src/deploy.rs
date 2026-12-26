@@ -387,7 +387,7 @@ fn validate_kind(kind: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn normalize_architecture(architecture: &str) -> String {
+pub(crate) fn normalize_architecture(architecture: &str) -> String {
     match architecture.trim().to_ascii_lowercase().as_str() {
         "aarch64" | "arm64" => "arm64".into(),
         "x86_64" | "amd64" => "amd64".into(),

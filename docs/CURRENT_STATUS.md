@@ -14,13 +14,15 @@ This page is the short answer to “what can I rely on today?” Keep it beside 
 | Supported OS direction | Debian-first |
 | Evaluation | Experimental. Run the evaluation guide for evidence from the build you are using. |
 
-Use a current `main` checkout to try the Debian capability contract, OpenClaw MCP bridge, local deployment workflow and updated [operator console](GUIDE.md#web-console). These changes came after the published release.
+Use a current `main` checkout to try the [software factory](SOFTWARE_FACTORY.md), Debian capability contract, OpenClaw MCP bridge, local deployment workflow and updated [operator console](GUIDE.md#web-console). These changes came after the published release.
 
 ## Current main work
 
 Useless OS represents the computer as an agent. Its public card advertises a conservative preview. Each named caller checks the tools available to its own credential. [Workspace separation](LIMITS.md#isolation-between-agents) applies to named protocol clients. There is no per-agent process sandbox.
 
-The bridge forwards permitted actions through authenticated A2C. A2C excludes [deployment actions](AGENT_DEPLOYMENT.md). A connected agent can prepare a manifest for the operator, who reviews and stages the executable locally. The executable runs with the service’s permissions. Useless OS provides no artifact verification or sandbox.
+An external agent can now plan, install and run a role or reviewed repository worker through `factory.*`. Use A2A for role execution. Automated tests cover the role handoff with a stub model, a native test worker and the OpenShell command adapter with a stand-in CLI. Live sandbox execution remains unverified. Repository URLs identify preapproved catalog entries. The device does not build arbitrary repositories.
+
+The bridge forwards permitted actions through authenticated A2C. A2C excludes the separate [local deployment lifecycle](AGENT_DEPLOYMENT.md). The operator reviews and stages long-running programs. That supervisor provides no artifact verification or sandbox.
 
 The useful proof for this work is a read, a write, a readback and a trace showing the approved tool calls. A live OpenClaw Gateway run on your target configuration still needs to be performed. The earlier peer trial used a development stub and should not be described as a release-level OpenClaw certification.
 

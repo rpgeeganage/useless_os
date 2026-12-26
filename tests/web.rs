@@ -3217,3 +3217,149 @@ fn t47_console_shows_truthful_first_minutes() {
     }
     useless_os::owner::stop(&useless_os::state::Home::new(root.join("var")));
 }
+
+#[test]
+fn software_factory_accepts_roles_and_only_reviewed_workers() {
+    use serde_json::{json, Value};
+    let root = temp_root();
+    std::env::set_var("USELESS_BIN", env!("CARGO_BIN_EXE_useless"));
+    let path = root.join("trusted/policy.json");
+    let mut policy: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    policy["actions"]
+        .as_array_mut()
+        .unwrap()
+        .extend(useless_os::factory::ACTIONS.iter().map(|v| json!(v)));
+    fs::write(path, serde_json::to_vec(&policy).unwrap()).unwrap();
+    let runtime = Runtime::new(root.join("var"), root.join("trusted"));
+    runtime.init().unwrap();
+    runtime.boot().unwrap();
+    let home = runtime.home.clone();
+    write_caller_hash(&home.root, "caller-pass");
+    let addr = format!("127.0.0.1:{}", free_port());
+    let listen = addr.clone();
+    thread::spawn(move || {
+        let _ = web::run(runtime, &listen);
+    });
+    wait_http(&addr);
+    let login = |name: &str| {
+        json_token(&post_json(
+            &addr,
+            "/api/login",
+            "",
+            &json!({"passphrase":"caller-pass","caller":name}).to_string(),
+        ))
+    };
+    let token = login("builder");
+    let other = login("observer");
+    let send = |who: &str, path: &str, data: Value| -> Value {
+        let res = post_json(&addr, path, who, &data.to_string());
+        serde_json::from_str(res.split_once("\r\n\r\n").unwrap().1).unwrap()
+    };
+    let call = |token: &str, id: &str, method: &str, args: Value| -> Value {
+        let value = send(
+            token,
+            "/a2c",
+            json!({"type":"ACTION","seq":1,"session_id":"factory","tool_call_id":id,"tool":method,"args":args}),
+        );
+        if let Some(output) = value["output"].as_str() {
+            serde_json::from_str(output).unwrap()
+        } else {
+            value
+        }
+    };
+    let start = call(&token, "ask", "factory.plan", json!({}));
+    assert_eq!(start["status"], "source_required", "{start}");
+    let role = json!({"target":"reviewer","text":json!({"skill":"---\nname: reviewer\ndescription: Inspect a change.\n---\nCheck for missing tests."}).to_string()});
+    assert_eq!(
+        call(&token, "plan", "factory.plan", role.clone())["status"],
+        "ready"
+    );
+    assert_eq!(
+        call(&token, "install", "factory.install", role.clone())["status"],
+        "installed"
+    );
+    assert_eq!(
+        call(&token, "dup", "factory.install", role)["status"],
+        "already_installed"
+    );
+    assert_eq!(
+        call(&other, "list", "factory.list", json!({}))["agents"],
+        json!([])
+    );
+    let mut handoff = call(
+        &token,
+        "run",
+        "factory.run",
+        json!({"target":"reviewer","text":"Inspect the patch."}),
+    );
+    assert_eq!(handoff["status"], "delegation_required", "{handoff}");
+    handoff["message"]["messageId"] = json!("review-message");
+    let request = json!({"jsonrpc":"2.0","id":1,"method":"SendMessage","params":{"message":handoff["message"]}});
+    assert!(send(&other, "/a2a", request.clone())["error"].is_object());
+    let result = send(&token, "/a2a", request.clone());
+    let reply = &result["result"]["task"]["artifacts"][0]["parts"][0]["text"];
+    assert!(
+        reply.as_str().is_some_and(
+            |s| s.contains("Check for missing tests.") && s.contains("Inspect the patch.")
+        ),
+        "{result}"
+    );
+    assert_eq!(send(&token, "/a2a", request.clone()), result);
+    assert_eq!(
+        call(
+            &token,
+            "remove",
+            "factory.remove",
+            json!({"target":"reviewer"})
+        )["status"],
+        "removed"
+    );
+    assert!(send(&token, "/a2a", request)["error"].is_object());
+
+    let mut spec =
+        json!({"repo":"https://example.org/lab/echo","revision":"reviewed","backend":"native"});
+    let worker = json!({"target":"echo","text":spec.to_string()});
+    assert_eq!(
+        call(&token, "missing", "factory.install", worker.clone())["status"],
+        "approval_required"
+    );
+    let catalog = home.root.join("factory/catalog");
+    fs::create_dir_all(&catalog).unwrap();
+    let query = json!({"target":"echo","text":json!({"repo":spec["repo"]}).to_string()});
+    assert_eq!(
+        call(&token, "lookup", "factory.plan", query.clone())["status"],
+        "approval_required"
+    );
+    let exe = catalog.join("echo.worker");
+    fs::write(&exe, b"#!/bin/sh\nexec cat\n").unwrap();
+    let entry = catalog.join("echo.json");
+    spec["architecture"] = json!("wrong");
+    spec["sha256"] = json!(hash_file(&exe).unwrap());
+    fs::write(&entry, spec.to_string()).unwrap();
+    assert_eq!(
+        call(&token, "arch", "factory.plan", worker.clone())["status"],
+        "architecture_mismatch"
+    );
+    let discovered = call(&token, "lookup-again", "factory.plan", query);
+    assert_eq!(discovered["source"]["backend"], "native");
+    assert_eq!(discovered["source"]["revision"], "reviewed");
+    spec["architecture"] = json!(std::env::consts::ARCH);
+    fs::write(&entry, spec.to_string()).unwrap();
+    assert_eq!(
+        call(&token, "enroll", "factory.install", worker.clone())["status"],
+        "installed"
+    );
+    let task = json!({"target":"echo","text":"task with $HOME and spaces"});
+    let ran = call(&token, "execute", "factory.run", task.clone());
+    assert_eq!(ran["output"], task["text"], "{ran}");
+    fs::write(&exe, b"#!/bin/sh\nexit 1\n").unwrap();
+    assert_eq!(call(&token, "execute", "factory.run", task.clone()), ran);
+    assert!(call(&token, "changed", "factory.run", task.clone())
+        .to_string()
+        .contains("digest_mismatch"));
+    fs::remove_file(entry).unwrap();
+    assert!(call(&token, "revoked", "factory.run", task)
+        .to_string()
+        .contains("approval_required"));
+    useless_os::owner::stop(&home);
+}

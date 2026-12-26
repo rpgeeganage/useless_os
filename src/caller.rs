@@ -188,7 +188,10 @@ pub fn reduced_actions(policy: &Policy) -> Vec<String> {
             actions.push((*extra).into());
         }
     }
-    for extra in crate::agentjob::ACTIONS {
+    for extra in crate::agentjob::ACTIONS
+        .iter()
+        .chain(crate::factory::ACTIONS)
+    {
         if policy.allows(extra) && !actions.iter().any(|item| item == extra) {
             actions.push((*extra).into());
         }
@@ -224,7 +227,10 @@ pub fn mind_actions(policy: &Policy) -> Vec<String> {
                 && !REMOTE_PRIVATE.iter().any(|private| private == action)
         })
         .collect();
-    for extra in crate::agentjob::ACTIONS {
+    for extra in crate::agentjob::ACTIONS
+        .iter()
+        .chain(&["factory.plan", "factory.list"])
+    {
         if policy.allows(extra) && !actions.iter().any(|item| item == extra) {
             actions.push((*extra).into());
         }

@@ -23,7 +23,7 @@ Give each external agent its own enrollment for separate files, history and task
 
 On current `main`, agents can [discover the target and its capabilities](docs/DEBIAN_AGENT_API.md) before acting. The response identifies the host or container and lists the actions available to that caller. The [current status](docs/CURRENT_STATUS.md) separates this work from the published release.
 
-An agent can also prepare a [deployment handoff](skills/agent-deployment/SKILL.md) for a local operator. The experimental [deployment API](docs/AGENT_DEPLOYMENT.md) manages a reviewed executable on this computer. The current A2C filter excludes deployment actions. The operator stages the executable and uses the local CLI. The runtime provides no artifact verification or sandbox.
+**Turn the computer into a [software factory](docs/SOFTWARE_FACTORY.md).** On `main`, a paired agent can ask `factory.plan` how to add another agent. Send a `SKILL.md` to define a role or a repository URL to find a reviewed worker. Useless OS can run the worker on a Pi, in a development container or on a Debian server. Native workers share service permissions. An optional OpenShell adapter targets a separately configured sandbox. Long-running services use the [local deployment API](docs/AGENT_DEPLOYMENT.md).
 
 ## Why give an agent a computer?
 

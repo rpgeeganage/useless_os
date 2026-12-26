@@ -87,7 +87,7 @@ The local CLI also accepts `console` for a conversation or `intend "What can you
 | Available instructions | [Skill catalog](SKILLS.md) and `do skill.list` |
 | Arguments for an operation | [Action catalog](CLI.md#do) |
 | Files, browser frames and screenshots | **Files** and **Desktop** on development |
-| Named accounts, local deployment status and protocol discovery | **Agents** and [caller rules](POLICY.md#caller-routes) |
+| Named accounts, [software factory](SOFTWARE_FACTORY.md) prerequisites, local deployment status and protocol discovery | **Agents** and [caller rules](POLICY.md#caller-routes) |
 | Why a request stopped | [Approvals](CLI.md#package-decisions), [audit records](HOW_IT_WORKS.md#9-audit-log) and [limits](LIMITS.md) |
 
 ## 6. Call the device as an external agent

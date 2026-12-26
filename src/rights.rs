@@ -82,7 +82,9 @@ pub fn advertised(
     if matches!(actor, Actor::RemoteMind | Actor::Guest | Actor::Owner)
         && !matches!(origin, crate::context::Origin::Direct)
     {
-        actions.retain(|action| action != "secret.store" && action != "mind.ask");
+        actions.retain(|action| {
+            action != "secret.store" && action != "mind.ask" && !crate::factory::mutates(action)
+        });
     }
     actions
 }

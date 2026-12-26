@@ -453,7 +453,15 @@ pub fn tool_schema(action: &str) -> serde_json::Value {
         | "peer.status" | "agent.status" | "agent.stop" | "agent.restart" | "agent.remove" => {
             schema_target(true, "Required deployment name or identifier")
         }
-        "agent.list" => schema_none(),
+        "agent.list" | "factory.list" => schema_none(),
+        "factory.plan" | "factory.install" => schema_target_text(
+            action == "factory.install",
+            action == "factory.install",
+            "Lowercase agent name matching SKILL.md or the approved repository",
+            r#"JSON string with {"skill":"<full SKILL.md>"} or {"repo":"https://host/team/project","revision":"reviewed-ref","backend":"native"} (or openshell). For factory.plan, pass only repo to look it up or omit both arguments to ask for help."#,
+        ),
+        "factory.run" => schema_target_text(true, true, "Installed name", "Task as plain text"),
+        "factory.remove" => schema_target(true, "Installed name"),
         "dir.list" | "disk.read" | "sys.log" | "log.read" | "flipper.storage" | "cam.snap"
         | "world.read" | "memory.read" => schema_target(false, "Optional path, name, or count"),
         "file.write" => schema_target_text(

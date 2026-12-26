@@ -111,6 +111,17 @@ fn send_message(runtime: &Runtime, id: Value, params: &Value) -> Value {
     if text.trim().is_empty() {
         return caller::jsonrpc_err(id, -32602, "message text is required");
     }
+    let prompt = match message.pointer("/metadata/useless/agent") {
+        None => text.trim().to_owned(),
+        Some(name) => match crate::factory::role_prompt(
+            runtime,
+            name.as_str().unwrap_or_default(),
+            text.trim(),
+        ) {
+            Ok(prompt) => prompt,
+            Err(err) => return caller::jsonrpc_err(id, -32602, &err),
+        },
+    };
     let caller_id = caller::current_caller().unwrap_or_else(|| "owner".into());
     let message_id = message
         .get("messageId")
@@ -118,7 +129,7 @@ fn send_message(runtime: &Runtime, id: Value, params: &Value) -> Value {
         .unwrap_or("")
         .to_string();
     if let Some(stored) =
-        crate::agentjob::recall_op(&runtime.home, &caller_id, "a2a", &message_id, text.trim())
+        crate::agentjob::recall_op(&runtime.home, &caller_id, "a2a", &message_id, &prompt)
     {
         if stored.contains("\"state\":\"conflict\"") {
             return caller::jsonrpc_err(id, -32009, "operation id reused with a changed payload");
@@ -131,7 +142,7 @@ fn send_message(runtime: &Runtime, id: Value, params: &Value) -> Value {
         }
     }
     if let Err(stored) =
-        crate::agentjob::claim_op(&runtime.home, &caller_id, "a2a", &message_id, text.trim())
+        crate::agentjob::claim_op(&runtime.home, &caller_id, "a2a", &message_id, &prompt)
     {
         if stored.contains("\"state\":\"conflict\"") {
             return caller::jsonrpc_err(id, -32009, "operation id reused with a changed payload");
@@ -153,12 +164,15 @@ fn send_message(runtime: &Runtime, id: Value, params: &Value) -> Value {
     }
     let started = std::time::SystemTime::now();
     let _ = crate::job::bind(&runtime.home, &task_id, text.trim(), started);
-    let user = json!({
+    let mut user = json!({
         "messageId": if message_id.is_empty() { caller::new_id("msg") } else { message_id.clone() },
         "role": "ROLE_USER",
         "parts": [{ "text": text }],
         "contextId": context_id
     });
+    if let Some(name) = message.pointer("/metadata/useless/agent") {
+        user["metadata"] = json!({"useless":{"agent":name}});
+    }
     let working = json!({
         "id": task_id,
         "contextId": context_id,
@@ -173,7 +187,7 @@ fn send_message(runtime: &Runtime, id: Value, params: &Value) -> Value {
     match crate::caller::with_channel(Some("a2a".into()), || {
         crate::owner::turn_remote_ids(
             runtime,
-            text.trim(),
+            &prompt,
             caller::current_caller(),
             Some(task_id.clone()),
             Some(context_id.clone()),
@@ -216,7 +230,7 @@ fn send_message(runtime: &Runtime, id: Value, params: &Value) -> Value {
                 &caller_id,
                 "a2a",
                 &message_id,
-                text.trim(),
+                &prompt,
                 &result.to_string(),
             );
             caller::jsonrpc_ok(id, result)
@@ -252,7 +266,7 @@ fn send_message(runtime: &Runtime, id: Value, params: &Value) -> Value {
                 &caller_id,
                 "a2a",
                 &message_id,
-                text.trim(),
+                &prompt,
                 &result.to_string(),
             );
             caller::jsonrpc_ok(id, result)

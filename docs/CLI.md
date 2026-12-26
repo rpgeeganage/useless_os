@@ -137,6 +137,11 @@ These tables describe the development policy's action names. The [bench list](PO
 | `agent.stop` | deployment name | — | Sends `SIGTERM` to the recorded runtime |
 | `agent.restart` | deployment name | — | Restarts the saved manifest |
 | `agent.remove` | deployment name | — | Stops and removes the deployment record |
+| `factory.plan` | optional agent name | optional source JSON | Ask for installation instructions or check a [role or worker](SOFTWARE_FACTORY.md) |
+| `factory.install` | agent name | source JSON | Register a role or approved worker for this caller |
+| `factory.list` | — | — | List this caller’s installed agents |
+| `factory.run` | agent name | task text | Execute a worker or prepare an A2A role message |
+| `factory.remove` | agent name | — | Remove this caller’s registration |
 | `agent.logs` | deployment name | `stdout` or `stderr` | Reads captured runtime output |
 
 #### Companion and device events
@@ -343,6 +348,11 @@ Inspect the preview ID. The preview stores a plan and leaves the report unwritte
 | `agent.stop` | `stopped <name>` |
 | `agent.restart` | `restarted <name> pid <pid>` |
 | `agent.remove` | `removed <name>` |
+| `factory.plan` | JSON with source instructions, readiness or a reason to stop |
+| `factory.install` | JSON with installation status and next action |
+| `factory.list` | JSON with an `agents` array |
+| `factory.run` | Worker status and output or a `delegation_required` message |
+| `factory.remove` | JSON with `removed` and the name |
 | `agent.logs` | Captured stdout or stderr text |
 | `flipper.list` | Pretty-printed Flipper device JSON |
 | `flipper.status` | Pretty-printed Flipper status JSON |

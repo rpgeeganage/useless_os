@@ -29,6 +29,7 @@ pub mod difference;
 pub mod discover;
 pub mod eval;
 pub mod events;
+pub mod factory;
 pub mod flipper;
 pub mod gate;
 pub mod generation;

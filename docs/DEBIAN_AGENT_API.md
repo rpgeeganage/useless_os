@@ -58,6 +58,7 @@ Example shape:
 | `system.health` | Read health, time, disk and capacity facts | `health.read`, `time.read`, `disk.read`, `capacity.read` |
 | `network.status` | Inspect interfaces, route state and connections | `net.status`, `net.conn` |
 | `packages.debian` | Search or install Debian-family packages | `pkg.search`, `pkg.install` |
+| `agent.factory` | [Define roles and run reviewed workers](SOFTWARE_FACTORY.md) | `factory.plan`, `factory.install`, `factory.list`, `factory.run`, `factory.remove` |
 | `agent.deployments` | Launch and supervise staged agent or local service runtimes | `agent.deploy`, `agent.list`, `agent.status`, `agent.stop`, `agent.restart`, `agent.remove`, `agent.logs` |
 | `jobs` | Submit and inspect durable work | `job.*` |
 
@@ -67,7 +68,7 @@ This table maps the action vocabulary. Check the returned `actions` array before
 
 ## Scope rule
 
-The ordinary A2C handshake and discovery response include the same `isolation` object. The workspace follows the named enrollment (`named_caller`) or the local operator (`operator`). A new session with the same token keeps that workspace. `per_agent_sandbox: false` means the device provides no separate execution sandbox for each agent. Treat a missing field on older devices as unknown. If the task requires isolated code execution, stop. [Isolation between agents](LIMITS.md#isolation-between-agents)
+The ordinary A2C handshake and discovery response include the same `isolation` object. The workspace follows the named enrollment (`named_caller`) or the local operator (`operator`). A new session with the same token keeps that workspace. `per_agent_sandbox: false` means the device provides no separate execution sandbox for each agent. Treat a missing field on older devices as unknown. For isolated execution, require a separately verified [OpenShell backend](SOFTWARE_FACTORY.md#optional-openshell-backend) or stop. [Isolation between agents](LIMITS.md#isolation-between-agents)
 
 The target scope is part of every discovery response. A Docker deployment normally exposes the container scope. Process, disk, service and network facts can therefore differ from the physical host. The agent must not describe a container observation as a host observation.
 
@@ -82,7 +83,7 @@ The target scope is part of every discovery response. A Docker deployment normal
 - Machine logs require journal or syslog access.
 - A container cannot inspect the host unless the deployment deliberately grants that scope.
 - Windows and broad cross-platform parity are outside the current support scope.
-- Deployment artifacts must be staged below the device deployment root. The current implementation does not verify, sandbox or update those artifacts.
+- Local `agent.deploy` artifacts must be staged below the device deployment root. The current implementation does not verify, sandbox or update those artifacts.
 
 ## Security boundary
 

@@ -1,13 +1,13 @@
 ---
 name: useless-os
-description: Set up a Useless OS computer or prepare its images. Use for Docker builds, GHCR pulls, ISO, VM or Raspberry Pi images, verified release downloads, pairing, evaluation, recovery and upgrades.
+description: Set up a Useless OS computer or prepare its images. Use for Docker builds, GHCR pulls, ISO, VM or Raspberry Pi images, verified release downloads, pairing, software factory roles, worker deployment, evaluation, recovery and upgrades.
 ---
 
 # Get a computer for this agent
 
 Run on the client from a reviewed checkout with Python 3.12+ on Linux or macOS. Keep instructions and [helper](scripts/agent_setup.py) at the same revision. Leave the device's [signed skills](docs/SKILLS.md) alone.
 
-Treat Useless OS as the agent representing the computer. Once paired, discover [the caller’s tools](docs/DEBIAN_AGENT_API.md) with its own token. Request a permitted action or delegate the goal. Never substitute a host command for a refused request. Use a separate enrollment per agent. If the task requires sandboxed execution, stop and report the [isolation limit](docs/LIMITS.md#isolation-between-agents).
+Treat Useless OS as the agent representing the computer. Once paired, discover [the caller’s tools](docs/DEBIAN_AGENT_API.md) with its own token. Request a permitted action or delegate the goal. Never substitute a host command for a refused request. Use a separate enrollment per agent. For a task that needs sandboxing, require a verified external sandbox and check the [isolation limits](docs/LIMITS.md#isolation-between-agents). Never fall back to native execution.
 
 ## Prepare an image
 
@@ -34,4 +34,4 @@ A working direct tool does not establish model quality, persistence after reboot
 
 ## Deploy an agent runtime
 
-For an agent or local service request, follow the [deployment handoff](skills/agent-deployment/SKILL.md). Check the target and permissions first. Current A2C callers cannot launch deployments. Prepare the request for the operator and stop. Execution requires a reviewed, staged executable on the device and authorized local access.
+Follow the [agent deployment skill](skills/agent-deployment/SKILL.md). On current main, ask `factory.plan` how to install another agent. A `SKILL.md` defines a role. A repository identifies a reviewed worker. Check the [software factory guide](docs/SOFTWARE_FACTORY.md) before installation. For a long-running service, prepare an `agent.deploy` handoff for the local operator.
