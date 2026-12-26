@@ -21,6 +21,8 @@ async function test() {
     fs.cpSync("trusted", trusted, {recursive:true});
     run("--trusted",trusted,"init");
     run("boot");
+    fs.writeFileSync(path.join(home,"capacity.stub"), "ram_kb 16777216\ncpu_count 8\ndisk_free_bytes 4294967296\n");
+    fs.writeFileSync(path.join(home,"features.json"), JSON.stringify({disabled:["factory-publish"],max_parallel_jobs:2}));
     const artifact = path.join(home, "deployments/artifacts/sample");
     fs.mkdirSync(artifact, {recursive:true});
     fs.writeFileSync(path.join(artifact, "worker"), "#!/bin/sh\nexit 0\n", {mode:0o755});
@@ -34,6 +36,7 @@ async function test() {
       fs.writeFileSync(path.join(jobs,name+".json"),JSON.stringify({fingerprint:"example",sandbox:"",
         report:{name,status,stage:"run",cleanup,verified,output:"private-output",error:status==="failed"?"private-error":null,
           started_ms:submitted_ms+400,submitted_ms,finished_ms:submitted_ms+5200,backend:"docker",tool:"sandbox.run",
+          ...(name==="demo-job" ? {tool:"factory.execute",verification:"passed",telemetry:"exported",attempt:2,max_attempts:3,stage:"attest"} : {}),
           steps:["sandbox.create","upload","test","run","sandbox.remove"].map((action,i)=>({
             action,status:i===0?"created":i===4?"removed":"passed",duration_ms:800,at_ms:submitted_ms+1200+i*800
           }))}
@@ -78,6 +81,8 @@ async function test() {
       resumeCapacity();
     }
     await el("#features-list li").first().waitFor({state:"attached"});
+    assert.match(await el("#capacity-note").textContent(),/Large · 2 parallel jobs · 8 total/);
+    assert.match(await el("#features-list li").filter({hasText:"factory-publish"}).textContent(),/Off by operator/);
     await el("#device-state").filter({hasText:"Device online"}).waitFor();
     assert.match(await el("#features-board").innerText(),/Operator A2C/);
     assert.match(await el("#capabilities summary").filter({hasText:"agent.deployments"}).innerText(),/Policy denied/);
@@ -86,17 +91,18 @@ async function test() {
     await tab("factory");
     await el("#factory-jobs li").filter({hasText:"demo-job"}).waitFor();
     assert.equal(await el("#factory-jobs li").count(),3);
+    assert.match(await el("#factory-budget").innerText(),/2 parallel jobs/);
     assert.equal(await el("#engine-links a").getAttribute("href"),"https://dashboard.example.org/");
     assert.equal(await el("#engine-links a").getAttribute("rel"),"noopener noreferrer");
     await el("#engine-check").click();
     await el("#engine-config").filter({hasText:"No usable runtime profile"}).waitFor();
     const profile = path.join(home,"factory/runtime.json");
     // Change the selected profile without contacting either runtime.
-    for (const backend of ["openshell","docker"]) {
+    for (const backend of ["openshell","docker","kata"]) {
       fs.writeFileSync(profile,JSON.stringify({backend,image:"test",inline_python:true,
-        gateway:backend==="docker"?"/var/run/docker.sock":"local"}));
+        gateway:backend!=="openshell"?"/var/run/docker.sock":"local"}));
       await el("#factory-refresh").click();
-      await el("#engine-help").filter({hasText:backend==="docker"?"local Linux engine":"openshell term"}).waitFor();
+      await el("#engine-help").filter({hasText:backend==="kata"?"microVM":backend==="docker"?"local Linux engine":"openshell term"}).waitFor();
     }
     fs.unlinkSync(profile);
     await el("#factory-refresh").click();
@@ -119,7 +125,7 @@ async function test() {
     await el("#job-find").fill("");
     await el('[data-jobs="all"]').click();
     await el("#factory-jobs button").filter({hasText:"demo-job"}).click();
-    assert.match(await el("#job-report").innerText(),/Matched/);
+    assert.match(await el("#job-report").innerText(),/Independent checks[\s\S]*passed[\s\S]*2 of 3[\s\S]*exported/i);
     await tab("talk");
     await el("#prompt").fill("Read run-27.log");
     await page.keyboard.press("Enter");

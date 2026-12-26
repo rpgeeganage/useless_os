@@ -1,6 +1,6 @@
 ---
 name: software-factory
-description: Delegate a single software task to Useless OS. Use to implement a Python goal, test supplied Python, build a pinned worker, resume a job or recover its sandbox.
+description: Delegate approved repository changes, incident diagnosis or a software task to Useless OS. Use to implement a Python goal, test supplied Python, build a pinned worker, resume a job or recover its sandbox.
 ---
 
 # Delegate a software job
@@ -15,6 +15,8 @@ Discover `GET /a2c/tools` as the intended caller. Use the [request examples](../
 
 ## Select the input
 
+- **Change** — call `factory.discover` for approved [pipelines](../../docs/FACTORY_WORKFLOWS.md). With a matching pipeline send `factory.execute` a `pipeline` and `goal`. Supply complete replacements under `files` for editable paths if the builder is unavailable. Require `verification` equal to `passed`, then fetch the patch and manifest with `factory.artifacts`. Only request `factory.publish` with the exact digest when separately authorized.
+- **Incident** — an enabled `factory.event` accepts `pipeline`, an allowed `event` and a sanitized `signal`. Use a stable job name for redelivery. Collect the proposed fix and report the outcome. Event jobs cannot publish.
 - **Goal** — `factory.solve` needs `generate_python` and `inline_python` enabled plus a usable model. Send `goal`, executable `unittest` tests in `tests`, `expect` and optional `input`. Allow for up to two model calls. Review returned `solution` before reuse.
 - **Code** — `sandbox.run` needs `inline_python` enabled. Send `python` and optional `tests`, `input` and `expect`. Example input is `{"python":"print(6 * 7)","expect":"42"}`.
 - **Project** — use `factory.plan` to confirm approval. Send `factory.submit` with `source`, `task` and optional `expect`. Set `source.backend` from `sandbox.status`. Include an approved `repo`, full `revision`, `build` of `python` or `make` and optional `subdir`. Check the [worker contract](../../docs/OPENSHELL.md#worker-contract) before submission.

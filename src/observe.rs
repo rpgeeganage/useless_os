@@ -414,13 +414,13 @@ fn load_average() -> Option<[f64; 3]> {
     }
 }
 
-fn cpu_count() -> Option<usize> {
+pub(crate) fn cpu_count() -> Option<usize> {
     std::thread::available_parallelism()
         .ok()
         .map(|count| count.get())
 }
 
-fn memory_kb() -> (Option<u64>, Option<u64>) {
+pub(crate) fn memory_kb() -> (Option<u64>, Option<u64>) {
     #[cfg(target_os = "linux")]
     {
         let raw = fs::read_to_string("/proc/meminfo").unwrap_or_default();
@@ -468,7 +468,7 @@ fn macos_mem_kb() -> Option<u64> {
     }
 }
 
-fn filesystem_bytes(path: &Path) -> Result<(u64, u64), String> {
+pub(crate) fn filesystem_bytes(path: &Path) -> Result<(u64, u64), String> {
     let c_path = std::ffi::CString::new(path.to_string_lossy().as_bytes())
         .map_err(|_| "disk path is invalid".to_string())?;
     let mut buf = unsafe { std::mem::zeroed::<libc::statvfs>() };

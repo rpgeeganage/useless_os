@@ -80,6 +80,14 @@ fn reason(report: &Value) -> Option<&str> {
         | "policy_changed"
         | "backend_mismatch"
         | "runtime_changed"
+        | "workflow_changed"
+        | "feature_disabled"
+        | "agent_budget_exhausted"
+        | "time_budget_exhausted"
+        | "holdout_failed"
+        | "review_failed"
+        | "regression_not_reproduced"
+        | "verification_failed"
         | "approval_required"
         | "generation_disabled"
         | "generation_failed"
@@ -87,6 +95,13 @@ fn reason(report: &Value) -> Option<&str> {
         | "output_mismatch"
         | "gateway_unavailable"
         | "docker_unavailable"
+        | "kata_runtime_unavailable"
+        | "endpoint_failed"
+        | "dependency_pin_mismatch"
+        | "agent_calls_disabled"
+        | "workspace_preparation_failed"
+        | "worker_execution_failed"
+        | "sandbox_provisioning_failed"
         | "provisioning_failed"
         | "sandbox_policy_changed"
         | "sandbox_identity_changed"
@@ -237,7 +252,7 @@ pub(in crate::factory) fn execute(
             .as_array()
             .into_iter()
             .flatten()
-            .take(48);
+            .take(96);
         summary["steps"] = Value::Array(steps.map(stage_summary).collect());
         jobs.push(summary);
     }
@@ -245,8 +260,10 @@ pub(in crate::factory) fn execute(
         return Err("job_not_found".into());
     }
     let links = interfaces(home);
+    let capacity = crate::capacity::current(home);
     Ok(json!({
         "jobs": jobs,
+        "tier":capacity.tier, "parallel_jobs":capacity.parallel_jobs,"queue_capacity":capacity.queue_capacity,
         "environments": environments,
         "observed_ms": now(),
         "total": total,

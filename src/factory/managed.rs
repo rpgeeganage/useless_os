@@ -1,5 +1,6 @@
 //! Device-owned sandbox lifecycle. One fresh sandbox per source build.
 //! A project never becomes a host executable or accepts a caller command.
+pub(super) mod workspace;
 use super::openshell::{Gateway, POLICY, ROOT};
 use super::{digest, error, name_of, Installed, Source, MAX_TEXT};
 use crate::{bundle::Bundle, caller, paths, state::Home};
@@ -51,6 +52,7 @@ pub(super) enum Backend {
     #[default]
     Openshell,
     Docker,
+    Kata,
 }
 impl Backend {
     fn is_openshell(&self) -> bool {
@@ -59,7 +61,8 @@ impl Backend {
     fn client<'a>(self, gateway: &'a str, id: Option<&'a str>) -> Box<dyn Engine + 'a> {
         match self {
             Self::Openshell => Box::new(Gateway(gateway)),
-            Self::Docker => Box::new(super::docker::Docker {
+            Self::Docker | Self::Kata => Box::new(super::docker::Docker {
+                kata: self == Self::Kata,
                 socket: gateway,
                 id,
             }),
@@ -68,7 +71,7 @@ impl Backend {
     fn cli(self) -> Result<(), String> {
         let name = match self {
             Self::Openshell => "openshell",
-            Self::Docker => "docker",
+            Self::Docker | Self::Kata => "docker",
         };
         super::executable(name)
             .map(|_| ())
@@ -82,12 +85,12 @@ pub(super) fn backend(home: &Home) -> Result<Backend, String> {
 #[derive(Serialize, Deserialize, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Project {
-    repo: String,
-    revision: String,
+    pub(super) repo: String,
+    pub(super) revision: String,
     backend: Backend,
     build: Builder,
     #[serde(default)]
-    subdir: String,
+    pub(super) subdir: String,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -154,7 +157,7 @@ fn config(home: &Home) -> Result<Config, String> {
     };
     let mut cfg: Config =
         serde_json::from_reader(file.take(MAX_TEXT as u64)).map_err(|_| invalid)?;
-    if cfg.backend == Backend::Docker {
+    if cfg.backend != Backend::Openshell {
         if !current {
             return Err(invalid.into());
         }
@@ -183,7 +186,9 @@ impl Config {
         hash.update(serde_json::to_vec(self).map_err(error)?);
         match self.backend {
             Backend::Openshell => hash.update(POLICY.as_bytes()),
-            Backend::Docker => hash.update(super::docker::PROFILE.join(" ").as_bytes()),
+            Backend::Docker | Backend::Kata => {
+                hash.update(super::docker::PROFILE.join(" ").as_bytes())
+            }
         }
         Ok(hex::encode(hash.finalize()))
     }
@@ -194,7 +199,7 @@ impl Config {
     }
 }
 
-fn github_path(repo: &str) -> Option<&str> {
+pub(super) fn github_path(repo: &str) -> Option<&str> {
     let path = repo.strip_prefix("https://github.com/")?;
     let (owner, project) = path.split_once('/')?;
     if !valid_part(owner) || !valid_part(project) || project.ends_with(".git") {
@@ -203,7 +208,7 @@ fn github_path(repo: &str) -> Option<&str> {
     Some(path)
 }
 
-fn valid_part(s: &str) -> bool {
+pub(super) fn valid_part(s: &str) -> bool {
     !s.is_empty()
         && s.len() <= 100
         && !matches!(s, "." | "..")
@@ -350,7 +355,10 @@ impl Environment {
         if info["phase"] != "Ready" {
             return Err("sandbox_not_ready".into());
         }
-        if self.backend == Backend::Docker {
+        if self.backend != Backend::Openshell {
+            if self.backend == Backend::Kata && info["host"]["Runtime"] != "kata" {
+                return Err("kata_runtime_required".into());
+            }
             return super::docker::verify(info);
         }
         let policy = &info["policy"];
@@ -401,6 +409,7 @@ pub(super) fn plan(
     project: Project,
 ) -> Result<(Value, Option<Installed>), String> {
     let cfg = config(home)?;
+    crate::capacity::allows(home, "factory.build")?;
     project.validate(home, &cfg, bundle)?;
     let path = state_path(dir, name)?;
     if !path.exists() {
@@ -439,6 +448,7 @@ pub(super) fn run(
     approved: Option<&str>,
     text: &str,
 ) -> Result<Value, String> {
+    crate::capacity::allows(home, "factory.build")?;
     let env = read(&state_path(dir, name)?)?;
     if env.id.as_deref() != approved
         || env.phase != Phase::Passed
@@ -608,6 +618,7 @@ pub(super) fn execute(
             }
         }
         let config = config(home);
+        let capacity = crate::capacity::current(home);
         let status = match &config {
             Err(reason) => reason.clone(),
             Ok(cfg) => cfg
@@ -616,7 +627,8 @@ pub(super) fn execute(
                 .and_then(|_| cfg.backend.client(&cfg.gateway, None).check())
                 .and_then(|_| match cfg.backend {
                     Backend::Openshell => Ok(()),
-                    Backend::Docker => super::docker::Docker {
+                    Backend::Docker | Backend::Kata => super::docker::Docker {
+                        kata: cfg.backend == Backend::Kata,
                         socket: &cfg.gateway,
                         id: None,
                     }
@@ -627,9 +639,9 @@ pub(super) fn execute(
                 .unwrap_or_else(|| "connected".into()),
         };
         return Ok(
-            json!({"backend":config.as_ref().ok().map(|cfg|cfg.backend),"status":status,"build":["python","make"],"inline_python":config.as_ref().is_ok_and(|c|c.inline_python),
-             "generate_python":config.as_ref().is_ok_and(|c|c.generate_python),"model_mode":crate::provider::active_mode(home,bundle),
-             "projects":projects,"next":"factory.plan","native_fallback":false}),
+            json!({"backend":config.as_ref().ok().map(|cfg|cfg.backend),"status":status,"build":["python","make"],"inline_python":capacity.allows("sandbox.run").is_ok() && bundle.policy.allows("sandbox.run") && config.as_ref().is_ok_and(|c|c.inline_python),
+             "generate_python":capacity.allows("factory.solve").is_ok() && bundle.policy.allows("factory.solve") && config.as_ref().is_ok_and(|c|c.generate_python),"model_mode":crate::provider::active_mode(home,bundle),
+             "jobs_eligible":capacity.active("factory-jobs"),"parallel_jobs":capacity.parallel_jobs,"queue_capacity":capacity.queue_capacity,"projects":projects,"next":"factory.plan","native_fallback":false}),
         );
     }
     let name = name_of(target)?;

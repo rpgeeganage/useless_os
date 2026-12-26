@@ -1,0 +1,19 @@
+apiVersion: useless.os/v1alpha1
+kind: SoftwareFactory
+spec:
+  source:
+    repo: local:refunds
+    revision: "<full lowercase revision>"
+    backend: docker
+    build: python
+  editable: [worker.py, amounts.py]
+  context: [test_worker.py]
+  reproduce: true
+  holdouts:
+    - input: "50 -8"
+      expect: "42"
+    - input: "-7 -3"
+      expect: "-10"
+  maxAttempts: 2
+  maxAgentCalls: 4
+  timeoutSeconds: 600

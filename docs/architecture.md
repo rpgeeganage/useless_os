@@ -67,9 +67,10 @@ For example, an A2C client can stage `run-27.log` and use A2A to request a new r
 | --- | --- | --- |
 | Survival | Under 2 GiB RAM | Essential |
 | Compact | Otherwise, under 6 GiB RAM or fewer than 2 CPUs | Essential and good to have |
-| Full | At least 6 GiB RAM and at least 2 CPUs | All ranks |
+| Full | At least 6 GiB RAM and 2 CPUs, below any large threshold | Essential, good and nice |
+| Large | At least 8 GiB RAM, 4 CPUs and 2 GiB free | Also eligible for parallel jobs and Kata |
 
-Under 256 MiB of free disk, backup, download and speech are limited even in the full tier. The [capacity catalog](../src/capacity.rs) groups features. Actual use still requires permission, host tools and hardware. The 8 GiB Docker example gives the model additional room.
+The [feature flags and scheduler](FEATURES.md) apply additional rules to managed work across all tiers. Available CPUs, visible cgroup quotas, RAM, storage and `features.json` determine the limit on each device. Under 256 MiB of free disk, backup, download, speech and new managed jobs are limited even in the full tier. The [capacity catalog](../src/capacity.rs) groups features. Actual use still requires permission, host tools and hardware. The 8 GiB Docker example gives the model additional room.
 
 ## LLM update path
 

@@ -8,6 +8,8 @@ For an agent-led setup, use the [setup helper](AGENT_SETUP.md#choose-the-compute
 
 For an image only, use the [source build](../skills/build-docker/SKILL.md), [GHCR pull](../skills/pull-core/SKILL.md) or [release archive](../skills/download-release/SKILL.md) client skill. See [how to request one](AGENT_SETUP.md#prepare-an-image). The published images are Core. Local and bench need a source build and a verified model.
 
+For the experimental factory on main, [capacity](FEATURES.md) includes visible container quotas. Running Useless OS in a container does not configure a sandbox engine. Choose a [managed runtime](OPENSHELL.md#prepare-the-device) separately. Keep privileged daemon sockets out of workers.
+
 ## Build
 
 For Local or bench, download the pinned Qwen3 4B model from the repository root. For Core, [skip this download](#build-core). The GGUF is outside Git. If you already have `image/cache/mind.gguf`, skip the download and verify the existing file.

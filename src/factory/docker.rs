@@ -38,6 +38,7 @@ pub(super) const PROFILE: &[&str] = &[
     "--entrypoint=/bin/sleep",
 ];
 pub(super) struct Docker<'a> {
+    pub kata: bool,
     pub socket: &'a str,
     pub id: Option<&'a str>,
 }
@@ -141,6 +142,18 @@ impl Docker<'_> {
     }
 }
 
+// The operator must register a real Kata shim with the trusted engine.
+// Never accept a runtime alias pointing at the default OCI runtime.
+fn kata_registered(cfg: &Value) -> bool {
+    cfg["runtimeType"] == "io.containerd.kata.v2"
+        || cfg["path"].as_str().is_some_and(|p| {
+            matches!(
+                Path::new(p).file_name().and_then(|v| v.to_str()),
+                Some("containerd-shim-kata-v2" | "kata-runtime" | "io.containerd.kata.v2")
+            )
+        })
+}
+
 impl Engine for Docker<'_> {
     fn check(&self) -> Result<(), String> {
         if self
@@ -151,12 +164,27 @@ impl Engine for Docker<'_> {
         {
             return Err("linux_containers_required".into());
         }
+        if self.kata {
+            let raw = self
+                .invoke(
+                    &["info", "--format", r#"{{json (index .Runtimes "kata")}}"#],
+                    10,
+                )
+                .map_err(|_| "kata_runtime_unavailable")?;
+            let cfg: Value = serde_json::from_str(&raw).map_err(|_| "kata_runtime_unavailable")?;
+            if !kata_registered(&cfg) {
+                return Err("kata_runtime_unavailable".into());
+            }
+        }
         Ok(())
     }
     fn create(&self, name: &str, image: &str) -> Result<Value, String> {
         let id = self.image_id(image)?;
         let tag = format!("useless.os.sandbox={name}");
         let mut args = vec!["run", "--name", name, "--label", &tag];
+        if self.kata {
+            args.push("--runtime=kata");
+        }
         args.extend_from_slice(PROFILE);
         args.extend([id.as_str(), "3600"]);
         let created = self.invoke(&args, 60).map_err(|_| "provisioning_failed")?;
@@ -231,6 +259,18 @@ impl Engine for Docker<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn kata_does_not_accept_an_oci_fallback() {
+        assert!(kata_registered(
+            &json!({"runtimeType":"io.containerd.kata.v2"})
+        ));
+        assert!(kata_registered(
+            &json!({"path":"/opt/kata/bin/containerd-shim-kata-v2"})
+        ));
+        assert!(!kata_registered(&json!({"path":"/usr/bin/runc"})));
+        assert!(!kata_registered(&json!(null)));
+    }
 
     #[test]
     fn refuse_weakened_container_profiles() {

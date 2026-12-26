@@ -929,6 +929,7 @@ body[data-tab="factory"] .talk-pane { display: none; }
 #engine-check { margin-left:auto; }
 #engine-links:empty { display:none; }
 #engine-links a { color:var(--uos-info); display:flex; align-items:center; min-height:44px; text-decoration:none; }
+#factory-budget {margin-top:10px}
 #engine-inspector { border-bottom:1px solid var(--uos-line); margin:0 0 20px; }
 #engine-inspector p { margin:10px 0 16px; }
 .factory-grid { display:grid; grid-template-columns:minmax(0,1.1fr) minmax(0,1fr); align-items:start; gap:clamp(20px,3vw,44px); }

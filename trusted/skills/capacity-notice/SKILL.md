@@ -7,5 +7,4 @@ compatibility: Useless OS. The mind requests typed body actions. There is no she
 # capacity-notice
 
 When the user asks what this machine can run, or why a feature is off, ask the body for capacity.read.
-If features are limited, say: I am limiting these features, since this machine does not have enough capacity.
-Name the limited features in ordinary language.
+Explain each relevant `limited` reason. Distinguish hardware limits from disabled flags and invalid settings. For jobs, report `parallel_jobs` and `queue_capacity`. Check `factory.discover` and `sandbox.status` for the actual workflow and runtime.

@@ -22,9 +22,11 @@ The work can stay next to the equipment and data. A client can disconnect and la
 | Inspect the device | [First boot](../README.md#try-the-development-host) | Read free space and find a note after another boot. |
 | Let an agent set itself up | [Agent skill](../SKILL.md) · [Operator steps](AGENT_SETUP.md) | Approve one named workspace and verify live tools and file readback. |
 | Install another agent | [Software factory](SOFTWARE_FACTORY.md) | Define a role or select and run a reviewed worker. |
+| Repair an approved project | [Factory workflows](FACTORY_WORKFLOWS.md) | Follow an incident through a multi-file change, private checks, signed evidence and optional review branch. |
+| Set device limits | [Hardware and feature flags](FEATURES.md) | Inspect eligibility, container quotas, queue limits and feature overrides. |
 | Delegate one software job | [Resident and external requests](SOFTWARE_FACTORY.md#delegate-one-job) | Submit a goal with tests, Python code or an approved project. Check the result, cancel or reconnect. |
 | Monitor software jobs | [Factory console](GUIDE.md#monitor-the-factory) | Check the runtime, inspect timing and results, open dashboards or retry cleanup. |
-| Build a project from source | [Docker or OpenShell](OPENSHELL.md) | Create a sandbox, build and test a pinned repository, run the worker and verify cleanup. |
+| Build a project from source | [Docker, OpenShell or Kata](OPENSHELL.md) | Create a sandbox, build and test a pinned repository, run the worker and verify cleanup. |
 | Hand off a local agent or service | [Deployment API](AGENT_DEPLOYMENT.md) · [Deployment skill](../skills/agent-deployment/SKILL.md) | Prepare a manifest. An authorized local operator stages the executable, starts it and checks status and logs. |
 | Ask an agent for an image | [Image requests](AGENT_SETUP.md#prepare-an-image) · [Build details](IMAGE.md) | Choose a verified release download, GHCR pull, Docker build or bootable disk build. |
 | Review a security alert | [Fictional sign-in log](LIMITS.md#review-a-security-alert) | Check that the report distinguishes denied attempts from unknown outcomes. |

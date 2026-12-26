@@ -15,9 +15,22 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
+pub(crate) fn runtime_kind(home: &Home) -> Option<&'static str> {
+    managed::backend(home).ok().map(|kind| match kind {
+        managed::Backend::Openshell => "openshell",
+        managed::Backend::Docker => "docker",
+        managed::Backend::Kata => "kata",
+    })
+}
+
 pub(crate) const OPERATOR_ACTIONS: &[&str] = &["factory.monitor", "factory.intervene"];
 
 pub const ACTIONS: &[&str] = &[
+    "factory.discover",
+    "factory.execute",
+    "factory.event",
+    "factory.artifacts",
+    "factory.publish",
     "factory.plan",
     "factory.solve",
     "factory.submit",
@@ -42,6 +55,10 @@ pub const SANDBOX_ACTIONS: &[&str] = &[
 // A model can delegate a disposable job while the device retains control
 // of the individual build, deployment and cleanup operations.
 pub(crate) const DELEGATED: &[&str] = &[
+    "factory.discover",
+    "factory.execute",
+    "factory.event",
+    "factory.artifacts",
     "factory.solve",
     "factory.submit",
     "factory.status",
@@ -54,6 +71,9 @@ pub(crate) fn mutates(action: &str) -> bool {
     matches!(
         action,
         "factory.install"
+            | "factory.execute"
+            | "factory.event"
+            | "factory.publish"
             | "factory.solve"
             | "factory.submit"
             | "factory.cancel"
@@ -353,7 +373,7 @@ pub(crate) fn execute(
         }
         return jobs::monitor::execute(home, bundle, action, target, text).map(|v| v.to_string());
     }
-    if DELEGATED.contains(&action) {
+    if DELEGATED.contains(&action) || action == "factory.publish" {
         return jobs::execute(home, bundle, &dir, action, target, text).map(|v| v.to_string());
     }
     if mutates(action) && target.is_some_and(jobs::reserved) {
@@ -371,7 +391,8 @@ pub(crate) fn execute(
     step(home, bundle, &dir, action, target, text)
 }
 
-// The caller holds factory.lock for any mutation, including a whole job.
+// Manual mutations hold the exclusive device lock. Jobs hold a shared
+// device lock plus an exclusive worker slot and enrollment lock.
 fn step(
     home: &Home,
     bundle: &Bundle,
@@ -388,10 +409,11 @@ fn step(
             "next":"Call factory.plan with target set to the agent name and text set to one JSON string.",
             "sources":[{"skill":"full SKILL.md including name and description"},{"repo":"https://host/team/project","revision":"reviewed-ref","backend":"native"}],
             "architecture":architecture(),"model":crate::provider::active_mode(home,bundle),
-            "backends":["native","openshell","docker"],"managed_backend":managed::backend(home).ok(),"lookup":"Supply only repo to find a reviewed revision and backend.",
+            "backends":["native","openshell","docker","kata"],"managed_backend":managed::backend(home).ok(),"lookup":"Supply only repo to find a reviewed revision and backend.",
             "openshell_cli_present":openshell().is_some(),"docker_cli_present":executable("docker").is_some(),"native_sandbox":false,
             "requires_catalog_approval":"prebuilt workers","sandbox":"Call sandbox.status to check the device runtime and use its backend. Managed builds require a device-approved repository.",
             "project":{"repo":"https://github.com/owner/project","revision":"full commit ID","backend":managed::backend(home).ok(),"build":"python"},
+            "workflows":"Use factory.discover for approved pipelines. Ask factory.execute for a verified change or factory.event for diagnosis. Collect signed evidence with factory.artifacts.",
             "autonomous":{"factory.solve":"When generate_python is enabled, supply goal, unittest tests, expect and optional input. Returns checked Python source after up to two attempts.",
             "factory.submit":"Supply a unique job target and JSON text with source (the project above), task, and optional expect. The device builds, tests, runs, and cleans up.",
             "sandbox.run":"With inline Python enabled, supply a unique target and JSON text with python, optional input, tests, and expect.",

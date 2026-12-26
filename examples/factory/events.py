@@ -1,0 +1,47 @@
+"""Feed a trusted monitor's sanitized JSON lines into one operator-selected pipeline."""
+import argparse
+from hashlib import sha256
+import http.client
+import json
+import os
+from pathlib import Path
+import sys
+
+from .submit import Device, run
+
+
+def forward(device, pipeline, record):
+    if not isinstance(record, dict) or set(record) != {"id", "event", "signal"}:
+        raise ValueError("expected id, event and signal only")
+    if not all(isinstance(v, str) and v.strip() for v in record.values()):
+        raise ValueError("expected nonempty strings")
+    if record["event"] not in ("alert", "test_failure", "github_issue"):
+        raise ValueError("unsupported event")
+    if len(record["signal"].encode()) > 4096 or len(record["id"].encode()) > 256:
+        raise ValueError("record too large")
+    identity = [pipeline, record["event"], record["id"]]
+    name = "incident-" + sha256(json.dumps(identity).encode()).hexdigest()[:32]
+    work = {"pipeline": pipeline, "event": record["event"], "signal": record["signal"]}
+    report = run(device, name, work, 0)
+    return {"name": name, "status": report["status"]}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("pipeline")
+    args = parser.parse_args()
+    device = Device(os.getenv("USELESS_OS_URL", "http://127.0.0.1:8787"),
+                    Path(os.environ["USELESS_OS_TOKEN_FILE"]).read_text().strip())
+    failed = False
+    for line in sys.stdin:
+        try:
+            receipt = forward(device, args.pipeline, json.loads(line))
+            print(json.dumps(receipt), flush=True)
+        except (OSError, http.client.HTTPException, ValueError, RuntimeError, KeyError):
+            print('{"error":"check incident input, permissions and factory.jobs"}', file=sys.stderr, flush=True)
+            failed = True
+    return int(failed)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

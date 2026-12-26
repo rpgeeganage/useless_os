@@ -456,8 +456,13 @@ pub fn tool_schema(action: &str) -> serde_json::Value {
         "agent.list" | "factory.list" | "factory.jobs" | "factory.monitor" => schema_none(),
         "factory.intervene" => schema_target_text(true, true, "Operator job ID from factory.monitor", "Offered operation, cancel or cleanup"),
         "factory.status" | "factory.cancel" => {
-            schema_target(true, "Job name from factory.solve, factory.submit or sandbox.run")
+            schema_target(true, "Job name from factory.execute, factory.event, factory.solve, factory.submit or sandbox.run")
         }
+        "factory.discover" => schema_none(),
+        "factory.execute" => schema_target_text(true,true,"Fresh job name","JSON with pipeline and goal. Optional files maps approved relative paths to complete replacement text. Use factory.status and factory.artifacts."),
+        "factory.event" => schema_target_text(true,true,"Stable event job name","JSON with pipeline, signal and event (alert, test_failure or github_issue). The agent diagnoses and proposes a verified change."),
+        "factory.artifacts" => schema_target_text(true,false,"Verified job name","manifest (default), patch, files or sbom"),
+        "factory.publish" => schema_target_text(true,true,"Verified job name","The artifact_sha256 returned by factory.status. Device-authorized Git branch or draft PR only."),
         "factory.solve" => schema_target_text(
             true,true,"Unique job name in lowercase kebab case",
             "JSON string with goal, tests (unittest source importing worker), expect (exact stdout) and optional input. Requires generate_python and a configured model. Poll factory.status."
@@ -466,7 +471,7 @@ pub fn tool_schema(action: &str) -> serde_json::Value {
             true,
             true,
             "Unique job name in lowercase kebab case",
-            r#"JSON string with source (repo, full revision, backend from sandbox.status (openshell or docker), build python or make, optional subdir), task string and optional expect for exact output. Poll factory.status."#,
+            r#"JSON string with source (repo, full revision, backend from sandbox.status (openshell, docker or kata), build python or make, optional subdir), task string and optional expect for exact output. Poll factory.status."#,
         ),
         "sandbox.run" => schema_target_text(
             true,
@@ -485,7 +490,7 @@ pub fn tool_schema(action: &str) -> serde_json::Value {
             action != "factory.plan",
             action != "factory.plan",
             "Lowercase agent name matching SKILL.md or the approved repository",
-            r#"JSON string with {"skill":"<full SKILL.md>"} or {"repo":"https://host/team/project","revision":"reviewed-ref","backend":"native"} (or openshell). For a managed build, use {"repo":"https://github.com/owner/project","revision":"full commit ID","backend":"openshell","build":"python"} with optional subdir. Set backend to the value returned by sandbox.status (docker or openshell). Builders: python or make. For factory.plan, pass only repo to look it up or omit both arguments to ask for help."#,
+            r#"JSON string with {"skill":"<full SKILL.md>"} or {"repo":"https://host/team/project","revision":"reviewed-ref","backend":"native"} (or openshell). For a managed build, use {"repo":"https://github.com/owner/project","revision":"full commit ID","backend":"openshell","build":"python"} with optional subdir. Set backend to the value returned by sandbox.status (docker, kata or openshell). Builders: python or make. For factory.plan, pass only repo to look it up or omit both arguments to ask for help."#,
         ),
         "factory.run" => schema_target_text(true, true, "Installed name", "Task as plain text"),
         "factory.remove" => schema_target(true, "Installed name"),

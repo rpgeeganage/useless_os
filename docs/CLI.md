@@ -137,6 +137,11 @@ These tables describe the development policy's action names. The [bench list](PO
 | `agent.stop` | deployment name | — | Sends `SIGTERM` to the recorded runtime |
 | `agent.restart` | deployment name | — | Restarts the saved manifest |
 | `agent.remove` | deployment name | — | Stops and removes the deployment record |
+| `factory.discover` | — | — | List [approved workflows](FACTORY_WORKFLOWS.md), requirements, writable paths, budgets and caller publication eligibility |
+| `factory.execute` | job name | JSON with `pipeline`, `goal` and optional `files` | Propose a change and run independent checks against a pinned project |
+| `factory.event` | job name | JSON with `pipeline`, `event` and `signal` | Diagnose a configured incident and propose a verified change. Publication is blocked. |
+| `factory.artifacts` | job name | `manifest` (default), `files`, `patch` or `sbom` | Read a signed, verified result for this enrollment |
+| `factory.publish` | job name | Exact `artifact_sha256` | Request a scoped Git branch or draft pull request for a verified `factory.execute` job |
 | `factory.solve` | job name | JSON with `goal`, `tests`, `expect` and optional `input` | [Generate and check Python](SOFTWARE_FACTORY.md#ask-for-an-implementation) with at most one repair |
 | `factory.submit` | job name | JSON with `source`, `task` and optional `expect` | [Build, test, run and clean up](SOFTWARE_FACTORY.md#delegate-one-job) in the configured sandbox |
 | `sandbox.run` | job name | JSON with `python` and optional `input`, `tests` and `expect` | Run Python in a fresh sandbox when enabled |
@@ -145,7 +150,7 @@ These tables describe the development policy's action names. The [bench list](PO
 | `factory.monitor` | — | — | Direct operator only. [Inspect activity](GUIDE.md#monitor-the-factory) across enrollments |
 | `factory.intervene` | ID from monitor | `cancel` or `cleanup` | Direct operator only. Request the operation offered for this job |
 | `factory.cancel` | job name | — | Request cancellation between stages or retry cleanup |
-| `sandbox.status` | optional name | — | Check the selected Docker engine or OpenShell gateway or a [managed build](SOFTWARE_FACTORY.md) |
+| `sandbox.status` | optional name | — | Check the selected Docker, Kata or OpenShell runtime or a [managed build](SOFTWARE_FACTORY.md) |
 | `sandbox.create` | project name | — | Allocate a fresh sandbox under the device policy |
 | `factory.build` | project name | source JSON | Stage a pinned repository and build inside its sandbox |
 | `factory.test` | project name | — | Test the built project before installation |
@@ -212,7 +217,7 @@ These tables describe the development policy's action names. The [bench list](PO
 
 | Action | Target | `--text` | Effect |
 | --- | --- | --- | --- |
-| `capacity.read` | — | — | Returns the boot capacity rank, limited features, and the user notice |
+| `capacity.read` | — | — | Returns the current [capacity and settings](FEATURES.md), limits and job slots |
 | `memory.read` | optional memory name | — | Reads one SQLite memory or the whole memory list |
 | `memory.write` | memory name | memory text | Stores agent memory in SQLite |
 | `memory.find` | search text | — | Finds memories by name or text |
@@ -361,6 +366,11 @@ Inspect the preview ID. The preview stores a plan and leaves the report unwritte
 | `agent.stop` | `stopped <name>` |
 | `agent.restart` | `restarted <name> pid <pid>` |
 | `agent.remove` | `removed <name>` |
+| `factory.discover` | JSON with `pipelines`, `tier`, `parallel_jobs`, `queue_capacity`, `backend` and `limited` |
+| `factory.execute` | Job report with `verification`, `attempt` and, on success, `artifact_sha256` |
+| `factory.event` | Workflow report including a plan when diagnosis succeeded |
+| `factory.artifacts` | Signed payload and public key, changed files, unified diff or CycloneDX file inventory |
+| `factory.publish` | Publication receipt with branch and commit or pull request details |
 | `factory.solve` | Job report with attempt count and `solution` source on success |
 | `factory.submit` | JSON job report. Direct CLI waits for the result. Service calls normally return `queued`. |
 | `sandbox.run` | Same job report as `factory.submit` |

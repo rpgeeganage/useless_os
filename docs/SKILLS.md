@@ -25,6 +25,7 @@ The catalog below links to the signed skill sources. The running device reads it
 
 | Skill file | What the guidance covers |
 | --- | --- |
+| [`repair-project`](../trusted/skills/repair-project/SKILL.md) | Use a device pipeline for a verified change or incident diagnosis |
 | [`build-worker`](../trusted/skills/build-worker/SKILL.md) | Build and test an approved project |
 | [`run-sandbox`](../trusted/skills/run-sandbox/SKILL.md) | Run supplied Python in a fresh sandbox |
 | [`solve-python`](../trusted/skills/solve-python/SKILL.md) | Generate a worker from a goal with tests and expected output |

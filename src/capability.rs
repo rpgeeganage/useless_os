@@ -100,7 +100,7 @@ const SPECS: &[CapabilitySpec] = &[
     },
     CapabilitySpec {
         name: "agent.factory",
-        description: "Request tested Python with factory.solve or delegate a project build, tests, task and cleanup with factory.submit. Check factory.status for output. Define roles from SKILL.md or use approved workers.",
+        description: "Use factory.discover for approved pipelines and factory.execute for verified patches. Request tested Python with factory.solve or delegate a project build, tests, task and cleanup with factory.submit. Check factory.status for output. Define roles from SKILL.md or use approved workers.",
         effect: "read_write",
         actions: crate::factory::ACTIONS,
         backend: "useless_runtime",
@@ -158,8 +158,15 @@ pub fn for_action(action: &str) -> &'static str {
 }
 
 /// Describe the target and the capabilities visible to this caller.
-pub fn describe(_runtime: &Runtime, advertised_actions: &[String]) -> Value {
-    let target = target_metadata();
+pub fn describe(runtime: &Runtime, advertised_actions: &[String]) -> Value {
+    let mut target = target_metadata();
+    if advertised_actions.iter().any(|a| a == "capacity.read") {
+        let c = crate::capacity::current(&runtime.home);
+        target["capacity"] = json!({"tier":c.tier,"parallel_jobs":c.parallel_jobs,"queue_capacity":c.queue_capacity});
+    }
+    if advertised_actions.iter().any(|a| a == "sandbox.status") {
+        target["sandbox"] = json!(crate::factory::runtime_kind(&runtime.home));
+    }
     let capabilities = SPECS
         .iter()
         .map(|spec| capability_value(spec, advertised_actions, &target))
@@ -218,7 +225,11 @@ fn target_metadata() -> Value {
 
 fn backend_available(name: &str, target: &Value) -> bool {
     match name {
-        "agent.sandbox" => executable_available("openshell") || executable_available("docker"),
+        "agent.sandbox" => match target["sandbox"].as_str() {
+            Some("openshell") => executable_available("openshell"),
+            Some("docker" | "kata") => executable_available("docker"),
+            _ => false,
+        },
         "runtime.services" => {
             target.get("platform").and_then(Value::as_str) == Some("linux")
                 && executable_available("systemctl")

@@ -516,10 +516,21 @@ function renderTools(data) {
   }
 }
 
+function factoryCapacity(data) {
+  const tier = data.tier ? data.tier[0].toUpperCase() + data.tier.slice(1) : "Capacity unavailable";
+  if (data.parallel_jobs === 0) return tier + " · New jobs paused. See Features for details.";
+  return tier + " · " + (data.parallel_jobs === 1 ? "1 job at a time" : data.parallel_jobs + " parallel jobs") +
+    " · " + data.queue_capacity + " total including queued";
+}
 function renderCapacity(hardware) {
-  label("capacity-note", hardware ? [hardware.tier, Math.round(hardware.ram_kb / 1024) + " MiB",
-    hardware.cpu_count + " CPUs", "Capacity only. Policy still applies.", hardware.notice].filter(Boolean).join(" · ") : "Capacity unavailable.");
-  records("features-list", (hardware?.features || []).map(f => [f.name, f.active ? f.rank : f.reason || "Limited"]));
+  label("capacity-note", hardware ? [factoryCapacity(hardware), Math.round(hardware.ram_kb / 1024) + " MiB RAM",
+    hardware.cpu_count + " CPUs", Math.floor(hardware.disk_free_bytes / 1048576) + " MiB free",
+    hardware.container_limited && "Container limits applied",
+    hardware.configuration_valid === false ? "Invalid features.json. Optional features paused." :
+      "Device eligibility only. Signed policy and runtime setup still apply."].filter(Boolean).join(" · ") : "Capacity unavailable.");
+  const modes = {required:"Core", auto:"Automatic", off:"Off by operator", invalid:"Invalid settings"};
+  const features = [...(hardware?.features || [])].sort((a,b) => Number(a.active)-Number(b.active));
+  records("features-list", features.map(f => [f.name, [modes[f.mode], f.active ? "Eligible" : f.reason || "Limited"].filter(Boolean).join(" · ")]));
 }
 
 function hideToken() {
@@ -1011,7 +1022,7 @@ function uiNode(tag, text, cls = "") {
   return item;
 }
 function engineName(value) {
-  return {docker:"Docker", openshell:"OpenShell"}[value] || "Not configured";
+  return {docker:"Docker", openshell:"OpenShell", kata:"Kata via Docker"}[value] || "Not configured";
 }
 function readable(value) {
   return value ? value.replaceAll("_", " ") : "Unknown";
@@ -1048,10 +1059,11 @@ function renderJob(job) {
     ["Elapsed",duration(end-job.submitted_ms)],
     ["Queue wait",duration((job.started_ms || end)-job.submitted_ms)],
     ["Last stage",job.stage || "—"],
-    ["Output check",job.verified === true ? "Matched" : job.verified === false ? "Mismatch" : "Unverified"],
+    job.verification ? ["Independent checks",readable(job.verification)] : ["Output check",job.verified === true ? "Matched" : job.verified === false ? "Mismatch" : "Unverified"],
     ["Cleanup",readable(job.cleanup)]
   ];
-  if (job.attempt) facts.push(["Attempt",job.attempt + " of 2"]);
+  if (job.attempt) facts.push(["Attempt",job.attempt + " of " + (job.max_attempts || 2)]);
+  if (job.telemetry) facts.push(["Telemetry",readable(job.telemetry)]);
   if (activeJob(job) && job.stage_started_ms) facts.push(["In stage",duration(end-job.stage_started_ms)]);
   if (job.finished_ms) facts.push(["Finished",stamp(job.finished_ms)]);
   if (job.recovered_ms) facts.push(["Recovered",stamp(job.recovered_ms)]);
@@ -1123,6 +1135,7 @@ function renderEngine(data) {
     label("engine-config","Check the runtime to see its capabilities.");
   }
   label("engine-name",engineName(data.runtime));
+  label("factory-budget",factoryCapacity(data));
   get("engine-check").disabled = !data.can_check || engineLoading;
   label("engine-count",data.environments.length + " registered");
   records("engine-list",data.environments.map(e=>[e.name,[e.caller,engineName(e.backend),readable(e.phase)].join(" · ")]),
@@ -1142,6 +1155,7 @@ function renderEngine(data) {
   }
   label("engine-help",{
     openshell:"OpenShell · Use this view for managed jobs and registrations. For the terminal dashboard, run openshell term on a configured client.",
+    kata:"Kata · Requires the registered Kata runtime on a local Linux engine. Jobs stop if the microVM runtime is unavailable.",
     docker:"Docker · Check runtime verifies the local Linux engine and inspects the worker image. Keep daemon access out of worker containers."
   }[data.runtime] || "Set up a managed sandbox runtime in factory/runtime.json on the device.");
   label("engine-guide",data.interfaces_invalid ? "Dashboard configuration invalid. Check factory/interfaces.json." :
@@ -1249,6 +1263,7 @@ get("engine-check").addEventListener("click",async()=>{
     }
     label("engine-status",!r.backend ? "Setup required" : r.status==="connected" ? "Connected · "+utcStamp(true) : readable(r.status));
     const hint = {
+      kata_runtime_unavailable:"Register Kata as kata on the selected Docker engine. Check virtualization support.",
       docker_cli_missing:"Install the Docker CLI for the service account.",
       openshell_cli_missing:"Install the OpenShell CLI for the service account.",
       local_image_required:"Load the reviewed worker image on the selected engine.",

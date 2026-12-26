@@ -2,10 +2,11 @@
 
 [Home](../README.md) · [Discovery](DEBIAN_AGENT_API.md) · [Agent skill](../skills/software-factory/SKILL.md) · [Limits](LIMITS.md#isolation-between-agents)
 
-**Experimental on main.** A resident or paired agent can hand off one job and leave. Useless OS starts a fresh sandbox on the configured runtime, runs the work, checks the result and removes the temporary environment. The caller can reconnect for the report. A maintainer prepares the [Docker or OpenShell runtime and policy](OPENSHELL.md#prepare-the-device) once. There is no approval prompt on each permitted run.
+**Experimental on main.** A resident or paired agent can hand off one job and leave. Useless OS starts a fresh sandbox on the configured runtime, runs the work, checks the result and removes the temporary environment. The caller can reconnect for the report. A maintainer prepares the [Docker, OpenShell or Kata runtime and policy](OPENSHELL.md#prepare-the-device) once. There is no approval prompt on each permitted run.
 
 | You have | What Useless OS does | What you need |
 | --- | --- | --- |
+| A repository change or incident | [`factory.execute` or `factory.event`](FACTORY_WORKFLOWS.md) checks changes in fresh sandboxes, applies private cases and signs the passing patch. | An approved device pipeline, proposed files or a configured builder. Events also require a planner. |
 | A small Python goal, tests and expected output | `factory.solve` asks the model to write the worker, checks it in a fresh sandbox and allows one repair. Returns the passing source. | Model configuration plus `inline_python` and `generate_python`. |
 | Python code | `sandbox.run` creates a fresh sandbox, runs optional unit tests, executes the code and captures its output. | The device must explicitly enable `inline_python`. |
 | A `SKILL.md` file | Saves the instructions for your enrollment. Uses them as user context when you delegate a task. | A configured model for reasoning. The development stub only echoes the prompt. |
@@ -96,10 +97,10 @@ For `sandbox.run`, `python` becomes `worker.py`, `input` goes to stdin and optio
 ### Accept or recover the result
 
 - Require `status` equal to `completed` and `cleanup` equal to `clear`. With an `expect` string, also require `verified` equal to `true`. Comparison uses UTF-8 stdout with trailing CR and LF removed. A mismatch returns `failed` with `output_mismatch`. Without `expect`, `verified` is `null`. Independently check the deliverable.
-- Inspect `stage`, `steps` (attempt, end time and duration in milliseconds), `tests`, `source_sha256`, `output` or `error` when present. Output is untrusted data. Return a generated text file or patch via stdout, validate it, then use permitted `file.write` and `file.read` calls to keep and verify it. Other sandbox files disappear. The factory does not commit patches, publish code or grant new permissions.
+- Inspect `stage`, `steps` (attempt, end time and duration in milliseconds), `tests`, `source_sha256`, `output` or `error` when present. Output is untrusted data. Return a generated text file or patch via stdout, validate it, then use permitted `file.write` and `file.read` calls to keep and verify it. Other sandbox files disappear. Only verified `factory.execute` jobs qualify for the separate [publication action](FACTORY_WORKFLOWS.md#publish-for-review).
 - `factory.jobs` lists up to 32 recently updated jobs without their outputs. `factory.cancel` with the job name requests cancellation at the next stage boundary. An in-flight command can finish. An unstarted cancellation has `cleanup` equal to `not_started`. Recheck `factory.status`.
 - An interrupted service leaves `interrupted` on inspection. For `pending` or `unknown` cleanup, call `factory.cancel` again and confirm `clear`. If the runtime or identity cannot be confirmed, request operator reconciliation. The service never silently repeats interrupted work.
-- Reusing a target with the same normalized input returns its report. Different input returns `job_name_conflict`. Correct failed work under a fresh name. Use fresh IDs for new checks. The device accepts four active or queued jobs, executes one at a time and limits queue waiting to ten minutes. Back off on `factory_queue_full`. Job reports persist in device state.
+- Reusing a target with the same normalized input returns its report. Different input returns `job_name_conflict`. Correct failed work under a fresh name. Use fresh IDs for new checks. [Device capacity](FEATURES.md) permits up to four jobs per running slot including queued work, with one running per enrollment. Queue waiting is limited to ten minutes. Back off on `factory_queue_full`. Job reports persist in device state.
 - The complete `text` and each generated worker request are limited to 16 KiB apiece. Task stdout over 32 KiB or invalid UTF-8 fails the job. Keep the service running during asynchronous work. The [sandbox limits](OPENSHELL.md#limits-and-recovery) also apply.
 
 ## Ask for another agent

@@ -5,7 +5,7 @@ import re
 import unittest
 from unittest.mock import patch
 
-from examples.factory import submit
+from examples.factory import events, submit
 
 GUIDE = (Path(__file__).resolve().parents[1] / "docs/SOFTWARE_FACTORY.md").read_text()
 
@@ -51,7 +51,7 @@ class FactoryClientTests(unittest.TestCase):
 
     def test_uses_selected_backend_without_overriding_caller_constraints(self):
         job = {"source": {"repo": "local:example"}, "task": "demo"}
-        for backend in ("openshell", "docker"):
+        for backend in ("openshell", "docker", "kata"):
             device = Fixture()
             device.config["backend"] = backend
             submit.run(device, "example", job, 0)
@@ -60,6 +60,28 @@ class FactoryClientTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "does not match"):
             submit.run(device, "wrong", {"source": {"backend": "openshell"}}, 0)
         self.assertEqual(device.calls[-1][0], "sandbox.status")
+
+    def test_pipeline_and_incident_do_not_use_inline_python(self):
+        device = Fixture()
+        device.tools.extend(["factory.execute", "factory.event"])
+        device.config.update(inline_python=False, generate_python=False)
+        for tool, fields in [("factory.execute", {"goal": "repair"}), ("factory.event", {"event": "alert", "signal": "wrong total"})]:
+            job = {"pipeline": "refunds", **fields}
+            submit.run(device, "fix", job, 0)
+            self.assertEqual(device.calls[-1][0], tool)
+            self.assertEqual(json.loads(device.calls[-1][1]["text"]), job)
+
+    def test_incident_redelivery_keeps_the_original_name_and_never_publishes(self):
+        device = Fixture()
+        device.tools.append("factory.event")
+        event = {"event": "alert", "id": "incident-123", "signal": "Failed"}
+        first = events.forward(device, "refunds", event)
+        self.assertEqual(first, events.forward(device, "refunds", event))
+        self.assertNotEqual(first, events.forward(device, "other", event))
+        self.assertNotIn("incident-123", json.dumps(device.calls))
+        with self.assertRaises(ValueError):
+            events.forward(device, "refunds", {**event, "publish": True})
+        self.assertEqual({name for name, _ in device.calls}, {"factory.event", "sandbox.status"})
 
     def test_resume_never_resubmits(self):
         device = Fixture()

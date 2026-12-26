@@ -19,7 +19,9 @@ actions that the Useless OS caller cannot use.
 
 ## Delegate a factory job
 
-If the paired catalog includes them, use `useless_os__sandbox_status` and `useless_os__factory_submit` for an approved project. `useless_os__sandbox_run` requires explicit inline Python opt-in. `useless_os__factory_solve` also needs model generation enabled. Read `useless_os__factory_status` with the same target. Follow the [job contract](SOFTWARE_FACTORY.md#delegate-one-job). The bridge forwards these calls. The device selects Docker or OpenShell. Use the reported backend for managed source builds.
+If the paired catalog includes them, use `useless_os__sandbox_status` and `useless_os__factory_submit` for an approved project. `useless_os__sandbox_run` requires explicit inline Python opt-in. `useless_os__factory_solve` also needs model generation enabled. Read `useless_os__factory_status` with the same target. Follow the [job contract](SOFTWARE_FACTORY.md#delegate-one-job). The bridge forwards these calls. The device selects Docker, OpenShell or a configured Kata runtime. Use the reported backend for managed source builds.
+
+For a [project repair](FACTORY_WORKFLOWS.md), check for `useless_os__factory_discover`, `useless_os__factory_execute` and `useless_os__factory_artifacts`. A workflow can verify proposed files or delegate a goal to an approved builder. Use the same caller to collect the signed evidence. Keep publication rights out of a general-purpose bridge enrollment.
 
 ## What this proves
 

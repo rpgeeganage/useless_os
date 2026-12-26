@@ -1,7 +1,11 @@
 //! Each execution attempt owns a fresh managed sandbox. Job records live
 //! under the caller's registration directory, outside the writable workspace.
 //! The job queue keeps inputs in memory and never replays work after a crash.
+mod delivery;
+mod evidence;
+mod integrations;
 pub(super) mod monitor;
+mod workflow;
 use super::{error, managed, name_of, solve::Goal, step};
 use crate::{bundle::Bundle, caller, context::Origin, paths, state::Home};
 use serde::{Deserialize, Serialize};
@@ -14,7 +18,6 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-const CAPACITY: usize = 4;
 const QUEUE_TIMEOUT: Duration = Duration::from_secs(600);
 
 #[derive(Deserialize, Serialize)]
@@ -35,6 +38,7 @@ pub(super) struct Python {
 }
 #[derive(Serialize)]
 enum Request {
+    Workflow(Box<workflow::Work>),
     Solve(Goal),
     Project(Submission),
     Python(Python),
@@ -42,6 +46,9 @@ enum Request {
 impl Request {
     fn parse(action: &str, text: &str) -> Result<Self, String> {
         match action {
+            "factory.execute" | "factory.event" => workflow::Work::parse(action, text)
+                .map(Box::new)
+                .map(Self::Workflow),
             "factory.solve" => Goal::parse(text).map(Self::Solve),
             "factory.submit" => {
                 let req: Submission = serde_json::from_str(text)
@@ -71,6 +78,7 @@ impl Request {
     }
     fn validate(&self, home: &Home, bundle: &Bundle) -> Result<(), String> {
         let (action, source) = match self {
+            Self::Workflow(work) => return work.validate(home, bundle),
             Self::Solve(_) => ("factory.solve", None),
             Self::Project(job) => ("factory.submit", Some(&job.source)),
             Self::Python(_) => ("sandbox.run", None),
@@ -101,6 +109,7 @@ impl Request {
     }
     fn expected(&self) -> Option<&str> {
         match self {
+            Self::Workflow(_) => Some("verified"),
             Self::Solve(g) => Some(&g.expect),
             Self::Project(p) => p.expect.as_deref(),
             Self::Python(p) => p.expect.as_deref(),
@@ -133,6 +142,33 @@ fn lease(path: &Path) -> Result<Option<fs::File>, String> {
         Err(fs::TryLockError::WouldBlock) => Ok(None),
         Err(err) => Err(error(err)),
     }
+}
+
+// Serialise one enrollment's mutations and retain the original exclusive
+// barrier for manual lifecycle changes and orphan recovery across processes.
+fn worker(home: &Home, dir: &Path, parallel: usize) -> Result<Option<[fs::File; 3]>, String> {
+    let shared = paths::open_append(&home.root, Path::new("factory.lock"))?;
+    match shared.try_lock_shared() {
+        Ok(()) => (),
+        Err(fs::TryLockError::WouldBlock) => return Ok(None),
+        Err(err) => return Err(error(err)),
+    }
+    let Some(scope) = lease(&dir.join("runner.lock"))? else {
+        return Ok(None);
+    };
+    let slot = |i| lease(&home.root.join(format!("factory-worker-{i}.lock")));
+    // Drain higher numbered slots before admitting work after a downsize.
+    for i in parallel..4 {
+        if slot(i)?.is_none() {
+            return Ok(None);
+        }
+    }
+    for i in 0..parallel {
+        if let Some(slot) = slot(i)? {
+            return Ok(Some([shared, scope, slot]));
+        }
+    }
+    Ok(None)
 }
 
 #[derive(Serialize, Deserialize)]
@@ -189,6 +225,9 @@ impl Job {
             "interrupted_ms",
             "recovered_ms",
             "attempt",
+            "max_attempts",
+            "verification",
+            "telemetry",
             "verified",
             "cleanup",
             "next",
@@ -225,7 +264,7 @@ impl Job {
     fn cancelled(&self) -> bool {
         self.path.with_extension("cancel").exists()
     }
-    fn stage(&mut self, home: &Home, bundle: &Bundle, action: &str) -> Result<(), String> {
+    fn checkpoint(&self, home: &Home, bundle: &Bundle) -> Result<(), String> {
         if self.cancelled() {
             return Err("cancelled".into());
         }
@@ -241,7 +280,17 @@ impl Job {
         if current.policy_hash != bundle.policy_hash {
             return Err("policy_changed".into());
         }
+        if let Some(tool) = self.report["tool"].as_str() {
+            crate::capacity::allows(home, tool)?;
+        }
+        Ok(())
+    }
+    fn stage(&mut self, home: &Home, bundle: &Bundle, action: &str) -> Result<(), String> {
+        self.checkpoint(home, bundle)?;
         crate::capacity::allows(home, action)?;
+        self.start_stage(action)
+    }
+    fn start_stage(&mut self, action: &str) -> Result<(), String> {
         let when = now();
         if self.report["started_ms"].is_null() {
             self.report["started_ms"] = json!(when);
@@ -342,7 +391,7 @@ impl Job {
                 .to_string());
         }
         match req {
-            Request::Solve(_) => Err("generated_worker_required".into()),
+            Request::Workflow(_) | Request::Solve(_) => Err("generated_worker_required".into()),
             Request::Project(p) => {
                 let source = serde_json::to_string(&p.source).map_err(error)?;
                 for (action, text, expected) in [
@@ -471,7 +520,17 @@ impl Job {
                 self.save()?;
                 return Ok(self.report.clone());
             }
-            if let Some(lock) = lease(&home.root.join("factory.lock"))? {
+            let capacity = crate::capacity::current(home);
+            if capacity.parallel_jobs == 0
+                || capacity
+                    .allows(self.report["tool"].as_str().unwrap_or_default())
+                    .is_err()
+            {
+                self.finish(Err("feature_disabled".into()), None);
+                self.save()?;
+                return Ok(self.report.clone());
+            }
+            if let Some(lock) = worker(home, dir, capacity.parallel_jobs)? {
                 break lock;
             }
             thread::sleep(Duration::from_millis(100));
@@ -481,6 +540,7 @@ impl Job {
                 return Err("backend_mismatch".into());
             }
             match &req {
+                Request::Workflow(work) => work.run(self, home, bundle, dir),
                 Request::Solve(goal) => self.solve(home, bundle, dir, goal),
                 _ => self.perform(home, bundle, dir, &req),
             }
@@ -516,6 +576,10 @@ impl Job {
             self.report["next"] = json!("factory.cancel");
         }
         self.save()?;
+        if let Some(state) = integrations::telemetry(home, bundle, &self.report) {
+            self.report["telemetry"] = json!(state);
+            self.save()?;
+        }
         Ok(self.report.clone())
     }
 }
@@ -557,11 +621,22 @@ pub(super) fn execute(
     text: &str,
 ) -> Result<Value, String> {
     let root = paths::confined_join(dir, Path::new("jobs"))?;
+    if action == "factory.discover" {
+        return workflow::discover(home, bundle);
+    }
     if action == "factory.jobs" {
         return list(&root);
     }
     let name = name_of(target)?;
     let path = paths::confined_join(&root, Path::new(&format!("{name}.json")))?;
+    if matches!(action, "factory.artifacts" | "factory.publish") {
+        let job = Job::inspect(&path)?;
+        let artifact = evidence::verified(home, &job)?;
+        if action == "factory.publish" {
+            return delivery::publish(home, bundle, &job, &artifact, text);
+        }
+        return artifact.read(text);
+    }
     if action == "factory.status" {
         return Ok(Job::inspect(&path)?.report);
     }
@@ -587,7 +662,7 @@ pub(super) fn execute(
     request.validate(home, bundle)?;
     fs::create_dir_all(&root).map_err(error)?;
     let mut ticket = None;
-    for slot in 0..CAPACITY {
+    for slot in 0..crate::capacity::current(home).queue_capacity {
         ticket = lease(&home.root.join(format!("factory-slot-{slot}.lock")))?;
         if ticket.is_some() {
             break;
@@ -605,17 +680,21 @@ pub(super) fn execute(
         fingerprint,
         sandbox: String::new(),
         report: json!({
-            "name":name,"status":"queued","stage":"queue","tool":action,"backend":backend,"submitted_ms":now(),
+            "name":name,"policy_sha256":bundle.policy_hash,"status":"queued","stage":"queue","tool":action,"backend":backend,"submitted_ms":now(),
             "steps":[],"verified":null,"cleanup":"not_started","next":"factory.status"
         }),
     };
+    if let Request::Workflow(work) = &request {
+        work.bind(&mut job, home)?;
+    }
     job.save()?;
     let accepted = job.report.clone();
     let home = home.clone();
     let bundle = bundle.clone();
     let dir = dir.to_owned();
     let id = caller::current_caller();
-    let pinned = matches!(request, Request::Solve(_)).then(|| crate::provider::snapshot(&home));
+    let pinned = matches!(request, Request::Solve(_) | Request::Workflow(_))
+        .then(|| crate::provider::snapshot(&home));
     let run = move || {
         let _pin = pinned.map(|config| crate::provider::pin_snapshot(&home, config));
         let _leases = (active, ticket);
@@ -644,6 +723,27 @@ mod tests {
             profile: String::new(),
             report: json!({"status":"queued","stage":"queue","cleanup":"not_started","verified":null,"steps":[]}),
         }
+    }
+
+    #[test]
+    fn workers_share_only_across_enrollments_and_drain_on_downsize() {
+        let temp = tempfile::tempdir().unwrap();
+        let home = Home::new(temp.path());
+        let [a, b, c] = ["first", "second", "third"].map(|s| temp.path().join(s));
+        for path in [&a, &b, &c] {
+            fs::create_dir(path).unwrap();
+        }
+        let one = worker(&home, &a, 2).unwrap().unwrap();
+        assert!(worker(&home, &a, 2).unwrap().is_none());
+        let two = worker(&home, &b, 2).unwrap().unwrap();
+        assert!(worker(&home, &c, 2).unwrap().is_none());
+        assert!(lease(&home.root.join("factory.lock")).unwrap().is_none());
+        drop(one);
+        assert!(worker(&home, &c, 1).unwrap().is_none());
+        drop(two);
+        assert!(worker(&home, &c, 1).unwrap().is_some());
+        let _manual = lease(&home.root.join("factory.lock")).unwrap().unwrap();
+        assert!(worker(&home, &b, 4).unwrap().is_none());
     }
 
     #[test]

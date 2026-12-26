@@ -2,13 +2,13 @@
 
 [Software factory](SOFTWARE_FACTORY.md) · [Agent instructions](../skills/agent-deployment/SKILL.md) · [Policy](POLICY.md) · [Test worker](../examples/factory/worker/worker.py)
 
-**Experimental on main.** The resident agent and paired agents can request a disposable job. Use `factory.solve` for a small Python goal with tests, `factory.submit` for a Python or Make project and `sandbox.run` for direct Python when the device enables it. Useless OS manages the environment on **Docker or OpenShell**. The same job API works for both. A device selects one runtime at a time. The agent receives no gateway credentials, Docker access or host shell.
+**Experimental on main.** The resident agent and paired agents can request a disposable job. Use [`factory.execute`](FACTORY_WORKFLOWS.md) for verified changes, `factory.solve` for a small Python goal with tests, `factory.submit` for a Python or Make project and `sandbox.run` for direct Python when the device enables it. Useless OS manages the environment on **Docker, OpenShell or an optional Kata runtime**. They share the job API. A device selects one runtime at a time. The agent receives no gateway credentials, Docker access or host shell.
 
 Use the project path for a repository containing a Python worker or a Makefile with the [worker contract](#worker-contract). For a role defined by instructions, use [a skill file](SOFTWARE_FACTORY.md#define-a-role). For a small device without a sandbox runtime, consider a [reviewed native worker](SOFTWARE_FACTORY.md#prepare-a-device-catalog). Switching to native execution requires a separate, explicit selection.
 
 ## Agent workflow
 
-Discover `agent.sandbox` and `agent.factory` with `GET /a2c/tools`. Confirm the required actions for this enrollment. Call `sandbox.status` without a target. Look for `connected`, which checks the CLI and the local Linux engine or authenticated OpenShell gateway. Copy the reported `backend` into project requests. For Docker this probe also inspects the local image. A successful create proves the engine can actually provision the image.
+Discover `agent.sandbox` and `agent.factory` with `GET /a2c/tools`. Confirm the required actions for this enrollment. Call `sandbox.status` without a target. Look for `connected`, which checks the CLI and the local Linux engine or authenticated OpenShell gateway. Copy the reported `backend` into project requests. For Docker and Kata this probe also inspects the local image. A successful create proves the engine can actually provision the image.
 
 For one task, follow [Delegate one job](SOFTWARE_FACTORY.md#delegate-one-job). Use a fresh target, wait for `factory.status` and check output and cleanup. The device handles the full lifecycle. For Python snippets, require `inline_python` in the status response. Inline execution is disabled by default. In the resident agent, these separate turns request a calculation and then inspect the job.
 
@@ -25,7 +25,7 @@ For explicit control over installation and teardown, use A2C or the direct CLI. 
 {"type":"ACTION","session_id":"review","tool_call_id":"check-device","tool":"sandbox.status","args":{}}
 ```
 
-The source object for the example below points to this repository. Set `backend` to `docker` on a Docker device or `openshell` on an OpenShell device. Replace the revision placeholder with the full lowercase Git object ID from a checkout containing the example. Send the serialized object in `args.text` where the table says **source**.
+The source object for the example below points to this repository. Copy `backend` from `sandbox.status` verbatim (`docker`, `openshell` or `kata`). Replace the revision placeholder with the full lowercase Git object ID from a checkout containing the example. Send the serialized object in `args.text` where the table says **source**.
 
 ```json
 {
@@ -75,6 +75,7 @@ Select the runtime in `factory/runtime.json` under the device state directory. K
 | Choose | Prerequisite | What runs on the device |
 | --- | --- | --- |
 | Local Docker | Trusted Linux engine, local Unix socket and preloaded image | The service calls Docker directly. Builds use the local machine’s resources. |
+| [Kata](#kata-microvms) | Large host with an operator-configured Kata runtime in Docker | The device requires the named runtime and checks the created sandbox. Live validation is pending. |
 | OpenShell | Authenticated gateway and compatible compute driver | The service calls the OpenShell CLI. The gateway can run elsewhere. |
 
 ### Local Docker
@@ -101,6 +102,18 @@ docker --host unix:///var/run/docker.sock image inspect useless-worker:local
 The adapter resolves the image locally and starts it by image ID. It rejects declared image volumes and never pulls during a job. Include `/bin/sleep`, GNU `dd`, `tar`, the requested toolchain and dependencies in the image. Use a reviewed immutable image reference for repeatable runs.
 
 The fixed [container profile](../src/factory/docker.rs) requests UID/GID 1000, no network, a read-only root, dropped capabilities, no privilege escalation, 96 processes, one CPU and 512 MiB of memory. Private writable memory filesystems provide 128 MiB at `/workspace` and 64 MiB at `/tmp`. There are no host bind mounts. A container that fails the profile or identity check cannot run a task. Check the engine’s resource controls on the target machine.
+
+### Kata microVMs
+
+For an eligible [large host](FEATURES.md), install and validate [Kata with Docker](https://github.com/kata-containers/kata-containers/blob/main/docs/how-to/how-to-use-kata-with-docker.md) independently. Use a trusted engine with the `kata` runtime registered to the Kata shim. Confirm virtualization support on the host. Select the same image requirements as Docker and set the backend explicitly.
+
+```json
+{"backend":"kata","image":"useless-worker:local","repositories":["local:refunds"]}
+```
+
+Require `sandbox.status` to return `backend` equal to `kata`, `status` equal to `connected` and `jobs_eligible` true. The adapter checks the engine registration, explicitly requests `--runtime=kata` and inspects the resulting container runtime and isolation settings. `kata_runtime_unavailable` or `kata_runtime_required` blocks work. The device never retries on ordinary Docker or the host. This relies on the administrator’s runtime mapping. An engine probe alone cannot prove VM isolation.
+
+Run `python3 -B scripts/workflow_smoke.py --backend kata --image useless-worker:local` on the intended host and verify VM creation and teardown with its administrator. The current validation covers missing-runtime refusal and configuration checks. Actual microVM boot remains unverified.
 
 ### OpenShell gateway
 
@@ -171,7 +184,7 @@ For a published checkout of this project, add `--github "$(git rev-parse HEAD)"`
 
 ## Limits and recovery
 
-- The factory requests one CPU and 512 MiB per managed sandbox. Each enrollment can hold two managed environments. Device mutations are serialized. The idle process has a one-hour lifespan. Disposable jobs attempt cleanup automatically. Retire manually created sandboxes explicitly. Registrations alone cannot keep an expired environment running.
+- The factory requests one CPU and 512 MiB per managed sandbox. Each enrollment can hold two managed environments. [Hardware and feature flags](FEATURES.md) limit concurrency. Manual changes hold an exclusive lock, while disposable jobs can run concurrently across enrollments. The idle process has a one-hour lifespan. Disposable jobs attempt cleanup automatically. Retire manually created sandboxes explicitly. Registrations alone cannot keep an expired environment running.
 - Individual build and test commands have a 90-second remote timeout. Tasks have a 30-second timeout. A timeout may leave work or files in the sandbox. If provisioning, building or testing is interrupted, inspect the state and retire the environment before retrying. Never retry as native code.
 - The device checks sandbox identity, readiness and configuration plus the backend’s isolation settings. OpenShell enforces its Landlock policy. Docker uses the container profile above. A runtime administrator controls the actual runtime and may change its state. Each manually installed project reuses its sandbox. Rebuild from a fresh environment for a clean run.
 - `backend_mismatch` means the requested project backend differs from `sandbox.status`. `runtime_changed` means the configured profile changed after submission. Check the new profile before requesting another job. On `docker_unavailable`, check the service account’s socket access. On `local_image_required` or `image_lookup_failed`, verify the image with the selected socket and load it before retrying.

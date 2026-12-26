@@ -1,6 +1,46 @@
 use crate::state::Home;
 use serde::{Deserialize, Serialize};
-use std::fs;
+use std::{fs, io::Read, path::Path};
+#[cfg(any(target_os = "linux", test))]
+mod cgroups;
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Flags {
+    #[serde(default)]
+    disabled: Vec<String>,
+    max_parallel_jobs: Option<usize>,
+}
+
+fn flags(home: &Home) -> Result<Flags, String> {
+    let path = Path::new("features.json");
+    let file = crate::paths::confined_join(&home.root, path)?;
+    if !file.try_exists().map_err(|e| e.to_string())? {
+        return Ok(Flags::default());
+    }
+    if !file.is_file() {
+        return Err("invalid_features".into());
+    }
+    let mut bytes = vec![];
+    crate::paths::open_read(&home.root, path)?
+        .take(8193)
+        .read_to_end(&mut bytes)
+        .map_err(|e| e.to_string())?;
+    let flags: Flags = serde_json::from_slice(&bytes).map_err(|_| "invalid_features")?;
+    if bytes.len() > 8192
+        || flags
+            .max_parallel_jobs
+            .is_some_and(|n| !(1..=4).contains(&n))
+        || flags.disabled.iter().any(|name| {
+            !FEATURE_CATALOG
+                .iter()
+                .any(|(id, rank)| id == name && *rank != "essential")
+        })
+    {
+        return Err("invalid_features".into());
+    }
+    Ok(flags)
+}
 
 const GIB_KB: u64 = 1024 * 1024;
 const DISK_FREE_MIN: u64 = 256 * 1024 * 1024;
@@ -11,6 +51,8 @@ pub enum Rank {
     Essential,
     Good,
     Nice,
+    Scaled,
+    Optional,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -19,6 +61,7 @@ pub enum Tier {
     Survival,
     Compact,
     Full,
+    Large,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -36,6 +79,12 @@ pub struct Capacity {
     pub tier: Tier,
     pub limited: Vec<Limit>,
     pub notice: String,
+    pub disabled: Vec<String>,
+    pub configuration_valid: bool,
+    pub parallel_jobs: usize,
+    pub queue_capacity: usize,
+    pub container_limited: bool,
+    pub runtime: Option<String>,
 }
 
 pub fn stub_path(home: &Home) -> std::path::PathBuf {
@@ -50,17 +99,25 @@ pub fn measure(home: &Home) -> Capacity {
     if let Ok(raw) = fs::read_to_string(stub_path(home)) {
         return from_stub(home, &raw);
     }
-    let health = crate::observe::health_status();
-    let ram_kb = health.memory_total_kb.unwrap_or(8 * GIB_KB);
-    let cpu_count = health.cpu_count.unwrap_or(2);
-    let disk_free_bytes = crate::observe::disk_status(
-        &home.owner_workspace_dir(),
-        &home.owner_workspace_dir(),
-        ".",
-    )
-    .map(|disk| disk.filesystem_free_bytes)
-    .unwrap_or(u64::MAX);
-    build(ram_kb, cpu_count, disk_free_bytes)
+    #[allow(unused_mut)]
+    let mut ram = crate::observe::memory_kb().0.unwrap_or(0);
+    #[allow(unused_mut)]
+    let mut cpus = crate::observe::cpu_count().unwrap_or(1);
+    let host = (ram, cpus);
+    #[cfg(target_os = "linux")]
+    cgroups::clamp(
+        Path::new("/sys/fs/cgroup"),
+        &fs::read_to_string("/proc/self/cgroup").unwrap_or_default(),
+        &mut ram,
+        &mut cpus,
+    );
+    // statvfs only. Never walk a caller workspace on the admission path.
+    let disk = crate::observe::filesystem_bytes(&home.root)
+        .map(|v| v.1)
+        .unwrap_or(0);
+    let mut result = build(home, ram, cpus, disk);
+    result.container_limited = host != (ram, cpus);
+    result
 }
 
 pub fn remember(home: &Home) -> Capacity {
@@ -74,34 +131,36 @@ pub fn remember(home: &Home) -> Capacity {
 }
 
 pub fn current(home: &Home) -> Capacity {
-    if stub_path(home).exists() {
-        return remember(home);
-    }
-    if let Ok(raw) = fs::read(snapshot_path(home)) {
-        if let Ok(capacity) = serde_json::from_slice(&raw) {
-            return capacity;
-        }
-    }
-    remember(home)
+    // The saved snapshot is evidence, never an authorization cache.
+    measure(home)
 }
 
 pub fn read(home: &Home) -> Result<String, String> {
-    serde_json::to_string_pretty(&remember(home)).map_err(|err| err.to_string())
+    serde_json::to_string(&remember(home)).map_err(|err| err.to_string())
 }
 
 pub fn allows(home: &Home, action: &str) -> Result<(), String> {
-    let capacity = current(home);
-    if let Some(limit) = capacity
-        .limited
-        .iter()
-        .find(|limit| feature_actions(&limit.feature).contains(&action))
-    {
-        return Err(format!(
-            "limited on this machine: {}. {}",
-            limit.feature, limit.reason
-        ));
+    current(home).allows(action)
+}
+
+impl Capacity {
+    pub fn active(&self, name: &str) -> bool {
+        FEATURE_CATALOG.iter().any(|(id, _)| *id == name)
+            && !self.limited.iter().any(|l| l.feature == name)
     }
-    Ok(())
+    pub fn allows(&self, action: &str) -> Result<(), String> {
+        if let Some(limit) = self
+            .limited
+            .iter()
+            .find(|l| feature_actions(&l.feature).contains(&action))
+        {
+            return Err(format!(
+                "limited on this machine: {}. {}",
+                limit.feature, limit.reason
+            ));
+        }
+        Ok(())
+    }
 }
 
 pub fn notice(home: &Home) -> String {
@@ -122,6 +181,7 @@ pub fn board(home: &Home) -> serde_json::Value {
             "name": name,
             "rank": rank,
             "active": limit.is_none(),
+            "mode": if *rank=="essential" {"required"} else if !capacity.configuration_valid {"invalid"} else if capacity.disabled.iter().any(|id|id==name) {"off"} else {"auto"},
             "reason": limit.map(|item| item.reason.clone()),
         }));
     }
@@ -132,6 +192,10 @@ pub fn board(home: &Home) -> serde_json::Value {
         "disk_free_bytes": capacity.disk_free_bytes,
         "notice": capacity.notice,
         "features": features,
+        "configuration_valid":capacity.configuration_valid,
+        "container_limited":capacity.container_limited,
+        "parallel_jobs":capacity.parallel_jobs,"queue_capacity":capacity.queue_capacity,
+        "runtime":capacity.runtime,
     })
 }
 
@@ -150,72 +214,112 @@ fn from_stub(home: &Home, raw: &str) -> Capacity {
             _ => {}
         }
     }
-    let _ = home;
-    build(ram_kb, cpu_count, disk_free_bytes)
+    build(home, ram_kb, cpu_count, disk_free_bytes)
 }
 
-fn build(ram_kb: u64, cpu_count: usize, disk_free_bytes: u64) -> Capacity {
+fn build(home: &Home, ram_kb: u64, cpu_count: usize, disk_free_bytes: u64) -> Capacity {
+    let large = ram_kb >= 8 * GIB_KB && cpu_count >= 4 && disk_free_bytes >= 2 * 1024 * 1024 * 1024;
     let tier = if ram_kb < 2 * GIB_KB {
         Tier::Survival
     } else if ram_kb < 6 * GIB_KB || cpu_count < 2 {
         Tier::Compact
+    } else if large {
+        Tier::Large
     } else {
         Tier::Full
     };
-    let mut limited = Vec::new();
-    if matches!(tier, Tier::Survival) {
-        for feature in GOOD_FEATURES {
+    let cfg = flags(home);
+    let configuration_valid = cfg.is_ok();
+    let flags = cfg.unwrap_or_default();
+    let runtime = crate::factory::runtime_kind(home).map(str::to_owned);
+    let mut limited = vec![];
+    for &(id, label) in FEATURE_CATALOG {
+        let rank = match label {
+            "essential" => continue,
+            "good" => Rank::Good,
+            "nice" => Rank::Nice,
+            "scaled" => Rank::Scaled,
+            _ => Rank::Optional,
+        };
+        let reason = if !configuration_valid {
+            Some("invalid features.json, check the device settings")
+        } else if flags.disabled.iter().any(|name| name == id) {
+            Some("disabled in features.json")
+        } else if rank == Rank::Good && tier == Tier::Survival {
+            Some("requires 2 GiB RAM")
+        } else if rank == Rank::Nice && matches!(tier, Tier::Survival | Tier::Compact) {
+            Some("requires 6 GiB RAM and 2 CPUs")
+        } else if rank == Rank::Scaled && !large {
+            Some("requires 8 GiB RAM, 4 CPUs and 2 GiB free storage")
+        } else if id == "factory-parallel" && flags.max_parallel_jobs == Some(1) {
+            Some("limited to one job in features.json")
+        } else if disk_free_bytes < DISK_FREE_MIN
+            && matches!(id, "backup" | "download" | "speech" | "factory-jobs")
+        {
+            Some("free storage is under 256 MiB")
+        } else if id == "factory-jobs"
+            && matches!(runtime.as_deref(), Some("docker" | "kata"))
+            && tier == Tier::Survival
+        {
+            Some("local containers require 2 GiB RAM, consider a remote OpenShell gateway")
+        } else if id == "factory-jobs"
+            && runtime.as_deref() == Some("kata")
+            && (!large || flags.disabled.iter().any(|s| s == "factory-kata"))
+        {
+            Some("Kata requires an eligible large host and the factory-kata flag")
+        } else if id == "factory-jobs" && ram_kb < 512 * 1024 {
+            Some("requires 512 MiB RAM")
+        } else {
+            None
+        };
+        if let Some(reason) = reason {
             limited.push(Limit {
-                feature: (*feature).into(),
-                rank: Rank::Good,
-                reason: format!(
-                    "this machine has {} MiB of memory, so good-to-have features stay off",
-                    ram_kb / 1024
-                ),
+                feature: id.into(),
+                reason: reason.into(),
+                rank,
             });
         }
     }
-    if !matches!(tier, Tier::Full) {
-        for feature in NICE_FEATURES {
-            limited.push(Limit {
-                feature: (*feature).into(),
-                rank: Rank::Nice,
-                reason: format!(
-                    "this machine has {} MiB of memory and {} CPU(s), so nice-to-have features stay off",
-                    ram_kb / 1024,
-                    cpu_count
-                ),
-            });
-        }
-    }
-    if disk_free_bytes < DISK_FREE_MIN {
-        for feature in ["backup", "download", "speech"] {
-            if !limited.iter().any(|limit| limit.feature == feature) {
-                limited.push(Limit {
-                    feature: feature.into(),
-                    rank: Rank::Good,
-                    reason: "free disk is under 256 MiB".into(),
-                });
-            }
-        }
-    }
-    let notice = if limited.is_empty() {
-        "This machine has enough capacity for every feature in this cut.".into()
-    } else {
-        let names: Vec<&str> = limited.iter().map(|limit| limit.feature.as_str()).collect();
-        format!(
-            "I am limiting these features, since this machine does not have enough capacity: {}.",
-            names.join(", ")
-        )
-    };
-    Capacity {
+    let mut capacity = Capacity {
         ram_kb,
         cpu_count,
         disk_free_bytes,
         tier,
         limited,
-        notice,
-    }
+        notice: String::new(),
+        configuration_valid,
+        disabled: flags.disabled,
+        parallel_jobs: 1,
+        queue_capacity: 4,
+        container_limited: false,
+        runtime,
+    };
+    let workers = if !capacity.active("factory-jobs") {
+        0
+    } else if capacity.active("factory-parallel") {
+        (cpu_count / 2)
+            .min((ram_kb / (4 * GIB_KB)) as usize)
+            .min((disk_free_bytes / (1024 * 1024 * 1024)) as usize)
+            .min(flags.max_parallel_jobs.unwrap_or(4))
+    } else {
+        1
+    };
+    capacity.parallel_jobs = workers;
+    capacity.queue_capacity = 4 * workers;
+    capacity.notice = if capacity.limited.is_empty() {
+        "All optional features are eligible. Policy and setup still apply.".into()
+    } else {
+        format!(
+            "I am limiting these features based on device resources and settings: {}.",
+            capacity
+                .limited
+                .iter()
+                .map(|l| l.feature.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        )
+    };
+    capacity
 }
 
 const FEATURE_CATALOG: &[(&str, &str)] = &[
@@ -235,6 +339,15 @@ const FEATURE_CATALOG: &[(&str, &str)] = &[
     ("a2a", "essential"),
     ("acp", "essential"),
     ("a2c", "essential"),
+    ("factory-jobs", "optional"),
+    ("factory-workflows", "optional"),
+    ("factory-generation", "optional"),
+    ("factory-events", "optional"),
+    ("factory-publish", "optional"),
+    ("factory-telemetry", "optional"),
+    ("factory-parallel", "scaled"),
+    ("factory-kata", "scaled"),
+    ("deployments", "optional"),
     ("browse", "good"),
     ("download", "good"),
     ("camera", "good"),
@@ -255,27 +368,23 @@ const FEATURE_CATALOG: &[(&str, &str)] = &[
     ("frontier", "nice"),
 ];
 
-const GOOD_FEATURES: &[&str] = &[
-    "browse",
-    "download",
-    "camera",
-    "screenshot",
-    "sound",
-    "clipboard",
-    "removable-disk",
-    "backup",
-    "guests",
-    "calendar",
-    "mail",
-    "wifi",
-    "scripts",
-    "code",
-];
-
-const NICE_FEATURES: &[&str] = &["speech", "encryption", "peers", "frontier"];
-
 fn feature_actions(feature: &str) -> &'static [&'static str] {
     match feature {
+        "factory-jobs" => &[
+            "factory.execute",
+            "factory.event",
+            "sandbox.create",
+            "factory.build",
+            "factory.test",
+            "factory.submit",
+            "factory.solve",
+            "sandbox.run",
+        ],
+        "factory-workflows" => &["factory.execute", "factory.event"],
+        "factory-generation" => &["factory.solve"],
+        "factory-events" => &["factory.event"],
+        "factory-publish" => &["factory.publish"],
+        "deployments" => &["agent.deploy", "agent.restart"],
         "browse" => &["browse.open"],
         "download" => &["file.download"],
         "camera" => &["cam.list", "cam.snap"],
@@ -284,13 +393,7 @@ fn feature_actions(feature: &str) -> &'static [&'static str] {
         "clipboard" => &["clip.read", "clip.write"],
         "removable-disk" => &["media.list", "media.copy_in", "media.copy_out"],
         "backup" => &["world.backup"],
-        "guests" => &[
-            "guest.spawn",
-            "guest.build",
-            "guest.tell",
-            "guest.list",
-            "guest.kill",
-        ],
+        "guests" => &["guest.spawn", "guest.build", "guest.tell"],
         "calendar" => &["calendar.add", "calendar.list", "calendar.cancel"],
         "mail" => &[
             "mail.setup",
@@ -304,7 +407,7 @@ fn feature_actions(feature: &str) -> &'static [&'static str] {
         "scripts" => &["script.run"],
         "code" => &["code.write", "code.run"],
         "speech" => &["speech.speak", "speech.listen"],
-        "encryption" => &["crypt.enable", "crypt.status", "crypt.unlock"],
+        "encryption" => &["crypt.enable"],
         "auth" => &[
             "auth.enable",
             "auth.status",
@@ -329,6 +432,86 @@ fn feature_actions(feature: &str) -> &'static [&'static str] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hardware_limits_and_overrides_only_reduce_admission() {
+        let temp = tempfile::tempdir().unwrap();
+        let home = Home::new(temp.path());
+        let storage = 16 * 1024 * 1024 * 1024;
+        let large = || build(&home, 16 * GIB_KB, 8, storage);
+        assert_eq!(large().tier, Tier::Large);
+        assert_eq!(large().queue_capacity, 16);
+        assert_eq!(build(&home, 8 * GIB_KB, 4, storage).parallel_jobs, 2);
+        assert_eq!(build(&home, 6 * GIB_KB, 2, storage).tier, Tier::Full);
+        assert_eq!(build(&home, 2 * GIB_KB, 1, storage).tier, Tier::Compact);
+        assert_eq!(
+            build(&home, 16 * GIB_KB, 8, DISK_FREE_MIN - 1).parallel_jobs,
+            0
+        );
+        let file = home.root.join("features.json");
+        fs::write(
+            &file,
+            r#"{"disabled":["factory-publish","deployments"],"max_parallel_jobs":2}"#,
+        )
+        .unwrap();
+        let cfg = large();
+        assert_eq!(cfg.parallel_jobs, 2);
+        assert!(cfg.allows("factory.publish").is_err());
+        assert!(cfg.allows("agent.restart").is_err());
+        assert!(cfg.allows("agent.stop").is_ok());
+        assert_eq!(build(&home, 2 * GIB_KB, 2, storage).parallel_jobs, 1);
+        for invalid in [
+            r#"{"disabled":["auth"]}"#,
+            r#"{"max_parallel_jobs":5}"#,
+            r#"{"enable":["factory-jobs"]}"#,
+            "bad",
+        ] {
+            fs::write(&file, invalid).unwrap();
+            let c = large();
+            assert!(!c.configuration_valid);
+            assert_eq!(c.parallel_jobs, 0);
+            assert!(c.allows("factory.execute").is_err());
+            for tool in [
+                "factory.status",
+                "factory.cancel",
+                "sandbox.remove",
+                "crypt.disable",
+                "agent.stop",
+                "auth.enable",
+            ] {
+                assert!(c.allows(tool).is_ok());
+            }
+        }
+        fs::write(&file, "{}").unwrap();
+        assert_eq!(large().parallel_jobs, 4);
+    }
+
+    #[test]
+    fn remote_work_and_local_execution_have_distinct_resource_floors() {
+        let temp = tempfile::tempdir().unwrap();
+        let home = Home::new(temp.path());
+        let path = home.root.join("factory/runtime.json");
+        fs::create_dir(path.parent().unwrap()).unwrap();
+        let set = |backend: &str| {
+            fs::write(&path,serde_json::json!({"backend":backend,"image":"worker","inline_python":true,"gateway":if backend=="openshell"{"local"}else{""}}).to_string()).unwrap();
+        };
+        let limit = |ram| build(&home, ram, 4, u64::MAX).parallel_jobs;
+        set("openshell");
+        assert_eq!(limit(512 * 1024 - 1), 0);
+        assert_eq!(limit(512 * 1024), 1);
+        set("docker");
+        assert_eq!(limit(GIB_KB), 0);
+        assert_eq!(limit(2 * GIB_KB), 1);
+        set("kata");
+        assert_eq!(limit(7 * GIB_KB), 0);
+        assert_eq!(limit(8 * GIB_KB), 2);
+        fs::write(
+            home.root.join("features.json"),
+            r#"{"disabled":["factory-kata"]}"#,
+        )
+        .unwrap();
+        assert_eq!(limit(8 * GIB_KB), 0);
+    }
 
     #[test]
     fn survival_stub_limits_scripts_and_speech() {

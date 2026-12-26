@@ -3082,6 +3082,11 @@ fn software_factory_accepts_roles_and_only_reviewed_workers() {
         "sandbox.create",
         "sandbox.remove",
         "sandbox.run",
+        "factory.discover",
+        "factory.execute",
+        "factory.event",
+        "factory.artifacts",
+        "factory.publish",
         "factory.solve",
         "factory.submit",
         "factory.status",
@@ -3098,7 +3103,14 @@ fn software_factory_accepts_roles_and_only_reviewed_workers() {
             .unwrap();
         assert_eq!(
             tool["effect"],
-            if matches!(name, "sandbox.status" | "factory.jobs" | "factory.status") {
+            if matches!(
+                name,
+                "sandbox.status"
+                    | "factory.jobs"
+                    | "factory.status"
+                    | "factory.discover"
+                    | "factory.artifacts"
+            ) {
                 "read"
             } else {
                 "write"
@@ -3113,6 +3125,29 @@ fn software_factory_accepts_roles_and_only_reviewed_workers() {
             }
         );
     }
+    let settings = home.root.join("features.json");
+    fs::write(&settings, r#"{"disabled":["factory-workflows"]}"#).unwrap();
+    let reduced = get_auth(&addr, "/a2c/tools", &token);
+    let tools: Value = serde_json::from_str(reduced.split_once("\r\n\r\n").unwrap().1).unwrap();
+    assert!(!tools["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|t| t["name"] == "factory.execute" || t["name"] == "factory.event"));
+    assert_eq!(
+        call(&token, "d", "factory.discover", json!({}))["pipelines"],
+        json!({})
+    );
+    assert_ne!(
+        call(
+            &token,
+            "off",
+            "factory.execute",
+            json!({"target":"blocked","text":"{}"})
+        )["status"],
+        "success"
+    );
+    fs::remove_file(settings).unwrap();
     assert_eq!(
         call(&token, "os", "sandbox.status", json!({}))["status"],
         "openshell_not_configured"

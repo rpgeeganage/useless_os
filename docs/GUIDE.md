@@ -40,7 +40,7 @@ On current `main`, [start the listener](LEARN.md#3-start-the-device) and open th
 | Talk | The host stub echoes ordinary prompts. Core accepts direct requests such as `disk.read`. A remote provider can receive prompts and tool results. |
 | Desktop | Open a URL on the device or request a capture. Close stops frame requests. A denied or unavailable source stays unavailable. |
 | Files | Browse the operator workspace. Select a text file for a read-only preview. Use **Refresh** to read it again. Named caller files stay in their own workspaces. |
-| Features | Expand an [A2C capability](DEBIAN_AGENT_API.md) to inspect advertised actions and limits for the operator’s A2C channel. A named caller must discover its own tools. Expand **Hardware capacity** for the separate machine assessment. |
+| Features | Expand an [A2C capability](DEBIAN_AGENT_API.md) to inspect advertised actions and limits for the operator’s A2C channel. A named caller must discover its own tools. Expand **Hardware capacity and feature flags** for device limits and operator overrides. |
 | Factory | [Monitor jobs](#monitor-the-factory), verify runtime connectivity, open configured dashboards and recover incomplete cleanup. |
 | Agents | Check the listener, protocol paths, named callers and permitted [local deployments](AGENT_DEPLOYMENT.md). Use one enrollment per agent for [separate workspaces](LIMITS.md#isolation-between-agents). Approve pairing locally. Revoking an enrollment ends its access. |
 | Device | Review provider settings, [evaluation collection](ONLINE_EVAL.md), guests and device health. Collection is opt-in. |
@@ -51,9 +51,9 @@ In Talk, try “Write report.txt with the result.” For a recognized output nam
 
 ### Monitor the factory
 
-Sign in as the operator and open **Factory**. Use **Check runtime** to probe the configured engine. Expand **Runtime details** for Python opt-ins, model mode and registered environments. A registration records the last known phase. Docker checks that the image is present and has no declared volumes. Neither probe starts a sandbox or executes the worker. See [runtime setup](OPENSHELL.md#prepare-the-device) if a check fails.
+Sign in as the operator and open **Factory**. Use **Check runtime** to probe the configured engine. Expand **Runtime details** for Python opt-ins, model mode and registered environments. A registration records the last known phase. Docker checks that the image is present and has no declared volumes. Kata also checks registration. Probes do not start a new sandbox. The capacity line shows the live execution limit and total admission limit including waiting jobs. See [runtime setup](OPENSHELL.md#prepare-the-device) if a check fails.
 
-Filter the 64 most recently updated jobs by state or search by caller, name, tool or runtime. Select a job for UTC timestamps, stage durations, attempts, answer verification and cleanup. **Pause updates** holds the view while work continues. A missing verification means there was no expected-answer check. The original caller uses `factory.status` for full test output, code and results.
+Filter the 64 most recently updated jobs by state or search by caller, name, tool or runtime. Select a job for UTC timestamps, stage durations, attempts, answer verification and cleanup. [Workflows](FACTORY_WORKFLOWS.md) also show independent verification, the configured attempt limit and telemetry delivery when enabled. **Pause updates** holds the view while work continues. A missing verification means there was no expected-answer check. The original caller uses `factory.status` for full test output, code and results.
 
 Use the offered action and confirm once to request cancellation between stages or retry incomplete cleanup. Refresh to verify the outcome. If an operation is unavailable, check the current state and [operator policy](POLICY.md#allow-list). Jobs from revoked enrollments appear under **Former caller**. The job name is visible to operators, so keep secrets out of names.
 
@@ -116,7 +116,7 @@ Memory uses SQLite. World facts also have a JSON mirror. Local mail stays on the
 target/debug/useless --home "$DEMO/home" do capacity.read
 ```
 
-Read `tier`, `limited` and `notice`. **Features** shows the hardware assessment. Check [policy](POLICY.md) as well. For example, a full-capacity machine running the restricted bench profile still cannot download a file. [Tier thresholds](architecture.md#capacity-ranks)
+Read `tier`, `limited` and `notice`. See [hardware thresholds and feature flags](FEATURES.md) to interpret a pause, set a parallelism limit or correct invalid device settings. **Features** shows the hardware assessment. Check [policy](POLICY.md) as well. For example, a full-capacity machine running the restricted bench profile still cannot download a file. [Tier thresholds](architecture.md#capacity-ranks)
 
 ## 8. Devices and services
 

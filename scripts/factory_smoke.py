@@ -58,7 +58,7 @@ def verify(root, options):
         source = stage(root, factory / "sources/logs", options.failing)
     source["build"] = options.builder
     source["backend"]=options.backend
-    profile = "runtime.json" if options.backend == "docker" else "openshell.json"
+    profile = "runtime.json" if options.backend != "openshell" else "openshell.json"
     (factory / profile).write_text(json.dumps({
         "backend": options.backend, "gateway": options.gateway or ("openshell" if options.backend == "openshell" else ""),
         "image": options.image, "repositories": [source["repo"]],
@@ -287,7 +287,7 @@ def verify(root, options):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--backend", choices=("openshell","docker"), default="openshell")
+    parser.add_argument("--backend", choices=("openshell","docker","kata"), default="openshell")
     parser.add_argument("--gateway", help="Registered OpenShell gateway name or local Docker socket path.")
     parser.add_argument("--image", required=True)
     parser.add_argument("--binary", type=Path, default=ROOT / "target/debug/useless")

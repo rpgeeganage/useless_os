@@ -56,7 +56,12 @@ def run(device, name, job, timeout):
     if job is not None:
         if not isinstance(job, dict):
             raise ValueError("expected a JSON object on stdin")
-        tool = "factory.solve" if "goal" in job else "sandbox.run" if "python" in job else "factory.submit"
+        if "pipeline" in job:
+            tool = "factory.event" if "event" in job else "factory.execute"
+        elif "goal" in job:
+            tool = "factory.solve"
+        else:
+            tool = "sandbox.run" if "python" in job else "factory.submit"
         available = {item["name"] for item in device.request("/a2c/tools")["tools"]}
         if {"sandbox.status", tool, "factory.status"} - available:
             raise RuntimeError("missing factory permissions")
@@ -65,7 +70,7 @@ def run(device, name, job, timeout):
             raise RuntimeError("sandbox runtime unavailable")
         if tool == "factory.submit" and isinstance(job.get("source"), dict):
             backend = gateway.get("backend")
-            if backend not in ("docker", "openshell"):
+            if backend not in ("docker", "openshell", "kata"):
                 raise RuntimeError("unknown sandbox backend")
             if job["source"].get("backend", backend) != backend:
                 raise RuntimeError("requested backend does not match the device")
@@ -86,13 +91,26 @@ def run(device, name, job, timeout):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("name", help="unique lowercase job name")
-    parser.add_argument("--resume", action="store_true", help="read an existing job without submitting")
+    parser.add_argument("name", nargs="?", help="unique lowercase job name")
+    action = parser.add_mutually_exclusive_group()
+    action.add_argument("--discover", action="store_true", help="list approved pipelines and device limits")
+    action.add_argument("--artifact", choices=("manifest", "files", "patch", "sbom"))
+    action.add_argument("--publish", metavar="PATCH_SHA256", help="request an authorized branch or draft PR")
+    action.add_argument("--resume", action="store_true", help="read an existing job without submitting")
     parser.add_argument("--wait", type=int, default=900, help="seconds to poll, zero returns immediately")
     args = parser.parse_args()
+    if args.discover == (args.name is not None):
+        parser.error("supply a job name unless using --discover")
     try:
         device = Device(os.getenv("USELESS_OS_URL", "http://127.0.0.1:8787"),
                         Path(os.environ["USELESS_OS_TOKEN_FILE"]).read_text().strip())
+        if args.discover:
+            print(json.dumps(device.call("factory.discover")))
+            return 0
+        if args.artifact or args.publish is not None:
+            method = "factory.artifacts" if args.artifact else "factory.publish"
+            print(json.dumps(device.call(method, target=args.name, text=args.artifact or args.publish)))
+            return 0
         job = None if args.resume else json.load(sys.stdin)
         if job is None and not args.resume:
             raise ValueError("expected a JSON object")

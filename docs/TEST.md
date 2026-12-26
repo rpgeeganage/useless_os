@@ -34,9 +34,13 @@ python3 -B scripts/bench_eval.py --dry-run
 python3 -B examples/bench/client.py --dry-run
 ```
 
+### Check the software factory
+
+Run `python3 -B -m unittest discover -s tests -p 'test_factory.py'` for client routing and incident redelivery. The [workflow smoke test](FACTORY_WORKFLOWS.md#try-the-refund-example) exercises real disposable sandboxes, A2C caller boundaries and local Git with scripted A2A and OTLP services. Use [runtime checks](OPENSHELL.md#verify-a-live-deployment) separately for retained builds and failure paths. The GitHub adapter uses simulated API responses in the Rust suite.
+
 ### Check the web console
 
-The [browser test](../tests/console.cjs) opens a disposable loopback device with the stub driver. It checks all seven views at five widths, reads a sample file, checks a missing report and simulates a provider key failure. Synthetic jobs exercise dashboard links, filtering, pause and cleanup. Reproduce the [factory runtime checks](OPENSHELL.md#verify-a-live-deployment) separately. It uses synthetic credentials and intercepts provider writes. Linux CI runs it with Node and Chrome. For a local run set `CHROME_BIN` to your Chrome executable.
+The [browser test](../tests/console.cjs) opens a disposable loopback device with the stub driver. It checks all seven views at five widths, reads a sample file, checks a missing report and simulates a provider key failure. Synthetic jobs exercise dashboard links, feature flags, runtime selection, verification, telemetry, filtering, pause and cleanup. Reproduce the [factory runtime checks](OPENSHELL.md#verify-a-live-deployment) separately. It uses synthetic credentials and intercepts provider writes. Linux CI runs it with Node and Chrome. For a local run set `CHROME_BIN` to your Chrome executable.
 
 ```sh
 cargo build --locked

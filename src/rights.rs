@@ -64,7 +64,8 @@ pub fn effective(home: &Home, policy: &Policy, actor: Actor) -> EffectiveRights 
             policy.allows(action)
         }
     });
-    allowed.retain(|action| crate::capacity::allows(home, action).is_ok());
+    let capacity = crate::capacity::current(home);
+    allowed.retain(|action| capacity.allows(action).is_ok());
     allowed.sort();
     allowed.dedup();
     EffectiveRights {
@@ -96,6 +97,9 @@ pub fn advertised(
                 && (!crate::factory::mutates(action)
                     || crate::factory::DELEGATED.contains(&action.as_str()))
         });
+    }
+    if origin == crate::context::Origin::A2c && crate::caller::current_caller().is_none() {
+        actions.retain(|name| name != "factory.publish");
     }
     actions
 }

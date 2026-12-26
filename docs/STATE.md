@@ -80,13 +80,17 @@ All paths below are relative to the home. Some appear only after a specific feat
 
 | Path | Created by | Contents |
 | --- | --- | --- |
+| `features.json` | Maintainer | Optional [feature limits](FEATURES.md) in the state root. Re-read at admission and during execution. |
+| `factory/pipelines/<name>/factory.yaml` | Maintainer | [Workflow](FACTORY_WORKFLOWS.md) with private cases, file scope, agents, budgets and optional destination. |
+| `factory/agents/<name>.json` and `factory/telemetry.json` | Maintainer | Approved remote specialist and OTLP endpoints. Adjacent `.token` files and `factory/github.token` contain service credentials. |
+| `factory/provenance.key` | Factory | Dedicated private key for signing verified source changes. Back it up securely. |
 | `factory/runtime.json` | Maintainer | [Selected backend](OPENSHELL.md#prepare-the-device), gateway or local socket, image, approved repositories and opt-ins. |
 | `factory/openshell.json` | Maintainer | Legacy OpenShell configuration, read only when `runtime.json` is absent. |
 | `factory/interfaces.json` | Maintainer | Optional [dashboard links](GUIDE.md#connect-dashboards). Never store credentials here. |
 | `factory/catalog/` and `factory/sources/` | Maintainer | Reviewed prebuilt artifacts and local Git archives. Keep these outside caller workspaces. |
 | `factory/installed/<scope>/` | Factory | Role and worker registrations, managed sandbox identity and build state. The scope is `operator` or `caller-<enrollment-id>`. |
-| `factory/installed/<scope>/jobs/` | Disposable jobs | Job fingerprints, stage reports, output and passing generated source. Lease files and cancellation markers support [recovery](SOFTWARE_FACTORY.md#accept-or-recover-the-result). |
-| `factory.lock` and `factory-slot-*.lock` | Factory | File locks limit concurrent mutations and queue depth. A file’s presence alone does not indicate activity. |
+| `factory/installed/<scope>/jobs/` | Disposable jobs | Job fingerprints, stage reports, output and passing generated source. Workflow `.artifact` files contain signed receipts, source patches and inventories. `.published` records the separate Git action. Lease files and cancellation markers support [recovery](SOFTWARE_FACTORY.md#accept-or-recover-the-result). |
+| `factory.lock`, `factory-worker-*.lock`, `factory-slot-*.lock` and per-scope `runner.lock` | Factory | File locks limit concurrent mutations and queue depth. A file’s presence alone does not indicate activity. |
 
 Sandbox cleanup leaves the job report on the device. The 32-entry caller list and 64-entry device monitor are display limits. Protect stored results, conversation history, protocol records and backups as potentially sensitive. A restored record does not restore the runtime or restart an interrupted job.
 
