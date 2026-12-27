@@ -221,6 +221,12 @@ struct Config {
     wheels: std::collections::BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     packs: std::collections::BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    require_rootless: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    daemon_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    queue_wait_s: Option<u64>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -318,7 +324,21 @@ fn parse_config(file: fs::File, current: bool) -> Result<Config, String> {
             return Err(invalid.into());
         }
         if cfg.gateway.is_empty() {
+            if cfg.require_rootless {
+                return Err(invalid.into());
+            }
             cfg.gateway = "/var/run/docker.sock".into();
+        }
+        if cfg.require_rootless && cfg.gateway == "/var/run/docker.sock" {
+            return Err("rootless_socket_required".into());
+        }
+        if cfg.require_rootless
+            && cfg
+                .daemon_id
+                .as_deref()
+                .is_none_or(|id| id.is_empty() || id.contains(char::is_whitespace))
+        {
+            return Err("daemon_identity_required".into());
         }
         if !Path::new(&cfg.gateway).is_absolute() || cfg.gateway.contains(['\0', '\n', '\r']) {
             return Err(invalid.into());
@@ -343,6 +363,9 @@ fn parse_config(file: fs::File, current: bool) -> Result<Config, String> {
                     matches!(kind, "rust" | "node" | "go" | "make") && digest(pin)
                 })
         })
+        || cfg
+            .queue_wait_s
+            .is_some_and(|value| !(60..=3600).contains(&value))
         || cfg.wheels.len() > 12
         || cfg.wheels.iter().any(|(pin, hash)| {
             pin.len() > 168
@@ -663,6 +686,9 @@ impl Environment {
         }
         let gateway = self.client();
         gateway.check()?;
+        if cfg.require_rootless {
+            super::docker::require_rootless(&cfg.gateway, cfg.daemon_id.as_deref().unwrap_or(""))?;
+        }
         self.check(&gateway.get(&self.sandbox)?.ok_or("sandbox_missing")?)
     }
     fn summary(&self, name: &str) -> Value {
@@ -803,6 +829,9 @@ fn create(
     }
     let gateway = cfg.backend.client(&cfg.gateway, None);
     gateway.check()?;
+    if cfg.require_rootless {
+        super::docker::require_rootless(&cfg.gateway, cfg.daemon_id.as_deref().unwrap_or(""))?;
+    }
     let mut env = Environment {
         backend: cfg.backend,
         // OpenShell accepts at most 19 characters including the prefix.
@@ -1056,6 +1085,13 @@ pub(super) fn execute(
     Ok(result)
 }
 
+pub(super) fn queue_wait(home: &Home) -> Option<Duration> {
+    config(home)
+        .ok()
+        .and_then(|cfg| cfg.queue_wait_s)
+        .map(Duration::from_secs)
+}
+
 pub(super) fn generation_enabled(home: &Home, check_gateway: bool) -> Result<(), String> {
     let cfg = config(home)?;
     if !cfg.generate_python || !cfg.inline_python {
@@ -1167,6 +1203,58 @@ mod tests {
     }
 
     #[test]
+    fn uos_h06_require_rootless_needs_explicit_socket_and_keeps_default_fingerprint() {
+        let root = tempfile::tempdir().unwrap();
+        let home = Home::new(root.path());
+        let dir = root.path().join("factory");
+        fs::create_dir(&dir).unwrap();
+        let runtime = dir.join("runtime.json");
+        fs::write(
+            &runtime,
+            r#"{"backend":"docker","image":"builder","inline_python":true}"#,
+        )
+        .unwrap();
+        let plain = config(&home).unwrap();
+        assert!(!plain.require_rootless);
+        let plain_fp = plain.fingerprint().unwrap();
+        fs::write(
+            &runtime,
+            r#"{"backend":"docker","image":"builder","inline_python":true,"require_rootless":false}"#,
+        )
+        .unwrap();
+        assert_eq!(config(&home).unwrap().fingerprint().unwrap(), plain_fp);
+        fs::write(
+            &runtime,
+            r#"{"backend":"docker","image":"builder","inline_python":true,"require_rootless":true}"#,
+        )
+        .unwrap();
+        assert!(
+            matches!(config(&home), Err(e) if e == "invalid_runtime_config" || e == "rootless_socket_required")
+        );
+        fs::write(
+            &runtime,
+            r#"{"backend":"docker","gateway":"/var/run/docker.sock","image":"builder","inline_python":true,"require_rootless":true}"#,
+        )
+        .unwrap();
+        assert!(matches!(config(&home), Err(e) if e == "rootless_socket_required"));
+        fs::write(
+            &runtime,
+            r#"{"backend":"docker","gateway":"/run/user/1000/docker.sock","image":"builder","inline_python":true,"require_rootless":true}"#,
+        )
+        .unwrap();
+        assert!(matches!(config(&home), Err(e) if e == "daemon_identity_required"));
+        fs::write(
+            &runtime,
+            r#"{"backend":"docker","gateway":"/run/user/1000/docker.sock","image":"builder","inline_python":true,"require_rootless":true,"daemon_id":"daemon-aaa"}"#,
+        )
+        .unwrap();
+        let cfg = config(&home).unwrap();
+        assert!(cfg.require_rootless);
+        assert_eq!(cfg.gateway, "/run/user/1000/docker.sock");
+        assert_eq!(cfg.daemon_id.as_deref(), Some("daemon-aaa"));
+    }
+
+    #[test]
     fn draft_pin_rejects_a_replaced_archive() {
         let temp = tempfile::tempdir().unwrap();
         let file = temp.path().join("original");
@@ -1194,6 +1282,9 @@ mod tests {
             generate_python: false,
             wheels: Default::default(),
             packs: Default::default(),
+            require_rootless: false,
+            daemon_id: None,
+            queue_wait_s: None,
         };
         assert!(cfg.approves("local:example"));
         assert!(!cfg.approves("https://github.com/owner/project"));

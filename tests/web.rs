@@ -3491,3 +3491,85 @@ fn software_factory_accepts_roles_and_only_reviewed_workers() {
     assert_eq!(inspect()["cleanup"], "clear");
     useless_os::owner::stop(&home);
 }
+
+#[test]
+fn uos_h05_verifier_profile_hides_private_views_until_login() {
+    let root = temp_root();
+    std::env::set_var("USELESS_BIN", env!("CARGO_BIN_EXE_useless"));
+    std::env::set_var("USELESS_BROWSE_LAUNCH", "0");
+    let runtime = Runtime::new(root.join("var"), root.join("trusted"));
+    runtime.init().unwrap();
+    runtime.boot().unwrap();
+    let page = {
+        let addr = start_web(runtime.clone(), "127.0.0.1");
+        http(
+            &addr,
+            "GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
+        )
+    };
+    assert!(page.contains("Useless OS"), "{page}");
+    fs::write(root.join("var/verifier.profile"), "1\n").unwrap();
+    let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let refused = web::run_bound(runtime.clone(), listener);
+    assert!(refused.is_err(), "{refused:?}");
+    write_caller_hash(&root.join("var"), "verifier-pass");
+    let addr = start_web(runtime.clone(), "127.0.0.1");
+    let denied_page = http(
+        &addr,
+        "GET / HTTP/1.1\r\nHost: localhost\r\nX-Forwarded-For: 127.0.0.1\r\nConnection: close\r\n\r\n",
+    );
+    assert!(denied_page.contains("401"), "{denied_page}");
+    assert!(
+        !denied_page.contains("Tell me what you want"),
+        "{denied_page}"
+    );
+    let denied_status = http(
+        &addr,
+        "GET /api/status HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
+    );
+    assert!(denied_status.contains("401"), "{denied_status}");
+    assert!(!denied_status.contains("PRIVATE-H05"), "{denied_status}");
+    let denied_factory = http(
+        &addr,
+        "GET /api/factory HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
+    );
+    assert!(denied_factory.contains("401"), "{denied_factory}");
+    let token = {
+        let body = post_json(&addr, "/api/login", "", r#"{"passphrase":"verifier-pass"}"#);
+        json_token(&body)
+    };
+    let allowed = http(
+        &addr,
+        &format!(
+            "GET /api/status HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {token}\r\nConnection: close\r\n\r\n"
+        ),
+    );
+    assert!(allowed.contains("200"), "{allowed}");
+    let desk = json_token(&post_json(
+        &addr,
+        "/api/login",
+        "",
+        r#"{"passphrase":"verifier-pass","caller":"desk"}"#,
+    ));
+    let named = post_json(&addr, "/api/turn", &desk, r#"{"text":"hello"}"#);
+    assert!(
+        named.contains("403") || named.contains("named caller"),
+        "{named}"
+    );
+    useless_os::owner::stop(&useless_os::state::Home::new(root.join("var")));
+}
+
+#[test]
+fn uos_h05_unenrolled_verifier_refuses_before_private_content() {
+    let root = temp_root();
+    std::env::set_var("USELESS_BIN", env!("CARGO_BIN_EXE_useless"));
+    let runtime = Runtime::new(root.join("var"), root.join("trusted"));
+    runtime.init().unwrap();
+    runtime.boot().unwrap();
+    fs::write(root.join("var/verifier.profile"), "1\n").unwrap();
+    let err = web::run(runtime, "127.0.0.1:0").unwrap_err().to_string();
+    assert!(
+        err.contains("verifier profile requires enrolled authentication"),
+        "{err}"
+    );
+}
