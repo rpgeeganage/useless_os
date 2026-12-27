@@ -8,6 +8,8 @@ The device owns its runtime, source approvals, holdouts, agent endpoints, signin
 
 ## Prepare a project
 
+Read the [intake and approval rules](FACTORY_CONTINUITY.md#start-from-the-right-source) for nested projects, skill hints and exact program matches.
+
 Check `factory.onboard` with target `prepare` and the desired isolation. Send `factory.prepare` a unique target and JSON text with `repo`, `revision` and `isolation`. Use a staged `local:` alias or an approved GitHub source with a full lowercase Git revision. Optional fields are `subdir` and `build`. Check `factory.status` on the same enrollment. A direct CLI call waits. An A2C submission usually returns while queued.
 
 The device validates the archive in a disposable sandbox, detects worker contracts, checks selected tools and reads manifest data without executing the project's setup, build or tests. The image needs Python 3 with its standard library even for other languages. The extractor accepts up to 10,000 ordinary files and directories, 24 MiB compressed and 64 MiB expanded, with a common enclosing directory. It rejects links, traversal and Git metadata. A result can still fail later because of a missing transitive dependency, an incompatible compiler or a failing test.
@@ -126,6 +128,11 @@ A collector can read `GET /a2c/metrics` with the same authorized bearer. This en
 | `jobs_retried`, `jobs_recovered` | Terminal jobs with retries and the subset that passed verification and cleanup. |
 | `jobs_estimated_cost_micros`, `jobs_priced_jobs`, `jobs_unpriced_agent_jobs` | Known estimated USD millionths and pricing coverage. Missing cost is unknown. |
 | `stage_verify_ms`, `stage_probe_ms` | Cumulative stage duration within the operation window. Also available for prepare, accept, recovery, rollback and invoke. |
+| `schedules_blocked`, `probes_blocked` | Paused maintenance and health timers. Inspect the original caller's `factory.progress` history. |
+| `services_last_active`, `services_last_blocked`, `services_last_stopped` | Count the latest reported status per program in each caller’s 32 most recent operations. A missing observation drops out of the window. Check `service-status` for a fresh result. |
+| `canary_samples`, `canary_failures`, `canary_slow` | Active traffic windows. Slow samples are included in failures only once. |
+| `daily_reserved_calls`, `daily_reserved_unpriced_calls`, `daily_reserved_cost_micros`, `daily_reserved_objectives` | Current UTC day reservations for programs with budgets. The estimated amount includes priced calls only. |
+| `incidents_pending`, `incidents_blocked`, `incidents_repaired`, `incidents_repair_failed`, `incidents_restored`, `incidents_validating`, `incidents_superseded` | States of the eight most recent incident records per release. |
 | `releases_configured`, `releases_canary`, `releases_failed`, `releases_rolled_back`, `releases_probe_overdue` | Current release selections across the visible scope. Probes count as overdue five seconds past their due time, including checks still running. |
 | `mutations_killed`, `integration_passed`, `cache_hit`, `cache_stored`, `cache_bypassed` | Observed quality outcomes and build reuse in the job window. |
 

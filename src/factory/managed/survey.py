@@ -150,6 +150,24 @@ def dependencies(root, builder, packs, managed):
     return {"manifest": MANIFESTS[builder], "archive_sha256": packs[key], "state": "restored"}
 
 
+def skill_hint(root):
+    """Read a bounded, literal skill name. Instructions never become device policy."""
+    path = root / "SKILL.md"
+    if not path.is_file() or path.is_symlink():
+        return None
+    if not 0 < path.stat().st_size <= 16384:
+        return {"state": "invalid_size"}
+    data = path.read_bytes()
+    result = {"state": "invalid_header", "sha256": hashlib.sha256(data).hexdigest()}
+    header = data.decode("utf-8", errors="replace").splitlines()
+    if header and header[0] == "---" and "---" in header[1:]:
+        lines = header[1:header.index("---", 1)]
+        names = [s[5:].strip() for s in lines if s.startswith("name:")]
+        if len(names) == 1 and re.fullmatch(r"[a-z][a-z0-9-]{0,47}", names[0]):
+            result.update(state="untrusted_hint", name=names[0])
+    return result
+
+
 def survey(root, requested, cache, packs=None, managed=()):
     signals = {"python": ("worker.py", "pyproject.toml", "requirements.txt"),
                "node": ("worker.js", "package.json"), "rust": ("Cargo.toml",),
@@ -157,6 +175,19 @@ def survey(root, requested, cache, packs=None, managed=()):
     found = [key for key, paths in signals.items() if any((root / p).is_file() for p in paths)]
     builder = requested or (found[0] if len(found) == 1 else None)
     result = {"detected": found, "builder": builder, "blocked": [], "ready": False}
+    result["skill"] = skill_hint(root)
+    # The extractor already bounds tree size and rejects links. Return only
+    # selectable directories, never arbitrary repository text or commands.
+    candidates = []
+    for sub in sorted(root.iterdir()):
+        if len(candidates) == 12:
+            break
+        if sub.is_symlink() or not sub.is_dir() or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,62}", sub.name):
+            continue
+        stacks = [k for k, names in signals.items() if any((sub / f).is_file() for f in names)]
+        if stacks:
+            candidates.append({"subdir": sub.name, "builders": stacks})
+    result["projects"] = candidates
     if not builder:
         result["blocked"].append("choose_builder" if found else "unsupported_project")
         return result

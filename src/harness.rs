@@ -461,10 +461,10 @@ pub fn tool_schema(action: &str) -> serde_json::Value {
         }
         "factory.negotiate" => schema_target_text(false,false,"Approved program or omit to list","Check capabilities, required files, isolation and program_sha256 before dispatch."),
         "factory.objective" => schema_target_text(true,true,"Fresh operation name","JSON with program, program_sha256, goal, optional files keyed by pipeline and deploy. Poll factory.progress."),
-        "factory.progress" => schema_target_text(false,false,"Operation name or omit for history","Read the operation timeline, bottlenecks, trends and release health."),
+        "factory.progress" => schema_target_text(false,false,"Operation name or omit for history","Read the operation timeline or omit target for releases, traffic, incidents, schedules and budget reservations."),
         "factory.memory" => schema_target_text(true,false,"Pipeline","Read caller memory or add a short decision as plain text."),
-        "factory.schedule" => schema_target_text(true,false,"Approved program","Read status or send start or stop for recurring maintenance."),
-        "factory.rollout" => schema_target_text(true,true,"Fresh operation name","JSON with program and op check, advance, rollback or invoke. For invoke supply pipeline, input and optional expect. Poll factory.progress."),
+        "factory.schedule" => schema_target_text(true,false,"Approved program","Send status, start or stop for maintenance. Inspect blocked and next_action. Authorized prune removes expired unused snapshots."),
+        "factory.rollout" => schema_target_text(true,true,"Fresh operation name","Send program and op check, advance, rollback, invoke, service-start, service-status, request or service-stop. For invoke supply pipeline, input and optional expect. For request supply api with method, path, key and body. Poll factory.progress."),
         "factory.onboard" => schema_target_text(false, false, "Factory task name, default first-run", "Optional JSON with program, pipeline, event and isolation (managed, container, gateway, gvisor or microvm). Returns missing prerequisites without submitting."),
         "factory.discover" | "factory.metrics" => schema_none(),
         "factory.execute" => schema_target_text(true,true,"Fresh job name","JSON with pipeline and goal. Optional workflow_sha256 and source_sha256 bind the policy and archive. Optional files maps editable paths to replacement text or null for deletion. Optional renames maps old paths to new paths. Use factory.status and factory.artifacts. Optional top-level isolation from factory.onboard."),

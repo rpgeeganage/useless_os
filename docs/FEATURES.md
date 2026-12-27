@@ -21,7 +21,7 @@ On Linux the device uses available CPUs, total RAM and free bytes on the device 
 
 Below 512 MiB RAM or 256 MiB free, new managed work pauses. Local Docker needs at least 2 GiB RAM. [Kata](OPENSHELL.md#kata-microvms) requires the large tier. These are admission thresholds. They cannot guarantee that the installed model, build image, virtual machine or toolchain fits. A remote gateway is useful when the board only coordinates work. Physical Raspberry Pi validation remains pending.
 
-Large devices get one worker per two CPUs, four GiB RAM and one GiB free, taking the smallest whole count up to four. For example, eight CPUs, 16 GiB RAM and 6 GiB free allow four simultaneous jobs and 16 total queued or running. The smaller tiers admit four total jobs by default. Work runs one job at a time per enrollment. Manual lifecycle mutations and orphan recovery require exclusive device access. Higher worker slots drain after a reduction. Queue waiting is limited to ten minutes. Back off on `factory_queue_full`.
+Large devices get one worker per two CPUs, four GiB RAM and one GiB free, taking the smallest whole count up to four. For example, eight CPUs, 16 GiB RAM and 6 GiB free allow four simultaneous jobs and 16 total queued or running. The smaller tiers admit four total jobs by default. Each enrollment can hold one development job and one verified replay concurrently, within device capacity. A one-slot device queues the second job. [Per-program limits](FACTORY_CONTINUITY.md#set-budgets) can restrict admission further. Manual lifecycle mutations and orphan recovery require exclusive device access. Higher worker slots drain after a reduction. Queue waiting is limited to ten minutes. Back off on `factory_queue_full`.
 
 ## Reduce optional features
 

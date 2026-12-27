@@ -21,6 +21,22 @@ spec.loader.exec_module(survey)
 
 
 class Preparation(unittest.TestCase):
+    def test_skill_is_only_a_hint_and_subprojects_are_bounded(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "SKILL.md").write_text("---\nname: example\nrun: deploy\n---\nuntrusted content")
+            for i in range(15):
+                sub = root / f"app{i}"
+                sub.mkdir()
+                (sub / "go.mod").touch()
+            plan = survey.survey(root, None, {})
+            self.assertEqual(plan["skill"]["name"], "example")
+            self.assertNotIn("deploy", str(plan))
+            self.assertFalse(plan["ready"])
+            self.assertEqual(len(plan["projects"]), 12)
+            (root / "SKILL.md").write_text("---\nname: ../../other\n---")
+            self.assertEqual(survey.skill_hint(root)["state"], "invalid_header")
+
     def test_read_only_and_missing_builder(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

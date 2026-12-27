@@ -171,6 +171,16 @@ def check(root, options):
     assert failed["status"] == "failed", failed
     assert call("factory.progress")["releases"]["pair"]["current"] == first["changes"]
     print("rejected partial group, kept the verified release", flush=True)
+    # An integration gate can run on proposals without any deployment policy.
+    put(programs / "proposal.json", {key: program[key] for key in ("pipelines", "isolation", "integration")})
+    proposal = call("factory.negotiate", "proposal")
+    assert proposal["ready"] and not proposal["delivery"], proposal
+    edit = {**data, "program": "proposal", "program_sha256": proposal["program_sha256"], "deploy": False}
+    checked = call("factory.objective", "check-only", edit)
+    assert checked["status"] == "completed" and not checked.get("release"), checked
+    call("factory.objective", "no-delivery", {**edit, "deploy": True}, denied=True)
+    assert "proposal" not in call("factory.progress")["releases"]
+    print("integration-only proposal passed without delivery authority", flush=True)
     second = call("factory.objective", "canary", data)
     assert second["release"]["percent"] == 10, second
     advanced = call("factory.rollout", "promote", {"program": "pair", "op": "advance"})
@@ -263,7 +273,7 @@ if __name__ == "__main__":
                 "scripted": True, "hosts": 1, "physical_trials": 0,
                 "activated_and_invoked": sorted(args.builders),
                 "passed": ["planner_builder_reviewer", "mutation_gate", "two_repositories",
-                           "partial_group_rejected", "canary", "restart_without_double_advance",
+                           "partial_group_rejected", "integration_without_deployment", "canary", "restart_without_double_advance",
                            "rollback", "failed_probe_recovery", "scheduled_probe", "maintenance",
                            "scoped_metrics", "paired_caller", "cache_transfer", "corrupt_cache_rejected"]
             })

@@ -427,6 +427,15 @@ pub(crate) fn execute(
         }
         return jobs::monitor::execute(home, bundle, action, target, text).map(|v| v.to_string());
     }
+    if matches!(action, "factory.execute" | "factory.event")
+        && serde_json::from_str::<Value>(text).is_ok_and(|v| {
+            v.get("program").is_some()
+                || v.get("baseline").is_some()
+                || v.get("deadline_ms").is_some()
+        })
+    {
+        return Err("controller_fields_reserved".into());
+    }
     if DELEGATED.contains(&action) || action == "factory.publish" {
         return jobs::execute(home, bundle, &dir, action, target, text).map(|v| v.to_string());
     }
@@ -446,7 +455,7 @@ pub(crate) fn execute(
 }
 
 // Manual mutations hold the exclusive device lock. Jobs hold a shared
-// device lock plus an exclusive worker slot and enrollment lock.
+// device lock plus an exclusive worker slot and enrollment lane.
 fn step(
     home: &Home,
     bundle: &Bundle,
@@ -468,7 +477,7 @@ fn step(
             "requires_catalog_approval":"prebuilt workers","sandbox":"Call sandbox.status to check the device runtime and use its backend. Managed builds require a device-approved repository.",
             "project":{"repo":"https://github.com/owner/project","revision":"full commit ID","backend":managed::backend(home).ok(),"build":"python"},
             "workflows":"Use factory.discover for approved pipelines. Ask factory.execute for a verified change or factory.event for diagnosis. Collect signed evidence with factory.artifacts.",
-            "autonomous":{"factory.negotiate":"List programs or check one. Send its program_sha256 with factory.objective. Track factory.progress. Request factory.rollout for checks or invocations, factory.schedule for approved recurring work and factory.memory for scoped decisions.","factory.onboard":"Target a task to check readiness. Request isolation in JSON text and repeat it unchanged on the job. Options are managed, container, gateway, gvisor and microvm.",
+            "autonomous":{"factory.negotiate":"List programs or check one. Send its program_sha256 with factory.objective. Track factory.progress. Request factory.rollout for checks, invocations and approved service routes, factory.schedule for approved recurring work and factory.memory for scoped decisions.","factory.onboard":"Target a task to check readiness. Request isolation in JSON text and repeat it unchanged on the job. Options are managed, container, gateway, gvisor and microvm.",
             "factory.solve":"When generate_python is enabled, supply goal, unittest tests, expect and optional input. Returns checked Python source after up to two attempts.",
             "factory.prepare":"Inspect an approved repo and revision in the selected runtime. Read preparation on factory.status.",
             "factory.submit":"Supply a unique job target and JSON text with source (the project above), task, and optional expect. The device builds, tests, runs, and cleans up.",

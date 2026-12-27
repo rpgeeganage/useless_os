@@ -11,6 +11,7 @@ pub(super) mod monitor;
 mod onboard;
 mod recipes;
 mod replay;
+pub(in crate::factory) mod snapshots;
 pub(super) mod telemetry;
 mod workflow;
 use super::{error, managed, name_of, solve::Goal, step};
@@ -183,16 +184,30 @@ fn lease(path: &Path) -> Result<Option<fs::File>, String> {
     }
 }
 
-// Serialise one enrollment's mutations and retain the original exclusive
-// barrier for manual lifecycle changes and orphan recovery across processes.
+// A caller can hold one build and one isolated replay concurrently. Both
+// consume device slots and honor the exclusive manual lifecycle barrier.
+#[cfg(test)]
 fn worker(home: &Home, dir: &Path, parallel: usize) -> Result<Option<[fs::File; 3]>, String> {
+    worker_lane(home, dir, parallel, false)
+}
+fn worker_lane(
+    home: &Home,
+    dir: &Path,
+    parallel: usize,
+    serving: bool,
+) -> Result<Option<[fs::File; 3]>, String> {
     let shared = paths::open_append(&home.root, Path::new("factory.lock"))?;
     match shared.try_lock_shared() {
         Ok(()) => (),
         Err(fs::TryLockError::WouldBlock) => return Ok(None),
         Err(err) => return Err(error(err)),
     }
-    let Some(scope) = lease(&dir.join("runner.lock"))? else {
+    let Some(scope) = lease(&dir.join(if serving {
+        "serving.lock"
+    } else {
+        "runner.lock"
+    }))?
+    else {
         return Ok(None);
     };
     let slot = |i| lease(&home.root.join(format!("factory-worker-{i}.lock")));
@@ -528,7 +543,8 @@ impl Job {
             Request::Replay(r) => r.run(self, home, bundle, dir),
             Request::Prepare(req) => {
                 self.stage(home, bundle, "factory.prepare")?;
-                let plan = req.inspect(home, bundle, dir, &self.sandbox)?;
+                let mut plan = req.inspect(home, bundle, dir, &self.sandbox)?;
+                plan["onboarding"] = controller::intake(home, bundle, &plan, req.isolation)?;
                 self.report["source_sha256"] = plan["source_sha256"].clone();
                 let ready = plan["ready"] == true;
                 self.report["preparation"] = plan;
@@ -678,7 +694,12 @@ impl Job {
                 self.save()?;
                 return Ok(self.report.clone());
             }
-            if let Some(lock) = worker(home, dir, capacity.parallel_jobs)? {
+            if let Some(lock) = worker_lane(
+                home,
+                dir,
+                capacity.parallel_jobs,
+                matches!(req, Request::Replay(_)),
+            )? {
                 break lock;
             }
             thread::sleep(Duration::from_millis(100));
@@ -961,7 +982,7 @@ mod tests {
     }
 
     #[test]
-    fn workers_share_only_across_enrollments_and_drain_on_downsize() {
+    fn replay_can_serve_during_build_without_bypassing_device_limits() {
         let temp = tempfile::tempdir().unwrap();
         let home = Home::new(temp.path());
         let [a, b, c] = ["first", "second", "third"].map(|s| temp.path().join(s));
@@ -970,6 +991,10 @@ mod tests {
         }
         let one = worker(&home, &a, 2).unwrap().unwrap();
         assert!(worker(&home, &a, 2).unwrap().is_none());
+        assert!(worker_lane(&home, &a, 1, true).unwrap().is_none());
+        let serving = worker_lane(&home, &a, 2, true).unwrap().unwrap();
+        assert!(worker(&home, &b, 2).unwrap().is_none());
+        drop(serving);
         let two = worker(&home, &b, 2).unwrap().unwrap();
         assert!(worker(&home, &c, 2).unwrap().is_none());
         assert!(lease(&home.root.join("factory.lock")).unwrap().is_none());

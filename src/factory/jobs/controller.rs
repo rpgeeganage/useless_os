@@ -1,7 +1,13 @@
 //! Caller-scoped operations. Only device programs define sources, tests,
 //! maintenance, isolation and rollout gates. No agent-supplied commands.
+mod automation;
+mod budget;
+mod canary;
+mod incidents;
+mod service;
 use super::*;
 use crate::factory::Isolation;
+pub(in crate::factory) use budget::snapshot_cap;
 use std::collections::{BTreeMap, BTreeSet};
 type Files = BTreeMap<String, managed::workspace::Changes>;
 
@@ -48,10 +54,19 @@ struct Program {
     integration: Vec<Chain>,
     #[serde(default)]
     rollout: Vec<u64>,
+    #[serde(default)]
+    limits: budget::Limits,
+    canary: Option<canary::Gate>,
+    repair: Option<incidents::Repair>,
+    service: Option<service::Service>,
     probe_seconds: Option<u64>,
     interval_seconds: Option<u64>,
     #[serde(default)]
     maintenance: Vec<Maintenance>,
+    #[serde(default)]
+    continuous: bool,
+    #[serde(default)]
+    approved_history: BTreeMap<String, Vec<String>>,
 }
 
 impl Program {
@@ -60,7 +75,15 @@ impl Program {
         let raw = workflow::device_file(home, &format!("factory/programs/{name}.json"), 65536)?;
         let p: Self = serde_json::from_slice(&raw).map_err(|_| "invalid_program")?;
         let members = p.pipelines.iter().collect::<BTreeSet<_>>();
-        if !(1..=4).contains(&members.len())
+        if p.service.as_ref().is_some_and(|s| !s.valid(&p))
+            || p.repair.as_ref().is_some_and(|v| {
+                p.probe_seconds.is_none()
+                    || v.goal.trim().is_empty()
+                    || v.goal.len() > 3900
+                    || v.files.keys().any(|k| !members.contains(k))
+            })
+            || !p.limits.valid()
+            || !(1..=4).contains(&members.len())
             || members.len() != p.pipelines.len()
             || members.iter().any(|n| name_of(Some(n)).is_err())
             || (!p.health.is_empty() && p.health.keys().collect::<BTreeSet<_>>() != members)
@@ -74,6 +97,19 @@ impl Program {
                     || v.expect.len() > 8192
                     || v.path.iter().any(|k| !members.contains(k))
             })
+            || p.approved_history.iter().any(|(k, v)| {
+                !members.contains(k)
+                    || v.len() > 8
+                    || v.iter().any(|h| {
+                        h.len() != 64
+                            || !h
+                                .bytes()
+                                .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+                    })
+            })
+            || p.canary
+                .as_ref()
+                .is_some_and(|g| !g.valid() || p.rollout.len() < 2 || p.probe_seconds.is_none())
             || p.rollout.len() > 8
             || (!p.rollout.is_empty()
                 && (p.rollout.last() != Some(&100)
@@ -119,6 +155,8 @@ struct RequestData {
     #[serde(default)]
     files: Files,
     op: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    api: Option<service::Request>,
     pipeline: Option<String>,
     input: Option<String>,
     expect: Option<String>,
@@ -131,6 +169,9 @@ impl RequestData {
         }
         if self.program_sha256.as_ref().is_some_and(|v| v != pin) {
             return Err("program_changed".into());
+        }
+        if self.api.is_some() != (self.op.as_deref() == Some("request")) {
+            return Err("invalid_service_request".into());
         }
         if action == "factory.objective" {
             if self.op.is_some()
@@ -155,6 +196,11 @@ impl RequestData {
                         .is_some_and(|k| p.pipelines.contains(k))
                         && self.input.as_ref().is_some_and(|s| s.len() <= 8192)
                         && self.expect.as_ref().is_none_or(|v| v.len() <= 8192) => {}
+                Some("request" | "service-start" | "service-status" | "service-stop")
+                    if p.service.is_some()
+                        && self.pipeline.is_none()
+                        && self.input.is_none()
+                        && self.expect.is_none() => {}
                 Some("advance" | "check" | "rollback")
                     if self.pipeline.is_none() && self.input.is_none() && self.expect.is_none() => {
                 }
@@ -166,6 +212,39 @@ impl RequestData {
         }
         Ok(())
     }
+}
+
+pub(super) fn authorize_replay(
+    home: &Home,
+    program: &str,
+    pipeline: &str,
+    workflow: &str,
+    isolation: Isolation,
+) -> Result<(), String> {
+    let (p, _) = Program::load(home, program)?;
+    // An integration-only proposal runs the pinned chain without publishing.
+    // Only delivery programs can authorize replay of a historical workflow.
+    let delivery = p.health.contains_key(pipeline);
+    let integration = p
+        .integration
+        .iter()
+        .any(|chain| chain.path.iter().any(|member| member == pipeline));
+    if p.isolation != isolation || !(delivery || integration) {
+        return Err("program_changed".into());
+    }
+    let (_, current, _) = workflow::definition(home, pipeline)?;
+    if !delivery && workflow != current {
+        return Err("workflow_changed".into());
+    }
+    if workflow != current
+        && !p
+            .approved_history
+            .get(pipeline)
+            .is_some_and(|v| v.iter().any(|s| s == workflow))
+    {
+        return Err("workflow_changed".into());
+    }
+    Ok(())
 }
 
 pub(super) fn guard(home: &Home, bundle: &Bundle, tool: &str) -> Result<(), String> {
@@ -231,6 +310,54 @@ fn remember(dir: &Path, pipeline: &str, mut item: Value) -> Result<Value, String
     Ok(list)
 }
 
+pub(super) fn intake(
+    home: &Home,
+    bundle: &Bundle,
+    plan: &Value,
+    isolation: Isolation,
+) -> Result<Value, String> {
+    let mut matches = vec![];
+    if guard(home, bundle, "factory.negotiate").is_ok() && plan["ready"] == true {
+        let root = paths::confined_join(&home.root, Path::new("factory"))?;
+        let mut names = records(&root, "programs")?;
+        names.sort();
+        for name in names.into_iter().take(128) {
+            let Ok((p, digest)) = Program::load(home, &name) else {
+                continue;
+            };
+            if p.isolation != isolation || p.pipelines.len() != 1 {
+                continue;
+            }
+            let key = &p.pipelines[0];
+            let Ok((spec, _, _)) = workflow::definition(home, key) else {
+                continue;
+            };
+            if spec.source.archive_sha256.is_some() && json!(spec.source) == plan["source"] {
+                if let Ok(pin) = p.identity(home, &digest) {
+                    matches.push(json!({"program":name,"pipeline":key,"program_sha256":pin,"isolation":isolation}));
+                }
+            }
+            if matches.len() == 12 {
+                break;
+            }
+        }
+    }
+    let next = if !matches.is_empty() {
+        "factory.negotiate"
+    } else if plan["ready"] == true {
+        "request_owner_recipe"
+    } else if plan["projects"].as_array().is_some_and(|v| !v.is_empty()) {
+        "select_subdir"
+    } else {
+        "resolve_blockers"
+    };
+    Ok(
+        json!({"matches":matches,"next":next,"approval_required":matches.is_empty(),"isolation":isolation,
+        "recipe_draft":plan.get("source").map(|source|json!({"source":source,"template":null,"holdouts":[]})),
+        "requires":["owner_template","independent_holdouts","approved_program"]}),
+    )
+}
+
 pub(super) fn negotiate(
     original: &Home,
     bundle: &Bundle,
@@ -240,6 +367,30 @@ pub(super) fn negotiate(
     let (p, digest) = Program::load(original, name)?;
     let home = &p.isolation.scope(original);
     let mut blocked = vec![];
+    if let Err(e) = p.limits.check(home) {
+        blocked.push(e);
+    }
+    let mut operation_blocked = blocked.clone();
+    if p.health.is_empty() {
+        operation_blocked.push("health_policy_required".into());
+    }
+    for t in [
+        "factory.progress",
+        "factory.rollout",
+        "factory.artifacts",
+        "factory.status",
+        "factory.build",
+        "factory.run",
+        "sandbox.create",
+        "sandbox.remove",
+    ] {
+        if guard(original, bundle, t)
+            .and_then(|_| guard(home, bundle, t))
+            .is_err()
+        {
+            operation_blocked.push(t.to_owned());
+        }
+    }
     let mut requirements = json!({});
     for t in [
         "factory.objective",
@@ -290,7 +441,15 @@ pub(super) fn negotiate(
     let id = p.identity(home, &digest).ok();
     if id.is_none() {
         blocked.push("program_unavailable".into());
+        operation_blocked.push("program_unavailable".into());
     }
+    let service_control_ready = p.service.is_some()
+        && id.is_some()
+        && ["factory.progress", "factory.rollout"]
+            .iter()
+            .all(|action| {
+                guard(original, bundle, action).is_ok() && guard(home, bundle, action).is_ok()
+            });
     let c = crate::capacity::current(home);
     let runtime = if guard(home, bundle, "sandbox.status").is_ok() {
         managed::execute(home, bundle, dir, "sandbox.status", None, "")?
@@ -299,11 +458,13 @@ pub(super) fn negotiate(
     };
     if runtime["jobs_eligible"] != true || runtime["status"] != "connected" {
         blocked.push("runtime_unavailable".into());
+        operation_blocked.push("runtime_unavailable".into());
     }
     Ok(
         json!({"status":runtime["status"],"backend":runtime["backend"],"program":name,"program_sha256":id,"ready":blocked.is_empty(),"blocked":blocked,"isolation":p.isolation,"pipelines":requirements,
+        "rollout_ready":operation_blocked.is_empty(),"rollout_blocked":operation_blocked,
         "delivery":!p.health.is_empty() && guard(home,bundle,"factory.rollout").is_ok(),
-        "maintenance":p.maintenance.iter().map(|m|&m.kind).collect::<Vec<_>>(),"probe_seconds":p.probe_seconds,
+        "service_control_ready":service_control_ready,"service":p.service.as_ref().map(service::Service::summary),"automatic_repair":p.repair.is_some(),"limits":p.limits,"canary":p.canary,"continuous":p.continuous,"approved_history":p.approved_history,"maintenance":p.maintenance.iter().map(|m|&m.kind).collect::<Vec<_>>(),"probe_seconds":p.probe_seconds,
         "resources":{"cpu":c.cpu_count,"ram_mib":c.ram_kb/1024,"free_mib":c.disk_free_bytes/(1024*1024),"parallel_jobs":c.parallel_jobs,"queue_capacity":c.queue_capacity}}),
     )
 }
@@ -326,6 +487,9 @@ fn public(v: &Value) -> Value {
         "changes",
         "maintenance",
         "corrections",
+        "next_action",
+        "budget",
+        "service",
     ] {
         if let Some(field) = v.get(key) {
             summary[key] = field.clone();
@@ -347,6 +511,17 @@ impl Operation<'_> {
     fn checkpoint(&self) -> Result<(), String> {
         let action = self.state["action"].as_str().ok_or("invalid_action")?;
         guard(self.home, self.bundle, action)?;
+        // Stopping and inspecting a service launch no workers. Keep these
+        // available under resource pressure, with all authority checks intact.
+        if !matches!(
+            self.request.op.as_deref(),
+            Some("service-stop" | "service-status")
+        ) {
+            self.program.limits.check(self.home)?;
+        }
+        if self.deadline().is_some_and(|t| now() >= t) {
+            return Err("program_timeout".into());
+        }
         if self.request.deploy || !self.program.integration.is_empty() {
             guard(self.home, self.bundle, "factory.rollout")?;
         }
@@ -413,6 +588,7 @@ impl Operation<'_> {
             .as_u64()
             .unwrap_or_else(now)
             .saturating_sub(result["submitted_ms"].as_u64().unwrap_or_default()));
+        step["worker_ms"] = result["worker_ms"].clone();
         step["cache"] = result["build_cache"].clone();
         step["resumes"] = result["resume_count"].clone();
         step["quality"] = result["quality"].clone();
@@ -443,7 +619,7 @@ impl Operation<'_> {
         Ok(result)
     }
 
-    fn implement(&mut self) -> Result<Value, String> {
+    fn implement(&mut self, current: &Value) -> Result<Value, String> {
         let mut set = json!({});
         for k in self.program.pipelines.clone() {
             let (spec, pin, _) = workflow::definition(self.home, &k)?;
@@ -451,7 +627,19 @@ impl Operation<'_> {
             let plan = self.child(&format!("prepare-{k}"), "factory.prepare", q)?;
             self.checkpoint()?;
             recipes::activate(self.home, &k, &pin, &plan["preparation"])?;
-            let work = json!({"pipeline":k,"workflow_sha256":pin,"source_sha256":plan["source_sha256"],"goal":self.request.goal,"isolation":self.program.isolation,"files":self.request.files.get(&k).cloned().unwrap_or_default()});
+            let baseline = if self.program.continuous {
+                current[&k]
+                    .as_str()
+                    .map(|id| -> Result<Option<String>, String> {
+                        let job = Job::inspect(&file(self.dir, "jobs", id)?)?;
+                        Ok((job.report["workflow_sha256"] == pin).then(|| id.to_owned()))
+                    })
+                    .transpose()?
+                    .flatten()
+            } else {
+                None
+            };
+            let work = json!({"deadline_ms":self.deadline(),"program":self.request.deploy.then_some(&self.request.program),"baseline":baseline,"pipeline":k,"workflow_sha256":pin,"source_sha256":plan["source_sha256"],"goal":self.request.goal,"isolation":self.program.isolation,"files":self.request.files.get(&k).cloned().unwrap_or_default()});
             let report = self.child(&format!("verify-{k}"), "factory.execute", work)?;
             if report["verification"] != "passed"
                 || report["workflow_sha256"] != pin
@@ -483,7 +671,7 @@ impl Operation<'_> {
         input: &str,
         expect: Option<&str>,
     ) -> Result<String, String> {
-        let req = json!({"change":set[pipeline],"pipeline":pipeline,"input":input,"expect":expect,"isolation":self.program.isolation});
+        let req = json!({"program":self.request.program,"change":set[pipeline],"pipeline":pipeline,"input":input,"expect":expect,"isolation":self.program.isolation});
         let result = self.child(stage, "factory.replay", req)?;
         Ok(result["output"]
             .as_str()
@@ -502,6 +690,9 @@ impl Operation<'_> {
                 self.invoke(&format!("{label}-{k}"), set, &k, &input, Some(&expect))?;
             }
         }
+        if self.program.service.is_some() && (self.request.deploy || self.request.op.is_some()) {
+            self.api_probe(set, label)?;
+        }
         for i in 0..self.program.integration.len() {
             let chain = &self.program.integration[i];
             let path = chain.path.clone();
@@ -517,7 +708,7 @@ impl Operation<'_> {
     fn run(&mut self) -> Result<(), String> {
         self.checkpoint()?;
         let release = file(self.dir, "releases", &self.request.program)?;
-        let _lock = lease(&release.with_extension("lock"))?.ok_or("factory_busy")?;
+        // Read an atomic pointer. Only the final compare-and-swap holds the release lease.
         // Bind the base generation before a child can start. After a crash the
         // same action may finish, but cannot act on a different generation.
         let mut r = read(&release)?;
@@ -530,14 +721,32 @@ impl Operation<'_> {
             };
         }
         if let Some(version) = self.state.get("base") {
-            if *version != r["last_operation"] {
+            if version != generation(&r) {
+                // A committed write can outlive its release. Recover the saved
+                // response, but never re-execute that request on a new worker.
+                if self.request.api.is_some() && self.recover_service_write()? {
+                    return Ok(());
+                }
                 return Err("release_changed".into());
             }
         } else {
-            self.state["base"] = r["last_operation"].clone();
+            self.state["base"] = generation(&r).clone();
             save(self.path, &self.state)?;
         }
+        if self.state["maintenance"] == "repair"
+            && (r["incidents"][0]["repair"] != self.state["name"]
+                || r["incidents"][0]["status"] != "pending"
+                || r["pin"] != self.state["pin"])
+        {
+            return Err("incident_changed".into());
+        }
         let op = self.request.op.clone().unwrap_or_default();
+        if matches!(
+            op.as_str(),
+            "request" | "service-start" | "service-status" | "service-stop"
+        ) {
+            return self.service(&r, &op);
+        }
         if !op.is_empty() && r["current"].is_null() {
             return Err("no_active_release".into());
         }
@@ -549,17 +758,36 @@ impl Operation<'_> {
             let key = self.request.pipeline.clone().ok_or("pipeline_required")?;
             let input = self.request.input.clone().unwrap_or_default();
             let expect = self.request.expect.clone();
-            let output = self.invoke("invoke", set, &key, &input, expect.as_deref())?;
+            let output = self.invoke("invoke", set, &key, &input, expect.as_deref());
+            if let Some(gate) = self
+                .program
+                .canary
+                .as_ref()
+                .filter(|_| set == &r["candidate"])
+            {
+                canary::observe(
+                    &release,
+                    self.dir,
+                    &self.request.program,
+                    gate,
+                    &r,
+                    &self.state,
+                    &output,
+                )?;
+            }
+            let output = output?;
             self.state["output"] = json!(output);
             self.state["changes"] = set.clone();
             return Ok(());
         }
         let mut failure = None;
+        let mut measured = r["traffic"].clone();
         if op.is_empty() {
             if self.request.deploy && !r["candidate"].is_null() {
                 return Err("rollout_in_progress".into());
             }
-            let set = self.implement()?;
+            self.reserve()?;
+            let set = self.implement(&r["current"])?;
             if self.request.deploy || !self.program.integration.is_empty() {
                 self.probes(&set, "accept").map_err(|e| {
                     if e == "output_mismatch" {
@@ -573,11 +801,14 @@ impl Operation<'_> {
                 return Ok(());
             }
             let first = self.program.rollout.first().copied().unwrap_or(100);
-            if first == 100 || r["current"].is_null() {
+            if first == 100 || r["current"].is_null() || r["health"] == "failed" {
                 promote(&mut r, set);
             } else {
                 r["candidate"] = set;
                 r["percent"] = json!(first);
+                if self.program.canary.is_some() {
+                    canary::begin(&mut r, &self.state["name"]);
+                }
             }
             r["health"] = json!("passed");
         } else if op == "rollback" {
@@ -595,9 +826,20 @@ impl Operation<'_> {
             } else {
                 r["current"].clone()
             };
-            match self.probes(&set, "probe") {
+            let check = self.probes(&set, "probe").and_then(|()| {
+                if canary && self.program.canary.is_some() {
+                    measured = read(&release)?["traffic"].clone();
+                    r["traffic"] = measured.clone();
+                    canary::evaluate(&mut r, self.program.canary.as_ref())?;
+                }
+                Ok(())
+            });
+            match check {
                 Ok(()) => {
-                    if canary && op == "advance" {
+                    if canary
+                        && op == "advance"
+                        && (self.program.canary.is_none() || r["traffic"]["decision"] == "ready")
+                    {
                         let next = self
                             .program
                             .rollout
@@ -609,6 +851,9 @@ impl Operation<'_> {
                             promote(&mut r, set);
                         } else {
                             r["percent"] = json!(next);
+                            if self.program.canary.is_some() {
+                                canary::begin(&mut r, &self.state["name"]);
+                            }
                         }
                     }
                     r["health"] = json!("passed");
@@ -616,7 +861,12 @@ impl Operation<'_> {
                 Err(e)
                     if matches!(
                         e.as_str(),
-                        "output_mismatch" | "worker_execution_failed" | "worker_digest_mismatch"
+                        "output_mismatch"
+                            | "worker_execution_failed"
+                            | "worker_digest_mismatch"
+                            | "canary_degraded"
+                            | "service_health_failed"
+                            | "invalid_service_reply"
                     ) =>
                 {
                     r["health"] = json!("failed");
@@ -632,10 +882,46 @@ impl Operation<'_> {
             }
         }
         self.checkpoint()?;
+        let _lock = lease(&release.with_extension("lock"))?.ok_or("factory_busy")?;
+        let live = read(&release)?;
+        if generation(&live) != &self.state["base"] {
+            return Err("release_changed".into());
+        }
+        if live["traffic"] != measured
+            && self.program.canary.is_some()
+            && failure.is_none()
+            && op != "rollback"
+        {
+            return Err("factory_busy".into());
+        }
+        if live["current"] != r["current"]
+            || live["candidate"] != r["candidate"]
+            || live["percent"] != r["percent"]
+            || r["health"] == "failed"
+        {
+            r["generation"] = self.state["name"].clone();
+        } else {
+            r["generation"] = generation(&live).clone();
+        }
+        if r["candidate"].is_null() {
+            r["traffic"] = Value::Null;
+        }
+        // Reconcile incident state written by the supervisor during a probe.
+        r["incidents"] = live["incidents"].clone();
+        incidents::record(
+            &mut r,
+            &self.state,
+            failure.as_deref(),
+            self.program.repair.is_some(),
+        );
         r["last_operation"] = self.state["name"].clone();
         r["policy"] = self.state["policy"].clone();
         r["pin"] = self.state["pin"].clone();
+        automation::cleared(&mut r);
         r["checked_ms"] = json!(now());
+        if failure.is_none() {
+            r["last_success_ms"] = r["checked_ms"].clone();
+        }
         r["next_ms"] = json!(self.program.probe_seconds.map(|s| now() + s * 1000));
         save(&release, &r)?;
         self.state["release"] = r;
@@ -646,6 +932,9 @@ impl Operation<'_> {
     }
 }
 
+fn generation(r: &Value) -> &Value {
+    r.get("generation").unwrap_or(&r["last_operation"])
+}
 fn route<'a>(release: &'a Value, key: &str) -> &'a Value {
     let hash = Sha256::digest(key.as_bytes());
     let bucket = u16::from_be_bytes([hash[0], hash[1]]) % 100;
@@ -747,6 +1036,9 @@ fn execute_saved(
                 "operation_failed".into()
             });
         }
+    }
+    if let Some(reason) = v["reason"].as_str() {
+        v["next_action"] = json!(automation::advice(reason));
     }
     v["finished_ms"] = json!(now());
     v.as_object_mut().ok_or("invalid_record")?.remove("request");
@@ -850,6 +1142,9 @@ impl Context<'_> {
     }
 
     fn schedule(&self, name: &str, text: &str) -> Result<Value, String> {
+        if text == "prune" {
+            return self.prune(name);
+        }
         let path = file(self.dir, "schedules", name)?;
         let _lock = lease(&path.with_extension("lock"))?.ok_or("factory_busy")?;
         let mut v = read(&path)?;
@@ -868,10 +1163,11 @@ impl Context<'_> {
                 }
             }
             "stop" => {
+                automation::cleared(&mut v);
                 v["enabled"] = json!(false);
                 save(&path, &v)?;
             }
-            "" | "status" => (),
+            "" | "status" => self.refresh("schedules", name, &mut v)?,
             _ => return Err("invalid_schedule".into()),
         }
         Ok(v)
@@ -881,8 +1177,13 @@ impl Context<'_> {
         let _lock = lease(&path.with_extension("lock"))?.ok_or("factory_busy")?;
         let mut v = read(&path)?;
         let maintenance = section == "schedules";
-        if maintenance && v["enabled"] != true {
+        self.refresh(section, name, &mut v)?;
+        if v["blocked"] == true || maintenance && v["enabled"] != true {
             return Ok(());
+        }
+        if !maintenance && v["incidents"][0]["status"] == "pending" {
+            drop(_lock);
+            return self.repair(name, &v);
         }
         let Some(due) = v["next_ms"].as_u64().filter(|t| *t <= now()) else {
             return Ok(());
@@ -914,6 +1215,7 @@ impl Context<'_> {
             req.files = task.files.clone();
             req.deploy = task.deploy;
             self.start("factory.objective", &op, req, Some(&task.kind))?;
+            automation::cleared(&mut v);
             v["last_operation"] = json!(op);
             v["index"] = json!((index + 1) % p.maintenance.len());
             v["next_ms"] = json!(now() + p.interval_seconds.ok_or("maintenance_disabled")? * 1000);
@@ -978,11 +1280,17 @@ pub(crate) fn supervise(home: &Home) {
                 background: true,
             };
             for name in records(&dir, "pending").unwrap_or_default() {
-                let _ = dispatch(home, &bundle, &dir, &name, None, true);
+                if let Err(e) = dispatch(home, &bundle, &dir, &name, None, true) {
+                    if e != "factory_busy" {
+                        eprintln!("factory: pending operation unavailable");
+                    }
+                }
             }
             for section in ["schedules", "releases"] {
                 for name in records(&dir, section).unwrap_or_default() {
-                    let _ = ctx.due(section, &name);
+                    if ctx.tick(section, &name).is_err() {
+                        eprintln!("factory: timer state unavailable");
+                    }
                 }
             }
         });
@@ -998,7 +1306,16 @@ pub(super) fn execute(
     text: &str,
 ) -> Result<Value, String> {
     guard(home, bundle, action)?;
-    for folder in ["memory", "operations", "schedules", "releases", "pending"] {
+    for folder in [
+        "memory",
+        "operations",
+        "schedules",
+        "releases",
+        "pending",
+        "budgets",
+        "traffic",
+        "services",
+    ] {
         fs::create_dir_all(paths::confined_join(dir, Path::new(folder))?).map_err(error)?;
     }
     let ctx = Context {
@@ -1083,7 +1400,17 @@ pub(super) fn history(dir: &Path) -> Result<Value, String> {
     for name in records(dir, "releases")? {
         releases[&name] = read(&file(dir, "releases", &name)?)?;
     }
-    Ok(json!({"operations":states,"trends":trends,"bottleneck":bottleneck,"releases":releases}))
+    let mut budgets = json!({});
+    for name in records(dir, "budgets")? {
+        budgets[&name] = budget::summary(read(&file(dir, "budgets", &name)?)?);
+    }
+    let mut schedules = json!({});
+    for name in records(dir, "schedules")? {
+        schedules[&name] = read(&file(dir, "schedules", &name)?)?;
+    }
+    Ok(
+        json!({"budgets":budgets,"schedules":schedules,"operations":states,"trends":trends,"bottleneck":bottleneck,"releases":releases}),
+    )
 }
 
 #[cfg(test)]

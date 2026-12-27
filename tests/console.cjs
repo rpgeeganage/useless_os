@@ -51,9 +51,20 @@ async function test() {
     fs.mkdirSync(ops);
     fs.writeFileSync(path.join(ops,"release.json"),JSON.stringify({
       program:"refunds",name:"release",status:"completed",submitted_ms:Date.now()-8000,
+      service:{status:"active"},finished_ms:Date.now()-6000,
       request:{goal:"private-objective"},output:"private-output",
       timeline:{"verify-refunds":{job:"demo-job",duration_ms:5000,status:"completed"}}
     }));
+    for (const [section,item] of Object.entries({
+      schedules:{blocked:true,reason:"schedule_changed",next_action:"renegotiate"},
+      budgets:{day:Math.floor(Date.now()/86400000),calls:4,cost_micros:4800,objectives:1,reservations:{"private-op":true}},
+      releases:{health:"passed",percent:10,traffic:{samples:8,failed:1,slow:1,decision:"soaking"},
+        incidents:[{cause:"output_mismatch",recovery:"rolled_back",status:"repaired",detected_ms:Date.now()-8000,operation:"private-incident"}]}
+    })) {
+      const folder=path.join(jobs,"..",section);
+      fs.mkdirSync(folder,{recursive:true});
+      fs.writeFileSync(path.join(folder,"refunds.json"),JSON.stringify(item));
+    }
     fs.writeFileSync(path.join(home,"factory/interfaces.json"),JSON.stringify([{label:"Runtime UI",url:"https://dashboard.example.org/"}]));
     fs.copyFileSync("examples/bench/run-27.log",path.join(home,"workspace/run-27.log"));
     fs.writeFileSync(path.join(home,"workspace","a".repeat(80)+".txt"),"<b>literal</b>\n" + "0123456789".repeat(32));
@@ -100,6 +111,11 @@ async function test() {
     await tab("factory");
     await el("#factory-jobs li").filter({hasText:"demo-job"}).waitFor();
     assert.equal(await el("#factory-jobs li").count(),4);
+    await el("#delivery-window summary").click();
+    const health=await el("#delivery-window").innerText();
+    for (const text of ["Last service status active at","Maintenance paused","schedule changed","Traffic soaking","repaired","0.004800"]) assert.ok(health.includes(text),health);
+    assert.doesNotMatch(health,/private/);
+    await el("#delivery-window summary").click();
     await el("#program-window summary").click();
     assert.match(await el("#program-trend").innerText(),/verify/);
     await el("#program-timeline button").click();

@@ -30,6 +30,8 @@ Useless OS represents the computer as an agent. Its public card advertises a con
 
 **[Factory programs](FACTORY_AUTONOMY.md).** A local Docker trial exercised scripted specialists, two repositories, a rejected group, release recovery, a canary and a tested rollback. Five builder contracts ran through on-demand invocation. A second temporary identity accepted matching shared build bytes and refused a damaged cache. Both ran on the same host. Agents can [extract metrics](FACTORY_OPERATIONS.md#extract-aggregate-metrics) as scoped JSON or Prometheus text.
 
+**[Continuous delivery](FACTORY_CONTINUITY.md).** Approved programs can retain signed inputs, continue from the active change, operate stateful routes, apply resource budgets and attempt a bounded repair. [Local Docker trials](validation/continuity.json) exercised concurrent service, a failed canary and a failed migration. Independent onboarding and production recovery remain open.
+
 **[Factory operations](FACTORY_OPERATIONS.md).** Disposable preparation returns builder and dependency checks and a draft pipeline. A private controller can queue work across enrolled profiles, keep project decisions and promote or roll back verified standalone Python workers. The [local benchmark](validation/controller.json) uses scripted repairs and two services on one engine. The gVisor adapter still needs a live runsc trial.
 
 **[Hardware selection](FEATURES.md).** One runtime scales from one job to four across enrollments. A device can limit features further. The optional Kata adapter refused to run against a Docker engine without Kata registered. Actual microVM execution and physical Pi testing remain pending.

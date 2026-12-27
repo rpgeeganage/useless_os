@@ -106,18 +106,115 @@ pub(super) fn snapshot<'a>(
     json!({"observed_ms":at,"gauges":gauges})
 }
 
+// Derive operator and caller gauges from exactly the same minimal projection.
+pub(super) fn overview(history: &Value) -> Vec<Value> {
+    let operations = history["operations"]
+        .as_array()
+        .map_or(&[][..], Vec::as_slice);
+    let keys = ["releases", "schedules", "budgets"]
+        .iter()
+        .flat_map(|&key| {
+            history[key]
+                .as_object()
+                .into_iter()
+                .flat_map(|m| m.keys().map(String::as_str))
+        })
+        .chain(
+            operations
+                .iter()
+                .filter(|v| v["service"].is_object())
+                .filter_map(|v| v["program"].as_str()),
+        )
+        .collect::<std::collections::BTreeSet<_>>();
+    let today = now() / 86_400_000;
+    keys.into_iter().map(|name| {
+        let r = &history["releases"][name];
+        let s = &history["schedules"][name];
+        let b = &history["budgets"][name];
+        let budget = (b["day"] == today).then(|| json!({
+            "calls": b["calls"], "unpriced_calls": b["unpriced_calls"],
+            "cost_micros": b["cost_micros"], "objectives": b["objectives"]
+        }));
+        let incidents = r["incidents"].as_array().into_iter().flatten().take(8).map(|i|
+            json!({"cause":i["cause"],"recovery":i["recovery"],"status":i["status"],
+                "detected_ms":i["detected_ms"],"verified_ms":i["verified_ms"]})
+        ).collect::<Vec<_>>();
+        let t = &r["traffic"];
+        let mut ops = operations.iter().filter(|v| v["program"] == name);
+        // The latest service result in this window is an observation, not a live probe.
+        let service = ops.clone().find(|v| v["service"]["status"].is_string()).unwrap_or(&Value::Null);
+        let last = ops.next().unwrap_or(&Value::Null);
+        let blocked = [s,r].into_iter().find(|v| v["blocked"] == true);
+        let action = &blocked.unwrap_or(last)["next_action"];
+        json!({"program":name,"health":r["health"],"percent":r["percent"],"checked_ms":r["checked_ms"],
+            "probe_blocked":r["blocked"]==true,"schedule_blocked":s["blocked"]==true,
+            "schedule_enabled":s["enabled"],"schedule_success_ms":s["last_success_ms"],
+            "blocker":blocked.map(|v|&v["reason"]),"next_action":action,"incidents":incidents,
+            "service":service["service"]["status"],"service_observed_ms":service["finished_ms"],
+            "budget":budget,"samples":t["samples"],"failed":t["failed"],"slow":t["slow"],"decision":t["decision"]})
+    }).collect()
+}
+
+pub(super) fn with_programs(mut metrics: Value, rows: &[Value]) -> Value {
+    let gauges = &mut metrics["gauges"];
+    for (key, field) in [
+        ("schedules_blocked", "schedule_blocked"),
+        ("probes_blocked", "probe_blocked"),
+    ] {
+        gauges[key] = json!(rows.iter().filter(|v| v[field] == true).count());
+    }
+    for (key, field) in [
+        ("canary_samples", "samples"),
+        ("canary_failures", "failed"),
+        ("canary_slow", "slow"),
+    ] {
+        gauges[key] = json!(rows
+            .iter()
+            .filter_map(|v| v[field].as_u64())
+            .fold(0u64, u64::saturating_add));
+    }
+    for field in ["calls", "unpriced_calls", "cost_micros", "objectives"] {
+        gauges[format!("daily_reserved_{field}")] = json!(rows
+            .iter()
+            .filter_map(|v| v["budget"][field].as_u64())
+            .fold(0u64, u64::saturating_add));
+    }
+    for state in ["active", "blocked", "stopped"] {
+        gauges[format!("services_last_{state}")] =
+            json!(rows.iter().filter(|v| v["service"] == state).count());
+    }
+    for state in [
+        "pending",
+        "blocked",
+        "repaired",
+        "repair_failed",
+        "restored",
+        "validating",
+        "superseded",
+    ] {
+        gauges[format!("incidents_{state}")] = json!(rows
+            .iter()
+            .flat_map(|v| v["incidents"].as_array().into_iter().flatten())
+            .filter(|i| i["status"] == state)
+            .count());
+    }
+    metrics
+}
 pub(super) fn extract(root: &Path, dir: &Path) -> Result<Value, String> {
     let jobs = super::list(root)?;
     let history = controller::history(dir)?;
-    Ok(snapshot(
-        jobs["jobs"].as_array().ok_or("invalid_jobs")?,
-        history["operations"]
-            .as_array()
-            .ok_or("invalid_operations")?,
-        history["releases"]
-            .as_object()
-            .ok_or("invalid_releases")?
-            .values(),
+    Ok(with_programs(
+        snapshot(
+            jobs["jobs"].as_array().ok_or("invalid_jobs")?,
+            history["operations"]
+                .as_array()
+                .ok_or("invalid_operations")?,
+            history["releases"]
+                .as_object()
+                .ok_or("invalid_releases")?
+                .values(),
+        ),
+        &overview(&history),
     ))
 }
 
@@ -148,6 +245,31 @@ pub(crate) fn prometheus(snapshot: &Value) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn program_gauges_mask_names_and_private_details() {
+        let h = json!({"schedules":{"secret":{"blocked":true}},"releases":{"secret":{"incidents":[{"status":"repaired","operation":"secret"}],"traffic":{"samples":3,"failed":1}}},
+        "operations":[{"program":"secret","finished_ms":200,"service":{"status":"stopped"},"output":"secret"},
+            {"program":"secret","finished_ms":100,"service":{"status":"active"}}],
+        "budgets":{"secret":{"day":now()/86400000,"cost_micros":7,"reservations":{"secret":true}}}});
+        let rows = overview(&h);
+        assert!(rows[0]["budget"]["reservations"].is_null());
+        assert_eq!(rows[0]["service_observed_ms"], 200);
+        assert!(rows[0]["output"].is_null());
+        let m = with_programs(json!({"observed_ms":1,"gauges":{}}), &rows);
+        let text = prometheus(&m).unwrap();
+        assert!(!text.contains("secret"));
+        for s in [
+            "schedules_blocked 1",
+            "incidents_repaired 1",
+            "services_last_active 0",
+            "services_last_stopped 1",
+            "canary_samples 3",
+            "daily_reserved_cost_micros 7",
+        ] {
+            assert!(text.contains(s));
+        }
+    }
+
     #[test]
     fn metrics_have_no_untrusted_dimensions_or_false_latency() {
         let empty = snapshot(&[], &[], std::iter::empty());

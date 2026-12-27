@@ -26,6 +26,7 @@ impl Project {
 pub(in crate::factory) struct Workspace<'a> {
     home: &'a Home,
     env: Environment,
+    snapshots: Option<(&'a Path, &'a str, bool)>,
     project: &'a Project,
 }
 
@@ -41,7 +42,41 @@ impl<'a> Workspace<'a> {
             return Err("fresh_sandbox_required".into());
         }
         env.verify(&config(home)?)?;
-        Ok(Self { home, env, project })
+        Ok(Self {
+            home,
+            env,
+            project,
+            snapshots: None,
+        })
+    }
+    pub(in crate::factory) fn release_inputs(
+        mut self,
+        dir: &'a Path,
+        program: &'a str,
+        replay: bool,
+    ) -> Self {
+        self.snapshots = Some((dir, program, replay));
+        self
+    }
+    fn dependency(&self, relative: &str, hash: &str) -> Result<PathBuf, String> {
+        let path = paths::confined_join(&self.home.root, Path::new(relative))?;
+        if let Some((dir, program, replay)) = self.snapshots {
+            use crate::factory::jobs::snapshots;
+            let dir = &snapshots::root(dir, program)?;
+            if !replay {
+                if fs::metadata(&path).map_err(error)?.len() > 40 * 1024 * 1024 {
+                    return Err("dependency_too_large".into());
+                }
+                snapshots::put(
+                    dir,
+                    hash,
+                    &fs::read(path).map_err(error)?,
+                    crate::factory::jobs::controller::snapshot_cap(self.home, program)?,
+                )?;
+            }
+            return snapshots::blob(dir, hash);
+        }
+        Ok(path)
     }
     pub(in crate::factory) fn prepare(
         &self,
@@ -123,10 +158,7 @@ impl<'a> Workspace<'a> {
         let mut total = 0u64;
         if builder.is_null() || builder == "python" {
             for hash in cfg.wheels.values() {
-                let path = paths::confined_join(
-                    &self.home.root,
-                    Path::new(&format!("factory/wheels/{hash}.whl")),
-                )?;
+                let path = self.dependency(&format!("factory/wheels/{hash}.whl"), hash)?;
                 if !path.is_file() {
                     return Err("approved_wheel_missing".into());
                 }
@@ -152,10 +184,7 @@ impl<'a> Workspace<'a> {
                 serde_json::from_str(&files).map_err(|_| "manifest_check_failed")?;
             for key in keys {
                 if let Some(hash) = cfg.packs.get(&key) {
-                    let path = paths::confined_join(
-                        &self.home.root,
-                        Path::new(&format!("factory/packs/{hash}.tar.gz")),
-                    )?;
+                    let path = self.dependency(&format!("factory/packs/{hash}.tar.gz"), hash)?;
                     total = total.saturating_add(
                         fs::metadata(&path)
                             .map_err(|_| "approved_pack_missing")?

@@ -365,6 +365,19 @@ impl Project {
         cfg: &Config,
         bundle: &Bundle,
     ) -> Result<Option<PathBuf>, String> {
+        self.validate_source(home, cfg, bundle, false)
+    }
+    pub(super) fn validate_saved(&self, home: &Home, bundle: &Bundle) -> Result<(), String> {
+        self.validate_source(home, &config(home)?, bundle, true)?;
+        self.backend.cli()
+    }
+    fn validate_source(
+        &self,
+        home: &Home,
+        cfg: &Config,
+        bundle: &Bundle,
+        saved: bool,
+    ) -> Result<Option<PathBuf>, String> {
         if self.archive_sha256.as_ref().is_some_and(|h| {
             h.len() != 64
                 || !h
@@ -394,6 +407,9 @@ impl Project {
         }
         if let Some(alias) = self.repo.strip_prefix("local:") {
             name_of(Some(alias))?;
+            if saved {
+                return Ok(None);
+            }
             let path = paths::confined_join(
                 &home.root,
                 Path::new(&format!("factory/sources/{alias}/{}.tar.gz", self.revision)),
@@ -687,6 +703,14 @@ pub(super) fn run(
     Ok(result)
 }
 
+pub(super) fn dependency_pins(home: &Home) -> Result<Vec<String>, String> {
+    let cfg = config(home)?;
+    Ok(cfg
+        .wheels
+        .into_values()
+        .chain(cfg.packs.into_values())
+        .collect())
+}
 pub(super) fn profile(home: &Home) -> Result<(Backend, String), String> {
     let cfg = config(home)?;
     Ok((cfg.backend, cfg.fingerprint()?))

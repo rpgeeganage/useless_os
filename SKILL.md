@@ -38,7 +38,7 @@ Read [factory-preflight](skills/factory-preflight/SKILL.md) before a new job. Us
 
 | Goal | Client skill |
 | --- | --- |
-| Run an approved objective, schedule maintenance or advance delivery | [software-factory](skills/software-factory/SKILL.md#operate-a-program) |
+| Run an approved objective, operate a stateful service, inspect recovery or advance delivery | [software-factory](skills/software-factory/SKILL.md#operate-a-program) |
 | Check a pinned source, tools and offline dependencies | [factory-preflight](skills/factory-preflight/SKILL.md) |
 | Enforce quality gates, queue across devices or activate a signed worker | [software-factory](skills/software-factory/SKILL.md#coordinate-approved-work) |
 | Verify an open issue or request an authorized draft | [github-issue](skills/github-issue/SKILL.md) |

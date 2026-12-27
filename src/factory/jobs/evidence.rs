@@ -128,6 +128,11 @@ pub(super) struct Artifact {
 }
 
 impl Artifact {
+    pub(super) fn snapshot(&self) -> Result<Value, String> {
+        let signed: Value = serde_json::from_str(&self.payload).map_err(error)?;
+        Ok(signed["snapshot"].clone())
+    }
+
     pub fn read(&self, part: &str) -> Result<Value, String> {
         match part {
             "" | "manifest" => Ok(
@@ -160,6 +165,7 @@ pub(super) struct Change<'a> {
     pub files: &'a Changes,
     pub executable: &'a [String],
     pub inventory: Value,
+    pub snapshot: Value,
 }
 
 pub(super) fn store(
@@ -174,6 +180,7 @@ pub(super) fn store(
         files,
         executable,
         inventory,
+        snapshot,
     } = change;
     let executable = executable
         .iter()
@@ -205,7 +212,7 @@ pub(super) fn store(
     job.report["inventory_partial"] = inventory["partial"].clone();
     job.report["worker_sha256"] = output["sha256"].clone();
     let artifact_sha256 = hash(patch.as_bytes());
-    let payload=json!({"kind":"useless.os/verified-change","job":identity(job),"source":spec.source,
+    let payload=json!({"kind":"useless.os/verified-change","job":identity(job),"source":spec.source,"snapshot":snapshot,"baseline":job.report["baseline"],
         "policy_sha256":bundle.policy_hash,"runtime_sha256":job.profile,"artifact_sha256":artifact_sha256,
         "executable":executable,"worker":output,"dependency_inputs":inventory["sources"],
         "files_sha256":hash(&serde_json::to_vec(files).map_err(error)?),
@@ -258,6 +265,7 @@ pub(super) fn verified(home: &Home, job: &Job) -> Result<Artifact, String> {
     let signed: Value = serde_json::from_str(&a.payload).map_err(error)?;
     if a.public_key != hex::encode(trusted.to_bytes())
         || signed["job"] != identity(job)
+        || signed["baseline"] != r["baseline"]
         || signed
             .get("executable")
             .map_or(!a.executable.is_empty(), |list| {

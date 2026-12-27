@@ -94,6 +94,12 @@ pub(super) fn reason(report: &Value) -> Option<&str> {
         | "performance_regression"
         | "worker_digest_mismatch"
         | "cache_digest_mismatch"
+        | "snapshot_changed"
+        | "snapshot_wrong_program"
+        | "empty_change"
+        | "storage_budget_exhausted"
+        | "baseline_changed"
+        | "policy_or_runtime_changed"
         | "preparation_blocked"
         | "toolchain_or_dependency_check_failed"
         | "coverage_too_low"
@@ -164,6 +170,7 @@ pub(in crate::factory) fn execute(
     };
     let mut environments = vec![];
     let mut programs = vec![];
+    let mut overview = vec![];
     let mut releases = vec![];
     let mut recent = std::collections::BinaryHeap::new();
     let mut unreadable = 0;
@@ -185,6 +192,10 @@ pub(in crate::factory) fn execute(
             if !change {
                 match super::controller::history(&base) {
                     Ok(data) => {
+                        for mut item in super::metrics::overview(&data) {
+                            item["caller"] = json!(owner(&scope));
+                            overview.push(item);
+                        }
                         if let Some(map) = data["releases"].as_object() {
                             releases.extend(map.values().cloned());
                         }
@@ -300,13 +311,34 @@ pub(in crate::factory) fn execute(
     }
     programs.sort_by_key(|v| std::cmp::Reverse(v["submitted_ms"].as_u64()));
     programs.truncate(32);
+    overview.sort_by_key(|v| {
+        std::cmp::Reverse((
+            v["probe_blocked"] == true
+                || v["schedule_blocked"] == true
+                || v["health"] == "failed"
+                || v["service"] == "blocked"
+                || matches!(
+                    v["incidents"][0]["status"].as_str(),
+                    Some("blocked" | "repair_failed")
+                ),
+            v["checked_ms"].as_u64(),
+        ))
+    });
+    let metrics = permission(home, bundle, "factory.metrics").then(|| {
+        super::metrics::with_programs(
+            super::metrics::snapshot(&jobs, &programs, releases.iter()),
+            &overview,
+        )
+    });
+    let program_count = overview.len();
+    overview.truncate(32);
     let links = interfaces(home);
     let capacity = crate::capacity::current(home);
     let check_routes = ["factory.onboard", "factory.discover", "sandbox.status"]
         .iter()
         .all(|t| permission(home, bundle, t));
     Ok(json!({
-        "metrics":permission(home,bundle,"factory.metrics").then(||super::metrics::snapshot(&jobs,&programs,releases.iter())), "operations":programs,"analytics": super::analytics::summarize(&jobs), "jobs": jobs, "telemetry_pending":super::telemetry::pending(home),
+        "metrics":metrics,"overview":overview,"program_count":program_count, "operations":programs,"analytics": super::analytics::summarize(&jobs), "jobs": jobs, "telemetry_pending":super::telemetry::pending(home),
         "tier":capacity.tier, "parallel_jobs":capacity.parallel_jobs,"queue_capacity":capacity.queue_capacity,
         "environments": environments,
         "observed_ms": now(),

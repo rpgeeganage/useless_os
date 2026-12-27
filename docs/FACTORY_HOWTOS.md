@@ -13,6 +13,7 @@ For a task-specific check, run `python3 -B -m examples.factory.onboard repair --
 
 Commands run from a reviewed checkout. Local trials use temporary state and are optional on a prepared device. A direct `useless do` runs in the operator’s scope. Keep the original enrollment and job name for status, recovery and artifacts.
 
+- [Run a stateful service](#run-a-stateful-service) or [monitor and recover a program](#monitor-and-recover-a-program).
 - [Run a factory program](#run-a-factory-program) or [check and advance a release](#check-and-advance-a-release).
 - [Verify your first job](#verify-your-first-job) or [generate a tested worker](#generate-a-tested-worker).
 - [Inspect a repository](#inspect-a-repository-before-building), [generate regression tests](#guard-a-change-with-regression-tests), [schedule jobs](#schedule-work-across-devices) or [promote a worker](#promote-and-roll-back-a-worker).
@@ -207,7 +208,7 @@ python3 -B -c 'import json,os; print(json.dumps(dict(repo=os.environ["REPO"],rev
   python3 -B -m examples.factory.project survey
 ```
 
-A resident agent sends `factory.prepare` with the same JSON text and reads `factory.status` using the same name. Multiple builders require an explicit `build` choice. Use `subdir` for a nested project.
+A resident agent sends `factory.prepare` with the same JSON text and reads `factory.status` using the same name. Multiple builders require an explicit `build` choice. Use `subdir` for a nested project from `preparation.projects`. A skill name is an untrusted hint. Check `preparation.onboarding.matches` for exact owner-approved programs. Recheck the returned program and isolation with `factory.negotiate`.
 
 ### Choose the next step
 
@@ -307,7 +308,7 @@ python3 -B -m examples.factory.program check refunds
 
 ### Submit one objective
 
-This example assumes a builder. The client pins `program_sha256` and sends `factory.objective`. If a pipeline needs changes from you, add `files` keyed by pipeline and editable path. Omit `deploy` for a proposal. To request a release, first check delivery authority and the device health policy.
+This example assumes a builder. When `continuous` is enabled the next change inherits files from the signed active release on the same workflow. Check the [snapshot and budget controls](FACTORY_CONTINUITY.md). The client pins `program_sha256` and sends `factory.objective`. If a pipeline needs changes from you, add `files` keyed by pipeline and editable path. Omit `deploy` for a proposal. To request a release, first check delivery authority and the device health policy.
 
 ```sh
 printf '%s' '{"program":"refunds","goal":"Include negative refunds in totals"}' | python3 -B -m examples.factory.program submit refund-check --isolation container
@@ -347,7 +348,7 @@ printf '%s' '{"program":"refunds","op":"invoke","pipeline":"refunds","input":"50
 
 ### Advance a healthy canary
 
-Ask for `check` first. Use `advance` only for an authorized, healthy candidate. When the owner enables periodic checks the running service can advance it automatically. An explicit `rollback` checks the fallback before restoring it.
+Ask for `check` first. Use `advance` only for an authorized, healthy candidate. When the owner enables periodic checks the running service can advance it automatically. Inspect `traffic.decision` for `collecting`, `soaking` or `ready`. A healthy probe alone cannot satisfy a configured minimum traffic sample. An explicit `rollback` checks the fallback before restoring it.
 
 ```sh
 printf '%s' '{"program":"refunds","op":"check"}' | python3 -B -m examples.factory.program submit probe-refunds --isolation container
@@ -356,6 +357,74 @@ printf '%s' '{"program":"refunds","op":"check"}' | python3 -B -m examples.factor
 > Check the actual output, the active jobs, the candidate percentage and the latest health result. A successful probe applies to the tested cases only.
 
 > Stop if a check fails. Inspect whether the device restored the previous release or blocked invocation. Never direct traffic to an unchecked fallback.
+
+## Run a stateful service
+
+Keep a counter across requests while each worker runs in a fresh sandbox. The device stores the data and accepts calls through the authenticated agent API.
+
+### Check the service contract
+
+Use an approved program with a stable release. This example uses the [counter contract](FACTORY_CONTINUITY.md#run-a-stateful-service). Replace its names and route with the ones returned by `factory.negotiate`. Confirm the approved isolation. Require `rollout_ready` to start or call the service. For status and stop, check `service_control_ready` even if a worker cannot run.
+
+```sh
+python3 -B -m examples.factory.onboard service --program counter --isolation container
+python3 -B -m examples.factory.program check counter
+```
+
+### Start after checking status
+
+Use `factory.rollout` with a fresh operation name and `service-status` first. Only an authorized start can apply pending additive migrations. The device tests the worker and the API before committing the change. Skip the second command when the service is already active.
+
+```sh
+printf '%s' '{"program":"counter","op":"service-status"}' | python3 -B -m examples.factory.program submit inspect-counter --isolation container
+printf '%s' '{"program":"counter","op":"service-start"}' | python3 -B -m examples.factory.program submit start-counter --isolation container
+```
+
+### Read the saved record
+
+Send an approved method, path and key through the same action. The example reads the orders record. A POST can change it and needs authorization for the task. Use `service-stop` to disable requests while retaining records.
+
+```sh
+printf '%s' '{"program":"counter","op":"request","api":{"method":"GET","path":"/total","key":"orders"}}' | python3 -B -m examples.factory.program submit read-orders --isolation container
+```
+
+> Check for completed status, an active service, the approved migration count and the expected output. A worker rollback leaves stored records intact.
+
+> Stop on an unknown route, a failed probe or changed approval. After an uncertain write, read `factory.progress` with the original operation name. Never submit the write under another name.
+
+## Monitor and recover a program
+
+Find out why maintenance paused, how much work the program reserved today and whether an approved repair restored the worker.
+
+### Find the blocked work
+
+Use the same caller that owns the program. Check `factory.schedule` for the most recent operation, `blocked`, `reason` and `next_action`. These reads can diagnose a paused timer.
+
+```sh
+python3 -B -m examples.factory.program schedule refunds --schedule status
+python3 -B -m examples.factory.program history
+```
+
+### Follow recovery
+
+Read `factory.progress` without a target. Inspect the current release, most recent incident and repair name. A failed health check can restore a freshly tested fallback. When the owner has [enabled repair](FACTORY_CONTINUITY.md#measure-a-canary-and-recover), follow the repair operation until it finishes. A validating candidate still needs traffic and health checks. Compare `factory.metrics` reservations with the program limits.
+
+```sh
+python3 -B -m examples.factory.metrics
+python3 -B -m examples.factory.program check refunds
+```
+
+### Resume only within the approved scope
+
+Use `factory.negotiate` to check the isolation and new program identity. After resolving the blocker and confirming authorization, start the approved maintenance cycle. This can dispatch work immediately. Skip this command for observation alone.
+
+```sh
+python3 -B -m examples.factory.program schedule refunds --schedule start
+```
+
+> Check the next scheduled run and the last successful operation. Confirm the active worker and look for a repaired or restored incident.
+
+> Stop if permissions changed, costs exceed the allowance or the repair failed. Report the operation and blocker without copying private inputs. Never start a second repair to bypass the limit.
 
 ## Delegate a fix to a local model
 

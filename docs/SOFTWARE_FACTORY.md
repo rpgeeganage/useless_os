@@ -6,6 +6,7 @@
 
 | You have | What Useless OS does | What you need |
 | --- | --- | --- |
+| An ongoing service | [Continuous delivery](FACTORY_CONTINUITY.md) reuses accepted changes, stores state and measures rollout health. | Request a configured API through `factory.rollout`. A new source or migration needs owner approval. |
 | A goal across projects | [`factory.objective`](FACTORY_AUTONOMY.md) prepares and verifies approved projects as one program. `factory.progress` reports the result. | Check `factory.negotiate` first. Request `factory.rollout` for a checked release, `factory.schedule` for recurring tasks or `factory.metrics` for monitoring. |
 | A repository change or incident | [`factory.execute` or `factory.event`](FACTORY_WORKFLOWS.md) checks changes in fresh sandboxes, applies private cases and signs the passing patch. | An approved device pipeline, proposed files or a configured builder. Events also require a planner. |
 | A small Python goal, tests and expected output | `factory.solve` asks the model to write the worker, checks it in a fresh sandbox and allows one repair. Returns the passing source. | Model configuration plus `inline_python` and `generate_python`. |

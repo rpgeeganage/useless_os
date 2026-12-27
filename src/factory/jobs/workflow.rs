@@ -31,6 +31,12 @@ pub(super) struct Work {
     renames: BTreeMap<String, String>,
     event: Option<String>,
     signal: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    baseline: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    program: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    deadline_ms: Option<u64>,
 }
 
 // Private job state. Never returned by status, discovery or the console.
@@ -61,14 +67,14 @@ struct Agents {
     second_reviewer: Option<String>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Case {
     input: String,
     expect: String,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct Mutation {
     path: String,
@@ -76,7 +82,7 @@ struct Mutation {
     replace: String,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub(super) struct Spec {
     #[serde(default)]
@@ -220,6 +226,18 @@ impl Spec {
     }
     fn attempts(&self) -> u64 {
         self.max_attempts.unwrap_or(1)
+    }
+    pub(super) fn reservation(&self) -> (u64, Option<u32>) {
+        let a = &self.agents;
+        if a.planner.is_none()
+            && a.reviewer.is_none()
+            && a.builder.is_none()
+            && a.second_reviewer.is_none()
+        {
+            (0, Some(0))
+        } else {
+            (self.calls(), self.cost_per_call_micros)
+        }
     }
     fn calls(&self) -> u64 {
         self.max_agent_calls.unwrap_or(4)
@@ -382,6 +400,12 @@ impl Work {
     pub(super) fn parse(action: &str, raw: &str) -> Result<Self, String> {
         let work: Self = serde_json::from_str(raw).map_err(|_| "invalid_workflow_input")?;
         name_of(Some(&work.pipeline))?;
+        if let Some(key) = &work.baseline {
+            name_of(Some(key))?;
+        }
+        if let Some(program) = &work.program {
+            name_of(Some(program))?;
+        }
         let valid = if action == "factory.event" {
             work.event.as_deref().is_some_and(valid_event)
                 && work
@@ -467,6 +491,9 @@ impl Work {
         {
             return Err("workflow_changed".into());
         }
+        if self.baseline.is_some() {
+            job.report["baseline"] = json!(self.baseline);
+        }
         job.report["pipeline"] = json!(self.pipeline);
         job.report["workflow_sha256"] = json!(hash);
         job.report["max_attempts"] = json!(spec.attempts());
@@ -490,7 +517,8 @@ impl Work {
             .candidate
             .as_ref()
             .map(|c| c.expires_ms)
-            .unwrap_or_else(|| super::now() + spec.seconds() * 1000);
+            .unwrap_or_else(|| super::now() + spec.seconds() * 1000)
+            .min(self.deadline_ms.unwrap_or(u64::MAX));
         let calls = job.report["agent_calls"].as_u64().unwrap_or_default();
         let mut run = Run {
             work: self,
@@ -577,7 +605,7 @@ impl Run<'_> {
         self.job.sandbox.clear();
         self.job.save()
     }
-    fn inspect(&mut self) -> Result<Sources, String> {
+    fn inspect(&mut self, base: &Changes, modes: &[String]) -> Result<Sources, String> {
         self.stage("source")?;
         let digest = self
             .spec
@@ -597,7 +625,7 @@ impl Run<'_> {
         self.fresh()?;
         self.stage("inspect")?;
         let env = Workspace::open(self.home, self.dir, &self.job.sandbox, &self.spec.source)?;
-        let snapshot = env.prepare(self.archive, &self.spec.inputs(), &Changes::new(), &[])?;
+        let snapshot = env.prepare(self.archive, &self.spec.inputs(), base, modes)?;
         self.executable = snapshot.executable;
         let inputs = snapshot.files;
         for (name, digest) in &self.spec.pinned_files {
@@ -672,6 +700,11 @@ impl Run<'_> {
         self.stage("holdout")?;
         let env = Workspace::open(self.home, self.dir, &self.job.sandbox, &self.spec.source)?;
         env.prepare(self.archive, &[], changes, &self.executable)?;
+        let env = if let Some(program) = &self.work.program {
+            env.release_inputs(self.dir, program, false)
+        } else {
+            env
+        };
         let mut inventory = env.inventory(false)?;
         self.checkpoint()?;
         env.check("build")?;
@@ -751,7 +784,32 @@ impl Run<'_> {
     }
 
     fn execute(&mut self) -> Result<String, String> {
-        let inputs = self.inspect()?;
+        let mut inherited = Changes::new();
+        let mut modes = vec![];
+        if let Some(parent) = &self.work.baseline {
+            let previous = Job::inspect(&paths::confined_join(
+                self.dir,
+                Path::new(&format!("jobs/{parent}.json")),
+            )?)?;
+            let old = evidence::verified(self.home, &previous)?;
+            evidence::check_publication(self.home, self.bundle, &old)?;
+            if previous.report["workflow_sha256"] != self.job.report["workflow_sha256"]
+                || previous.report["pipeline"] != self.work.pipeline
+                || self.work.source_sha256.is_none()
+                || previous.report["source_sha256"] != json!(self.work.source_sha256)
+            {
+                return Err("baseline_changed".into());
+            }
+            self.spec.validate_candidate(&old.files, &BTreeMap::new())?;
+            inherited = old.files;
+            modes = old.executable;
+        }
+        let original = self.inspect(&inherited, &modes)?;
+        self.executable.extend(modes);
+        self.executable.sort();
+        self.executable.dedup();
+        let mut inputs = original.clone();
+        inputs.extend(inherited.clone());
         let memory = if self.spec.use_memory
             && super::controller::guard(self.home, self.bundle, "factory.memory").is_ok()
         {
@@ -838,7 +896,15 @@ impl Run<'_> {
                 });
                 self.job.save()?;
             }
-            let verified = self.verify(&files);
+            // Artifacts are always self-contained against the approved archive.
+            let mut combined = inherited.clone();
+            combined.extend(files.clone());
+            combined.retain(|path, value| original.get(path) != Some(value));
+            if combined.is_empty() {
+                return Err("empty_change".into());
+            }
+            self.spec.validate_candidate(&combined, &BTreeMap::new())?;
+            let verified = self.verify(&combined);
             // A reviewer call, correction or signature must never be replayed.
             if self.job.candidate.take().is_some() {
                 self.job.save()?;
@@ -873,8 +939,20 @@ impl Run<'_> {
                 Ok(inventory) => {
                     self.stage("attest")?;
                     let change = evidence::Change {
-                        inputs: &inputs,
-                        files: &files,
+                        inputs: &original,
+                        files: &combined,
+                        snapshot: if let Some(program) = &self.work.program {
+                            super::snapshots::store(
+                                self.home,
+                                self.dir,
+                                self.spec,
+                                self.archive,
+                                program,
+                                self.job,
+                            )?
+                        } else {
+                            Value::Null
+                        },
                         executable: &self.executable,
                         inventory,
                     };

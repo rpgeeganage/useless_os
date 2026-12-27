@@ -16,11 +16,16 @@ def request(device, name, body, isolation, timeout):
     if info.get("program") != body["program"] or info.get("isolation") != isolation:
         raise ValueError("program or isolation mismatch")
     digest = info.get("program_sha256", "")
-    if (not info.get("ready") or not digest or not re.fullmatch("[0-9a-f]{64}", digest)
+    ready = info.get("rollout_ready", info.get("ready")) if "op" in body else info.get("ready")
+    if body.get("op") in ("service-stop", "service-status"):
+        ready = info.get("service_control_ready", ready)
+    if (not ready or not digest or not re.fullmatch("[0-9a-f]{64}", digest)
             or body.get("program_sha256", digest) != digest or body.get("isolation", isolation) != isolation):
         raise ValueError("program blocked or changed")
     if (body.get("deploy") or "op" in body) and not info.get("delivery"):
         raise ValueError("delivery unavailable")
+    if body.get("op") in ("request", "service-start", "service-stop", "service-status") and not info.get("service"):
+        raise ValueError("service unavailable")
     if "op" not in body:
         for k, spec in info["pipelines"].items():
             if spec.get("files_required") and not body.get("files", {}).get(k):
@@ -48,19 +53,21 @@ def wait(device, name, result, timeout, program=None):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("list", "check", "submit", "progress", "schedule", "memory"))
+    parser.add_argument("command", choices=("history","list", "check", "submit", "progress", "schedule", "memory"))
     parser.add_argument("target", nargs="?")
     parser.add_argument("--isolation", choices=ISOLATION)
-    parser.add_argument("--schedule", choices=("start", "stop", "status"), default="status")
+    parser.add_argument("--schedule", choices=("start", "stop", "status", "prune"), default="status")
     parser.add_argument("--wait", type=int, default=60)
     args = parser.parse_args()
-    if args.command != "list" and not args.target:
+    if args.command not in ("list", "history") and not args.target:
         parser.error("a target is required")
     if args.command == "submit" and not args.isolation:
         parser.error("repeat the approved isolation")
     device = Device.from_env()
     if args.command == "submit":
         result = request(device, args.target, json.load(sys.stdin), args.isolation, args.wait)
+    elif args.command == "history":
+        result = device.call("factory.progress")
     elif args.command == "progress":
         result = wait(device, args.target, None, args.wait)
     elif args.command == "schedule":

@@ -9,6 +9,7 @@ use std::io::Read;
 pub(super) struct Invocation {
     pub isolation: crate::factory::Isolation,
     change: String,
+    program: String,
     pipeline: String,
     input: String,
     pub expect: Option<String>,
@@ -66,11 +67,9 @@ impl Invocation {
         ] {
             controller::guard(home, bundle, tool)?;
         }
-        managed::validate_job(
-            home,
-            bundle,
-            Some(&workflow::load(home, &self.pipeline)?.0.source),
-        )
+        name_of(Some(&self.program))?;
+        name_of(Some(&self.pipeline))?;
+        Ok(())
     }
     pub(super) fn run(
         &self,
@@ -79,7 +78,6 @@ impl Invocation {
         bundle: &Bundle,
         dir: &Path,
     ) -> Result<String, String> {
-        let (spec, hash) = workflow::load(home, &self.pipeline)?;
         let original = Job::inspect(&paths::confined_join(
             dir,
             Path::new(&format!("jobs/{}.json", self.change)),
@@ -87,16 +85,38 @@ impl Invocation {
         let artifact = evidence::verified(home, &original)?;
         evidence::check_publication(home, bundle, &artifact)?;
         let report = &original.report;
-        if report["pipeline"] != self.pipeline || report["workflow_sha256"] != hash {
+        if report["pipeline"] != self.pipeline || report["isolation"] != json!(self.isolation) {
             return Err("workflow_changed".into());
         }
         job.stage(home, bundle, "factory.build")?;
         let temp = tempfile::tempdir().map_err(error)?;
-        let archive = temp.path().join("source.tar.gz");
-        if report["source_sha256"] != spec.source.snapshot(home, bundle, &archive)? {
-            return Err("source_changed".into());
-        }
+        let hash = report["workflow_sha256"].as_str().ok_or("missing_digest")?;
+        let authorize = || {
+            controller::authorize_replay(home, &self.program, &self.pipeline, hash, self.isolation)
+        };
+        authorize()?;
+        let descriptor = artifact.snapshot()?;
+        let (spec, archive) = if descriptor.is_null() {
+            // Earlier attestations have no saved inputs.
+            let (spec, current) = workflow::load(home, &self.pipeline)?;
+            if current != hash {
+                return Err("workflow_changed".into());
+            }
+            let archive = temp.path().join("source.tar.gz");
+            if report["source_sha256"] != spec.source.snapshot(home, bundle, &archive)? {
+                return Err("source_changed".into());
+            }
+            (spec, archive)
+        } else {
+            snapshots::open(dir, &self.program, &descriptor, &original)?
+        };
+        spec.source.validate_saved(home, bundle)?;
         let env = Workspace::open(home, dir, &job.sandbox, &spec.source)?;
+        let env = if descriptor.is_null() {
+            env
+        } else {
+            env.release_inputs(dir, &self.program, true)
+        };
         env.prepare(&archive, &[], &artifact.files, &artifact.executable)?;
         let worker = report["worker_sha256"].as_str().ok_or("missing_digest")?;
         let build = spec.source.build_name();
@@ -139,10 +159,11 @@ impl Invocation {
         }
         job.note("factory.build", "verified");
         job.stage(home, bundle, "factory.run")?;
-        if workflow::load(home, &self.pipeline)?.1 != hash {
-            return Err("workflow_changed".into());
-        }
+        authorize()?;
+        evidence::check_publication(home, bundle, &artifact)?;
+        let start = Instant::now();
         let output = env.evaluate(&self.input)?;
+        job.report["worker_ms"] = json!(start.elapsed().as_millis() as u64);
         job.note("factory.run", "completed");
         Ok(output)
     }

@@ -40,7 +40,7 @@ pub(super) fn inspect(
     } else {
         serde_json::from_str(raw).map_err(|_| "invalid_onboarding_options")?
     };
-    let program_task = matches!(name, "program" | "rollout");
+    let program_task = matches!(name, "program" | "rollout" | "service" | "maintenance");
     if !program_task && opts.program.is_some() {
         return Err("inapplicable_onboarding_options".into());
     }
@@ -93,7 +93,26 @@ pub(super) fn inspect(
         if check["isolation"] != json!(opts.isolation) {
             return Err("isolation_mismatch".into());
         }
-        if name == "rollout" && check["delivery"] == false {
+        if matches!(name, "rollout" | "service") && opts.program.is_some() {
+            check["ready"] = check["rollout_ready"].clone();
+            check["blocked"] = check["rollout_blocked"].clone();
+        }
+        if name == "maintenance"
+            && opts.program.is_some()
+            && check["maintenance"].as_array().is_none_or(|v| v.is_empty())
+        {
+            check["ready"] = json!(false);
+            if let Some(list) = check["blocked"].as_array_mut() {
+                list.push(json!("maintenance_disabled"));
+            }
+        }
+        if name == "service" && opts.program.is_some() && check["service"].is_null() {
+            check["ready"] = json!(false);
+            if let Some(list) = check["blocked"].as_array_mut() {
+                list.push(json!("service_disabled"));
+            }
+        }
+        if matches!(name, "rollout" | "service") && check["delivery"] == false {
             check["ready"] = json!(false);
             if let Some(list) = check["blocked"].as_array_mut() {
                 list.push(json!("delivery_unavailable"));

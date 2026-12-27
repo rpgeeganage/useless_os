@@ -118,9 +118,34 @@ class Admission(unittest.TestCase):
         self.assertEqual(poll.args[0], "factory.progress")
         self.assertEqual(poll.kwargs["target"], "trial")
 
+    def test_active_snapshot_can_run_while_build_source_is_unavailable(self):
+        info = dict(program="sales", ready=False, rollout_ready=True, delivery=True, program_sha256="a"*64,
+                    isolation="container", pipelines={}, service={"routes":[]})
+        device=Mock()
+        device.call.side_effect=[info,dict(name="read",status="completed",program="sales")]
+        result=program.request(device,"read",dict(program="sales",op="service-status"),"container",0)
+        self.assertEqual(result["status"],"completed")
+        self.assertEqual(device.call.call_args.args[0],"factory.rollout")
+        device.call.side_effect=[info,{**info,"rollout_ready":False}]
+        for body in (dict(program="sales",goal="repair"),dict(program="sales",op="service-start")):
+            with self.assertRaises(ValueError):
+                program.request(device,"blocked",body,"container",0)
+
+    def test_service_control_during_worker_outage(self):
+        info = dict(program="sales", ready=False, rollout_ready=False, delivery=True, program_sha256="b"*64,
+                    isolation="container", service={"routes":[]}, service_control_ready=True)
+        device = Mock()
+        device.call.side_effect = [info, dict(name="stop",status="completed",program="sales"), info,
+                                   {**info, "service_control_ready":False}]
+        result = program.request(device, "stop", dict(program="sales",op="service-stop"), "container", 0)
+        self.assertEqual(result["status"], "completed")
+        for op in ("request", "service-stop"):
+            with self.assertRaises(ValueError):
+                program.request(device, "blocked", dict(program="sales",op=op), "container", 0)
+
     def test_metrics_are_numeric_atomic_and_redacted(self):
         device = Mock()
-        gauges = {"jobs_window": 8, "operations_window": 2, "cache_hit": 1}
+        gauges = {"jobs_window": 8, "operations_window": 2, "cache_hit": 1, "services_last_active": 1}
         device.call.return_value = dict(observed_ms=100, gauges=gauges, name="secret")
         self.assertNotIn("secret", metrics.extract(device, "json"))
         with tempfile.TemporaryDirectory() as tmp:

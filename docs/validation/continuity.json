@@ -1,0 +1,18 @@
+{
+  "checked": "2026-12-27",
+  "environment": "One local Docker host with an offline toolchain and disposable projects",
+  "scripted": true,
+  "independent_trials": 0,
+  "physical_trials": 0,
+  "external_writes": false,
+  "checks": [
+    {
+      "script": "scripts/continuity_smoke.py",
+      "passed": ["exact_program_match", "timer_drift_and_restart", "budget_refusal", "continuous_baseline", "serve_during_build", "stale_promotion_refused", "approved_cross_revision_rollback", "revoked_history_refused", "tamper_refused", "canary_held", "fault_rollback", "one_approved_repair", "promotion_after_samples"]
+    },
+    {
+      "script": "scripts/service_smoke.py",
+      "passed": ["offline_wheel_snapshot", "agent_service_start", "duplicate_write", "recover_committed_receipt", "stop_under_resource_pressure", "read_state", "unknown_route_refused", "failed_health_rollback", "additive_migration", "service_stop"]
+    }
+  ]
+}

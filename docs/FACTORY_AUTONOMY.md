@@ -1,10 +1,10 @@
 # Run a software factory program
 
-[How-to](FACTORY_HOWTOS.md#run-a-factory-program) · [Agent client](../examples/factory/program.py) · [Device skill](../trusted/skills/operate-program/SKILL.md) · [Operations](FACTORY_OPERATIONS.md) · [Validation](VALIDATION.md)
+[Continuous delivery and services](FACTORY_CONTINUITY.md) · [How-to](FACTORY_HOWTOS.md#run-a-factory-program) · [Agent client](../examples/factory/program.py) · [Device skill](../trusted/skills/operate-program/SKILL.md) · [Operations](FACTORY_OPERATIONS.md) · [Validation](VALIDATION.md)
 
 **Experimental on main.** Ask Useless OS to fix a problem across approved projects. One operation prepares the source, obtains changes, verifies them, gathers configured reviews and signs each passing change. When delivery is authorized it can test the workers together and activate them as one release. The device keeps the operation while the caller disconnects. Agents can [read aggregate metrics](FACTORY_OPERATIONS.md#extract-aggregate-metrics) without exporting job contents.
 
-The unit of delivery is an on-demand worker. Each invocation gets a fresh managed sandbox. A release is a caller-scoped selection of verified jobs. This does not install a public endpoint, publish a branch, merge a pull request or provision a host. For a separately approved long-running process see [agent deployment](AGENT_DEPLOYMENT.md).
+The unit of delivery is an on-demand worker. An optional [stateful service](FACTORY_CONTINUITY.md#run-a-stateful-service) stores records and exposes typed routes through the agent API. Each invocation gets a fresh managed sandbox. A release is a caller-scoped selection of verified jobs. This does not install a public endpoint, publish a branch, merge a pull request or provision a host. For a separately approved long-running process see [agent deployment](AGENT_DEPLOYMENT.md).
 
 ## Start as an agent
 
@@ -17,8 +17,8 @@ Pair once using [agent setup](AGENT_SETUP.md). A resident agent can read `operat
 | `factory.progress` | Operation name | Status, stage, timeline, child job IDs, changes and any release or invocation output |
 | `factory.progress` | Omit | Up to 32 recent operations, groups of eight, slowest stage category by total duration and active releases |
 | `factory.memory` | Pipeline | Read the latest eight decisions and outcomes or add a plain text note up to 512 bytes |
-| `factory.schedule` | Program | `start`, `status` or `stop` for the owner-approved maintenance cycle |
-| `factory.rollout` | Fresh operation name | `check`, `advance`, `rollback` or `invoke` the current release |
+| `factory.schedule` | Program | `start`, `status` or `stop` for maintenance. Authorized `prune` for expired unused snapshots |
+| `factory.rollout` | Fresh operation name | `check`, `advance`, `rollback` or `invoke` a release. `service-start`, `service-status`, `request` or `service-stop` for configured services |
 
 Use the approved program name in place of `refunds`. For a builder-equipped project a goal is sufficient. This example requests a verified proposal.
 
@@ -131,9 +131,9 @@ python3 -B -m examples.factory.program schedule refunds --schedule status
 python3 -B -m examples.factory.program schedule refunds --schedule stop
 ```
 
-Keep the Useless OS web service running for timers and restart recovery. A five-second scan checks durable work. Probes run when `probeSeconds` is configured, from 30 seconds to one week. Passing automatic probes advance a canary one step. Manual `check` leaves its percentage in place. A failed output, worker execution or worker digest check triggers a fresh fallback test. A passing fallback restores the previous selection. Without a working fallback, the release is marked failed and invocation is blocked. A transport outage alone cannot authorize a switch. After an explicit rollback the discarded candidate is no longer active.
+Keep the Useless OS web service running for timers and restart recovery. A five-second scan checks durable work. Probes run when `probeSeconds` is configured, from 30 seconds to one week. Automatic probes advance a canary one step after its health and optional [traffic gates](FACTORY_CONTINUITY.md#measure-a-canary-and-recover) pass. Inspect `traffic.decision` for waiting conditions and `incidents` for any approved repair. Manual `check` leaves its percentage in place. A failed output, worker execution or worker digest check triggers a fresh fallback test. A passing fallback restores the previous selection. Without a working fallback, the release is marked failed and invocation is blocked. A transport outage alone cannot authorize a switch. After an explicit rollback the discarded candidate is no longer active.
 
-Maintenance is opt-in per caller. A schedule starts on the next service scan and rotates through up to 12 approved tasks at `intervalSeconds` between one minute and 30 days. Stopping prevents new starts. Use the child job's `factory.cancel` to request cancellation of running work. A policy or program change suspends old timers. Check the updated contract before starting maintenance or validating the release again.
+Maintenance is opt-in per caller. A schedule starts on the next service scan and rotates through up to 12 approved tasks at `intervalSeconds` between one minute and 30 days. Stopping prevents new starts. Use the child job's `factory.cancel` to request cancellation of running work. A policy or program change suspends old timers. Inspect `blocked`, `reason` and `next_action`. A configured `continuous` program inherits the last active files on the same workflow. [Authorize previous workflow digests](FACTORY_CONTINUITY.md#approve-a-rollback-across-revisions) before changing the source. Check the updated contract before starting maintenance or validating the release again.
 
 The journal records the request before dispatch, uses a deterministic job name per step and checks the typed request before reusing any result. It discards the operation request at terminal status. A completed release carries the last applied operation name. Contention gets up to five delayed retries. Only a still-valid saved verification candidate can resume. Uncertain model calls, active jobs and publication are never blindly replayed. Check `factory.progress` for the timeline and the [operator view](GUIDE.md#monitor-the-factory) for cleanup. The queue holds at most 16 pending operations per caller in addition to device job limits.
 

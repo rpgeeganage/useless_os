@@ -51,6 +51,8 @@ In Talk, try “Write report.txt with the result.” For a recognized output nam
 
 ### Monitor the factory
 
+Start with **Delivery health** for programs needing attention. Review paused timers, the recommended next action, sample counts and slow calls, daily reservations, the last reported service status and its timestamp and incident recovery history. This operator panel shows up to 32 program and caller combinations. [Agents read their own records directly](FACTORY_CONTINUITY.md#measure-a-canary-and-recover). Reconfirm authority after settings change.
+
 Open **Program activity** to see [factory programs](FACTORY_AUTONOMY.md), current release health, the canary percentage, recent completion groups and the stage that took the most time. Select a stage to inspect a job still in the recent window. A job can show private case timing, integration counts, mutation detections and shared cache status without showing case data.
 
 When enabled, **Factory health → Download metrics · JSON** saves the displayed operator snapshot. It includes numeric aggregates over up to 64 jobs and 32 operations across callers. It excludes the table rows and their names. Check `observed_ms` on paused or stale views. Paired agents [export their own scoped metrics](FACTORY_HOWTOS.md#export-factory-metrics).
