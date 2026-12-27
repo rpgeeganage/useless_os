@@ -3,6 +3,16 @@
 use super::*;
 use std::collections::BTreeMap;
 
+// Only inside the prepared sandbox. Node's default discovery omits the
+// repository worker contract. Run both so a mixed project cannot hide a
+// failing worker test behind a passing conventional suite.
+const NODE_SUITE: &str = r#"import os, pathlib, subprocess
+cmd = ["node", "--test", "--test-reporter=tap"]
+if pathlib.Path("test_worker.js").is_file():
+    subprocess.run([*cmd, "test_worker.js"], check=True)
+os.execvp("node", cmd)
+"#;
+
 pub(in crate::factory) type Sources = BTreeMap<String, Option<String>>;
 pub(in crate::factory) type Changes = BTreeMap<String, Option<String>>;
 
@@ -244,7 +254,7 @@ impl<'a> Workspace<'a> {
         let mut command = self.project.command("factory.test").to_vec();
         match self.project.build {
             Builder::Python => command = vec!["python3", "-E", "-s", "-c", UNITTEST],
-            Builder::Node => command = vec!["node", "--test", "--test-reporter=tap"],
+            Builder::Node => command = vec!["python3", "-I", "-S", "-c", NODE_SUITE],
             Builder::Go => command.insert(command.len() - 1, "-v"),
             Builder::Rust | Builder::Make => {}
         }

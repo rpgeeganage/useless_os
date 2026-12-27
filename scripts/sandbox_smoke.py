@@ -43,6 +43,12 @@ def validate(root, options):
     project = root / "library"
     project.mkdir()
     (project / "test_total.py").write_text("import unittest\nclass Total(unittest.TestCase):\n def test_sum(self): self.assertEqual(2+2,4)\n")
+    # Keep the worker convention and ordinary Node discovery in the same
+    # project. Require evidence from both in the successful standalone run.
+    node = project / "node"
+    node.mkdir()
+    (node / "test_worker.js").write_text("require('node:test')('worker-case',()=>{})")
+    (node / "library.test.js").write_text("require('node:test')('library-case',()=>{})")
     revision = stage(project, factory, "example")
     enrolled = subprocess.check_output(
         [*binary, 'enroll', 'builder', 'observer'], text=True,
@@ -127,6 +133,10 @@ exec {shlex.quote(docker)} "$@"
         assert report["test_only"] and report["output"] == "passed"
         assert not {"factory.install", "factory.run", "factory.remove"} & {s["action"] for s in report["steps"]}
         print("Library tested without a worker or install", flush=True)
+        request["source"].update(build="node", subdir="node")
+        suite = good(run(client, "node-suites", request, 160))
+        assert "worker-case" in suite["tests"] and "library-case" in suite["tests"], suite
+        print("Standalone Node worker and library tests both executed", flush=True)
         failure = run(client, "invalid", dict(language="node", code="console.log(42)", tests="throw Error('failed')"), 120)
         assert not failure.get("provision_retries")
         assert failure["status"] == "failed" and failure["cleanup"] == "clear"

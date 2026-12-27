@@ -34,7 +34,7 @@ Use `input` for stdin and `expect` for the expected stdout. A successful transpo
 
 Use `factory.onboard` with target `build` and options `{"test_only":true,"isolation":"container"}`. Use `factory.submit` with `test_only` set to true and a [pinned source](SOFTWARE_FACTORY.md). Include the approved repository, full revision, selected backend, builder and optional subdirectory or archive digest. Omit `task` and `expect`. The paired client can fill in the selected backend.
 
-The job prepares the approved archive and dependencies, then runs the project's test target without installing or invoking a worker. It needs build and test permission. Python discovers unit tests even for a library without `worker.py`. Node uses test discovery. Rust and Go use offline tests. Make runs the project's `test` target, whose own recipe defines success. No worker executable is required. Inspect `source_sha256`, `tests`, `test_only=true`, `output=passed` and verified cleanup. A successful test target is evidence for the selected tests only.
+The job prepares the approved archive and dependencies, then runs the project's test target without installing or invoking a worker. It needs build and test permission. Python discovers unit tests even for a library without `worker.py`. Node runs `test_worker.js` when present as well as standard Node test discovery. Rust and Go use offline tests. Make runs the project's `test` target, whose own recipe defines success. No worker executable is required. Inspect `source_sha256`, `tests`, `test_only=true`, `output=passed` and verified cleanup. A successful test target is evidence for the selected tests only.
 
 ## Reuse a workspace intentionally
 
