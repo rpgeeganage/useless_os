@@ -15,6 +15,16 @@ struct Options {
     program: Option<String>,
     pipeline: Option<String>,
     event: Option<String>,
+    language: Option<String>,
+    #[serde(default)]
+    test_only: bool,
+    #[serde(default)]
+    session: bool,
+    candidates: Option<Vec<Isolation>>,
+    #[serde(default)]
+    min_ram_mib: u64,
+    #[serde(default)]
+    min_free_mib: u64,
 }
 
 fn inference_ready(home: &Home, bundle: &Bundle) -> bool {
@@ -35,11 +45,63 @@ pub(super) fn inspect(
     let name = target.unwrap_or("first-run");
     let tasks: Value = serde_json::from_str(include_str!("../tasks.json")).map_err(super::error)?;
     let task = tasks.get(name).ok_or("unknown_factory_task")?;
-    let opts: Options = if raw.is_empty() {
+    let mut opts: Options = if raw.is_empty() {
         Options::default()
     } else {
         serde_json::from_str(raw).map_err(|_| "invalid_onboarding_options")?
     };
+    if let Some(choices) = opts.candidates.take() {
+        // Selection is advisory and read-only. A pinned request cannot also
+        // request alternatives. Never derive a fallback from the default.
+        if choices.is_empty()
+            || choices.len() > 4
+            || choices
+                .iter()
+                .enumerate()
+                .any(|(i, c)| *c == Isolation::Managed || choices[..i].contains(c))
+            || serde_json::from_str::<Value>(raw)
+                .map_err(super::error)?
+                .get("isolation")
+                .is_some()
+            || !matches!(
+                task["onboard_scope"].as_str(),
+                Some("runtime" | "pipeline" | "incident")
+            )
+        {
+            return Err("invalid_isolation_candidates".into());
+        }
+        let mut checked = Vec::new();
+        let mut result = None;
+        for choice in choices {
+            opts.isolation = choice;
+            let report = check(original, bundle, dir, name, task, &opts)?;
+            checked.push(
+                json!({"isolation":choice,"ready":report["ready"],"blocked":report["blocked"]}),
+            );
+            let ready = report["ready"] == true;
+            result = Some(report);
+            if ready {
+                break;
+            }
+        }
+        let mut report = result.ok_or("invalid_isolation_candidates")?;
+        report["checked"] = json!(checked);
+        if report["ready"] != true {
+            report["next"] = json!("No eligible candidate. Stop without submitting.");
+        }
+        return Ok(report);
+    }
+    check(original, bundle, dir, name, task, &opts)
+}
+
+fn check(
+    original: &Home,
+    bundle: &Bundle,
+    dir: &Path,
+    name: &str,
+    task: &Value,
+    opts: &Options,
+) -> Result<Value, String> {
     // The website and offline clients read the same option groups. This is
     // the device's compiled catalog, never a scope supplied by the caller.
     let scope = task["onboard_scope"]
@@ -52,6 +114,19 @@ pub(super) fn inspect(
         "caller" => (false, false, false),
         _ => return Err("invalid_factory_tasks".into()),
     };
+    if opts.language.as_ref().is_some_and(|s| {
+        name != "sandbox" || !matches!(s.as_str(), "node" | "go" | "rust" | "python")
+    }) {
+        return Err("invalid_inline_language".into());
+    }
+    if (opts.session && name != "sandbox")
+        || ((program_task || !execution) && (opts.min_ram_mib > 0 || opts.min_free_mib > 0))
+    {
+        return Err("inapplicable_onboarding_options".into());
+    }
+    if opts.test_only && name != "build" {
+        return Err("inapplicable_onboarding_options".into());
+    }
     if !program_task && opts.program.is_some() {
         return Err("inapplicable_onboarding_options".into());
     }
@@ -163,8 +238,24 @@ pub(super) fn inspect(
         if runtime["jobs_eligible"] != true {
             blocked.push("jobs_unavailable");
         }
+        if opts.session && runtime["sessions"] != true {
+            blocked.push("sessions_disabled")
+        }
+        let available = crate::capacity::current(home);
+        if available.ram_kb / 1024 < opts.min_ram_mib
+            || available.disk_free_bytes / 1024 / 1024 < opts.min_free_mib
+        {
+            blocked.push("insufficient_capacity");
+        }
         if runtime["status"] == "connected" {
-            if matches!(
+            if let Some(lang) = opts.language.as_deref().filter(|s| *s != "python") {
+                if !runtime["inline_languages"]
+                    .as_array()
+                    .is_some_and(|arr| arr.iter().any(|v| v == lang))
+                {
+                    blocked.push("inline_language_disabled");
+                }
+            } else if matches!(
                 name,
                 "first-run" | "sandbox" | "delivery" | "isolation" | "solve"
             ) && runtime["inline_python"] != true
@@ -193,9 +284,12 @@ pub(super) fn inspect(
                 internal.push("factory.build");
             }
             if project || name == "build" {
-                internal.extend(["factory.build", "factory.test", "factory.run"]);
+                internal.extend(["factory.build", "factory.test"]);
+                if !opts.test_only {
+                    internal.push("factory.run");
+                }
             }
-            if name == "build" {
+            if name == "build" && !opts.test_only {
                 internal.extend(["factory.install", "factory.remove"]);
             }
             if name == "solve" {
@@ -285,6 +379,8 @@ pub(super) fn inspect(
         "inputs":task["inputs"],"actions":task["actions"],"next":next,"native_fallback":false});
     if execution && has("sandbox.status") {
         let c = crate::capacity::current(home);
+        result["sessions"] = runtime["sessions"].clone();
+        result["inline_languages"] = runtime["inline_languages"].clone();
         result["tier"] = json!(c.tier);
         result["resources"] = json!({"cpu":c.cpu_count,"ram_mib":c.ram_kb/1024,"free_mib":c.disk_free_bytes/(1024*1024)});
         result["parallel_jobs"] = runtime["parallel_jobs"].clone();

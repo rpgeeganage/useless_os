@@ -68,17 +68,23 @@ For a resident agent, use the [sandbox example](#run-code-in-a-sandbox) in the s
 
 ## Run code in a sandbox
 
-Give the computer a short program and the answer you expect. The device creates a fresh sandbox, runs the code and removes the environment.
+Run Python, Node.js, Go or Rust with tests and expected output. A fresh sandbox is the default. A bounded session can keep working files across related jobs.
 
 ### Check the device
 
-The maintainer needs a [prepared runtime](OPENSHELL.md#prepare-the-device), permission for `sandbox.run` and explicit `inline_python` opt-in. Use A2A for a resident request. Send this as one turn.
+For this Python example the maintainer needs a [prepared runtime](OPENSHELL.md#prepare-the-device), permission for `sandbox.run` and explicit `inline_python` opt-in. Use A2A for a resident request. Send this as one turn.
 
 ```text
 do sandbox.status
 ```
 
 Look for `connected`, `jobs_eligible` and `inline_python`. The last two must be true. No model is needed for an explicit tool request.
+
+For [other languages and reusable sessions](SANDBOX_JOBS.md), ask `factory.onboard` for the language and desired isolation. A caller that accepts several routes can supply ordered candidates. Pin the selected isolation on submission. For example, check Node.js on a container before running the next example.
+
+```text
+do factory.onboard sandbox {"language":"node","isolation":"container"}
+```
 
 ### Choose one caller
 
@@ -95,11 +101,17 @@ printf '%s\n' '{"python":"print(6 * 7)","expect":"42"}' |
   python3 -B examples/factory/submit.py answer-demo
 ```
 
+For an approved Node.js runtime, a resident agent can send this separate job instead of the Python example.
+
+```text
+do sandbox.run add-node {"language":"node","code":"console.log(6 * 7)","tests":"require('node:test')('multiply',()=>require('node:assert').equal(6*7,42))","expect":"42","isolation":"container"}
+```
+
 ### Check the answer
 
 Starting with a goal instead of code? With a model and `generate_python` enabled, [ask for an implementation](SOFTWARE_FACTORY.md#ask-for-an-implementation) using `factory.solve`, tests and expected output.
 
-For a resident request, ask for the report in a new turn. For the paired client, read its final JSON. Use a new name if you change the program.
+For a resident request, ask for the report in a new turn using the original job name (`add-node` for Node.js). For the paired client, read its final JSON. Use a new name if you change the program.
 
 ```text
 do factory.status answer-demo
@@ -284,7 +296,7 @@ python3 -B scripts/language_smoke.py --image useless-tools:local --evidence
 
 ### Submit your project
 
-On a paired device, use a [staged source](OPENSHELL.md#public-and-local-sources) allowed by the operator. This example assumes the same archive layout as the test. Set `REVISION` to the full pinned revision and use a fresh job name. The client reads the backend from the device.
+On a paired device, use a [staged source](OPENSHELL.md#public-and-local-sources) allowed by the operator. For [tests without installation](SANDBOX_JOBS.md#test-an-approved-project-without-an-installation), set `test_only` to true at preflight and submission and omit `task` and `expect`. This example assumes the same archive layout as the test. Set `REVISION` to the full pinned revision and use a fresh job name. The client reads the backend from the device.
 
 ```sh
 python3 -B examples/factory/submit.py totals-go <<JSON
@@ -832,6 +844,8 @@ python3 -B -m examples.factory.onboard metrics
 ```
 
 ### Extract a snapshot
+
+Compare [sandbox performance](SANDBOX_JOBS.md#compare-recent-jobs) through `factory.jobs` under `analytics.runtimes`. Use sample counts alongside queue time, execution time, CPU and peak memory. Missing counters are unknown.
 
 Call `factory.metrics` without arguments. Store the JSON only in an approved location. The sample time is in Unix milliseconds. Each caller window contains at most 32 recent jobs and 32 recent operations.
 

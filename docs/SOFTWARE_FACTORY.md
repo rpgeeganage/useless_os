@@ -2,7 +2,7 @@
 
 [Home](../README.md) · [Step-by-step how-tos](FACTORY_HOWTOS.md) · [Discovery](DEBIAN_AGENT_API.md) · [Agent skill](../skills/software-factory/SKILL.md) · [Limits](LIMITS.md#isolation-between-agents)
 
-**Experimental on main.** A resident or paired agent can hand off one job and leave. Useless OS starts a fresh sandbox on the configured runtime, runs the work, checks the result and removes the temporary environment. The caller can reconnect for the report. A maintainer prepares the [Docker, OpenShell, gVisor or Kata runtime and policy](OPENSHELL.md#prepare-the-device) once. There is no approval prompt on each permitted run.
+**Experimental on main.** A resident or paired agent can hand off one job and leave. By default Useless OS starts a fresh sandbox on the configured runtime, runs the work, checks the result and removes the temporary environment. The caller can reconnect for the report. A maintainer prepares the [Docker, OpenShell, gVisor or Kata runtime and policy](OPENSHELL.md#prepare-the-device) once. There is no approval prompt on each permitted run.
 
 | You have | What Useless OS does | What you need |
 | --- | --- | --- |
@@ -11,7 +11,8 @@
 | A goal across projects | [`factory.objective`](FACTORY_AUTONOMY.md) prepares and verifies approved projects as one program. `factory.progress` reports the result. | Check `factory.negotiate` first. Request `factory.rollout` for a checked release, `factory.schedule` for recurring tasks or `factory.metrics` for monitoring. |
 | A repository change or incident | [`factory.execute` or `factory.event`](FACTORY_WORKFLOWS.md) checks changes in fresh sandboxes, applies private cases and signs the passing patch. | An approved device pipeline, proposed files or a configured builder. Events also require a planner. |
 | A small Python goal, tests and expected output | `factory.solve` asks the model to write the worker, checks it in a fresh sandbox and allows one repair. Returns the passing source. | Model configuration plus `inline_python` and `generate_python`. |
-| Python code | `sandbox.run` creates a fresh sandbox, runs optional unit tests, executes the code and captures its output. | The device must explicitly enable `inline_python`. |
+| Supplied Python, Node.js, Go or Rust | [`sandbox.run`](SANDBOX_JOBS.md) checks optional tests and expected output. A bounded session can retain working files when requested. | Explicit permission per language and a prepared runtime. Sessions require separate opt-in. |
+| A project's tests | `factory.submit` with `test_only=true` prepares the source and checks the test suite without installation or invocation. | A pinned approved source and an offline test toolchain. |
 | A `SKILL.md` file | Saves the instructions for your enrollment. Uses them as user context when you delegate a task. | A configured model for reasoning. The development stub only echoes the prompt. |
 | Source to build | [Create a sandbox, build, test and install](OPENSHELL.md) a Python, Make, Rust, Go or Node.js worker. Run the task inside the same sandbox. | An approved public GitHub repository or local archive, a pinned revision and a configured sandbox runtime. |
 | A prebuilt worker | Finds a reviewed worker in this device’s catalog. Runs the selected native executable or invokes the configured OpenShell worker. | One matching device approval. Direct workers can run on Core without a resident model. |

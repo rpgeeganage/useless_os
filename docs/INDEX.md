@@ -6,7 +6,7 @@
 
 [Home](../README.md) · [Quickstart](../README.md#quickstart) · [Current status](CURRENT_STATUS.md) · [Debian agent API](DEBIAN_AGENT_API.md) · [Agent deployment](AGENT_DEPLOYMENT.md) · [OpenClaw example](OPENCLAW.md) · [Evaluation guide](EVALUATION.md) · [Recorded results](RELEASE_READINESS.md)
 
-[Agent handoff](AGENT_HANDOFF.md) · [For agents](https://useless-os.github.io/agents/) · [JSON directory](https://useless-os.github.io/agents/index.json) · [Markdown guide list](https://useless-os.github.io/llms.txt)
+[Agent handoff](AGENT_HANDOFF.md) · [Sandbox jobs](SANDBOX_JOBS.md) · [For agents](https://useless-os.github.io/agents/) · [JSON directory](https://useless-os.github.io/agents/index.json) · [Markdown guide list](https://useless-os.github.io/llms.txt)
 
 ## What is Useless OS?
 

@@ -1,4 +1,4 @@
-//! Each execution attempt owns a fresh managed sandbox. Job records live
+//! Each attempt owns a fresh sandbox unless explicitly joining a bounded inline session. Job records live
 //! under the caller's registration directory, outside the writable workspace.
 //! Only opt-in workflow candidates survive interruption for explicit re-verification.
 mod analytics;
@@ -35,8 +35,11 @@ struct Submission {
     #[serde(default, skip_serializing_if = "crate::factory::Isolation::is_default")]
     pub(super) isolation: crate::factory::Isolation,
     source: managed::Project,
+    #[serde(default)]
     task: String,
     expect: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    test_only: bool,
 }
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -44,6 +47,8 @@ pub(super) struct Python {
     #[serde(default, skip_serializing_if = "crate::factory::Isolation::is_default")]
     pub(super) isolation: crate::factory::Isolation,
     pub python: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) session: Option<managed::session::Session>,
     #[serde(default)]
     pub input: String,
     pub tests: Option<String>,
@@ -56,7 +61,7 @@ enum Request {
     Solve(Goal),
     Prepare(managed::Inspection),
     Project(Submission),
-    Python(Python),
+    Python(managed::Inline),
 }
 impl Request {
     fn parse(action: &str, text: &str) -> Result<Self, String> {
@@ -74,16 +79,20 @@ impl Request {
             "factory.submit" => {
                 let req: Submission = serde_json::from_str(text)
                     .map_err(|_| "provide source, task and optional expect")?;
-                if req.task.trim().is_empty() {
+                if req.test_only && (!req.task.is_empty() || req.expect.is_some()) {
+                    return Err("test_only_has_no_worker_input".into());
+                }
+                if !req.test_only && req.task.trim().is_empty() {
                     return Err("task_required".into());
                 }
                 Ok(Self::Project(req))
             }
             "sandbox.run" => {
-                let req: Python = serde_json::from_str(text)
-                    .map_err(|_| "provide python and optional input, tests and expect")?;
-                if req.python.trim().is_empty()
-                    || req.tests.as_ref().is_some_and(|t| t.trim().is_empty())
+                let req: managed::Inline = serde_json::from_str(text).map_err(|_| {
+                    "provide python or language and code, with optional input, tests and expect"
+                })?;
+                if req.source().trim().is_empty()
+                    || req.tests().is_some_and(|t| t.trim().is_empty())
                 {
                     return Err("empty_python_source".into());
                 }
@@ -92,12 +101,19 @@ impl Request {
             _ => Err("unknown_job_action".into()),
         }
     }
+    fn session(&self) -> Option<&managed::session::Session> {
+        if let Self::Python(p) = self {
+            p.session()
+        } else {
+            None
+        }
+    }
     fn isolation(&self) -> crate::factory::Isolation {
         match self {
             Self::Replay(r) => r.isolation,
             Self::Workflow(work) => work.isolation,
             Self::Solve(goal) => goal.isolation,
-            Self::Python(code) => code.isolation,
+            Self::Python(code) => code.isolation(),
             Self::Prepare(req) => req.isolation,
             Self::Project(project) => project.isolation,
         }
@@ -126,6 +142,8 @@ impl Request {
         }
         if matches!(self, Self::Prepare(_)) {
             required.push("factory.build");
+        } else if matches!(self,Self::Project(job) if job.test_only) {
+            required.extend(["factory.build", "factory.test"]);
         } else if source.is_some() {
             required.extend([
                 "factory.build",
@@ -144,6 +162,9 @@ impl Request {
         if matches!(self, Self::Solve(_)) {
             Goal::ready(home, bundle)?;
         }
+        if let Self::Python(code) = self {
+            return code.validate(home);
+        }
         managed::validate_job(home, bundle, source)
     }
     fn expected(&self) -> Option<&str> {
@@ -152,8 +173,9 @@ impl Request {
             Self::Prepare(_) => Some("ready"),
             Self::Workflow(_) => Some("verified"),
             Self::Solve(g) => Some(&g.expect),
+            Self::Project(p) if p.test_only => Some("passed"),
             Self::Project(p) => p.expect.as_deref(),
-            Self::Python(p) => p.expect.as_deref(),
+            Self::Python(p) => p.expected(),
         }
     }
 }
@@ -163,11 +185,23 @@ pub(super) fn reserved(name: &str) -> bool {
         .is_some_and(|id| id.len() == 16 && id.bytes().all(|b| b.is_ascii_hexdigit()))
 }
 
+fn retryable_start(reason: &str) -> bool {
+    matches!(
+        reason,
+        "docker_unavailable"
+            | "gateway_unavailable"
+            | "provisioning_failed"
+            | "provisioning_timeout"
+            | "sandbox_not_ready"
+            | "sandbox_missing"
+    )
+}
+
 fn matches_output(output: &str, expected: &str) -> bool {
     output.trim_end_matches(['\r', '\n']) == expected
 }
 
-fn now() -> u64 {
+pub(super) fn now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
@@ -283,6 +317,21 @@ impl Job {
                 }
             }
         }
+        if job.report["cleanup"] == "retained" {
+            let dir = path
+                .parent()
+                .and_then(Path::parent)
+                .ok_or("missing job directory")?;
+            if reserved(&job.sandbox)
+                && !dir
+                    .join(format!("{}.box", job.sandbox))
+                    .try_exists()
+                    .map_err(error)?
+            {
+                job.report["cleanup"] = json!("clear");
+                job.report["session"] = Value::Null;
+            }
+        }
         Ok(job)
     }
     fn recoverable(&self) -> bool {
@@ -349,6 +398,10 @@ impl Job {
             "build_cache",
             "review_votes",
             "attempt",
+            "provision_retries",
+            "resource_samples",
+            "language",
+            "test_only",
             "max_attempts",
             "verification",
             "telemetry",
@@ -477,7 +530,12 @@ impl Job {
             let worker = goal.generate(home, bundle, previous)?;
             self.note("factory.solve", "generated");
             let source = worker.python.clone();
-            let result = self.perform(home, bundle, dir, &Request::Python(worker));
+            let result = self.perform(
+                home,
+                bundle,
+                dir,
+                &Request::Python(managed::Inline::Python(worker)),
+            );
             let reason = match &result {
                 Ok(output) if matches_output(output, &goal.expect) => {
                     self.report["solution"] = json!(source);
@@ -500,14 +558,63 @@ impl Job {
             if attempt == 2 {
                 return result;
             }
-            // Never repair in a modified environment or retry a provisioning
-            // error. Stop if we could not confirm removal of the first box.
+            // Never repair in a modified environment. Stop if we could not confirm removal of the first box.
             self.cleanup(home, bundle, dir)?;
             self.sandbox.clear();
             self.report["tests"] = Value::Null;
             retry = Some((source, reason));
         }
         Err("attempt_limit".into())
+    }
+
+    // Recovery ends at the point where source can enter the workspace.
+    // A worker error or a lost execution reply can never trigger replay.
+    fn provision(
+        &mut self,
+        home: &Home,
+        bundle: &Bundle,
+        dir: &Path,
+        session: Option<&managed::session::Session>,
+    ) -> Result<(), String> {
+        loop {
+            let alias = caller::new_id("uos-job");
+            if ["json", "box"]
+                .iter()
+                .any(|ext| dir.join(format!("{alias}.{ext}")).exists())
+            {
+                return Err("sandbox_name_conflict".into());
+            }
+            self.sandbox = alias;
+            self.stage(home, bundle, "sandbox.create")?;
+            let created = if let Some(session) = session {
+                session.open(home, dir, &self.sandbox, &self.profile)
+            } else {
+                managed::create_for_job(home, dir, &self.sandbox, &self.profile)
+            };
+            let state = match &created {
+                Ok(row) => row["status"]
+                    .as_str()
+                    .unwrap_or("sandbox_provisioning_failed"),
+                Err(reason) => reason.as_str(),
+            };
+            self.note("sandbox.create", state);
+            if state == "created" {
+                return Ok(());
+            }
+            if session.is_some()
+                || !self.report["provision_retries"].is_null()
+                || !retryable_start(state)
+            {
+                return Err(state.to_owned());
+            }
+            self.report["provision_retries"] = json!(1);
+            self.save()?;
+            self.cleanup(home, bundle, dir)?;
+            self.sandbox.clear();
+            self.save()?;
+            thread::sleep(Duration::from_millis(300));
+            self.checkpoint(home, bundle)?;
+        }
     }
 
     fn perform(
@@ -517,27 +624,12 @@ impl Job {
         dir: &Path,
         req: &Request,
     ) -> Result<String, String> {
-        // Allocate under the global lock. A job interrupted before allocation
-        // has nothing to reconcile. Keep aliases private from manual mutations.
-        let alias = caller::new_id("uos-job");
-        if ["json", "box"]
-            .iter()
-            .any(|ext| dir.join(format!("{alias}.{ext}")).exists())
-        {
-            return Err("sandbox_name_conflict".into());
-        }
-        self.sandbox = alias;
-        self.stage(home, bundle, "sandbox.create")?;
-        let result = managed::create_for_job(home, dir, &self.sandbox, &self.profile)?;
-        self.note(
-            "sandbox.create",
-            result["status"].as_str().unwrap_or("failed"),
-        );
-        if result["status"] != "created" {
-            return Err(result["status"]
-                .as_str()
-                .unwrap_or("sandbox_provisioning_failed")
-                .to_string());
+        if let Some(session @ managed::session::Session::Attach { .. }) = req.session() {
+            self.stage(home, bundle, "sandbox.run")?;
+            self.sandbox = session.attach(home, dir, &self.profile)?;
+            self.note("session.attach", "ready");
+        } else {
+            self.provision(home, bundle, dir, req.session())?;
         }
         match req {
             Request::Workflow(_) | Request::Solve(_) => Err("generated_worker_required".into()),
@@ -555,6 +647,22 @@ impl Job {
                 } else {
                     Err("preparation_blocked".into())
                 }
+            }
+            Request::Project(p) if p.test_only => {
+                self.report["test_only"] = json!(true);
+                self.stage(home, bundle, "factory.build")?;
+                let temp = tempfile::tempdir().map_err(error)?;
+                let archive = temp.path().join("source.tar.gz");
+                self.report["source_sha256"] = json!(p.source.snapshot(home, bundle, &archive)?);
+                let workspace =
+                    managed::workspace::Workspace::open(home, dir, &self.sandbox, &p.source)?;
+                workspace.prepare(&archive, &[], &Default::default(), &[])?;
+                self.note("factory.build", "prepared");
+                self.stage(home, bundle, "factory.test")?;
+                let output = workspace.test_only()?;
+                self.report["tests"] = json!(output);
+                self.note("factory.test", "passed");
+                Ok("passed".into())
             }
             Request::Project(p) => {
                 let source = serde_json::to_string(&p.source).map_err(error)?;
@@ -587,15 +695,17 @@ impl Job {
             }
             Request::Python(p) => {
                 self.report["source_sha256"] =
-                    json!(hex::encode(Sha256::digest(p.python.as_bytes())));
-                for stage in ["upload", "test", "run"] {
-                    if stage == "test" && p.tests.is_none() {
+                    json!(hex::encode(Sha256::digest(p.source().as_bytes())));
+                self.report["language"] = p.language();
+                for stage in ["upload", "test", "build", "run"] {
+                    if stage == "test" && p.tests().is_none() || stage == "build" && !p.compiled() {
                         continue;
                     }
                     self.stage(home, bundle, "sandbox.run")?;
                     self.report["stage"] = json!(stage);
                     self.save()?;
-                    let output = managed::python(home, dir, &self.sandbox, stage, p)
+                    let output = p
+                        .execute(home, dir, &self.sandbox, stage)
                         .inspect_err(|_| self.note(stage, "failed"))?;
                     self.note(stage, "passed");
                     if stage == "test" {
@@ -605,7 +715,7 @@ impl Job {
                         return Ok(output);
                     }
                 }
-                Err("missing_python_result".into())
+                Err("missing_inline_result".into())
             }
         }
     }
@@ -626,12 +736,43 @@ impl Job {
             self.note("factory.remove", "removed");
             self.report["stage_started_ms"] = json!(now());
         }
+        if self.report["status"] == "running" && !self.cancelled() {
+            if let Some(sample) = managed::resources(dir, &self.sandbox) {
+                if self.report["resource_samples"].is_null() {
+                    self.report["resource_samples"] = json!([]);
+                }
+                if let Some(samples) = self.report["resource_samples"].as_array_mut() {
+                    samples.push(sample);
+                }
+            }
+        }
         for _ in 0..5 {
             if !dir.join(format!("{}.box", self.sandbox)).exists() {
                 return Ok(());
             }
-            let result =
-                managed::execute(home, bundle, dir, "sandbox.remove", Some(&self.sandbox), "")?;
+            let result = match managed::execute(
+                home,
+                bundle,
+                dir,
+                "sandbox.remove",
+                Some(&self.sandbox),
+                "",
+            ) {
+                Ok(value) => value,
+                Err(e)
+                    if matches!(
+                        e.as_str(),
+                        "docker_unavailable"
+                            | "gateway_unavailable"
+                            | "sandbox_lookup_failed"
+                            | "sandbox_delete_failed"
+                    ) =>
+                {
+                    thread::sleep(Duration::from_millis(500));
+                    continue;
+                }
+                Err(e) => return Err(e),
+            };
             if result["status"] == "removed" {
                 self.note("sandbox.remove", "removed");
                 return Ok(());
@@ -705,6 +846,9 @@ impl Job {
             }
             thread::sleep(Duration::from_millis(100));
         };
+        if !matches!(req, Request::Replay(_)) {
+            managed::session::reap(dir)
+        }
         let result = req.validate(home, bundle).and_then(|_| {
             if self.report["backend"] != json!(managed::backend(home)?) {
                 return Err("backend_mismatch".into());
@@ -732,11 +876,29 @@ impl Job {
         self.report["cleanup"] = json!("in_progress");
         // A failed progress write must never suppress cleanup.
         let _ = self.save();
-        match self.cleanup(home, bundle, dir) {
-            Ok(()) => self.report["cleanup"] = json!("clear"),
-            Err(err) => {
-                self.report["cleanup"] = json!("pending");
-                self.report["cleanup_error"] = json!(err);
+        let keep = req.session().is_some()
+            && result.as_ref().is_ok_and(|out| {
+                req.expected()
+                    .is_none_or(|expected| matches_output(out, expected))
+            })
+            && self.checkpoint(home, bundle).is_ok();
+        let retained = if keep {
+            managed::session::retain(home, dir, &self.sandbox)
+                .ok()
+                .flatten()
+        } else {
+            None
+        };
+        if let Some(session) = retained {
+            self.report["session"] = session;
+            self.report["cleanup"] = json!("retained");
+        } else {
+            match self.cleanup(home, bundle, dir) {
+                Ok(()) => self.report["cleanup"] = json!("clear"),
+                Err(err) => {
+                    self.report["cleanup"] = json!("pending");
+                    self.report["cleanup_error"] = json!(err);
+                }
             }
         }
         self.report["stage"] = last_stage;
@@ -847,6 +1009,18 @@ pub(super) fn execute(
         return Ok(job.report);
     }
     if action == "factory.cancel" {
+        if text == "session" {
+            let _guard = lease(&home.root.join("factory.lock"))?.ok_or("factory_busy")?;
+            let mut job = Job::read(&path)?;
+            if job.report["cleanup"] != "retained" || job.report["session"]["id"] != job.sandbox {
+                return Err("session_missing".into());
+            }
+            job.cleanup(home, bundle, dir)?;
+            job.report["cleanup"] = json!("clear");
+            job.report["session"] = Value::Null;
+            job.save()?;
+            return Ok(job.report);
+        }
         if text == "objective" {
             return controller::cancel(home, bundle, dir, name);
         }
@@ -1035,6 +1209,57 @@ mod tests {
         .is_err());
     }
 
+    #[test]
+    fn inline_contracts_are_closed_and_fingerprinted() {
+        for lang in ["node", "rust", "go"] {
+            let body = json!({"language":lang,"code":"example","tests":"suite","expect":"42"});
+            let first = Request::parse("sandbox.run", &body.to_string()).unwrap();
+            assert_eq!(first.expected(), Some("42"));
+            let mut changed = body.clone();
+            changed["tests"] = json!("other");
+            assert_ne!(
+                first.fingerprint().unwrap(),
+                Request::parse("sandbox.run", &changed.to_string())
+                    .unwrap()
+                    .fingerprint()
+                    .unwrap()
+            );
+        }
+        for request in [
+            json!({"language":"bash","code":"example"}),
+            json!({"language":"rust","python":"example"}),
+            json!({"language":"go","code":"example","command":"worker"}),
+            json!({"language":"node","code":"example","python":"example"}),
+            json!({"python":"pass","session":{"id":"foo","max_runs":3,"ttl_seconds":55}}),
+            json!({"code":"example","language":"node","tests":" "}),
+        ] {
+            assert!(Request::parse("sandbox.run", &request.to_string()).is_err());
+        }
+    }
+    #[test]
+    fn test_only_excludes_worker_execution() {
+        let mut body = json!({"source":{"repo":"local:logs","revision":"rev","backend":"docker","build":"python"},"test_only":true});
+        assert_eq!(
+            Request::parse("factory.submit", &body.to_string())
+                .unwrap()
+                .expected(),
+            Some("passed")
+        );
+        body["task"] = json!("should not run");
+        assert!(Request::parse("factory.submit", &body.to_string()).is_err());
+        for reason in [
+            "output_mismatch",
+            "isolation_unavailable",
+            "sandbox_identity_changed",
+            "sandbox_policy_changed",
+            "execution_failed",
+            "policy_denied",
+            "source_upload_failed",
+        ] {
+            assert!(!retryable_start(reason));
+        }
+        assert!(retryable_start("docker_unavailable"));
+    }
     #[test]
     fn request_shape_limits_execution_and_makes_retries_stable() {
         for text in [

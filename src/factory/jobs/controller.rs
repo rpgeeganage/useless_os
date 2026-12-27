@@ -1577,6 +1577,9 @@ pub(crate) fn supervise(home: &Home) {
             let Ok(dir) = crate::factory::directory(home) else {
                 return;
             };
+            if let Ok(Some(_guard)) = super::lease(&home.root.join("factory.lock")) {
+                super::managed::session::reap(&dir);
+            }
             if guard(home, &bundle, "factory.metrics").is_ok()
                 && dir.join("metric-history.json").is_file()
             {

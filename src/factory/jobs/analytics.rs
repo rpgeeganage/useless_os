@@ -12,6 +12,47 @@ fn timing(mut sample: Vec<u64>) -> Value {
         "p95_ms":sample[(95*n).div_ceil(100)-1]})
 }
 
+pub(super) const BACKENDS: [&str; 4] = ["docker", "openshell", "gvisor", "kata"];
+
+fn distribution(mut values: Vec<u64>) -> Value {
+    if values.is_empty() {
+        return Value::Null;
+    }
+    values.sort_unstable();
+    let n = values.len();
+    json!({"samples":n,"mean":values.iter().map(|&v|v as u128).sum::<u128>()/ n as u128,"p95":values[(95*n).div_ceil(100)-1]})
+}
+
+fn compare(rows: &[Value]) -> Value {
+    let mut groups = json!({});
+    for key in BACKENDS {
+        let subset: Vec<_> = rows.iter().filter(|row| row["backend"] == key).collect();
+        if subset.is_empty() {
+            continue;
+        }
+        let mut duration = Vec::new();
+        let mut cpu = Vec::new();
+        let mut memory = Vec::new();
+        for row in &subset {
+            if let (Some(start), Some(end)) =
+                (row["started_ms"].as_u64(), row["finished_ms"].as_u64())
+            {
+                duration.extend(end.checked_sub(start));
+            }
+            if let Some(samples) = row["resource_samples"].as_array() {
+                for sample in samples {
+                    cpu.extend(sample["cpu_usec"].as_u64());
+                    memory.extend(sample["memory_peak_bytes"].as_u64());
+                }
+            }
+        }
+        groups[key] = json!({"jobs":subset.len(),
+            "verified_clear":subset.iter().filter(|row|row["status"]=="completed" && row["verified"]==true && row["cleanup"]=="clear").count(),
+            "execution_ms":distribution(duration),"cpu_usec":distribution(cpu),"memory_peak_bytes":distribution(memory)});
+    }
+    groups
+}
+
 pub(super) fn summarize(rows: &[Value]) -> Value {
     let mut stages = BTreeMap::<&str, usize>::new();
     let (mut verified, mut terminal, mut recovered, mut retries, mut cleanup, mut exports) =
@@ -41,7 +82,8 @@ pub(super) fn summarize(rows: &[Value]) -> Value {
             continue;
         }
         terminal += 1;
-        let retried = row["resume_count"].as_u64().unwrap_or(0) > 0
+        let retried = row["provision_retries"] == 1
+            || row["resume_count"].as_u64().unwrap_or(0) > 0
             || row["attempt"].as_u64().unwrap_or(0) > 1;
         if retried {
             retries += 1;
@@ -58,7 +100,7 @@ pub(super) fn summarize(rows: &[Value]) -> Value {
                 .or_default() += 1;
         }
     }
-    json!({"window":rows.len(),"terminal":terminal,"verified_clear":verified,
+    json!({"runtimes":compare(rows),"window":rows.len(),"terminal":terminal,"verified_clear":verified,
         "verified_percent":(terminal>0).then(||100*verified/terminal),
         "retried":retries,"recovered":recovered,"failure_stages":stages,
         "queue":timing(waits),"execution":timing(times),"cleanup_pending":cleanup,
@@ -69,6 +111,24 @@ pub(super) fn summarize(rows: &[Value]) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn compare_only_known_backends_and_real_samples() {
+        let report = summarize(&[
+            json!({"backend":"docker","status":"completed","verified":true,"cleanup":"clear","resource_samples":[{"cpu_usec":100,"memory_peak_bytes":80}],"started_ms":1,"finished_ms":50}),
+            json!({"backend":"docker","status":"failed","resource_samples":[{"cpu_usec":200,"memory_peak_bytes":160}]}),
+            json!({"backend":"openshell","status":"running"}),
+            json!({"backend":"private-key","name":"private-key"}),
+        ]);
+        assert_eq!(report["runtimes"]["docker"]["cpu_usec"]["mean"], 150);
+        assert_eq!(
+            report["runtimes"]["docker"]["memory_peak_bytes"]["p95"],
+            160
+        );
+        assert_eq!(report["runtimes"]["docker"]["execution_ms"]["samples"], 1);
+        assert_eq!(report["runtimes"]["docker"]["verified_clear"], 1);
+        assert!(report["runtimes"]["openshell"]["cpu_usec"].is_null());
+        assert!(!report.to_string().contains("private-key"));
+    }
     #[test]
     fn counts_only_verified_clean_results_and_observed_costs() {
         let report = summarize(&[

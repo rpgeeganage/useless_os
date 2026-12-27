@@ -1,9 +1,12 @@
 //! Device-owned sandbox lifecycle. One fresh sandbox per source build.
 //! A project never becomes a host executable or accepts a caller command.
+mod inline;
+pub(super) mod session;
 pub(super) mod workspace;
 use super::openshell::{Gateway, POLICY, ROOT};
 use super::{digest, error, name_of, Installed, Source, MAX_TEXT};
 use crate::{bundle::Bundle, caller, paths, state::Home};
+pub(super) use inline::Inline;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -19,6 +22,14 @@ if not pathlib.Path('worker.py').is_file():
 results = unittest.TextTestRunner().run(unittest.defaultTestLoader.discover('.'))
 if results.testsRun <= len(results.skipped):
     sys.exit('no tests executed')
+sys.exit(0 if results.wasSuccessful() else 1)
+"#;
+
+const UNITTEST: &str = r#"import sys, unittest
+results = unittest.TextTestRunner().run(unittest.defaultTestLoader.discover('.'))
+if results.testsRun <= len(results.skipped):
+    sys.exit('no tests executed')
+print(results.testsRun, 'tests,', len(results.skipped), 'skipped')
 sys.exit(0 if results.wasSuccessful() else 1)
 "#;
 
@@ -41,7 +52,7 @@ pub(super) trait Engine {
         Err("cache_unavailable".into())
     }
     fn check(&self) -> Result<(), String>;
-    fn create(&self, name: &str, image: &str) -> Result<Value, String>;
+    fn create(&self, name: &str, image: &str, ttl: u64) -> Result<Value, String>;
     fn get(&self, name: &str) -> Result<Option<Value>, String>;
     fn remove(&self, name: &str) -> Result<bool, String>;
     fn upload(&self, name: &str, source: &Path, destination: &str) -> Result<(), String>;
@@ -200,6 +211,10 @@ struct Config {
     repositories: Vec<String>,
     #[serde(default, skip_serializing_if = "is_false")]
     inline_python: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    inline_languages: Vec<inline::Language>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    sessions: bool,
     #[serde(default, skip_serializing_if = "is_false")]
     generate_python: bool,
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
@@ -219,6 +234,8 @@ struct Environment {
     project: Option<Project>,
     source_sha256: Option<String>,
     phase: Phase,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    session: Option<session::Lease>,
 }
 
 #[derive(Serialize, Deserialize, Copy, Clone, PartialEq)]
@@ -311,7 +328,8 @@ fn parse_config(file: fs::File, current: bool) -> Result<Config, String> {
         || cfg.image.is_empty()
         || cfg.image.starts_with('-')
         || cfg.image.contains(char::is_whitespace)
-        || (cfg.repositories.is_empty() && !cfg.inline_python)
+        || (cfg.repositories.is_empty() && !cfg.inline_python && cfg.inline_languages.is_empty())
+        || cfg.inline_languages.len() > 3
         || (cfg.generate_python && !cfg.inline_python)
         || cfg.packs.len() > 12
         || cfg.packs.iter().any(|(key, hash)| {
@@ -648,7 +666,7 @@ impl Environment {
         self.check(&gateway.get(&self.sandbox)?.ok_or("sandbox_missing")?)
     }
     fn summary(&self, name: &str) -> Value {
-        json!({"name":name,"backend":self.backend,"phase":self.phase,"project":self.project,"source_sha256":self.source_sha256,
+        json!({"name":name,"backend":self.backend,"session":self.session.as_ref().map(|lease|lease.summary(name)),"phase":self.phase,"project":self.project,"source_sha256":self.source_sha256,
         "next":match self.phase {
             Phase::Empty=>"factory.build",
             Phase::Built=>"factory.test",
@@ -760,10 +778,16 @@ pub(super) fn create_for_job(
     if cfg.fingerprint()? != profile {
         return Err("runtime_changed".into());
     }
-    create(dir, &state_path(dir, name)?, name, &cfg)
+    create(dir, &state_path(dir, name)?, name, &cfg, None)
 }
 
-fn create(dir: &Path, path: &Path, name: &str, cfg: &Config) -> Result<Value, String> {
+fn create(
+    dir: &Path,
+    path: &Path,
+    name: &str,
+    cfg: &Config,
+    session: Option<session::Lease>,
+) -> Result<Value, String> {
     if path.exists() {
         return Err("sandbox_already_registered".into());
     }
@@ -789,16 +813,25 @@ fn create(dir: &Path, path: &Path, name: &str, cfg: &Config) -> Result<Value, St
         project: None,
         source_sha256: None,
         phase: Phase::Provisioning,
+        session,
     };
     // Keep the generated name through an interrupted create so a failed
     // provision can be reconciled without accepting a caller's gateway ID.
     let mut file = tempfile::NamedTempFile::new_in(dir).map_err(error)?;
     serde_json::to_writer(&mut file, &env).map_err(error)?;
     file.persist_noclobber(path).map_err(error)?;
-    let attempt = gateway.create(&env.sandbox, &cfg.image).and_then(|info| {
-        env.id = info["id"].as_str().map(str::to_owned);
-        env.check(&info)
-    });
+    let ttl = env
+        .session
+        .as_ref()
+        .map(session::Lease::seconds)
+        .transpose()?
+        .unwrap_or(3600);
+    let attempt = gateway
+        .create(&env.sandbox, &cfg.image, ttl)
+        .and_then(|info| {
+            env.id = info["id"].as_str().map(str::to_owned);
+            env.check(&info)
+        });
     env.phase = if attempt.is_ok() {
         Phase::Empty
     } else {
@@ -845,6 +878,22 @@ fn remove(dir: &Path, path: &Path, name: &str, mut env: Environment) -> Result<V
 }
 
 // Device registrations only. No sandbox IDs, image names or source details.
+pub(super) fn resources(dir: &Path, name: &str) -> Option<Value> {
+    let env = read(&state_path(dir, name).ok()?).ok()?;
+    if env.phase != Phase::Empty && env.project.is_none()
+        || env.session.is_some()
+        || env.backend.is_openshell()
+    {
+        return None;
+    }
+    super::docker::Docker {
+        backend: env.backend,
+        socket: &env.gateway,
+        id: env.id.as_deref(),
+    }
+    .resources(&env.sandbox)
+}
+
 pub(super) fn inventory(dir: &Path, owner: &str, rows: &mut Vec<Value>) -> Result<(), String> {
     for entry in fs::read_dir(dir).map_err(error)? {
         let path = entry.map_err(error)?.path();
@@ -906,6 +955,8 @@ pub(super) fn execute(
         };
         return Ok(
             json!({"backend":config.as_ref().ok().map(|cfg|cfg.backend),"status":status,"build":BUILDERS,"inline_python":capacity.allows("sandbox.run").is_ok() && bundle.policy.allows("sandbox.run") && config.as_ref().is_ok_and(|c|c.inline_python),
+             "sessions":config.as_ref().is_ok_and(|c|c.sessions && !c.backend.is_openshell()),
+             "inline_languages":if capacity.allows("sandbox.run").is_ok() && bundle.policy.allows("sandbox.run"){config.as_ref().ok().map(|c|&c.inline_languages)}else{None},
              "generate_python":capacity.allows("factory.solve").is_ok() && bundle.policy.allows("factory.solve") && config.as_ref().is_ok_and(|c|c.generate_python),"model_mode":crate::provider::active_mode(home,bundle),
              "jobs_eligible":capacity.active("factory-jobs"),"repositories_configured":config.as_ref().is_ok_and(|c|!c.repositories.is_empty()),"parallel_jobs":capacity.parallel_jobs,"queue_capacity":capacity.queue_capacity,"projects":projects,"next":"factory.plan","native_fallback":false}),
         );
@@ -923,7 +974,7 @@ pub(super) fn execute(
         if dir.join(format!("{name}.json")).exists() {
             return Err("name_already_installed".into());
         }
-        return create(dir, &path, name, &cfg);
+        return create(dir, &path, name, &cfg, None);
     }
     let mut env = read(&path)?;
     if action == "sandbox.status" {
@@ -1028,58 +1079,6 @@ pub(super) fn validate_job(
         return Err("inline_python_disabled".into());
     }
     cfg.backend.cli()
-}
-
-// Inline code is data until the configured sandbox executes it. The client chooses neither
-// a path, a gateway identity, nor an interpreter on the host.
-pub(super) fn python(
-    home: &Home,
-    dir: &Path,
-    name: &str,
-    stage: &str,
-    req: &super::jobs::Python,
-) -> Result<String, String> {
-    let (code, tests, input) = (
-        req.python.as_str(),
-        req.tests.as_deref(),
-        req.input.as_str(),
-    );
-    let cfg = config(home)?;
-    if !cfg.inline_python {
-        return Err("inline_python_disabled".into());
-    }
-    let env = read(&state_path(dir, name)?)?;
-    env.verify(&cfg)?;
-    if env.phase != Phase::Empty {
-        return Err("fresh_sandbox_required".into());
-    }
-    let gw = env.client();
-    match stage {
-        "upload" => {
-            let temp = tempfile::tempdir().map_err(error)?;
-            for (file, data) in [("worker.py", Some(code)), ("test_worker.py", tests)] {
-                if let Some(text) = data {
-                    let path = temp.path().join(file);
-                    fs::write(&path, text).map_err(error)?;
-                    gw.upload(&env.sandbox, &path, &format!("{ROOT}/{file}"))?;
-                }
-            }
-            Ok("uploaded".into())
-        }
-        "test" => gw.exec(
-            &env.sandbox,
-            ROOT,
-            &["python3", "-E", "-s", "-c", PYTHON_TEST],
-            None,
-        ),
-        "run" => gw.exec(
-            &env.sandbox,
-            ROOT,
-            &["python3", "-E", "-s", "worker.py"],
-            Some(input),
-        ),
-        _ => Err("invalid_python_stage".into()),
-    }
 }
 
 #[cfg(test)]
@@ -1190,6 +1189,8 @@ mod tests {
             image: "reviewed-image".into(),
             repositories: vec!["local:example".into()],
             inline_python: false,
+            inline_languages: vec![],
+            sessions: false,
             generate_python: false,
             wheels: Default::default(),
             packs: Default::default(),
@@ -1245,6 +1246,7 @@ mod tests {
             project: None,
             source_sha256: None,
             phase: Phase::Empty,
+            session: None,
         };
         assert!(env.sandbox.len() <= 19);
         let info = json!({"id":"only-this","phase":"Ready","policy":{"version":1,

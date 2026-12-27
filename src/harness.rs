@@ -456,7 +456,8 @@ pub fn tool_schema(action: &str) -> serde_json::Value {
         "agent.list" | "factory.list" | "factory.jobs" | "factory.monitor" => schema_none(),
         "factory.intervene" => schema_target_text(true, true, "Operator job ID from factory.monitor", "Offered operation, cancel or cleanup"),
         "factory.status" => schema_target_text(true,false,"Original job name","Optional original submission JSON. Require request_matches before adopting a job after an uncertain submission."),
-        "factory.cancel" | "factory.resume" => {
+        "factory.cancel" => schema_target_text(true,false,"Job or operation name","Omit text to cancel a job. Send objective for an operation or session to close a retained workspace."),
+        "factory.resume" => {
             schema_target(true, "Job name from factory.execute, factory.event, factory.solve, factory.prepare, factory.submit or sandbox.run")
         }
         "factory.negotiate" => schema_target_text(false,false,"Approved program or omit to list","Check capabilities, required files, isolation and program_sha256 before dispatch."),
@@ -465,7 +466,7 @@ pub fn tool_schema(action: &str) -> serde_json::Value {
         "factory.memory" => schema_target_text(true,false,"Pipeline","Read caller memory or add a short decision as plain text."),
         "factory.schedule" => schema_target_text(true,false,"Approved program","Send status, start or stop for approved maintenance, dependency checks, worker calls and pruning. Inspect blocked and next_action. Authorized prune removes expired unused snapshots."),
         "factory.rollout" => schema_target_text(true,true,"Fresh operation name","Send program and op check, advance, rollback, invoke, service-start, service-status, request or service-stop. Service backups use service-backup, service-verify or service-restore with backup.slot and backup.sha256 for replacement or stopped restore. For invoke supply pipeline, input and optional expect. For request supply api with method, path, key and body. Poll factory.progress."),
-        "factory.onboard" => schema_target_text(false, false, "Factory task name, default first-run", "Optional JSON with program, pipeline, event and isolation (managed, container, gateway, gvisor or microvm). Returns missing prerequisites without submitting."),
+        "factory.onboard" => schema_target_text(false, false, "Factory task name, default first-run", "Optional JSON with program, pipeline, event and isolation (managed, container, gateway, gvisor or microvm). For sandbox optionally add language and session. For build add test_only. To choose among approved routes use candidates instead of isolation. Returns missing prerequisites without submitting."),
         "factory.discover" | "factory.metrics" => schema_none(),
         "factory.execute" => schema_target_text(true,true,"Fresh job name","JSON with pipeline and goal. Optional workflow_sha256 and source_sha256 bind the policy and archive. Optional files maps editable paths to replacement text or null for deletion. Optional renames maps old paths to new paths. Use factory.status and factory.artifacts. Optional top-level isolation from factory.onboard."),
         "factory.event" => schema_target_text(true,true,"Stable event job name","JSON with pipeline, signal and event (alert, test_failure or github_issue). The agent diagnoses and proposes a verified change. Optional top-level isolation from factory.onboard."),
@@ -480,13 +481,13 @@ pub fn tool_schema(action: &str) -> serde_json::Value {
             true,
             true,
             "Unique job name in lowercase kebab case",
-            r#"JSON string with source (repo, full revision, backend from factory.onboard (openshell, docker, gvisor or kata), build python, make, rust, go or node, optional subdir), task string and optional expect for exact output. Poll factory.status. Optional top-level isolation from factory.onboard."#,
+            r#"JSON string with source (repo, full revision, backend from factory.onboard (openshell, docker, gvisor or kata), build python, make, rust, go or node, optional subdir), task string and optional expect for exact output. For tests alone use source and test_only true without task or expect. Poll factory.status. Optional top-level isolation from factory.onboard."#,
         ),
         "sandbox.run" => schema_target_text(
             true,
             true,
             "Unique disposable job name in lowercase kebab case",
-            r#"JSON string with python source, optional input on stdin, optional tests as unittest source and optional expect for exact output. Requires inline_python. Poll factory.status. Optional top-level isolation from factory.onboard."#,
+            r#"JSON string with python or language (node, go, rust) and code. Optional input, tests, expect. Check opt-ins first. Only when requested, use a session object with ttl_seconds and max_runs or id for reuse. Poll factory.status. Optional top-level isolation from factory.onboard."#,
         ),
         "sandbox.status" => schema_target(
             false,

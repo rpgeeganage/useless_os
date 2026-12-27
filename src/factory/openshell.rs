@@ -70,7 +70,7 @@ impl super::managed::Engine for Gateway<'_> {
         }
     }
 
-    fn create(&self, name: &str, image: &str) -> Result<Value, String> {
+    fn create(&self, name: &str, image: &str, _ttl: u64) -> Result<Value, String> {
         let mut file = tempfile::Builder::new()
             .suffix(".yaml")
             .tempfile()

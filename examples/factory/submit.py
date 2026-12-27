@@ -111,6 +111,8 @@ def preflight(device, catalog=None):
     return {"missing_actions": missing, "backend": runtime.get("backend"), "jobs_eligible": runtime.get("jobs_eligible") is True, "status": runtime.get("status"), "blocked": blocked,
             "parallel_jobs": runtime.get("parallel_jobs"), "queue_capacity": runtime.get("queue_capacity"),
             "inline_python": not blocked and runtime.get("inline_python") is True and "sandbox.run" in tools,
+            "inline_languages": runtime.get("inline_languages") or [] if not blocked and "sandbox.run" in tools else [],
+            "sessions": not blocked and "sandbox.run" in tools and runtime.get("sessions") is True,
             "model_mode": runtime.get("model_mode"),
             "generate_python": not blocked and runtime.get("generate_python") is True and "factory.solve" in tools,
             "tools": sorted(t for t in tools if t.startswith(("factory.", "sandbox."))), "pipelines": routes}
@@ -119,11 +121,28 @@ def preflight(device, catalog=None):
 ISOLATION = {"managed": None, "container": "docker", "gateway": "openshell", "gvisor": "gvisor", "microvm": "kata"}
 
 
-def onboard(device, task, isolation="managed", pipeline=None, event=None, program=None):
+def onboard(device, task, isolation="managed", pipeline=None, event=None, program=None, language=None,
+            test_only=False, session=False, candidates=None, **limits):
     """Check the exact route. Never retry using a less restrictive backend."""
     if not isinstance(isolation, str) or isolation not in ISOLATION or task not in tasks():
         raise ValueError("unsupported isolation or factory task")
-    opts = {"isolation": isolation}
+    if candidates is not None:
+        if (isolation != "managed" or not isinstance(candidates, list) or not 1 <= len(candidates) <= 4
+                or any(not isinstance(c, str) or c not in ISOLATION or not ISOLATION[c] for c in candidates)
+                or len(set(candidates)) != len(candidates)):
+            raise ValueError("invalid isolation candidates")
+        opts = {"candidates": candidates}
+    else:
+        opts = {"isolation": isolation}
+    if set(limits) - {"min_free_mib", "min_ram_mib"}:
+        raise ValueError("invalid capacity constraint")
+    opts.update(limits)
+    if session:
+        opts["session"] = True
+    if test_only:
+        opts["test_only"] = True
+    if language is not None:
+        opts["language"] = language
     if program is not None:
         opts["program"] = program
     if pipeline is not None:
@@ -131,6 +150,10 @@ def onboard(device, task, isolation="managed", pipeline=None, event=None, progra
     if event is not None:
         opts["event"] = event
     result = device.call("factory.onboard", target=task, text=json.dumps(opts))
+    if candidates is not None:
+        isolation = result.get("isolation")
+        if isolation not in candidates:
+            raise RuntimeError("unexpected isolation selection")
     if result.get("task") != task or result.get("isolation") != isolation:
         raise RuntimeError("unexpected onboarding response")
     if result.get("ready") is True and ISOLATION[isolation] and result.get("backend") != ISOLATION[isolation]:
@@ -149,7 +172,7 @@ def route(job):
         return "factory.prepare", "prepare"
     if "goal" in job:
         return "factory.solve", "solve"
-    return ("sandbox.run", "sandbox") if "python" in job else ("factory.submit", "build")
+    return ("sandbox.run", "sandbox") if "python" in job or "code" in job else ("factory.submit", "build")
 
 
 def run(device, name, job, timeout):
@@ -158,12 +181,19 @@ def run(device, name, job, timeout):
         available = {item["name"] for item in device.request("/a2c/tools")["tools"]}
         if {"sandbox.status", tool, "factory.status"} - available:
             raise RuntimeError("missing factory permissions")
-        if "isolation" in job:
-            gateway = onboard(device, task, job["isolation"], job.get("pipeline"), job.get("event"))
+        if "candidates" in job and ("isolation" in job or not job["candidates"]):
+            raise ValueError("supply either candidates or an exact isolation")
+        if job.keys() & {"isolation", "code", "test_only", "session", "candidates", "min_free_mib", "min_ram_mib"}:
+            job = dict(job)
+            options = {k: job.pop(k) for k in ("candidates", "min_free_mib", "min_ram_mib") if k in job}
+            gateway = onboard(device, task, job.get("isolation", "managed"), job.get("pipeline"), job.get("event"),
+                              language=job.get("language"), test_only=job.get("test_only", False),
+                              session="session" in job, **options)
+            job["isolation"] = gateway["isolation"]
             if "workflow_sha256" in job and (gateway.get("pipeline") or {}).get("workflow_sha256") != job["workflow_sha256"]:
                 raise RuntimeError("approved workflow changed")
-            if gateway.get("ready") is not True:
-                raise RuntimeError("task blocked: " + ", ".join(gateway["blocked"]))
+            if gateway.get("ready") is not True or gateway.get("blocked") or gateway.get("missing_actions"):
+                raise RuntimeError("task blocked: " + ", ".join(gateway.get("blocked") or gateway.get("missing_actions") or ["not ready"]))
         else:
             gateway = device.call("sandbox.status")
         if gateway["status"] != "connected" or gateway.get("jobs_eligible") is False:
@@ -177,7 +207,7 @@ def run(device, name, job, timeout):
             job = {**job, "source": {**job["source"], "backend": backend}}
         if "isolation" not in job and tool == "factory.solve" and gateway.get("generate_python") is not True:
             raise RuntimeError("Python generation is disabled")
-        if "isolation" not in job and tool == "sandbox.run" and gateway.get("inline_python") is not True:
+        if "isolation" not in job and "python" in job and tool == "sandbox.run" and gateway.get("inline_python") is not True:
             raise RuntimeError("inline Python is disabled")
         report = device.call(tool, target=name, text=json.dumps(job, separators=(",", ":"), ensure_ascii=False))
     else:
@@ -232,6 +262,10 @@ def completion(report, timeout, *, operation=False):
         return ("pending" if timeout == 0 else "timed_out", 2)
     if status not in ("completed", "failed", "cancelled"):
         return "unknown", 2
+    if (not operation and status == "completed" and report.get("cleanup") == "retained"
+            and report.get("verified") is not False and isinstance(report.get("session"), dict)
+            and report["session"].get("id")):
+        return "session_retained", 0
     if not operation and report.get("cleanup") != "clear":
         return "cleanup_required", 2
     if status == "completed" and report.get("verified") is False:
@@ -250,6 +284,7 @@ def main():
     action.add_argument("--evidence", action="store_true", help="collect all four parts of a verified change for private verification")
     action.add_argument("--artifact", choices=("manifest", "files", "patch", "sbom"))
     action.add_argument("--publish", metavar="PATCH_SHA256", help="request an authorized branch or draft PR")
+    action.add_argument("--close-session", action="store_true", help="close a retained session by job name")
     action.add_argument("--recover", action="store_true", help="recheck an interrupted candidate, if available")
     action.add_argument("--resume", action="store_true", help="read an existing job without submitting")
     parser.add_argument("--wait", type=int, default=900, help="seconds to poll, zero returns immediately")
@@ -289,6 +324,12 @@ def main():
         if args.artifact or args.publish is not None:
             method = "factory.artifacts" if args.artifact else "factory.publish"
             print(json.dumps(device.call(method, target=args.name, text=args.artifact or args.publish)))
+            return 0
+        if args.close_session:
+            report = device.call("factory.cancel", target=args.name, text="session")
+            if report.get("name") != args.name or report.get("cleanup") != "clear":
+                raise RuntimeError("session removal unconfirmed")
+            print(json.dumps({"name": args.name, "cleanup": "clear", "outcome": "session_closed"}))
             return 0
         if args.recover:
             device.call("factory.resume", target=args.name)

@@ -48,7 +48,15 @@ def main():
     parser.add_argument("--pipeline")
     parser.add_argument("--program")
     parser.add_argument("--event", choices=("alert", "test_failure", "github_issue"))
-    parser.add_argument("--isolation", choices=ISOLATION, default="managed")
+    choices = parser.add_mutually_exclusive_group()
+    choices.add_argument("--isolation", choices=ISOLATION, default="managed")
+    choices.add_argument("--candidate", choices=sorted(set(ISOLATION)-{"managed"}), action="append",
+                         help="repeat in preference order for approved alternatives")
+    parser.add_argument("--language", choices=("python", "node", "go", "rust"))
+    parser.add_argument("--session", action="store_true")
+    parser.add_argument("--test-only", action="store_true")
+    parser.add_argument("--min-ram-mib", type=int)
+    parser.add_argument("--min-free-mib", type=int)
     parser.add_argument("--demo", metavar="JOB", help="run the fixed arithmetic check with this fresh job name")
     args = parser.parse_args()
     if args.demo is not None and (args.task != "first-run" or not args.demo):
@@ -58,7 +66,10 @@ def main():
         if pending:
             print(json.dumps(pending))
             return 2
-        check = onboard(device, args.task, args.isolation, args.pipeline, args.event, args.program)
+        limits = {key: value for key, value in vars(args).items() if key.startswith("min_") and value is not None}
+        check = onboard(device, args.task, args.isolation, args.pipeline, args.event, args.program,
+                        language=args.language, session=args.session, test_only=args.test_only,
+                        candidates=args.candidate, **limits)
         if not check.get("ready") or not args.demo:
             print(json.dumps(check))
             return 0 if check.get("ready") is True else 2

@@ -161,7 +161,9 @@ The OpenShell adapter calls the CLI directly. OpenShell also offers [experimenta
 
 Use [Factory in the console](GUIDE.md#monitor-the-factory) or `useless do factory.monitor` for registrations and job timing. Choose **Check runtime** for a live probe. Add [dashboard links](GUIDE.md#connect-dashboards) for any web-based runtime or metrics UI you operate.
 
-Set `inline_python` to `true` only if the device should accept caller-supplied Python. This permits arbitrary Python **inside a fresh managed sandbox** for every caller with `sandbox.run` and the required lifecycle permissions. It does not use the repository allowlist. Use a reviewed Python image. For a Python-only device the repository list may be empty. Leave the switch off for repository-only devices.
+For supplied Node.js, Rust or Go, [select the permitted languages](SANDBOX_JOBS.md). Reusable sessions require a Docker-family profile, explicit permission and both time and use limits. Project testing and disposable jobs support the configured adapters.
+
+Set `inline_python` to `true` only if the device should accept caller-supplied Python. This permits arbitrary Python **inside a managed sandbox** for every caller with `sandbox.run` and the required lifecycle permissions. It does not use the repository allowlist. Use a reviewed Python image. For a Python-only device the repository list may be empty. Leave the switch off for repository-only devices.
 
 Set `generate_python` and `inline_python` to `true` to enable [model-written workers](SOFTWARE_FACTORY.md#ask-for-an-implementation). This authorizes up to two model calls per job for callers with `factory.solve`. The policy must also permit `sandbox.run` and `mind.ask`. Choose a model and a suitable budget before enabling it. A remote provider receives the goal, tests and any previous draft. `sandbox.status` exposes both flags and `model_mode`. Stub and bare Core devices cannot generate code. They can still run supplied code with the appropriate configuration.
 

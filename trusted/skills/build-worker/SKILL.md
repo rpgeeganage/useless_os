@@ -7,6 +7,8 @@ description: Build and test an approved repository for one task. Use for a pinne
 
 Ask `factory.onboard` before submission. Use target `build`. Include any required `isolation` in JSON text and repeat it on the job. Require readiness and the matching backend. Never downgrade a request. `sandbox.status` describes the default only.
 
+When only the suite is requested, use `test_only` true in preflight and in `factory.submit`. Supply the approved pinned `source` and omit `task` and `expect`. Require passed tests, source digest, verification and clean removal. Stop there.
+
 For changes to the repository, load `repair-project`. For the default profile, check `sandbox.status` for `connected` and the device backend. Use `factory.plan` with a name and the repo to check approval. Stop on denial or a missing revision. Never use a host command.
 
 Ask for `factory.submit` with a fresh lowercase job name in target and serialized JSON in text. Include `source` with `repo`, full lowercase Git `revision`, `backend` copied from readiness, `build` and optional `subdir`. Include `task` for standard input and `expect` when the expected output is known.

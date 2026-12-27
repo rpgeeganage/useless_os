@@ -8,6 +8,50 @@ from unittest.mock import patch, Mock
 from examples.factory import program, submit
 
 
+class Sandbox(unittest.TestCase):
+    def test_resolve_only_authorized_candidates(self):
+        job = dict(language="go", code="package main", candidates=["microvm", "gvisor"])
+        device = Mock()
+        device.request.return_value = {"tools": [{"name": name} for name in
+                                                  ["sandbox.status", "factory.status", "factory.onboard", "sandbox.run"]]}
+        gate = dict(task="sandbox", isolation="gvisor", backend="gvisor", ready=True,
+                    status="connected", blocked=[], missing_actions=[])
+        for wrong in (dict(isolation="container", backend="docker"), dict(backend="docker"), dict(blocked=["denied"])):
+            device.call.return_value = {**gate, **wrong}
+            with self.assertRaises(RuntimeError):
+                submit.run(device, "example", job, 0)
+        with self.assertRaises(ValueError):
+            submit.run(device, "example", dict(job, isolation="microvm"), 0)
+        self.assertTrue(all(call.args == ("factory.onboard",) for call in device.call.call_args_list))
+        device.call.side_effect = [gate, dict(status="queued", name="example", isolation="gvisor", backend="gvisor")]
+        submit.run(device, "example", job, 0)
+        sent = json.loads(device.call.call_args.kwargs["text"])
+        self.assertEqual(sent, dict(language="go", code="package main", isolation="gvisor"))
+
+    def test_pinned_default_session_and_early_close(self):
+        device = Mock()
+        device.request.return_value = {"tools": [{"name": t} for t in
+                                                  ["sandbox.status","factory.onboard","factory.status","sandbox.run"]]}
+        device.call.side_effect = [
+            dict(task="sandbox", isolation="managed", backend="docker", ready=True, status="connected"),
+            dict(name="start", isolation="managed", backend="docker", status="queued"),
+            dict(name="start", cleanup="clear"),
+        ]
+        submit.run(device, "start", {"python":"print(42)", "session":{"ttl_seconds":80,"max_runs":3}}, 0)
+        self.assertEqual(json.loads(device.call.call_args.kwargs["text"])["isolation"],"managed")
+        with patch.object(submit.Device, "from_env", return_value=device), \
+                patch("sys.argv", ["submit", "start", "--close-session"]), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(submit.main(),0)
+        device.call.assert_called_with("factory.cancel",target="start",text="session")
+
+    def test_reuse_is_not_clear_cleanup(self):
+        kept = dict(status="completed", verified=True, cleanup="retained")
+        self.assertEqual(submit.completion(kept, 0), ("cleanup_required", 2))
+        kept["session"] = {"id":"uos-job-sample"}
+        self.assertEqual(submit.completion(kept, 0), ("session_retained", 0))
+        self.assertEqual(submit.completion(dict(kept,verified=False), 0)[1], 2)
+
+
 class Completion(unittest.TestCase):
     def test_process_never_signals_success_before_completion(self):
         for status in ("queued", "running", "waiting", "cancellation_requested", "failed", "cancelled", "completed"):

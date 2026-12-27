@@ -82,6 +82,38 @@ pub(super) fn verify(info: &Value) -> Result<(), String> {
 }
 
 impl Docker<'_> {
+    // Only the verified immutable engine container ID can be sampled.
+    // Never report host-wide counters or substitute zero for missing cgroups.
+    pub(super) fn resources(&self, name: &str) -> Option<Value> {
+        let id = self.id.filter(|id| valid_id(id))?;
+        let info = self.get(name).ok()??;
+        if info["host"]["CgroupnsMode"] != "private"
+            || info["phase"] != "Ready"
+            || verify(&info).is_err()
+        {
+            return None;
+        }
+        let sample = self
+            .invoke(
+                &[
+                    "exec",
+                    id,
+                    "/bin/cat",
+                    "/sys/fs/cgroup/cpu.stat",
+                    "/sys/fs/cgroup/memory.peak",
+                ],
+                3,
+            )
+            .ok()?;
+        let cpu = sample
+            .lines()
+            .find_map(|l| l.strip_prefix("usage_usec "))?
+            .parse::<u64>()
+            .ok()?;
+        let peak = sample.lines().last()?.parse::<u64>().ok()?;
+        Some(json!({"cpu_usec":cpu,"memory_peak_bytes":peak}))
+    }
+
     pub(super) fn image_id(&self, image: &str) -> Result<String, String> {
         // Resolve once. Do not pull, honor a mutable tag after inspection,
         // or let image VOLUME instructions create writable storage.
@@ -228,7 +260,7 @@ impl Engine for Docker<'_> {
         }
         Ok(())
     }
-    fn create(&self, name: &str, image: &str) -> Result<Value, String> {
+    fn create(&self, name: &str, image: &str, ttl: u64) -> Result<Value, String> {
         let id = self.image_id(image)?;
         let tag = format!("useless.os.sandbox={name}");
         let mut args = vec!["run", "--name", name, "--label", &tag];
@@ -238,7 +270,8 @@ impl Engine for Docker<'_> {
             args.push("--runtime=runsc");
         }
         args.extend_from_slice(PROFILE);
-        args.extend([id.as_str(), "3600"]);
+        let lifetime = ttl.to_string();
+        args.extend([id.as_str(), lifetime.as_str()]);
         let created = self.invoke(&args, 60).map_err(|_| "provisioning_failed")?;
         let info = self.get(name)?.ok_or("sandbox_missing")?;
         if info["id"] != created.trim() {

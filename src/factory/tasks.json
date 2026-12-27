@@ -11,9 +11,9 @@
     "onboard_scope": "runtime",
     "title": "Run code in a sandbox",
     "client": "software-factory", "device": "run-sandbox",
-    "inputs": "A fresh job name, supplied Python and expected stdout.",
+    "inputs": "A fresh job name, supplied Python, Node.js, Go or Rust, optional tests and expected stdout.",
     "actions": ["sandbox.status", "sandbox.run", "factory.status"],
-    "instruction": "Require inline_python and connected status. Submit once and poll the original job. Return the checked stdout only after verified is true and cleanup is clear."
+    "instruction": "Check language and isolation with factory.onboard. For Python require inline_python. For Node.js, Go or Rust require an enabled language and send language plus code. Submit once and poll the same job. Use sessions only when requested. Report retained workspaces separately and require verified output and clear cleanup for a final result."
   },
   "solve": {
     "onboard_scope": "runtime",
@@ -51,9 +51,9 @@
     "onboard_scope": "runtime",
     "title": "Build a project offline",
     "client": "software-factory", "device": "build-worker",
-    "inputs": "An approved repository, full revision, builder, task and expected output.",
+    "inputs": "An approved repository, full revision, builder and either test_only or a task and expected output.",
     "actions": ["sandbox.status", "factory.plan", "factory.submit", "factory.status"],
-    "instruction": "Use the advertised backend and a supported build contract. Submit the pinned source once. Report test evidence, output comparison and cleanup. Stop if dependencies are missing."
+    "instruction": "For tests alone send test_only true with source and omit task and expect. Otherwise use the advertised backend and a supported build contract. Submit the pinned source once. Report test evidence, output comparison and cleanup. Stop if dependencies are missing."
   },
   "repair": {
     "onboard_scope": "pipeline",

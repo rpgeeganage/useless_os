@@ -236,6 +236,25 @@ impl<'a> Workspace<'a> {
             .ok_or_else(|| "coverage_unavailable".into())
     }
 
+    // Exercise the project test target directly. Do not require a worker
+    // binary, a worker.py module, an installation, or an invocation.
+    pub(in crate::factory) fn test_only(&self) -> Result<String, String> {
+        self.survey("build", self.project.build_name())?;
+        self.env.verify(&config(self.home)?)?;
+        let mut command = self.project.command("factory.test").to_vec();
+        match self.project.build {
+            Builder::Python => command = vec!["python3", "-E", "-s", "-c", UNITTEST],
+            Builder::Node => command = vec!["node", "--test", "--test-reporter=tap"],
+            Builder::Go => command.insert(command.len() - 1, "-v"),
+            Builder::Rust | Builder::Make => {}
+        }
+        let output =
+            self.env
+                .client()
+                .exec(&self.env.sandbox, &self.project.cwd(), &command, None)?;
+        inline::tested(output, &self.project.build)
+    }
+
     pub(in crate::factory) fn check(&self, step: &str) -> Result<(), String> {
         self.env.verify(&config(self.home)?)?;
         let command: &[&str] = match step {

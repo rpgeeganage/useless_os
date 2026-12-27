@@ -26,6 +26,21 @@ pub(super) fn snapshot<'a>(
             gauges[format!("jobs_{key}")] = a[key].clone();
         }
     }
+    for backend in analytics::BACKENDS {
+        let runtime = &a["runtimes"][backend];
+        for field in ["jobs", "verified_clear"] {
+            if let Some(n) = runtime[field].as_u64() {
+                gauges[format!("sandbox_{backend}_{field}")] = json!(n);
+            }
+        }
+        for field in ["execution_ms", "cpu_usec", "memory_peak_bytes"] {
+            for metric in ["samples", "mean", "p95"] {
+                if let Some(n) = runtime[field][metric].as_u64() {
+                    gauges[format!("sandbox_{backend}_{field}_{metric}")] = json!(n);
+                }
+            }
+        }
+    }
     for kind in ["queue", "execution"] {
         for metric in ["p95_ms", "mean_ms", "samples"] {
             if let Some(n) = a[kind][metric].as_u64() {

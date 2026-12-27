@@ -66,6 +66,7 @@ impl Goal {
             crate::gate::complete_with_driver(home, bundle, PROMPT, &self.prompt(previous))
                 .map_err(|_| "generation_failed")?;
         let worker = Python {
+            session: None,
             isolation: self.isolation,
             python: source_text(&source)?.to_owned(),
             tests: Some(self.tests.clone()),

@@ -1,7 +1,7 @@
 //! Device-owned pipelines. The caller supplies an objective or candidate,
 //! never the checks, agent endpoints, publication target or retry budget.
 use super::{delivery, evidence, integrations, managed, matches_output, name_of, recipes, Job};
-use crate::{bundle::Bundle, caller, capacity, paths, state::Home};
+use crate::{bundle::Bundle, capacity, paths, state::Home};
 use managed::workspace::{Changes, Sources, Workspace};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -615,16 +615,9 @@ impl Run<'_> {
         Ok(out)
     }
     fn fresh(&mut self) -> Result<(), String> {
-        self.stage("sandbox.create")?;
-        self.job.sandbox = caller::new_id("uos-job");
-        self.job.save()?;
-        let result =
-            managed::create_for_job(self.home, self.dir, &self.job.sandbox, &self.job.profile)?;
-        if result["status"] != "created" {
-            return Err("sandbox_provisioning_failed".into());
-        }
-        self.job.note("sandbox.create", "created");
-        Ok(())
+        self.checkpoint()?;
+        self.job.provision(self.home, self.bundle, self.dir, None)?;
+        self.checkpoint()
     }
     fn retire(&mut self) -> Result<(), String> {
         self.job.cleanup(self.home, self.bundle, self.dir)?;

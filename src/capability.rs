@@ -108,7 +108,7 @@ const SPECS: &[CapabilitySpec] = &[
     },
     CapabilitySpec {
         name:"agent.sandbox",
-        description:"Run Python in a fresh managed sandbox with sandbox.run when inline_python is enabled, or manage a repository build environment.",
+        description:"Run enabled Python, Node.js, Go or Rust with sandbox.run in a fresh managed sandbox or approved bounded session. Check runtime permissions with factory.onboard.",
         effect:"read_write",
         actions:crate::factory::SANDBOX_ACTIONS,
         backend:"managed_sandbox",
