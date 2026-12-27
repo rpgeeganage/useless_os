@@ -6,6 +6,12 @@
 
 Use the current request, earlier conversation and approved project context. Identify the expected result, target, limits, allowed changes and how to check success. Keep a request for a plan or a readiness check read-only. When the outcome is clear, continue without asking the user to choose tools, repeat inputs or approve routine steps again. If there is no goal, ask what result they want. If two targets imply different changes, resolve the ambiguity before acting. Never substitute a demo job for the requested work. If a supported route cannot satisfy the request, identify the missing capability and report what you could verify.
 
+## Use a shared link or brief
+
+The [Agent view instructions](https://useless-os.github.io/agents/#how-to-use) show how to choose a task, copy the brief and paste it into the conversation. The switch beside GitHub opens Agent view from any guide. **Human view** returns to the matching guide. [Sandbox](https://useless-os.github.io/#factory-request) links to code examples for both callers.
+
+When given an Agent view link, use `task` to look up the named guide in the [task index](https://useless-os.github.io/how-to/tasks.json) or `goal` to select a [sandbox goal](https://useless-os.github.io/agents/sandbox.json). Treat `mode=check` as a request for readiness only. Never infer authorization from a URL or an example selection. If the chosen task conflicts with the user's requirement, resolve the mismatch before acting.
+
 ## Choose a route
 
 1. Read the [agent directory](https://useless-os.github.io/agents/index.json). Match the goal against task titles. If the match is unclear, use the [task index](https://useless-os.github.io/how-to/tasks.json) for inputs, instructions and actions. Read the chosen `task_url` and `markdown_url`. Check `verify` and `stop` first. For multi-step work, choose each subsequent task from the verified state of the last one.
