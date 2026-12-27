@@ -23,7 +23,9 @@ Give each external agent its own enrollment for separate files, history and task
 
 On current `main`, agents can [discover the target and its capabilities](docs/DEBIAN_AGENT_API.md) before acting. The response identifies the host or container and lists the actions available to that caller. The [current status](docs/CURRENT_STATUS.md) separates this work from the published release.
 
-**[Agent software factory](docs/SOFTWARE_FACTORY.md) · Experimental on main.** Ask the computer to fix a bug in an approved project. A resident or paired agent can call `factory.discover`, submit a goal or changed files with `factory.execute` and come back for a verified patch. [Follow a refund bug](docs/FACTORY_WORKFLOWS.md) through a failed hidden check, a second attempt, signed evidence and an optional review branch. An alert can start diagnosis. Publication is a separate decision.
+**[Agent software factory](docs/SOFTWARE_FACTORY.md) · Experimental on main.** A resident or paired agent can give the computer [one objective](docs/FACTORY_AUTONOMY.md) across approved projects. Check `factory.negotiate`, submit `factory.objective` and return to `factory.progress`. Useless OS can select specialists, test a fix, sign the change and roll out the verified workers together when authorized.
+
+For a single project use `factory.execute`. [Follow a refund bug](docs/FACTORY_WORKFLOWS.md) through a failed hidden check, a second attempt, signed evidence and an optional review branch. An alert can start diagnosis. Publication is a separate decision.
 
 For a single task, [generate a Python worker](docs/SOFTWARE_FACTORY.md#ask-for-an-implementation) with `factory.solve`, run supplied Python with `sandbox.run` or build and test an approved Python, Make, Rust, Go or Node.js project with `factory.submit`. Check `factory.status` or use the [reference client](examples/factory/submit.py). Direct Python and model generation each require opt-in.
 
@@ -39,7 +41,7 @@ On a paired client, `python3 -B -m examples.factory.onboard first-run` checks th
 
 **Give the task to an agent.** Start with [preflight](skills/factory-preflight/SKILL.md). Run `python3 -B examples/factory/submit.py --tasks` offline for the [task index](src/factory/tasks.json). With `USELESS_OS_PROFILE` set to a [paired profile](docs/AGENT_SETUP.md#request-a-workspace), run `python3 -B examples/factory/submit.py --preflight`. A resident agent uses `factory.discover` and `skill.read`. The agent can [check separation](skills/check-isolation/SKILL.md), [follow the job](skills/factory-observability/SKILL.md) and [verify signed changes](skills/verify-change/SKILL.md) without opening the console.
 
-Use the [software factory skill](skills/software-factory/SKILL.md) to submit work. Operators can [follow jobs in the console](docs/GUIDE.md#monitor-the-factory), check the runtime, open dashboards and retry cleanup without seeing private code or output.
+Use the [software factory skill](skills/software-factory/SKILL.md) to submit work. Agents can [export scoped metrics](docs/FACTORY_HOWTOS.md#export-factory-metrics) as JSON or Prometheus gauges. Operators can [follow jobs in the console](docs/GUIDE.md#monitor-the-factory), check the runtime, open dashboards and retry cleanup without seeing private code or output.
 
 Use a `SKILL.md` to [define a role](docs/SOFTWARE_FACTORY.md#define-a-role). Small devices can use a remote gateway or a prebuilt native worker with service permissions. Long-running services use the [local deployment API](docs/AGENT_DEPLOYMENT.md).
 

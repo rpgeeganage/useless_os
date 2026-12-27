@@ -12,6 +12,7 @@ use std::path::Path;
 struct Options {
     #[serde(default)]
     isolation: Isolation,
+    program: Option<String>,
     pipeline: Option<String>,
     event: Option<String>,
 }
@@ -39,13 +40,17 @@ pub(super) fn inspect(
     } else {
         serde_json::from_str(raw).map_err(|_| "invalid_onboarding_options")?
     };
+    let program_task = matches!(name, "program" | "rollout");
+    if !program_task && opts.program.is_some() {
+        return Err("inapplicable_onboarding_options".into());
+    }
     let project = matches!(
         name,
         "repair" | "quality" | "model" | "github" | "incidents"
     );
     let execution = !matches!(
         name,
-        "roles" | "evidence" | "pool" | "observability" | "recovery"
+        "roles" | "evidence" | "pool" | "metrics" | "observability" | "recovery"
     );
     if (!project && opts.pipeline.is_some())
         || (name != "incidents" && opts.event.is_some())
@@ -78,6 +83,31 @@ pub(super) fn inspect(
     let mut blocked = vec![];
     if !missing.is_empty() {
         blocked.push("missing_actions");
+    }
+    if program_task && missing.is_empty() {
+        let mut check = if let Some(program) = &opts.program {
+            super::controller::negotiate(original, bundle, dir, program)?
+        } else {
+            json!({"ready":false,"blocked":["select_program"],"isolation":opts.isolation})
+        };
+        if check["isolation"] != json!(opts.isolation) {
+            return Err("isolation_mismatch".into());
+        }
+        if name == "rollout" && check["delivery"] == false {
+            check["ready"] = json!(false);
+            if let Some(list) = check["blocked"].as_array_mut() {
+                list.push(json!("delivery_unavailable"));
+            }
+        }
+        check["task"] = json!(name);
+        check["missing_actions"] = json!([]);
+        check["actions"] = task["actions"].clone();
+        check["next"] = if check["ready"] == true {
+            task["instruction"].clone()
+        } else {
+            json!("Check the approved program with factory.negotiate.")
+        };
+        return Ok(check);
     }
     let mut runtime = Value::Null;
     let mut pipeline = Value::Null;
@@ -209,7 +239,9 @@ pub(super) fn inspect(
         "pipeline":pipeline,"pipelines":candidates,"client":task["client"],"device":task["device"],
         "inputs":task["inputs"],"actions":task["actions"],"next":next,"native_fallback":false});
     if execution && has("sandbox.status") {
-        result["tier"] = json!(crate::capacity::current(home).tier);
+        let c = crate::capacity::current(home);
+        result["tier"] = json!(c.tier);
+        result["resources"] = json!({"cpu":c.cpu_count,"ram_mib":c.ram_kb/1024,"free_mib":c.disk_free_bytes/(1024*1024)});
         result["parallel_jobs"] = runtime["parallel_jobs"].clone();
         result["queue_capacity"] = runtime["queue_capacity"].clone();
     }

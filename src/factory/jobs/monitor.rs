@@ -73,7 +73,7 @@ fn stage_summary(step: &Value) -> Value {
     })
 }
 
-fn reason(report: &Value) -> Option<&str> {
+pub(super) fn reason(report: &Value) -> Option<&str> {
     match report["error"].as_str()? {
         s @ ("queue_timeout"
         | "caller_revoked"
@@ -89,6 +89,11 @@ fn reason(report: &Value) -> Option<&str> {
         | "agent_budget_exhausted"
         | "time_budget_exhausted"
         | "holdout_failed"
+        | "integration_failed"
+        | "mutation_survived"
+        | "performance_regression"
+        | "worker_digest_mismatch"
+        | "cache_digest_mismatch"
         | "preparation_blocked"
         | "toolchain_or_dependency_check_failed"
         | "coverage_too_low"
@@ -158,6 +163,8 @@ pub(in crate::factory) fn execute(
         }
     };
     let mut environments = vec![];
+    let mut programs = vec![];
+    let mut releases = vec![];
     let mut recent = std::collections::BinaryHeap::new();
     let mut unreadable = 0;
     let mut total = 0;
@@ -174,6 +181,31 @@ pub(in crate::factory) fn execute(
             let base = paths::confined_join(&root, Path::new(&scope))?;
             if !change && managed::inventory(&base, owner(&scope), &mut environments).is_err() {
                 unreadable += 1;
+            }
+            if !change {
+                match super::controller::history(&base) {
+                    Ok(data) => {
+                        if let Some(map) = data["releases"].as_object() {
+                            releases.extend(map.values().cloned());
+                        }
+                        if let Some(rows) = data["operations"].as_array() {
+                            for v in rows {
+                                let mut timeline = vec![];
+                                if let Some(steps) = v["timeline"].as_object() {
+                                    for (name, s) in steps {
+                                        timeline.push(json!({"stage":name,"status":s["status"],"duration_ms":s["duration_ms"],"started_ms":s["started_ms"],"job":s["job"]}));
+                                    }
+                                }
+                                timeline.sort_by_key(|step| step["started_ms"].as_u64());
+                                let release =
+                                    &data["releases"][v["program"].as_str().unwrap_or_default()];
+                                programs.push(json!({"caller":owner(&scope),"program":v["program"],"name":v["name"],"status":v["status"],"submitted_ms":v["submitted_ms"],"stages":timeline,
+                                "health":release["health"],"percent":release["percent"],"next_probe_ms":release["next_ms"]}));
+                            }
+                        }
+                    }
+                    Err(_) => unreadable += 1,
+                }
             }
             let folder = paths::confined_join(&root, &Path::new(&scope).join("jobs"))?;
             if !folder.try_exists().map_err(error)? {
@@ -266,13 +298,15 @@ pub(in crate::factory) fn execute(
     if change {
         return Err("job_not_found".into());
     }
+    programs.sort_by_key(|v| std::cmp::Reverse(v["submitted_ms"].as_u64()));
+    programs.truncate(32);
     let links = interfaces(home);
     let capacity = crate::capacity::current(home);
     let check_routes = ["factory.onboard", "factory.discover", "sandbox.status"]
         .iter()
         .all(|t| permission(home, bundle, t));
     Ok(json!({
-        "analytics": super::analytics::summarize(&jobs), "jobs": jobs, "telemetry_pending":super::telemetry::pending(home),
+        "metrics":permission(home,bundle,"factory.metrics").then(||super::metrics::snapshot(&jobs,&programs,releases.iter())), "operations":programs,"analytics": super::analytics::summarize(&jobs), "jobs": jobs, "telemetry_pending":super::telemetry::pending(home),
         "tier":capacity.tier, "parallel_jobs":capacity.parallel_jobs,"queue_capacity":capacity.queue_capacity,
         "environments": environments,
         "observed_ms": now(),

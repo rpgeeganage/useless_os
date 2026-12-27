@@ -37,6 +37,9 @@ enum Builder {
 const BUILDERS: &[&str] = &["python", "make", "rust", "go", "node"];
 
 pub(super) trait Engine {
+    fn capture(&self, _cwd: &str, _path: &str) -> Result<Vec<u8>, String> {
+        Err("cache_unavailable".into())
+    }
     fn check(&self) -> Result<(), String>;
     fn create(&self, name: &str, image: &str) -> Result<Value, String>;
     fn get(&self, name: &str) -> Result<Option<Value>, String>;
@@ -98,7 +101,7 @@ pub(super) struct Project {
     #[serde(default)]
     pub(super) subdir: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    archive_sha256: Option<String>,
+    pub(in crate::factory) archive_sha256: Option<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -169,6 +172,8 @@ struct Config {
     generate_python: bool,
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     wheels: std::collections::BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    packs: std::collections::BTreeMap<String, String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -276,6 +281,18 @@ fn parse_config(file: fs::File, current: bool) -> Result<Config, String> {
         || cfg.image.contains(char::is_whitespace)
         || (cfg.repositories.is_empty() && !cfg.inline_python)
         || (cfg.generate_python && !cfg.inline_python)
+        || cfg.packs.len() > 12
+        || cfg.packs.iter().any(|(key, hash)| {
+            let digest = |s: &str| {
+                s.len() == 64
+                    && s.bytes()
+                        .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
+            };
+            !digest(hash)
+                || !key.split_once(':').is_some_and(|(kind, pin)| {
+                    matches!(kind, "rust" | "node" | "go" | "make") && digest(pin)
+                })
+        })
         || cfg.wheels.len() > 12
         || cfg.wheels.iter().any(|(pin, hash)| {
             pin.len() > 168
@@ -1119,6 +1136,7 @@ mod tests {
             inline_python: false,
             generate_python: false,
             wheels: Default::default(),
+            packs: Default::default(),
         };
         assert!(cfg.approves("local:example"));
         assert!(!cfg.approves("https://github.com/owner/project"));

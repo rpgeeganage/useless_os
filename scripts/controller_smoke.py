@@ -1,0 +1,269 @@
+"""Offline, disposable end-to-end tests for program delivery and recovery."""
+from datetime import datetime, timezone
+import hashlib
+import json
+import os
+from pathlib import Path
+import secrets
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from threading import Thread
+
+from language_smoke import ROOT, arguments, setup, stage, web_service
+
+sys.path.insert(0, str(ROOT))
+from examples.factory import submit, program as client
+
+
+def put(path, data):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data, indent=2) + "\n")
+
+
+def check(root, options):
+    binary, factory = setup(root, options, "projects")
+    route = dict(docker="container", openshell="gateway", kata="microvm", gvisor="gvisor")[options.backend]
+
+    def call(action, name=None, text=None, denied=False):
+        cmd = [*binary, "do", action]
+        if name:
+            cmd.append(name)
+        if text is not None:
+            cmd.extend(["--text", text if isinstance(text, str) else json.dumps(text)])
+        result = subprocess.run(cmd, capture_output=True, timeout=720, text=True)
+        if denied:
+            assert result.returncode != 0, result.stdout
+            return
+        if result.returncode:
+            raise RuntimeError(result.stderr + result.stdout)
+        return json.loads(result.stdout)
+
+    src = root / "projects"
+    shutil.copytree(ROOT / "examples/factory/projects", src, ignore=shutil.ignore_patterns("target", "node_modules"))
+    shutil.copytree(ROOT / "examples/factory/worker", src / "log", ignore=shutil.ignore_patterns("__pycache__"))
+    (src / "python").mkdir()
+    (src / "python/worker.py").write_text("print(0)\n")
+    (src / "python/test_worker.py").write_text("import unittest\nclass Test(unittest.TestCase):\n def test_ok(self): self.assertTrue(True)\n")
+    revision = stage(src, factory, "projects")
+    archive = factory / f"sources/projects/{revision}.tar.gz"
+    source = {"repo": "local:projects", "revision": revision, "backend": options.backend,
+              "archive_sha256": hashlib.sha256(archive.read_bytes()).hexdigest()}
+    # Separately pinned repository for the downstream integration test.
+    downstream = root / "downstream"
+    shutil.copytree(src / "node", downstream / "node")
+    revision2 = stage(downstream, factory, "downstream")
+    downstream_archive = factory / f"sources/downstream/{revision2}.tar.gz"
+    second_source = {**source, "repo": "local:downstream", "revision": revision2,
+                     "archive_sha256": hashlib.sha256(downstream_archive.read_bytes()).hexdigest()}
+    cfg = json.loads((factory / "runtime.json").read_text())
+    cfg["repositories"].append("local:downstream")
+    put(factory / "runtime.json", cfg)
+    programs = factory / "programs"
+    directory = factory / "installed/operator"
+
+    def pipeline(name, lang, **opts):
+        log = lang == "make" or name=="python"
+        case = {"input": "FAIL: test_total\n", "expect": json.dumps({"tests_run": None, "failures": ["test_total"]})} if log else {"input": "50 -8", "expect": "42"}
+        template = {"editable": ["proof.txt"], "useMemory": True, **opts}
+        put(factory / f"templates/{name}.json", template)
+        put(factory / f"pipelines/{name}/recipe.json", {"template": name,
+            "source": {**(second_source if name=="right" else source), "build": lang, "subdir": "log" if log else lang}, "holdouts": [case]})
+        put(programs / f"{name}.json", {"isolation": route, "pipelines": [name], "health": {name: case}})
+        return case
+
+    for lang in options.builders:
+        case = pipeline(lang, lang, shareBuild=True)
+        negotiation = call("factory.negotiate", lang)
+        assert call("factory.onboard", "program", {"program":lang,"isolation":route})["ready"]
+        assert negotiation["ready"] and negotiation["delivery"], negotiation
+        request = {"program": lang, "program_sha256": negotiation["program_sha256"], "goal": "Add evidence",
+                   "deploy": True, "files": {lang: {"proof.txt": "checked"}}}
+        done = call("factory.objective", "launch-" + lang, request)
+        assert done["status"] == "completed", done
+        assert call("factory.objective", "launch-" + lang, request) == done
+        run = call("factory.rollout", "run-" + lang, {"program": lang, "op": "invoke", "pipeline": lang, **case})
+        assert run["status"] == "completed" and run["output"].rstrip() == case["expect"], run
+        if options.backend != "openshell" and lang in ("rust", "go", "make"):
+            assert run["timeline"]["invoke"]["cache"] == "hit", run
+        if lang == "make" and options.backend == "docker":
+            # The receiver has a different policy vault and signing identity.
+            # Only owner rules, a source snapshot and the shared bytes cross over.
+            other, remote = setup(root / "receiver", options, "projects")
+            put(remote / "runtime.json", cfg)
+            for folder in ("sources","templates","pipelines","programs","build-cache"):
+                shutil.copytree(factory / folder, remote / folder)
+            (remote / "pipelines/make/activation.json").unlink()
+            trial = [*other, "do", "factory.objective", "transfer", "--text", json.dumps(request)]
+            copied = json.loads(subprocess.check_output(trial, timeout=180))
+            assert copied["timeline"]["accept-make"]["cache"] == "hit", copied
+            assert (remote / "provenance.key").read_bytes() != (factory / "provenance.key").read_bytes()
+            for blob in (remote / "build-cache").iterdir():
+                blob.write_bytes(b"invalid")
+            corrupt = json.loads(subprocess.check_output([*other,"do","factory.rollout","corrupt","--text",
+                json.dumps({"program":"make","op":"check"})], timeout=120))
+            assert corrupt["reason"] == "cache_digest_mismatch", corrupt
+            print("second device accepted identical bytes and rejected a corrupt entry", flush=True)
+        print(lang, "activated, invoked, digest verified", flush=True)
+
+    if options.only_builders:
+        return
+
+    calls = []
+    code = "import sys\nprint(sum(map(int, sys.stdin.read().split())))\n"
+
+    class Agent(BaseHTTPRequestHandler):
+        def log_message(self, *_):
+            pass
+
+        def do_POST(self):
+            request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            calls.append(self.path)
+            answer = {"/plan": {"plan": "Sum the inputs"}, "/build": {"files": {"worker.py": code}},
+                      "/review": {"approve": True}}[self.path]
+            task = {"status": {"state": "TASK_STATE_COMPLETED"}, "artifacts": [{"parts": [{"text": json.dumps(answer)}]}]}
+            response = {"id": request["id"], "jsonrpc": "2.0", "result": {"task": task}}
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(json.dumps(response).encode())
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Agent) as receiver:
+        Thread(target=receiver.serve_forever, daemon=True).start()
+        roles = {"plan": "planner", "build": "builder", "review": "reviewer"}
+        put(factory / "specialists.json", [{"name": k, "rank": i, "roles": [role], "builders": ["python"],
+            "enabled": True} for i, (k, role) in enumerate(roles.items())])
+        for k in roles:
+            put(factory / f"agents/{k}.json", {"url": f"http://127.0.0.1:{receiver.server_port}/{k}"})
+        gates = {"editable": ["worker.py"], "integrationCases": [{"input": "4 6", "expect": "10"}],
+                 "maxCaseMs": 15000, "mutations": [{"path": "worker.py", "find": "sum(", "replace": "max("}]}
+        case = pipeline("auto", "python", **gates, agents={v: "auto" for v in roles.values()})
+        result = call("factory.objective", "automatic", {"program": "auto", "goal": "Sum refunds", "deploy": True})
+        assert result["status"] == "completed" and calls == ["/plan", "/build", "/review"], (result, calls)
+        assert result["timeline"]["verify-auto"]["quality"]["mutations_killed"] == 1
+        receiver.shutdown()
+    print("autonomous planning, build, mutation, review and delivery passed", flush=True)
+    pipeline("left", "python", editable=["worker.py"])
+    pipeline("right", "node")
+    # Use one template for two Python projects and verify a changed policy invalidates activation.
+    recipe = factory / "pipelines/left/recipe.json"
+    approved = json.loads(recipe.read_text())
+    put(factory / "pipelines/twin/recipe.json", approved)
+    put(programs / "twin.json", {"isolation": route, "pipelines": ["twin"]})
+    assert call("factory.negotiate", "twin")["pipelines"]["twin"]["pending_activation"]
+    program = {"pipelines": ["left", "right"], "isolation": route,
+               "health": {"left": case, "right": case}, "rollout": [10, 50, 100], "probeSeconds": 3600,
+               "integration": [{"path": ["left", "right"], "input": "1 2", "expect": "3"}]}
+    put(programs / "pair.json", program)
+    assert "pair" in call("factory.negotiate")["programs"]
+    check = call("factory.negotiate", "pair")
+    data = {"program": "pair", "goal": "Sum refunds", "deploy": True, "program_sha256": check["program_sha256"],
+            "files": {"left": {"worker.py": code}, "right": {"proof.txt": "checked"}}}
+    call("factory.objective", "bad-pin", {**data, "program_sha256": "0"*64}, denied=True)
+    call("factory.objective", "bad-route", {**data, "isolation": "managed"}, denied=True)
+    first = call("factory.objective", "initial", data)
+    assert first["status"] == "completed", first
+    assert first["release"]["percent"] == 100
+    assert call("factory.memory", "left", "Preserve signed input.")[1]["paths"] == ["worker.py"]
+    failed = call("factory.objective", "bad-group", {**data, "files": {**data["files"], "right": {"bad": "file"}}})
+    assert failed["status"] == "failed", failed
+    assert call("factory.progress")["releases"]["pair"]["current"] == first["changes"]
+    print("rejected partial group, kept the verified release", flush=True)
+    second = call("factory.objective", "canary", data)
+    assert second["release"]["percent"] == 10, second
+    advanced = call("factory.rollout", "promote", {"program": "pair", "op": "advance"})
+    assert advanced["release"]["percent"] == 50, advanced
+    # Replay after a crash between committing the release and saving the terminal operation.
+    path = directory / "operations/promote.json"
+    state = json.loads(path.read_text())
+    state.update(request={"program": "pair", "op": "advance"}, status="running", finished_ms=None)
+    put(path, state)
+    put(directory / "pending/promote.json", True)
+    with web_service(binary):
+        for _ in range(20):
+            time.sleep(1)
+            if call("factory.progress", "promote")["status"] == "completed":
+                break
+        else:
+            raise RuntimeError("recovery timeout")
+    assert call("factory.progress", "promote")["release"]["percent"] == 50
+    reverted = call("factory.rollout", "revert", {"program": "pair", "op": "rollback"})
+    assert reverted["release"]["current"] == first["changes"] and reverted["release"]["candidate"] is None
+    print("canary, restart reconciliation and rollback passed", flush=True)
+    # Force a confirmed failed canary probe with a faulty worker that previously passed normal inputs.
+    unhealthy = {**data, "files": {**data["files"], "left": {}}}
+    unhealthy["files"]["left"]["worker.py"] = "import sys\ns=sys.stdin.read()\nprint(-1 if s=='8' else sum(map(int,s.split())))\n"
+    assert call("factory.objective", "unhealthy", unhealthy)["status"] == "completed"
+    # A changed health expectation is evaluated manually, while automatic timers stay pinned.
+    program["health"]["left"] = {"input": "8", "expect": "8"}
+    put(programs / "pair.json", program)
+    report = call("factory.rollout", "health-fault", {"program": "pair", "op": "check"})
+    assert report["status"] == "failed" and report["release"]["health"] == "rolled_back", report
+    assert report["release"]["current"] == first["changes"]
+    print("confirmed health failure rolled back to a freshly tested release", flush=True)
+
+    put(programs / "care.json", {"pipelines": ["left"], "isolation": route, "intervalSeconds": 3600,
+        "maintenance": [{"kind": kind, "goal": "Keep refunds correct", "files": {"left": {"worker.py": code}}}
+                        for kind in ("upgrade", "regression", "cleanup")]})
+    call("factory.schedule", "care", "start")
+    enrolled = subprocess.check_output([*binary, "enroll", "builder", "observer"], text=True,
+                                       env={**os.environ, "USELESS_AUTH_PASSPHRASE": secrets.token_hex(24)})
+    tokens = dict(line.split(":", 1) for line in enrolled.splitlines() if line.startswith(("builder:", "observer:")))
+    release_path = directory / "releases/pair.json"
+    last = json.loads(release_path.read_text())
+    put(release_path, {**last, "next_ms": 1})
+    with web_service(binary) as origin:
+        builder = submit.Device(origin, tokens["builder"])
+        observer = submit.Device(origin, tokens["observer"])
+        assert builder.call("factory.negotiate", target="left")["ready"]
+        req = {"program": "left", "goal": "Sum refunds", "files": {"left": {"worker.py": code}}}
+        client.request(builder, "private", req, route, 0)
+        for _ in range(120):
+            time.sleep(1)
+            status = builder.call("factory.progress", target="private")
+            scheduled = call("factory.schedule", "care")
+            if scheduled.get("last_operation") and status["status"] == "completed":
+                record = call("factory.progress", scheduled["last_operation"])
+                current = json.loads(release_path.read_text())
+                if record["status"] == "completed" and current["last_operation"] != last["last_operation"]:
+                    assert current["last_operation"].startswith("auto-") and current["health"] == "passed"
+                    break
+        else:
+            raise RuntimeError((status, scheduled))
+        assert not observer.call("factory.progress")["operations"]
+        assert observer.call("factory.metrics")["gauges"]["jobs_window"] == 0
+        gauges = builder.call("factory.metrics")
+        assert gauges["gauges"]["operations_completed"] == 1 and "private" not in json.dumps(gauges)
+        assert client.wait(builder, "private", None, 1)["status"] == "completed"
+        assert record["maintenance"] == "upgrade"
+        assert call("factory.schedule", "care", "stop")["enabled"] is False
+    template = factory / "templates/left.json"
+    put(template, {"editable": ["worker.py"], "useMemory": False})
+    assert call("factory.negotiate", "left")["pipelines"]["left"]["pending_activation"]
+    assert not call("factory.monitor")["environments"]
+    print("paired agent, caller isolation and maintenance passed", flush=True)
+
+
+if __name__ == "__main__":
+    parser = arguments()
+    parser.add_argument("--builders", nargs="*", default=["make", "go", "rust", "node", "python"])
+    parser.add_argument("--only-builders", action="store_true")
+    parser.add_argument("--report", type=Path, help="Save a sanitized record after the full Docker run")
+    with tempfile.TemporaryDirectory(prefix="factory-controller-") as folder:
+        args = parser.parse_args()
+        if args.report and (args.backend != "docker" or args.only_builders or set(args.builders) != {"go","rust","make","node","python"}):
+            parser.error("--report requires the complete Docker trial")
+        check(Path(folder), args)
+        if args.report:
+            put(args.report, {
+                "finished_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                "script": "scripts/controller_smoke.py", "backend": "docker",
+                "scripted": True, "hosts": 1, "physical_trials": 0,
+                "activated_and_invoked": sorted(args.builders),
+                "passed": ["planner_builder_reviewer", "mutation_gate", "two_repositories",
+                           "partial_group_rejected", "canary", "restart_without_double_advance",
+                           "rollback", "failed_probe_recovery", "scheduled_probe", "maintenance",
+                           "scoped_metrics", "paired_caller", "cache_transfer", "corrupt_cache_rejected"]
+            })

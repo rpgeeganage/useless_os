@@ -165,6 +165,33 @@ fn runsc_registered(cfg: &Value) -> bool {
 }
 
 impl Engine for Docker<'_> {
+    fn capture(&self, cwd: &str, path: &str) -> Result<Vec<u8>, String> {
+        let id = self
+            .id
+            .filter(|s| valid_id(s))
+            .ok_or("invalid_sandbox_identity")?;
+        let (mut cmd, _config) = self.cmd()?;
+        let code="import pathlib,sys; p=pathlib.Path(sys.argv[1]); assert p.is_file() and not p.is_symlink() and p.stat().st_size<=8388608; print(p.read_bytes().hex())";
+        cmd.args([
+            "exec",
+            "--workdir",
+            cwd,
+            id,
+            "python3",
+            "-I",
+            "-S",
+            "-c",
+            code,
+            path,
+        ]);
+        let out = crate::process::worker_output(
+            cmd,
+            Duration::from_secs(30),
+            16 * 1024 * 1024 + 4,
+            Stdio::null(),
+        )?;
+        hex::decode(out.trim()).map_err(error)
+    }
     fn check(&self) -> Result<(), String> {
         if self
             .invoke(&["version", "--format", "{{.Server.Os}}"], 10)

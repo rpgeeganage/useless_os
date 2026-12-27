@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 import shutil
 import sys
+import tarfile
 import zipfile
 
 
@@ -103,7 +104,53 @@ CONTRACTS = {
 }
 
 
-def survey(root, requested, cache):
+MANIFESTS = {"node":"package-lock.json", "go":"go.mod", "rust":"Cargo.lock", "make":"Makefile"}
+
+
+def pack_key(root, builder):
+    manifest = root / MANIFESTS[builder]
+    if manifest.is_file() and manifest.stat().st_size <= 2**20:
+        return builder + ":" + hashlib.sha256(manifest.read_bytes()).hexdigest()
+
+
+def restore_pack(root, builder, key, digest, source=None):
+    if key != pack_key(root, builder):
+        raise ValueError("manifest_changed")
+    source = source or Path("/tmp/uos-" + digest + ".tar.gz")
+    if hashlib.sha256(source.read_bytes()).hexdigest() != digest:
+        raise ValueError("pack_digest_mismatch")
+    dest = root / ("node_modules" if builder == "node" else "vendor")
+    dest.mkdir()
+    with tarfile.open(source, "r:gz") as archive:
+        size = 0
+        for index, member in enumerate(archive):
+            parts = member.name.rstrip("/").split("/")
+            size += member.size
+            if (index >= 5000 or size > 48 * 2**20 or any(v in ("", ".", "..", ".git") for v in parts)
+                    or not (member.isfile() or member.isdir())):
+                raise ValueError("invalid_dependency_pack")
+            if member.isfile():
+                target = dest.joinpath(*parts)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                with archive.extractfile(member) as data, target.open("xb") as output:
+                    output.write(data.read())
+    if builder == "rust":
+        cfg = root / ".cargo"
+        cfg.mkdir()
+        (cfg / "config.toml").write_text('[source.crates-io]\nreplace-with="local"\n[source.local]\ndirectory="vendor"\n')
+
+
+def dependencies(root, builder, packs, managed):
+    if builder not in managed:
+        return None
+    key = pack_key(root, builder)
+    if not key or key not in packs:
+        raise ValueError("unapproved_manifest")
+    restore_pack(root, builder, key, packs[key])
+    return {"manifest": MANIFESTS[builder], "archive_sha256": packs[key], "state": "restored"}
+
+
+def survey(root, requested, cache, packs=None, managed=()):
     signals = {"python": ("worker.py", "pyproject.toml", "requirements.txt"),
                "node": ("worker.js", "package.json"), "rust": ("Cargo.toml",),
                "go": ("go.mod",), "make": ("Makefile",)}
@@ -135,15 +182,23 @@ def survey(root, requested, cache):
             deps, gaps = [], ["dependency_unavailable"]
         result.update(dependencies=deps)
         result["blocked"].extend(gaps)
+    if builder in managed:
+        try:
+            result["dependency_pack"] = dependencies(root, builder, packs, managed)
+        except (OSError, ValueError, tarfile.TarError):
+            result["blocked"].append("dependency_pack_unavailable")
     result["ready"] = not result["blocked"]
     return result
 
 
 if __name__ == "__main__":
     opts = json.load(sys.stdin)
-    if opts["mode"] == "survey":
-        print(json.dumps(survey(Path.cwd(), opts["builder"], opts["cache"])))
+    if opts["mode"] == "manifests":
+        print(json.dumps([key for b in MANIFESTS if (key := pack_key(Path.cwd(), b))]))
+    elif opts["mode"] == "survey":
+        print(json.dumps(survey(Path.cwd(), opts["builder"], opts["cache"], opts.get("packs",{}),opts.get("managed",[]))))
     else:
+        dependencies(Path.cwd(), opts["builder"], opts.get("packs",{}), opts.get("managed",[]))
         tools = CONTRACTS[opts["builder"]][1]
         if any(not shutil.which(t) for t in tools):
             raise SystemExit("missing_toolchain")

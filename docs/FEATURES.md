@@ -8,7 +8,7 @@ Useless OS uses the same scheduler and agent interface on small boards, developm
 
 Agents can [request an isolation boundary](ISOLATION.md) per job. `factory.onboard` checks the outer device policy and the selected profile. Explicit requests cannot enable features disabled on the device.
 
-Use `GET /a2c/tools` with the intended credential. Ask `capacity.read` for `tier`, `limited` reasons, `configuration_valid`, `parallel_jobs` and `queue_capacity`. Ask `factory.discover` which pipelines are configured. Probe `sandbox.status` before starting work. A job needs an available runtime as well as a slot. The console shows the same limits in **Factory** and a full breakdown in **Features → Hardware capacity and feature flags**.
+Use `GET /a2c/tools` with the intended credential. Ask `capacity.read` for `tier`, `limited` reasons, `configuration_valid`, `parallel_jobs` and `queue_capacity`. Ask `factory.discover` which pipelines are configured. Use `factory.negotiate` for the readiness and budget of a [device program](FACTORY_AUTONOMY.md). Probe `sandbox.status` before starting work. A job needs an available runtime as well as a slot. The console shows the same limits in **Factory** and a full breakdown in **Features → Hardware capacity and feature flags**.
 
 On Linux the device uses available CPUs, total RAM and free bytes on the device state filesystem. It clamps CPU and memory to visible quotas under conventional cgroup v1 or v2 mounts, including visible ancestors. Fractional CPU quotas round down with a minimum of one. Hidden limits and remote gateway load are outside this measurement. It measures again during admission and execution. The last saved snapshot is diagnostic only.
 
@@ -36,15 +36,15 @@ The default is `{}`. Omit the file to restore automatic selection. `max_parallel
 | Flag to disable | Effect |
 | --- | --- |
 | `factory-jobs` | Block new managed jobs, project preparation, sandbox creation, managed builds, tests and retained project execution |
-| `factory-workflows` | Block workflow submissions, interrupted verification recovery and event diagnosis |
+| `factory-workflows` | Block objectives, memory, maintenance, rollouts, workflow submissions, interrupted verification recovery and event diagnosis |
 | `factory-generation` | Block `factory.solve` and workflow planner, builder and reviewer calls. A pipeline without required model steps can still verify supplied files. |
 | `factory-events` | Block incident intake |
 | `factory-publish` | Block Git branches and draft pull requests |
-| `factory-telemetry` | Keep the local job history and suppress OTLP delivery |
+| `factory-telemetry` | Keep local job history and suppress OTLP delivery. Control pull access separately with `factory.metrics` in the action policy |
 | `factory-parallel` | Limit the device to one running job |
 | `factory-gvisor` | Block work on the gVisor route. As with Docker, the device needs at least 2 GiB RAM. |
 | `factory-kata` | Block work on the Kata backend |
-| `deployments` | Block local service deployment and restart |
+| `deployments` | Block deployment and restart of local services, plus worker rollouts |
 
 The [catalog](../src/capacity.rs) also covers optional desktop, network and model tools. Status, cancellation, sandbox removal and stopping services remain available subject to policy. Settings cannot install a runtime, bypass source approval, start a model or configure publishing. Opt in to each [workflow integration](FACTORY_WORKFLOWS.md#connect-specialists) on the device.
 

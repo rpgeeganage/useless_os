@@ -119,11 +119,13 @@ def preflight(device, catalog=None):
 ISOLATION = {"managed": None, "container": "docker", "gateway": "openshell", "gvisor": "gvisor", "microvm": "kata"}
 
 
-def onboard(device, task, isolation="managed", pipeline=None, event=None):
+def onboard(device, task, isolation="managed", pipeline=None, event=None, program=None):
     """Check the exact route. Never retry using a less restrictive backend."""
     if not isinstance(isolation, str) or isolation not in ISOLATION or task not in tasks():
         raise ValueError("unsupported isolation or factory task")
     opts = {"isolation": isolation}
+    if program is not None:
+        opts["program"] = program
     if pipeline is not None:
         opts["pipeline"] = pipeline
     if event is not None:
@@ -158,6 +160,8 @@ def run(device, name, job, timeout):
             raise RuntimeError("missing factory permissions")
         if "isolation" in job:
             gateway = onboard(device, task, job["isolation"], job.get("pipeline"), job.get("event"))
+            if "workflow_sha256" in job and (gateway.get("pipeline") or {}).get("workflow_sha256") != job["workflow_sha256"]:
+                raise RuntimeError("approved workflow changed")
             if gateway.get("ready") is not True:
                 raise RuntimeError("task blocked: " + ", ".join(gateway["blocked"]))
         else:
@@ -184,6 +188,8 @@ def run(device, name, job, timeout):
             if (report.get("name") != name or report.get("isolation") != job["isolation"]
                     or report.get("backend") != gateway["backend"]):
                 raise RuntimeError(f"unexpected job or runtime, inspect factory.status for {name} before retrying")
+        if job and "workflow_sha256" in job and report.get("workflow_sha256") != job["workflow_sha256"]:
+            raise RuntimeError("device returned a different workflow")
         if report["status"] not in ("queued", "running") or time.monotonic() >= deadline:
             return report
         time.sleep(1)
@@ -210,7 +216,7 @@ def summary(report):
     """Only export device lifecycle fields. Exclude inputs, names, errors and worker output."""
     fields = ("backend", "isolation", "tool", "stage", "status", "submitted_ms", "started_ms", "stage_started_ms",
               "finished_ms", "interrupted_ms", "attempt", "max_attempts", "agent_calls", "estimated_cost_micros",
-              "coverage_percent", "review_votes", "verification", "verified", "cleanup", "telemetry", "resumable", "resume_count")
+              "coverage_percent", "quality", "build_cache", "review_votes", "verification", "verified", "cleanup", "telemetry", "resumable", "resume_count")
     result = {key: report[key] for key in fields if key in report}
     result["steps"] = [{k: step[k] for k in ("action", "status", "at_ms", "duration_ms", "attempt") if k in step}
                        for step in report.get("steps", [])]

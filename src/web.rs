@@ -67,6 +67,7 @@ pub fn run_bound(
             break;
         };
         crate::factory::retry_telemetry(&session.runtime.home);
+        crate::factory::supervise(&session.runtime.home);
     });
     for request in server.incoming_requests() {
         let path = request.url().split('?').next().unwrap_or("/").to_string();
@@ -203,8 +204,8 @@ fn handle(session: Arc<Session>, mut request: Request) {
             &request_base(&request),
             auth_required(&session),
         )),
-        (Method::Get, "/a2c/tools") => {
-            json_ok(crate::caller::with_channel(Some("a2c".into()), || {
+        (Method::Get, "/a2c/tools" | "/a2c/metrics") => {
+            crate::caller::with_channel(Some("a2c".into()), || {
                 crate::caller::with_caller(named_caller.clone(), || {
                     crate::caller::with_origin(crate::context::Origin::A2c, || {
                         let actor = match &named_caller {
@@ -218,10 +219,29 @@ fn handle(session: Arc<Session>, mut request: Request) {
                                     crate::context::Origin::A2c,
                                     actor,
                                 ));
-                        crate::a2c::tools(&runtime)
+                        if path == "/a2c/tools" {
+                            return json_ok(crate::a2c::tools(&runtime));
+                        }
+                        if bearer.is_empty() {
+                            return json_err(401, "use a bearer credential");
+                        }
+                        let data = runtime.execute("factory.metrics", None, None);
+                        match data {
+                            Err(_) => json_err(403, "metrics unavailable"),
+                            Ok(body) => match serde_json::from_str(&body)
+                                .ok()
+                                .and_then(|v| crate::factory::prometheus(&v).ok())
+                            {
+                                Some(text) => {
+                                    asset("text/plain; version=0.0.4; charset=utf-8", &text)
+                                        .with_header(header("Cache-Control", "no-store"))
+                                }
+                                None => json_err(503, "metrics unavailable"),
+                            },
+                        }
                     })
                 })
-            }))
+            })
         }
         (Method::Post, "/a2a") => match read_body(&mut request) {
             Ok(body) => {

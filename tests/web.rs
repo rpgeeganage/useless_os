@@ -3082,6 +3082,13 @@ fn software_factory_accepts_roles_and_only_reviewed_workers() {
         "sandbox.create",
         "sandbox.remove",
         "sandbox.run",
+        "factory.metrics",
+        "factory.negotiate",
+        "factory.objective",
+        "factory.memory",
+        "factory.progress",
+        "factory.schedule",
+        "factory.rollout",
         "factory.onboard",
         "factory.discover",
         "factory.execute",
@@ -3111,6 +3118,9 @@ fn software_factory_accepts_roles_and_only_reviewed_workers() {
                 "sandbox.status"
                     | "factory.jobs"
                     | "factory.status"
+                    | "factory.metrics"
+                    | "factory.negotiate"
+                    | "factory.progress"
                     | "factory.onboard"
                     | "factory.discover"
                     | "factory.artifacts"
@@ -3133,11 +3143,17 @@ fn software_factory_accepts_roles_and_only_reviewed_workers() {
     fs::write(&settings, r#"{"disabled":["factory-workflows"]}"#).unwrap();
     let reduced = get_auth(&addr, "/a2c/tools", &token);
     let tools: Value = serde_json::from_str(reduced.split_once("\r\n\r\n").unwrap().1).unwrap();
-    assert!(!tools["tools"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .any(|t| t["name"] == "factory.execute" || t["name"] == "factory.event"));
+    assert!(!tools["tools"].as_array().unwrap().iter().any(|t| matches!(
+        t["name"].as_str(),
+        Some(
+            "factory.execute"
+                | "factory.event"
+                | "factory.objective"
+                | "factory.schedule"
+                | "factory.rollout"
+                | "factory.memory"
+        )
+    )));
     assert_eq!(
         call(&token, "d", "factory.discover", json!({}))["pipelines"],
         json!({})
@@ -3169,6 +3185,14 @@ fn software_factory_accepts_roles_and_only_reviewed_workers() {
     )
     .to_string()
     .contains("runtime_not_configured"));
+    let metrics = call(&token, "metrics", "factory.metrics", json!({}));
+    assert_eq!(metrics["gauges"]["jobs_window"], 0);
+    assert_eq!(http_status(&get_auth(&addr, "/a2c/metrics", "")), 401);
+    let scraped = get_auth(&addr, "/a2c/metrics", &token);
+    assert_eq!(http_status(&scraped), 200, "{scraped}");
+    assert!(scraped.contains("useless_factory_jobs_window 0"));
+    assert!(scraped.contains("useless_factory_observed_ms "));
+    assert!(scraped.contains("no-store"));
     let start = call(&token, "onboard", "factory.onboard", json!({}));
     assert_eq!(start["ready"], false, "{start}");
     assert_eq!(start["status"], "runtime_not_configured");

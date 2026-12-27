@@ -1073,6 +1073,12 @@ function renderJob(job) {
     ["Cleanup",readable(job.cleanup)]
   ];
   if (job.isolation) facts.push(["Requested isolation",({managed:"Device default",container:"Container",gateway:"Gateway",gvisor:"gVisor",microvm:"MicroVM"})[job.isolation] || "Unknown"]);
+  if (job.quality) {
+    facts.push(["Slowest acceptance case",duration(job.quality.slowest_case_ms)]);
+    if (job.quality.integration_passed) facts.push(["Integration cases passed",String(job.quality.integration_passed)]);
+    if (job.quality.mutations_killed) facts.push(["Mutations detected",String(job.quality.mutations_killed)]);
+  }
+  if (job.build_cache) facts.push(["Build cache",readable(job.build_cache)]);
   if (job.coverage_percent != null) facts.push(["Worker line coverage",job.coverage_percent+"%"]);
   if (job.review_votes?.length) facts.push(["Reviewer votes",job.review_votes.map(v=>v?"Approve":"Reject").join(" · ")]);
   if (job.attempt) facts.push(["Attempt",job.attempt + " of " + (job.max_attempts || 2)]);
@@ -1112,6 +1118,56 @@ function renderJob(job) {
   control.hidden = !job.operation || !!pendingAction;
   control.disabled = factoryStale || jobWriting || updatesPaused;
   control.textContent = job.operation === "cancel" ? "Request cancellation" : "Retry cleanup";
+}
+function renderPrograms(rows = []) {
+  const box = get("program-window");
+  box.hidden = !rows.length;
+  if (!rows.length) return;
+  const rollbacks = rows.filter(r => r.health === "rolled_back" || r.health === "failed");
+  const issues = new Set(rollbacks.map(r => r.caller + "/" + r.program));
+  const count=rows.length===1 ? "1 recent operation" : rows.length+" recent operations";
+  const attention=issues.size===1 ? "1 release needs attention" : issues.size+" releases need attention";
+  label("program-note"," · "+count+(issues.size ? " · "+attention : ""));
+  const windows = [];
+  const totals = new Map();
+  for (let i=0; i<rows.length; i+=8) {
+    const group=rows.slice(i,i+8);
+    windows.push(group.filter(r=>r.status==="completed").length+" of "+group.length);
+  }
+  for (const row of rows) for (const step of row.stages) {
+    const category=step.stage.split("-")[0];
+    totals.set(category,(totals.get(category)||0)+(step.duration_ms||0));
+  }
+  const slowest = [...totals].sort((a,b)=>b[1]-a[1])[0];
+  label("program-trend","Completed, newest group first · "+windows.join(" / ")+
+    (slowest?.[1] ? ". Most time spent on "+slowest[0]+" · "+duration(slowest[1]) : ""));
+  get("program-timeline").replaceChildren(...rows.map(row=>{
+    const item=uiNode("li","");
+    const heading=uiNode("strong",[row.program,row.name,readable(row.status)].join(" · "));
+    const rollout=row.health ? ["Current health "+readable(row.health),row.percent<100 ? "Canary "+row.percent+"%" : "Full rollout",
+      row.next_probe_ms && "Next probe "+stamp(row.next_probe_ms)].filter(Boolean).join(" · ") : "";
+    const meta=uiNode("small",[row.caller,stamp(row.submitted_ms),rollout].filter(Boolean).join(" · "));
+    const stages=uiNode("div","");
+    for (const step of row.stages) {
+      const button=uiNode("button",step.stage+" · "+(step.duration_ms!=null ? duration(step.duration_ms) : readable(step.status)));
+      button.type="button";
+      button.title=step.job+" · "+readable(step.status);
+      button.dataset.state=step.status;
+      const job=factoryData?.jobs?.find(j=>j.name===step.job && j.caller===row.caller);
+      button.disabled=!job;
+      button.addEventListener("click",()=>{
+        if (!job) return;
+        jobFilter="all";
+        get("job-find").value="";
+        chosenJob=job.id;
+        renderJobs();
+        get("job-details").scrollIntoView({block:"nearest"});
+      });
+      stages.append(button);
+    }
+    item.append(heading,meta,stages);
+    return item;
+  }));
 }
 function renderAnalytics(a) {
   get("job-window").hidden = !a?.window;
@@ -1226,6 +1282,8 @@ async function refreshFactory(force = false) {
     renderEngine(data);
     renderAnalytics(data.analytics);
     factoryData=data;
+    renderPrograms(data.operations);
+    get("metrics-export").hidden=!data.metrics?.gauges;
     factoryStale=false;
     const alert=get("factory-alert");
     alert.hidden=!data.unreadable;
@@ -1248,6 +1306,16 @@ async function refreshFactory(force = false) {
     }
   }
 }
+get("metrics-export").addEventListener("click",()=>{
+  const snapshot=factoryData?.metrics;
+  if (!snapshot?.gauges) return;
+  const file=new Blob([JSON.stringify(snapshot,null,2)+"\n"],{type:"application/json"});
+  const link=document.createElement("a");
+  link.download="factory-metrics-"+snapshot.observed_ms+".json";
+  link.href=URL.createObjectURL(file);
+  link.click();
+  setTimeout(()=>URL.revokeObjectURL(link.href),1000);
+});
 get("factory-pause").addEventListener("click",()=>{
   updatesPaused=!updatesPaused;
   closeConfirmation();

@@ -30,6 +30,8 @@ impl Isolation {
 }
 mod solve;
 use crate::{bundle::Bundle, caller, paths, runtime::Runtime, state::Home};
+pub(crate) use jobs::controller::supervise;
+pub(crate) use jobs::metrics::prometheus;
 pub(crate) use jobs::telemetry::retry as retry_telemetry;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -52,6 +54,13 @@ pub(crate) fn runtime_kind(home: &Home) -> Option<&'static str> {
 pub(crate) const OPERATOR_ACTIONS: &[&str] = &["factory.monitor", "factory.intervene"];
 
 pub const ACTIONS: &[&str] = &[
+    "factory.metrics",
+    "factory.negotiate",
+    "factory.objective",
+    "factory.progress",
+    "factory.memory",
+    "factory.schedule",
+    "factory.rollout",
     "factory.onboard",
     "factory.discover",
     "factory.execute",
@@ -84,6 +93,13 @@ pub const SANDBOX_ACTIONS: &[&str] = &[
 // A model can delegate a disposable job while the device retains control
 // of the individual build, deployment and cleanup operations.
 pub(crate) const DELEGATED: &[&str] = &[
+    "factory.metrics",
+    "factory.negotiate",
+    "factory.objective",
+    "factory.progress",
+    "factory.memory",
+    "factory.schedule",
+    "factory.rollout",
     "factory.onboard",
     "factory.discover",
     "factory.execute",
@@ -103,6 +119,10 @@ pub(crate) fn mutates(action: &str) -> bool {
     matches!(
         action,
         "factory.install"
+            | "factory.objective"
+            | "factory.rollout"
+            | "factory.memory"
+            | "factory.schedule"
             | "factory.execute"
             | "factory.resume"
             | "factory.event"
@@ -448,7 +468,7 @@ fn step(
             "requires_catalog_approval":"prebuilt workers","sandbox":"Call sandbox.status to check the device runtime and use its backend. Managed builds require a device-approved repository.",
             "project":{"repo":"https://github.com/owner/project","revision":"full commit ID","backend":managed::backend(home).ok(),"build":"python"},
             "workflows":"Use factory.discover for approved pipelines. Ask factory.execute for a verified change or factory.event for diagnosis. Collect signed evidence with factory.artifacts.",
-            "autonomous":{"factory.onboard":"Target a task to check readiness. Request isolation in JSON text and repeat it unchanged on the job. Options are managed, container, gateway, gvisor and microvm.",
+            "autonomous":{"factory.negotiate":"List programs or check one. Send its program_sha256 with factory.objective. Track factory.progress. Request factory.rollout for checks or invocations, factory.schedule for approved recurring work and factory.memory for scoped decisions.","factory.onboard":"Target a task to check readiness. Request isolation in JSON text and repeat it unchanged on the job. Options are managed, container, gateway, gvisor and microvm.",
             "factory.solve":"When generate_python is enabled, supply goal, unittest tests, expect and optional input. Returns checked Python source after up to two attempts.",
             "factory.prepare":"Inspect an approved repo and revision in the selected runtime. Read preparation on factory.status.",
             "factory.submit":"Supply a unique job target and JSON text with source (the project above), task, and optional expect. The device builds, tests, runs, and cleans up.",

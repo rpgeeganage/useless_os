@@ -13,6 +13,8 @@ A working adapter is only the first step. These checks track where an agent has 
 | Scripted onboarding repeats | Passed | 2026-12-27 | Pair three fresh local clients separately, verify each answer and reconnect. The fixture supplies approval. | [Three scripted runs](validation/repeated.json) |
 | Software change fixtures | Passed | 2026-12-27 | Inspect four temporary Python repositories. Block the original regression and low coverage. Verify a bug fix, feature, migration and regression against separate cases. | [Local changes](validation/controller.json) |
 | On-demand worker delivery | Passed | 2026-12-27 | On one local engine, activate two signed workers through separate paired services, invoke, roll back and check health. | [Local delivery](validation/controller.json) |
+| Factory programs on local Docker | Passed | 2026-12-27 | Activate and invoke five builder contracts. Reject a partial two-repository change. Recover a rollout, verify a fallback and run maintenance. | [Program trial](validation/programs.json) |
+| Shared build transport | Partial | 2026-12-27 | Two local identities verified a Make worker and rejected a corrupt copy. Repeat on separate machines with a shared volume and quotas. | [Program trial](validation/programs.json) |
 | Independent device pool | Pending | — | Schedule across different hosts. Verify reservations, identity rotation, outage handling, recovery and delivery with a separate destination engine. | — |
 | Recovery after interruption | Partial | 2026-12-26 | Interrupt verification, restart the device and resume once within the original budget. Check for orphan environments after reboot. | [Local process recovery](validation/docker.json) |
 
@@ -33,6 +35,7 @@ A working adapter is only the first step. These checks track where an agent has 
 
 | Check | Status | Checked | What must pass | Evidence |
 | --- | --- | --- | --- | --- |
+| Metrics collection | Partial | 2026-12-27 | Check scoped snapshots, credential rejection and private textfile export locally. Repeat collection on the intended monitoring host and alert on stale samples. | [Metric definitions](FACTORY_OPERATIONS.md) |
 | Local model and A2A peers | Partial | — | Repeat on an independent project with distinct planner, builder and reviewer processes. Report failed attempts, quality and cost. | [Local refund trial](CURRENT_STATUS.md) |
 | Remote inference | Pending | — | With an approved provider and budget, verify input disclosure, timeout handling, rate limits and a tested result. | — |
 | GitHub issue to draft | Pending | — | Only with explicit publication approval, use a designated test repository and real issue. Confirm one draft, matching patch and no duplicates on retry. | — |
@@ -76,6 +79,8 @@ python3 -B scripts/runtime_conformance.py --backend openshell --gateway "${GATEW
 ```
 
 For independent onboarding use [the public first job](FACTORY_HOWTOS.md#verify-your-first-job) without fixture approval. For the [GitHub trial](FACTORY_HOWTOS.md#turn-an-issue-into-a-draft), stay with local fixtures unless the destination and live write are separately authorized. See [isolation limits](ISOLATION.md) before interpreting results.
+
+For the program and metrics trial, run `python3 -B scripts/controller_smoke.py --backend docker --image useless-factory-check:toolchains --report target/programs.json`. Review the resulting record before replacing [the local report](validation/programs.json). Only the complete local Docker suite writes that report.
 
 ## Record a result
 

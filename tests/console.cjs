@@ -37,7 +37,7 @@ async function test() {
         report:{name,status,stage:"run",cleanup,verified,output:"private-output",error:status==="failed"?"private-error":null,
           started_ms:submitted_ms+400,submitted_ms,finished_ms:submitted_ms+5200,backend:"docker",isolation:"container",tool:"sandbox.run",
           ...(name==="export-check" ? {telemetry:"queued"} : {}),
-          ...(name==="demo-job" ? {tool:"factory.execute",verification:"passed",telemetry:"exported",agent_calls:4,estimated_cost_micros:4800,dependency_count:7,inventory_partial:true,attempt:2,max_attempts:3,stage:"attest"} : {}),
+          ...(name==="demo-job" ? {tool:"factory.execute",verification:"passed",telemetry:"exported",agent_calls:4,estimated_cost_micros:4800,dependency_count:7,inventory_partial:true,attempt:2,max_attempts:3,stage:"attest",quality:{integration_passed:2,slowest_case_ms:250,mutations_killed:1}} : {}),
           steps:["sandbox.create","upload","test","run","sandbox.remove"].map((action,i)=>({
             action,status:i===0?"created":i===4?"removed":"passed",duration_ms:800,at_ms:submitted_ms+1200+i*800
           }))}
@@ -47,6 +47,13 @@ async function test() {
     seed("cleanup-check","interrupted",null,"unknown",120000);
     seed("log-review","failed",false,"clear",80000);
     seed("demo-job","completed",true,"clear",6000);
+    const ops=path.join(jobs,"..","operations");
+    fs.mkdirSync(ops);
+    fs.writeFileSync(path.join(ops,"release.json"),JSON.stringify({
+      program:"refunds",name:"release",status:"completed",submitted_ms:Date.now()-8000,
+      request:{goal:"private-objective"},output:"private-output",
+      timeline:{"verify-refunds":{job:"demo-job",duration_ms:5000,status:"completed"}}
+    }));
     fs.writeFileSync(path.join(home,"factory/interfaces.json"),JSON.stringify([{label:"Runtime UI",url:"https://dashboard.example.org/"}]));
     fs.copyFileSync("examples/bench/run-27.log",path.join(home,"workspace/run-27.log"));
     fs.writeFileSync(path.join(home,"workspace","a".repeat(80)+".txt"),"<b>literal</b>\n" + "0123456789".repeat(32));
@@ -93,7 +100,17 @@ async function test() {
     await tab("factory");
     await el("#factory-jobs li").filter({hasText:"demo-job"}).waitFor();
     assert.equal(await el("#factory-jobs li").count(),4);
+    await el("#program-window summary").click();
+    assert.match(await el("#program-trend").innerText(),/verify/);
+    await el("#program-timeline button").click();
+    assert.match(await el("#job-details").innerText(),/Mutations detected/);
+    assert.doesNotMatch(await el("#program-window").innerText(),/private/);
+    await el("#program-window summary").click();
     await el("#job-window summary").click();
+    const [download]=await Promise.all([page.waitForEvent("download"),el("#metrics-export").click()]);
+    const snapshot=fs.readFileSync(await download.path(),"utf8");
+    assert.equal(JSON.parse(snapshot).gauges.stage_verify_ms,5000);
+    assert.doesNotMatch(snapshot,/private|demo-job|refunds/);
     assert.equal(await el("#job-measures strong").count(),6);
     assert.match(await el("#job-breakdown").textContent(),/Latest 4 jobs/);
     await el("#job-window summary").click();

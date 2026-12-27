@@ -2,11 +2,15 @@
 //! under the caller's registration directory, outside the writable workspace.
 //! Only opt-in workflow candidates survive interruption for explicit re-verification.
 mod analytics;
+pub(in crate::factory) mod controller;
 mod delivery;
 mod evidence;
 mod integrations;
+pub(in crate::factory) mod metrics;
 pub(super) mod monitor;
 mod onboard;
+mod recipes;
+mod replay;
 pub(super) mod telemetry;
 mod workflow;
 use super::{error, managed, name_of, solve::Goal, step};
@@ -45,6 +49,7 @@ pub(super) struct Python {
 }
 #[derive(Serialize)]
 enum Request {
+    Replay(replay::Invocation),
     Workflow(Box<workflow::Work>),
     Solve(Goal),
     Prepare(managed::Inspection),
@@ -57,6 +62,9 @@ impl Request {
             "factory.execute" | "factory.event" => workflow::Work::parse(action, text)
                 .map(Box::new)
                 .map(Self::Workflow),
+            "factory.replay" => serde_json::from_str(text)
+                .map(Self::Replay)
+                .map_err(|_| "invalid_replay".into()),
             "factory.solve" => Goal::parse(text).map(Self::Solve),
             "factory.prepare" => serde_json::from_str(text).map(Self::Prepare).map_err(|_| {
                 "provide repo, revision and optional build, subdir and isolation".into()
@@ -84,6 +92,7 @@ impl Request {
     }
     fn isolation(&self) -> crate::factory::Isolation {
         match self {
+            Self::Replay(r) => r.isolation,
             Self::Workflow(work) => work.isolation,
             Self::Solve(goal) => goal.isolation,
             Self::Python(code) => code.isolation,
@@ -103,6 +112,7 @@ impl Request {
                 project = req.project(home)?;
                 ("factory.prepare", Some(&project))
             }
+            Self::Replay(r) => return r.validate(home, bundle),
             Self::Workflow(work) => return work.validate(home, bundle),
             Self::Solve(_) => ("factory.solve", None),
             Self::Project(job) => ("factory.submit", Some(&job.source)),
@@ -136,6 +146,7 @@ impl Request {
     }
     fn expected(&self) -> Option<&str> {
         match self {
+            Self::Replay(r) => r.expect.as_deref(),
             Self::Prepare(_) => Some("ready"),
             Self::Workflow(_) => Some("verified"),
             Self::Solve(g) => Some(&g.expect),
@@ -318,6 +329,8 @@ impl Job {
             "inventory_partial",
             "dependency_count",
             "coverage_percent",
+            "quality",
+            "build_cache",
             "review_votes",
             "attempt",
             "max_attempts",
@@ -512,6 +525,7 @@ impl Job {
         }
         match req {
             Request::Workflow(_) | Request::Solve(_) => Err("generated_worker_required".into()),
+            Request::Replay(r) => r.run(self, home, bundle, dir),
             Request::Prepare(req) => {
                 self.stage(home, bundle, "factory.prepare")?;
                 let plan = req.inspect(home, bundle, dir, &self.sandbox)?;
@@ -760,11 +774,20 @@ pub(super) fn execute(
     text: &str,
 ) -> Result<Value, String> {
     let root = paths::confined_join(dir, Path::new("jobs"))?;
+    if controller::ACTIONS.contains(&action) {
+        return controller::execute(home, bundle, dir, action, target, text);
+    }
     if action == "factory.onboard" {
         return onboard::inspect(home, bundle, dir, target, text);
     }
     if action == "factory.discover" {
         return workflow::discover(home, bundle);
+    }
+    if action == "factory.metrics" {
+        if target.is_some() || !text.is_empty() {
+            return Err("metrics_takes_no_arguments".into());
+        }
+        return metrics::extract(&root, dir);
     }
     if action == "factory.jobs" {
         return list(&root);
@@ -904,7 +927,7 @@ pub(super) fn execute(
 mod tests {
     use super::*;
 
-    fn record(path: PathBuf) -> Job {
+    pub(super) fn record(path: PathBuf) -> Job {
         Job {
             path,
             sandbox: String::new(),

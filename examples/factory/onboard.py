@@ -46,6 +46,7 @@ def main():
     parser.add_argument("--profile", help="existing verified client profile, or supply --url to pair")
     parser.add_argument("--url", help="trusted device origin for requested pairing")
     parser.add_argument("--pipeline")
+    parser.add_argument("--program")
     parser.add_argument("--event", choices=("alert", "test_failure", "github_issue"))
     parser.add_argument("--isolation", choices=ISOLATION, default="managed")
     parser.add_argument("--demo", metavar="JOB", help="run the fixed arithmetic check with this fresh job name")
@@ -57,7 +58,7 @@ def main():
         if pending:
             print(json.dumps(pending))
             return 2
-        check = onboard(device, args.task, args.isolation, args.pipeline, args.event)
+        check = onboard(device, args.task, args.isolation, args.pipeline, args.event, args.program)
         if not check.get("ready") or not args.demo:
             print(json.dumps(check))
             return 0 if check.get("ready") is True else 2

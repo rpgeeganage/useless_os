@@ -137,8 +137,8 @@ class Controller(unittest.TestCase):
         self.enqueue()
         self.db.execute("UPDATE jobs SET owner='a', backend='docker',state='running'")
         self.report.update(request_matches=True, status="interrupted", resumable=True, cleanup="unknown",
-                           tool="factory.execute", verified=None)
-        self.db.execute("UPDATE jobs SET request=?", (json.dumps({"pipeline": "repair", "isolation": "container"}),))
+                           tool="factory.execute", verified=None, pipeline="repair", workflow_sha256="a"*64)
+        self.db.execute("UPDATE jobs SET request=?", (json.dumps({"pipeline": "repair", "isolation": "container", "workflow_sha256":"a"*64}),))
         self.device.call.return_value = self.report
         for _ in range(3):
             pool.tick(self.db)

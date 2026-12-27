@@ -58,7 +58,7 @@ Example shape:
 | `system.health` | Read health, time, disk and capacity facts | `health.read`, `time.read`, `disk.read`, `capacity.read` |
 | `network.status` | Inspect interfaces, route state and connections | `net.status`, `net.conn` |
 | `packages.debian` | Search or install Debian-family packages | `pkg.search`, `pkg.install` |
-| `agent.factory` | [Define roles and build, test and run workers](SOFTWARE_FACTORY.md) | `factory.onboard`, `factory.discover`, `factory.execute`, `factory.resume`, `factory.event`, `factory.artifacts`, `factory.publish`, `factory.solve`, `factory.prepare`, `factory.submit`, `factory.status`, `factory.jobs`, `factory.cancel`, `factory.plan`, `factory.build`, `factory.test`, `factory.install`, `factory.list`, `factory.run`, `factory.remove` |
+| `agent.factory` | [Define roles and build, test and run workers](SOFTWARE_FACTORY.md) | `factory.metrics`, `factory.negotiate`, `factory.objective`, `factory.progress`, `factory.memory`, `factory.schedule`, `factory.rollout`, `factory.onboard`, `factory.discover`, `factory.execute`, `factory.resume`, `factory.event`, `factory.artifacts`, `factory.publish`, `factory.solve`, `factory.prepare`, `factory.submit`, `factory.status`, `factory.jobs`, `factory.cancel`, `factory.plan`, `factory.build`, `factory.test`, `factory.install`, `factory.list`, `factory.run`, `factory.remove` |
 | `agent.sandbox` | [Manage Docker, OpenShell, gVisor or Kata sandboxes](OPENSHELL.md) | `sandbox.run`, `sandbox.status`, `sandbox.create`, `sandbox.remove` |
 | `agent.deployments` | Launch and supervise staged agent or local service runtimes | `agent.deploy`, `agent.list`, `agent.status`, `agent.stop`, `agent.restart`, `agent.remove`, `agent.logs` |
 | `jobs` | Submit and inspect durable work | `job.*` |
@@ -68,6 +68,10 @@ The action names remain available for compatibility. The canonical capability na
 This table maps the action vocabulary. Check the returned `actions` array before making a request. For example, the [deployment lifecycle](AGENT_DEPLOYMENT.md) is available to a permitted local operator. The current A2C caller filter excludes `agent.*`, package actions and machine log reads. A capability can appear with an empty list.
 
 ## Scope rule
+
+For [scoped aggregate metrics](FACTORY_HOWTOS.md#export-factory-metrics), call `factory.metrics` without arguments or use `GET /a2c/metrics` with the same named bearer for Prometheus text. The endpoint requires a bearer even on a local development home.
+
+For a [managed program](FACTORY_AUTONOMY.md), ask `factory.negotiate` about the target, pass the returned identity to `factory.objective` and poll `factory.progress`. Releases, history, decisions and schedules belong to the original caller.
 
 When `capacity.read` is available, `target.capacity` describes the tier and [job limits](FEATURES.md). Inspect `attention` on `factory.jobs` for cleanup, recovery and export issues. Use [`factory.onboard`](SOFTWARE_FACTORY.md#check-one-task) for one task and selected runtime. Use `factory.discover` for device workflows. Request a [verified change](FACTORY_WORKFLOWS.md#call-the-device) with `factory.execute` or a diagnosis with `factory.event`. Read `factory.artifacts` with the submitting enrollment. Only use `factory.resume` with the original target for an interrupted [recoverable candidate](FACTORY_HOWTOS.md#recover-an-interrupted-job). Publication needs a separate authorization.
 

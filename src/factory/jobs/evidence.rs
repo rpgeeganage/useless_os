@@ -210,7 +210,7 @@ pub(super) fn store(
         "executable":executable,"worker":output,"dependency_inputs":inventory["sources"],
         "files_sha256":hash(&serde_json::to_vec(files).map_err(error)?),
         "sbom_sha256":hash(sbom.to_string().as_bytes()),"passed":true,
-        "attempt":job.report["attempt"],"coverage_percent":job.report["coverage_percent"],"review_votes":job.report["review_votes"],"steps":job.report["steps"]}).to_string();
+        "quality":job.report["quality"],"attempt":job.report["attempt"],"coverage_percent":job.report["coverage_percent"],"review_votes":job.report["review_votes"],"steps":job.report["steps"]}).to_string();
     let signer = key(home, true)?;
     let record = Artifact {
         patch,

@@ -137,6 +137,13 @@ These tables describe the development policy's action names. The [bench list](PO
 | `agent.stop` | deployment name | — | Sends `SIGTERM` to the recorded runtime |
 | `agent.restart` | deployment name | — | Restarts the saved manifest |
 | `agent.remove` | deployment name | — | Stops and removes the deployment record |
+| `factory.metrics` | None | None | [Read caller gauges](FACTORY_HOWTOS.md#export-factory-metrics) without job identifiers or payloads |
+| `factory.negotiate` | Optional program | None | List approved programs or check readiness and identity |
+| `factory.objective` | Fresh operation | JSON with `program`, `program_sha256`, `goal`, optional `files` by pipeline and `deploy` | [Coordinate verified changes](FACTORY_AUTONOMY.md) |
+| `factory.progress` | Optional operation | None | Read a result or the current caller's history and releases |
+| `factory.memory` | Pipeline | Optional decision text | Add a decision or inspect the last eight records |
+| `factory.schedule` | Program | `start`, `stop` or `status` | Control approved maintenance |
+| `factory.rollout` | Fresh operation | JSON with `program` and `op` | Check, advance, roll back or invoke a release |
 | `factory.onboard` | [Task slug](../src/factory/tasks.json), default `first-run` | Optional JSON with `isolation`, `pipeline` or `event` | [Check task readiness](SOFTWARE_FACTORY.md#check-one-task) as the caller without submitting |
 | `factory.discover` | — | — | List [approved workflows](FACTORY_WORKFLOWS.md), requirements, writable paths, budgets and caller publication eligibility |
 | `factory.resume` | job name | — | Recheck a saved candidate when the interrupted job reports `resumable` |
@@ -369,6 +376,10 @@ Inspect the preview ID. The preview stores a plan and leaves the report unwritte
 | `agent.stop` | `stopped <name>` |
 | `agent.restart` | `restarted <name> pid <pid>` |
 | `agent.remove` | `removed <name>` |
+| `factory.metrics` | `observed_ms` and numeric `gauges` from recent scoped jobs and operations |
+| `factory.negotiate` | Program names or readiness, isolation, blockers, resources and digest |
+| `factory.objective`, `factory.rollout`, `factory.progress` | Operation state and timeline or caller history with release health and trends |
+| `factory.memory`, `factory.schedule` | Recent project notes or maintenance state |
 | `factory.onboard` | JSON with `ready`, `blocked`, `missing_actions`, `backend`, `isolation`, `pipeline`, `next` and task inputs |
 | `factory.discover` | JSON with `pipelines`, `tier`, `parallel_jobs`, `queue_capacity`, `backend` and `limited` |
 | `factory.resume` | Queued or terminal report for the original job with `resume_count` |

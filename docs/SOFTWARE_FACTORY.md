@@ -6,6 +6,7 @@
 
 | You have | What Useless OS does | What you need |
 | --- | --- | --- |
+| A goal across projects | [`factory.objective`](FACTORY_AUTONOMY.md) prepares and verifies approved projects as one program. `factory.progress` reports the result. | Check `factory.negotiate` first. Request `factory.rollout` for a checked release, `factory.schedule` for recurring tasks or `factory.metrics` for monitoring. |
 | A repository change or incident | [`factory.execute` or `factory.event`](FACTORY_WORKFLOWS.md) checks changes in fresh sandboxes, applies private cases and signs the passing patch. | An approved device pipeline, proposed files or a configured builder. Events also require a planner. |
 | A small Python goal, tests and expected output | `factory.solve` asks the model to write the worker, checks it in a fresh sandbox and allows one repair. Returns the passing source. | Model configuration plus `inline_python` and `generate_python`. |
 | Python code | `sandbox.run` creates a fresh sandbox, runs optional unit tests, executes the code and captures its output. | The device must explicitly enable `inline_python`. |

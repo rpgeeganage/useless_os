@@ -1,0 +1,31 @@
+{
+  "finished_utc": "2026-12-27T01:33:59+00:00",
+  "script": "scripts/controller_smoke.py",
+  "backend": "docker",
+  "scripted": true,
+  "hosts": 1,
+  "physical_trials": 0,
+  "activated_and_invoked": [
+    "go",
+    "make",
+    "node",
+    "python",
+    "rust"
+  ],
+  "passed": [
+    "planner_builder_reviewer",
+    "mutation_gate",
+    "two_repositories",
+    "partial_group_rejected",
+    "canary",
+    "restart_without_double_advance",
+    "rollback",
+    "failed_probe_recovery",
+    "scheduled_probe",
+    "maintenance",
+    "scoped_metrics",
+    "paired_caller",
+    "cache_transfer",
+    "corrupt_cache_rejected"
+  ]
+}

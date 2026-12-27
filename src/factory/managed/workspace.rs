@@ -64,6 +64,26 @@ impl<'a> Workspace<'a> {
         serde_json::from_str(&output).map_err(|_| "workspace_read_failed".into())
     }
 
+    pub(in crate::factory) fn capture(&self) -> Result<Vec<u8>, String> {
+        self.env.verify(&config(self.home)?)?;
+        self.env
+            .client()
+            .capture(&self.project.cwd(), self.project.output())
+    }
+    pub(in crate::factory) fn restore(&self, verified: &Path) -> Result<(), String> {
+        self.env.verify(&config(self.home)?)?;
+        let client = self.env.client();
+        client.upload(&self.env.sandbox, verified, "/tmp/approved-worker")?;
+        let code="import pathlib,sys; p=pathlib.Path(sys.argv[1]); assert not any(d.is_symlink() for d in p.parents); p.parent.mkdir(parents=True,exist_ok=True); p.open('xb').write(pathlib.Path('/tmp/approved-worker').read_bytes()); p.chmod(0o700)";
+        client
+            .exec(
+                &self.env.sandbox,
+                &self.project.cwd(),
+                &["python3", "-I", "-S", "-c", code, self.project.output()],
+                None,
+            )
+            .map(|_| ())
+    }
     pub(in crate::factory) fn inventory(&self, built: bool) -> Result<Value, String> {
         self.env.verify(&config(self.home)?)?;
         let arg = if built { self.project.output() } else { "" };
@@ -117,7 +137,40 @@ impl<'a> Workspace<'a> {
                 client.upload(&self.env.sandbox, &path, &format!("/tmp/uos-{hash}.whl"))?;
             }
         }
-        let input = json!({"mode":mode,"builder":builder,"cache":cfg.wheels}).to_string();
+        let mut packs = BTreeMap::new();
+        if !cfg.packs.is_empty() && builder != "python" {
+            // Only transfer the exact approved archive matching a manifest in this snapshot.
+            let files = client
+                .exec(
+                    &self.env.sandbox,
+                    &self.project.cwd(),
+                    &["python3", "-I", "-c", include_str!("survey.py")],
+                    Some(r#"{"mode":"manifests"}"#),
+                )
+                .map_err(|_| "manifest_check_failed")?;
+            let keys: Vec<String> =
+                serde_json::from_str(&files).map_err(|_| "manifest_check_failed")?;
+            for key in keys {
+                if let Some(hash) = cfg.packs.get(&key) {
+                    let path = paths::confined_join(
+                        &self.home.root,
+                        Path::new(&format!("factory/packs/{hash}.tar.gz")),
+                    )?;
+                    total = total.saturating_add(
+                        fs::metadata(&path)
+                            .map_err(|_| "approved_pack_missing")?
+                            .len(),
+                    );
+                    if !path.is_file() || total > 40 * 1024 * 1024 || digest(&path)? != *hash {
+                        return Err("invalid_dependency_pack".into());
+                    }
+                    client.upload(&self.env.sandbox, &path, &format!("/tmp/uos-{hash}.tar.gz"))?;
+                    packs.insert(key, hash);
+                }
+            }
+        }
+        let input = json!({"mode":mode,"builder":builder,"cache":cfg.wheels,
+            "packs":packs,"managed":cfg.packs.keys().filter_map(|k|k.split_once(':').map(|v|v.0)).collect::<Vec<_>>()}).to_string();
         let raw = client
             .exec(
                 &self.env.sandbox,

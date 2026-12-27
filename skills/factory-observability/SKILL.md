@@ -5,6 +5,8 @@ description: Diagnose job stalls, failed checks, queue delays, estimated costs o
 
 # Inspect factory activity
 
+For aggregate [metrics extraction](../../docs/FACTORY_OPERATIONS.md#extract-aggregate-metrics) call `factory.metrics` without arguments. Use `python3 -B -m examples.factory.metrics` for JSON or `--format prometheus --output useless_metrics.prom` for a private textfile. Check `observed_ms`, `jobs_window` and `operations_window` before comparing snapshots. Treat missing measurements as unknown. Keep credentials out of dashboards. Use `factory.progress` to correlate a spike with a program and its job timeline under the original caller.
+
 Use the same enrollment as the job. Query `factory.jobs` to find recent targets. Request `factory.status` with the exact target and a new call ID for each poll. Use `python3 -B examples/factory/submit.py "${JOB:?Set JOB}" --summary` to return the selected lifecycle fields without printing the raw report.
 
 Use `attention` in `factory.jobs` to separate execution, cleanup and recovery from export problems. For `export_queued` let the service retry. For `check_export` report a partial or failed export and preserve the original job. Never replay work to deliver telemetry. Check an explicit route with `factory.onboard` targeting `runtime` and the recorded isolation.

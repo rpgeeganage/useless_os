@@ -1,0 +1,147 @@
+"""Deterministic program admission, agent client and dependency checks."""
+import contextlib
+import hashlib
+import importlib.util
+import io
+import json
+from pathlib import Path
+import tarfile
+import tempfile
+import unittest
+from unittest.mock import Mock, patch
+
+from examples.factory import metrics, pool, program, submit
+
+path = Path(__file__).resolve().parents[1] / "src/factory/managed/survey.py"
+spec = importlib.util.spec_from_file_location("survey", path)
+survey = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(survey)
+
+
+class Packs(unittest.TestCase):
+    def restore(self, root, builder="node", member="lib/component.js", link=False, tamper=False):
+        (root / survey.MANIFESTS[builder]).write_text("approved manifest")
+        blob = root / "approved.tar.gz"
+        with tarfile.open(blob, "w:gz") as archive:
+            entry = tarfile.TarInfo(member)
+            if link:
+                entry.type = tarfile.SYMTYPE
+                entry.linkname = "/outside"
+                archive.addfile(entry)
+            else:
+                entry.size = 5
+                archive.addfile(entry, io.BytesIO(b"hello"))
+        digest = hashlib.sha256(blob.read_bytes()).hexdigest()
+        if tamper:
+            blob.write_bytes(b"changed")
+        key = survey.pack_key(root, builder)
+        survey.restore_pack(root, builder, key, digest, blob)
+        return root / ("node_modules" if builder == "node" else "vendor")
+
+    def test_restore_offline_builder_inputs(self):
+        for builder in ("go", "rust", "make", "node"):
+            with self.subTest(builder=builder), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                folder = self.restore(root, builder)
+                self.assertEqual((folder / "lib/component.js").read_bytes(), b"hello")
+                if builder == "rust":
+                    self.assertIn('\ndirectory="vendor"\n', (root / ".cargo/config.toml").read_text())
+                with self.assertRaisesRegex(ValueError, "unapproved_manifest"):
+                    survey.dependencies(root, builder, {}, [builder])
+
+    def test_refuse_unsafe_or_changed_packs(self):
+        for opts in [{"member": "../worker"}, {"member": "/outside"}, {"link": True}, {"tamper": True}]:
+            with self.subTest(opts=opts), tempfile.TemporaryDirectory() as tmp:
+                with self.assertRaises(ValueError):
+                    self.restore(Path(tmp), **opts)
+
+
+class Admission(unittest.TestCase):
+    def test_reservations_and_identity(self):
+        digest = "a" * 64
+        request = dict(pipeline="repair", isolation="container", workflow_sha256=digest)
+        info = dict(ready=True, tier="large", backend="docker", parallel_jobs=4, busy=1,
+                    pipeline={"workflow_sha256": digest},
+                    resources={"cpu": 6, "ram_mib": 4000, "free_mib": 1000},
+                    reserved={"cpu": 4, "ram_mib": 2000, "disk_mib": 200})
+        def choice(**needs):
+            return pool.placement({"node": info}, request, "compact", 1, 0, needs)
+        self.assertEqual(choice(cpu=2, ram_mib=2000, disk_mib=544), "node")
+        for limits in ({"cpu": 3}, {"ram_mib": 2001}, {"disk_mib": 545}):
+            self.assertIsNone(choice(**limits))
+        info["pipeline"] = {"workflow_sha256": "b" * 64}
+        self.assertIsNone(choice())
+        self.assertTrue(all(pool.simulate()["fault_checks"].values()))
+
+    def test_duration_and_forecast(self):
+        with contextlib.closing(pool.database(None)) as db:
+            for t, free in ((0, 900), (30, 870), (60, 840)):
+                limit = pool.forecast(db, "device", free, t, 300)
+            self.assertEqual(limit, 540)
+            self.assertEqual(pool.forecast(db, "device", 950, 70, 300), 950)
+        candidates = {"edge": dict(ready=True, tier="compact", backend="docker", parallel_jobs=1, busy=0),
+                      "server": dict(ready=True, tier="large", backend="docker", parallel_jobs=4, busy=0)}
+        for seconds, expected in ((1, "edge"), (3600, "server")):
+            self.assertEqual(pool.placement(candidates, {"isolation": "container"}, "compact", 1, 0,
+                                            {"seconds": seconds}), expected)
+
+    def test_request_retains_placement_requirements(self):
+        with contextlib.closing(pool.database(None)) as db, patch.object(pool, "pairing", return_value=["dev","pin"]):
+            request = dict(pipeline="repair", goal="fix", isolation="container")
+            def add(resources):
+                pool.enqueue(db, "fix", "billing", ["node"], request, resources=resources)
+            with self.assertRaisesRegex(ValueError, "workflow_sha256"):
+                add({})
+            request["workflow_sha256"] = "a" * 64
+            add({"cpu": 2})
+            with self.assertRaisesRegex(ValueError, "conflict"):
+                add({"cpu": 3})
+            with self.assertRaisesRegex(ValueError, "resource"):
+                add({"cpu": -1})
+            self.assertEqual(json.loads(db.execute("SELECT resources FROM requirements").fetchone()[0]), {"cpu": 2})
+
+    def test_client_stops_on_drift_and_polls_same_operation(self):
+        check = dict(program="sales", ready=True, program_sha256="a"*64, isolation="container", pipelines={})
+        device = Mock()
+        device.call.return_value = check
+        for extra in ({"deploy": True}, {"program_sha256": "b"*64}, {"isolation": "gateway"}):
+            with self.assertRaises(ValueError):
+                program.request(device, "trial", {"program": "sales", **extra}, "container", 0)
+        self.assertTrue(all(c.args[0] == "factory.negotiate" for c in device.call.call_args_list))
+        device.call.side_effect = [check, dict(name="trial", status="queued", program="sales"),
+                                   dict(name="trial", status="completed", program="sales")]
+        with patch.object(program.time, "sleep"):
+            result = program.request(device, "trial", {"program":"sales","goal":"add"}, "container", 2)
+        self.assertEqual(result["status"], "completed")
+        submit_call, poll = device.call.call_args_list[-2:]
+        self.assertEqual(json.loads(submit_call.kwargs["text"])["program_sha256"], "a"*64)
+        self.assertEqual(poll.args[0], "factory.progress")
+        self.assertEqual(poll.kwargs["target"], "trial")
+
+    def test_metrics_are_numeric_atomic_and_redacted(self):
+        device = Mock()
+        gauges = {"jobs_window": 8, "operations_window": 2, "cache_hit": 1}
+        device.call.return_value = dict(observed_ms=100, gauges=gauges, name="secret")
+        self.assertNotIn("secret", metrics.extract(device, "json"))
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "factory.prom"
+            data = metrics.extract(device, "prometheus")
+            metrics.write(path, data)
+            self.assertIn("useless_factory_observed_ms 100", path.read_text())
+            self.assertIn("useless_factory_cache_hit 1", path.read_text())
+            self.assertEqual(path.stat().st_mode & 0o077, 0)
+            for bad in ({"private": 1}, {"jobs_window": "secret"}, {"operations_window": False}):
+                device.call.return_value["gauges"] = {**gauges, **bad}
+                with self.assertRaises(ValueError):
+                    metrics.write(path, metrics.extract(device, "prometheus"))
+                self.assertEqual(path.read_text(), data)
+
+    def test_no_dispatch_if_changed(self):
+        device = Mock()
+        device.request.return_value = {"tools": [{"name": t} for t in ("factory.execute","factory.status","sandbox.status")]}
+        device.call.return_value = {"task":"repair","isolation":"container","ready":True,"backend":"docker",
+                                    "pipeline":{"workflow_sha256":"b"*64}}
+        with self.assertRaisesRegex(RuntimeError, "workflow changed"):
+            submit.run(device, "trial", {"pipeline":"sales","goal":"test","workflow_sha256":"a"*64,
+                                        "files":{"worker.py":"hi"},"isolation":"container"}, 0)
+        self.assertEqual(device.call.call_count, 1)

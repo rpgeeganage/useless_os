@@ -1,0 +1,1164 @@
+//! Caller-scoped operations. Only device programs define sources, tests,
+//! maintenance, isolation and rollout gates. No agent-supplied commands.
+use super::*;
+use crate::factory::Isolation;
+use std::collections::{BTreeMap, BTreeSet};
+type Files = BTreeMap<String, managed::workspace::Changes>;
+
+pub(super) const ACTIONS: &[&str] = &[
+    "factory.negotiate",
+    "factory.objective",
+    "factory.progress",
+    "factory.rollout",
+    "factory.memory",
+    "factory.schedule",
+];
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Probe {
+    input: String,
+    expect: String,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Chain {
+    path: Vec<String>,
+    input: String,
+    expect: String,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Maintenance {
+    kind: String,
+    goal: String,
+    #[serde(default)]
+    files: Files,
+    #[serde(default)]
+    deploy: bool,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct Program {
+    pipelines: Vec<String>,
+    isolation: Isolation,
+    #[serde(default)]
+    health: BTreeMap<String, Probe>,
+    #[serde(default)]
+    integration: Vec<Chain>,
+    #[serde(default)]
+    rollout: Vec<u64>,
+    probe_seconds: Option<u64>,
+    interval_seconds: Option<u64>,
+    #[serde(default)]
+    maintenance: Vec<Maintenance>,
+}
+
+impl Program {
+    fn load(home: &Home, name: &str) -> Result<(Self, String), String> {
+        name_of(Some(name))?;
+        let raw = workflow::device_file(home, &format!("factory/programs/{name}.json"), 65536)?;
+        let p: Self = serde_json::from_slice(&raw).map_err(|_| "invalid_program")?;
+        let members = p.pipelines.iter().collect::<BTreeSet<_>>();
+        if !(1..=4).contains(&members.len())
+            || members.len() != p.pipelines.len()
+            || members.iter().any(|n| name_of(Some(n)).is_err())
+            || (!p.health.is_empty() && p.health.keys().collect::<BTreeSet<_>>() != members)
+            || p.health
+                .values()
+                .any(|v| v.input.len() > 8192 || v.expect.len() > 8192)
+            || p.integration.len() > 4
+            || p.integration.iter().any(|v| {
+                !(2..=4).contains(&v.path.len())
+                    || v.input.len() > 8192
+                    || v.expect.len() > 8192
+                    || v.path.iter().any(|k| !members.contains(k))
+            })
+            || p.rollout.len() > 8
+            || (!p.rollout.is_empty()
+                && (p.rollout.last() != Some(&100)
+                    || p.rollout[0] == 0
+                    || p.rollout.windows(2).any(|w| w[0] >= w[1])))
+            || p.probe_seconds
+                .is_some_and(|v| p.health.is_empty() || !(30..=604800).contains(&v))
+            || p.interval_seconds
+                .is_some_and(|v| !(60..=2592000).contains(&v))
+            || p.maintenance.is_empty() != p.interval_seconds.is_none()
+            || p.maintenance.len() > 12
+            || p.maintenance.iter().any(|m| {
+                !matches!(m.kind.as_str(), "upgrade" | "regression" | "cleanup")
+                    || m.goal.trim().is_empty()
+                    || m.goal.len() > 4096
+                    || m.files.keys().any(|v| !members.contains(v))
+                    || m.deploy && p.health.is_empty()
+            })
+        {
+            return Err("invalid_program".into());
+        }
+        Ok((p, evidence::hash(&raw)))
+    }
+    fn identity(&self, home: &Home, digest: &str) -> Result<String, String> {
+        let mut pins = vec![digest.to_owned(), managed::profile(home)?.1];
+        for p in &self.pipelines {
+            pins.push(workflow::definition(home, p)?.1);
+        }
+        Ok(evidence::hash(pins.join(":").as_bytes()))
+    }
+}
+
+#[derive(Serialize, Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+struct RequestData {
+    program: String,
+    program_sha256: Option<String>,
+    isolation: Option<Isolation>,
+    #[serde(default)]
+    goal: String,
+    #[serde(default)]
+    deploy: bool,
+    #[serde(default)]
+    files: Files,
+    op: Option<String>,
+    pipeline: Option<String>,
+    input: Option<String>,
+    expect: Option<String>,
+}
+
+impl RequestData {
+    fn validate(&self, action: &str, p: &Program, pin: &str) -> Result<(), String> {
+        if self.isolation.is_some_and(|s| s != p.isolation) {
+            return Err("isolation_mismatch".into());
+        }
+        if self.program_sha256.as_ref().is_some_and(|v| v != pin) {
+            return Err("program_changed".into());
+        }
+        if action == "factory.objective" {
+            if self.op.is_some()
+                || self.pipeline.is_some()
+                || self.input.is_some()
+                || self.expect.is_some()
+                || self.goal.trim().is_empty()
+                || self.goal.len() > 4096
+                || self.files.keys().any(|k| !p.pipelines.contains(k))
+            {
+                return Err("invalid_objective".into());
+            }
+        } else {
+            if !self.goal.is_empty() || self.deploy || !self.files.is_empty() {
+                return Err("invalid_rollout".into());
+            }
+            match self.op.as_deref() {
+                Some("invoke")
+                    if self
+                        .pipeline
+                        .as_ref()
+                        .is_some_and(|k| p.pipelines.contains(k))
+                        && self.input.as_ref().is_some_and(|s| s.len() <= 8192)
+                        && self.expect.as_ref().is_none_or(|v| v.len() <= 8192) => {}
+                Some("advance" | "check" | "rollback")
+                    if self.pipeline.is_none() && self.input.is_none() && self.expect.is_none() => {
+                }
+                _ => return Err("invalid_rollout".into()),
+            }
+        }
+        if (self.deploy || self.op.is_some()) && p.health.is_empty() {
+            return Err("health_policy_required".into());
+        }
+        Ok(())
+    }
+}
+
+pub(super) fn guard(home: &Home, bundle: &Bundle, tool: &str) -> Result<(), String> {
+    if !bundle.policy.allows(tool) {
+        return Err(format!("policy_denied: {tool}"));
+    }
+    if caller::current_caller().is_some_and(|id| !crate::auth::active_enrollment(home, &id)) {
+        return Err("caller_revoked".into());
+    }
+    crate::capacity::allows(home, tool)
+}
+
+fn file(dir: &Path, section: &str, name: &str) -> Result<PathBuf, String> {
+    name_of(Some(name))?;
+    paths::confined_join(dir, Path::new(&format!("{section}/{name}.json")))
+}
+fn save(path: &Path, data: &Value) -> Result<(), String> {
+    crate::state::write_private(path, &data.to_string()).map_err(error)
+}
+fn read(path: &Path) -> Result<Value, String> {
+    if !path.try_exists().map_err(error)? {
+        return Ok(Value::Null);
+    }
+    serde_json::from_slice(&fs::read(path).map_err(error)?)
+        .map_err(|_| "invalid_operation_state".into())
+}
+fn records(dir: &Path, section: &str) -> Result<Vec<String>, String> {
+    let folder = paths::confined_join(dir, Path::new(section))?;
+    if !folder.try_exists().map_err(error)? {
+        return Ok(vec![]);
+    }
+    let mut names = vec![];
+    for entry in fs::read_dir(&folder).map_err(error)? {
+        let path = entry.map_err(error)?.path();
+        if path.extension().is_some_and(|v| v == "json") {
+            if let Ok(name) = name_of(path.file_stem().and_then(|v| v.to_str())) {
+                names.push(name.to_string());
+            }
+        }
+    }
+    Ok(names)
+}
+
+pub(super) fn memory(dir: &Path, pipeline: &str) -> Result<Value, String> {
+    let list = read(&file(dir, "memory", pipeline)?)?;
+    if list.is_array() {
+        Ok(list)
+    } else {
+        Ok(json!([]))
+    }
+}
+fn remember(dir: &Path, pipeline: &str, mut item: Value) -> Result<Value, String> {
+    let path = file(dir, "memory", pipeline)?;
+    let _lock = lease(&path.with_extension("lock"))?.ok_or("factory_busy")?;
+    let mut list = memory(dir, pipeline)?;
+    let items = list.as_array_mut().ok_or("invalid_memory")?;
+    if item["job"].is_null() || !items.iter().any(|v| v["job"] == item["job"]) {
+        item["at_ms"] = json!(now());
+        items.insert(0, item);
+        items.truncate(8);
+        save(&path, &list)?;
+    }
+    Ok(list)
+}
+
+pub(super) fn negotiate(
+    original: &Home,
+    bundle: &Bundle,
+    dir: &Path,
+    name: &str,
+) -> Result<Value, String> {
+    let (p, digest) = Program::load(original, name)?;
+    let home = &p.isolation.scope(original);
+    let mut blocked = vec![];
+    let mut requirements = json!({});
+    for t in [
+        "factory.objective",
+        "factory.progress",
+        "factory.prepare",
+        "factory.execute",
+        "factory.status",
+        "factory.artifacts",
+        "sandbox.create",
+        "sandbox.remove",
+        "factory.build",
+        "factory.test",
+        "factory.run",
+    ] {
+        if guard(original, bundle, t)
+            .and_then(|_| guard(home, bundle, t))
+            .is_err()
+        {
+            blocked.push(t.to_owned());
+        }
+    }
+    for k in &p.pipelines {
+        match workflow::definition(home, k) {
+            Ok((spec, pin, recipe)) => {
+                let mut controls = spec.requirements();
+                controls["workflow_sha256"] = json!(pin);
+                if !p.integration.is_empty() && guard(home, bundle, "factory.rollout").is_err() {
+                    blocked.push(format!("{k}: integration_requires_rollout"));
+                }
+                controls["pending_activation"] = json!(recipe && !recipes::active(home, k, &pin));
+                if let Err(reason) = managed::validate_job(home, bundle, Some(&spec.source)) {
+                    blocked.push(format!("{k}: {reason}"));
+                }
+                if controls["builder"] != true || integrations::check_agents(home, bundle).is_err()
+                {
+                    controls["files_required"] = json!(true);
+                }
+                if (controls["planner"] == true || controls["reviewers"] != 0)
+                    && integrations::check_agents(home, bundle).is_err()
+                {
+                    blocked.push(format!("{k}: agent_calls_disabled"));
+                }
+                requirements[k] = controls;
+            }
+            Err(e) => blocked.push(format!("{k}: {e}")),
+        }
+    }
+    let id = p.identity(home, &digest).ok();
+    if id.is_none() {
+        blocked.push("program_unavailable".into());
+    }
+    let c = crate::capacity::current(home);
+    let runtime = if guard(home, bundle, "sandbox.status").is_ok() {
+        managed::execute(home, bundle, dir, "sandbox.status", None, "")?
+    } else {
+        Value::Null
+    };
+    if runtime["jobs_eligible"] != true || runtime["status"] != "connected" {
+        blocked.push("runtime_unavailable".into());
+    }
+    Ok(
+        json!({"status":runtime["status"],"backend":runtime["backend"],"program":name,"program_sha256":id,"ready":blocked.is_empty(),"blocked":blocked,"isolation":p.isolation,"pipelines":requirements,
+        "delivery":!p.health.is_empty() && guard(home,bundle,"factory.rollout").is_ok(),
+        "maintenance":p.maintenance.iter().map(|m|&m.kind).collect::<Vec<_>>(),"probe_seconds":p.probe_seconds,
+        "resources":{"cpu":c.cpu_count,"ram_mib":c.ram_kb/1024,"free_mib":c.disk_free_bytes/(1024*1024),"parallel_jobs":c.parallel_jobs,"queue_capacity":c.queue_capacity}}),
+    )
+}
+
+fn public(v: &Value) -> Value {
+    let mut summary = json!({});
+    for key in [
+        "name",
+        "program",
+        "action",
+        "status",
+        "stage",
+        "submitted_ms",
+        "finished_ms",
+        "retries",
+        "reason",
+        "next_ms",
+        "timeline",
+        "release",
+        "changes",
+        "maintenance",
+        "corrections",
+    ] {
+        if let Some(field) = v.get(key) {
+            summary[key] = field.clone();
+        }
+    }
+    summary
+}
+
+struct Operation<'a> {
+    home: &'a Home,
+    bundle: &'a Bundle,
+    dir: &'a Path,
+    path: &'a Path,
+    state: Value,
+    program: Program,
+    request: RequestData,
+}
+impl Operation<'_> {
+    fn checkpoint(&self) -> Result<(), String> {
+        let action = self.state["action"].as_str().ok_or("invalid_action")?;
+        guard(self.home, self.bundle, action)?;
+        if self.request.deploy || !self.program.integration.is_empty() {
+            guard(self.home, self.bundle, "factory.rollout")?;
+        }
+        if self.state["maintenance"]
+            .as_str()
+            .is_some_and(|k| k != "health")
+        {
+            guard(self.home, self.bundle, "factory.schedule")?;
+        }
+        if self.state["policy"] != self.bundle.policy_hash
+            || crate::gate::load_vault_bundle(self.home)
+                .map_err(error)?
+                .policy_hash
+                != self.bundle.policy_hash
+        {
+            return Err("policy_changed".into());
+        }
+        let (_, digest) = Program::load(self.home, &self.request.program)?;
+        if self.state["pin"] != self.program.identity(self.home, &digest)? {
+            return Err("program_changed".into());
+        }
+        Ok(())
+    }
+    fn child(&mut self, stage: &str, action: &str, data: Value) -> Result<Value, String> {
+        self.checkpoint()?;
+        if action != "factory.replay" {
+            guard(self.home, self.bundle, action)?;
+        }
+        let id = evidence::hash(
+            json!([self.state["name"], self.state["fingerprint"], stage])
+                .to_string()
+                .as_bytes(),
+        );
+        let name = format!("step-{}", &id[..32]);
+        self.state["stage"] = json!(stage);
+        self.state["status"] = json!("running");
+        if self.state["timeline"].get(stage).is_none() {
+            self.state["timeline"][stage] =
+                json!({"job":name,"started_ms":now(),"status":"started"});
+        }
+        save(self.path, &self.state)?;
+        // execute compares the entire typed fingerprint before adopting any prior result.
+        let call = |tool: &str, body: &str| {
+            super::execute(self.home, self.bundle, self.dir, tool, Some(&name), body)
+        };
+        let mut result = call(action, &data.to_string())?;
+        if result["status"] == "interrupted" && result["resumable"] == true {
+            guard(self.home, self.bundle, "factory.resume")?;
+            result = call("factory.resume", "")?;
+        }
+        if matches!(result["status"].as_str(), Some("queued" | "running")) {
+            return Err("job_running".into());
+        }
+        if matches!(result["cleanup"].as_str(), Some("pending" | "unknown"))
+            && guard(self.home, self.bundle, "factory.cancel").is_ok()
+        {
+            result = call("factory.cancel", "")?;
+        }
+        let reason = monitor::reason(&result);
+        let step = &mut self.state["timeline"][stage];
+        step["status"] = result["status"].clone();
+        step["reason"] = json!(reason);
+        step["duration_ms"] = json!(result["finished_ms"]
+            .as_u64()
+            .unwrap_or_else(now)
+            .saturating_sub(result["submitted_ms"].as_u64().unwrap_or_default()));
+        step["cache"] = result["build_cache"].clone();
+        step["resumes"] = result["resume_count"].clone();
+        step["quality"] = result["quality"].clone();
+        step["attempt"] = result["attempt"].clone();
+        save(self.path, &self.state)?;
+        if action == "factory.execute" && guard(self.home, self.bundle, "factory.memory").is_ok() {
+            let pipeline = data["pipeline"].as_str().ok_or("pipeline_required")?;
+            if workflow::load(self.home, pipeline)?.0.requirements()["memory"] == true {
+                let mut paths = vec![];
+                if result["verification"] == "passed" && result["cleanup"] == "clear" {
+                    let j = Job::inspect(&file(self.dir, "jobs", &name)?)?;
+                    paths.extend(evidence::verified(self.home, &j)?.files.into_keys().take(8));
+                }
+                let goal = self.request.goal.chars().take(240).collect::<String>();
+                remember(
+                    self.dir,
+                    pipeline,
+                    json!({"job":name,"goal":goal,"result":result["status"],"stage":result["stage"],"reason":reason,"paths":paths,"attempt":result["attempt"]}),
+                )?;
+            }
+        }
+        if result["status"] != "completed" {
+            return Err(reason.unwrap_or("interrupted_or_cancelled").into());
+        }
+        if result["cleanup"] != "clear" {
+            return Err("cleanup_required".into());
+        }
+        Ok(result)
+    }
+
+    fn implement(&mut self) -> Result<Value, String> {
+        let mut set = json!({});
+        for k in self.program.pipelines.clone() {
+            let (spec, pin, _) = workflow::definition(self.home, &k)?;
+            let q = json!({"repo":spec.source.repo,"revision":spec.source.revision,"subdir":spec.source.subdir,"build":spec.source.build_name(),"isolation":self.program.isolation});
+            let plan = self.child(&format!("prepare-{k}"), "factory.prepare", q)?;
+            self.checkpoint()?;
+            recipes::activate(self.home, &k, &pin, &plan["preparation"])?;
+            let work = json!({"pipeline":k,"workflow_sha256":pin,"source_sha256":plan["source_sha256"],"goal":self.request.goal,"isolation":self.program.isolation,"files":self.request.files.get(&k).cloned().unwrap_or_default()});
+            let report = self.child(&format!("verify-{k}"), "factory.execute", work)?;
+            if report["verification"] != "passed"
+                || report["workflow_sha256"] != pin
+                || report["source_sha256"] != plan["source_sha256"]
+            {
+                return Err("verification_required".into());
+            }
+            let job = Job::inspect(&file(
+                self.dir,
+                "jobs",
+                report["name"].as_str().ok_or("unknown_job")?,
+            )?)?;
+            evidence::check_publication(
+                self.home,
+                self.bundle,
+                &evidence::verified(self.home, &job)?,
+            )?;
+            set[&k] = report["name"].clone();
+        }
+        self.state["changes"] = set.clone();
+        save(self.path, &self.state)?;
+        Ok(set)
+    }
+    fn invoke(
+        &mut self,
+        stage: &str,
+        set: &Value,
+        pipeline: &str,
+        input: &str,
+        expect: Option<&str>,
+    ) -> Result<String, String> {
+        let req = json!({"change":set[pipeline],"pipeline":pipeline,"input":input,"expect":expect,"isolation":self.program.isolation});
+        let result = self.child(stage, "factory.replay", req)?;
+        Ok(result["output"]
+            .as_str()
+            .ok_or("output_missing")?
+            .to_string())
+    }
+    fn probes(&mut self, set: &Value, label: &str) -> Result<(), String> {
+        for k in self.program.pipelines.clone() {
+            if let Some(c) = self
+                .program
+                .health
+                .get(&k)
+                .filter(|_| self.request.deploy || self.request.op.is_some())
+            {
+                let (input, expect) = (c.input.clone(), c.expect.clone());
+                self.invoke(&format!("{label}-{k}"), set, &k, &input, Some(&expect))?;
+            }
+        }
+        for i in 0..self.program.integration.len() {
+            let chain = &self.program.integration[i];
+            let path = chain.path.clone();
+            let mut data = chain.input.clone();
+            let expect = chain.expect.clone();
+            for (n, k) in path.iter().enumerate() {
+                let gate = (n + 1 == path.len()).then_some(expect.as_str());
+                data = self.invoke(&format!("{label}-chain-{i}-{n}"), set, k, &data, gate)?;
+            }
+        }
+        Ok(())
+    }
+    fn run(&mut self) -> Result<(), String> {
+        self.checkpoint()?;
+        let release = file(self.dir, "releases", &self.request.program)?;
+        let _lock = lease(&release.with_extension("lock"))?.ok_or("factory_busy")?;
+        // Bind the base generation before a child can start. After a crash the
+        // same action may finish, but cannot act on a different generation.
+        let mut r = read(&release)?;
+        if r["last_operation"] == self.state["name"] {
+            self.state["release"] = r.clone();
+            return if r["health"] == "rolled_back" || r["health"] == "failed" {
+                Err("health_check_failed".into())
+            } else {
+                Ok(())
+            };
+        }
+        if let Some(version) = self.state.get("base") {
+            if *version != r["last_operation"] {
+                return Err("release_changed".into());
+            }
+        } else {
+            self.state["base"] = r["last_operation"].clone();
+            save(self.path, &self.state)?;
+        }
+        let op = self.request.op.clone().unwrap_or_default();
+        if !op.is_empty() && r["current"].is_null() {
+            return Err("no_active_release".into());
+        }
+        if op == "invoke" {
+            if r["health"] == "failed" {
+                return Err("unhealthy_release".into());
+            }
+            let set = route(&r, self.state["name"].as_str().ok_or("invalid_operation")?);
+            let key = self.request.pipeline.clone().ok_or("pipeline_required")?;
+            let input = self.request.input.clone().unwrap_or_default();
+            let expect = self.request.expect.clone();
+            let output = self.invoke("invoke", set, &key, &input, expect.as_deref())?;
+            self.state["output"] = json!(output);
+            self.state["changes"] = set.clone();
+            return Ok(());
+        }
+        let mut failure = None;
+        if op.is_empty() {
+            if self.request.deploy && !r["candidate"].is_null() {
+                return Err("rollout_in_progress".into());
+            }
+            let set = self.implement()?;
+            if self.request.deploy || !self.program.integration.is_empty() {
+                self.probes(&set, "accept").map_err(|e| {
+                    if e == "output_mismatch" {
+                        "integration_failed".into()
+                    } else {
+                        e
+                    }
+                })?;
+            }
+            if !self.request.deploy {
+                return Ok(());
+            }
+            let first = self.program.rollout.first().copied().unwrap_or(100);
+            if first == 100 || r["current"].is_null() {
+                promote(&mut r, set);
+            } else {
+                r["candidate"] = set;
+                r["percent"] = json!(first);
+            }
+            r["health"] = json!("passed");
+        } else if op == "rollback" {
+            let fallback = fallback(&r).ok_or("no_rollback_release")?;
+            self.probes(&fallback, "rollback")?;
+            rollback(&mut r, fallback);
+            r["health"] = json!("passed");
+        } else {
+            let canary = !r["candidate"].is_null();
+            if op == "advance" && !canary {
+                return Err("no_canary".into());
+            }
+            let set = if canary {
+                r["candidate"].clone()
+            } else {
+                r["current"].clone()
+            };
+            match self.probes(&set, "probe") {
+                Ok(()) => {
+                    if canary && op == "advance" {
+                        let next = self
+                            .program
+                            .rollout
+                            .iter()
+                            .find(|&&n| n > r["percent"].as_u64().unwrap_or_default())
+                            .copied()
+                            .ok_or("invalid_rollout")?;
+                        if next == 100 {
+                            promote(&mut r, set);
+                        } else {
+                            r["percent"] = json!(next);
+                        }
+                    }
+                    r["health"] = json!("passed");
+                }
+                Err(e)
+                    if matches!(
+                        e.as_str(),
+                        "output_mismatch" | "worker_execution_failed" | "worker_digest_mismatch"
+                    ) =>
+                {
+                    r["health"] = json!("failed");
+                    if let Some(previous) = fallback(&r) {
+                        if self.probes(&previous, "recovery").is_ok() {
+                            rollback(&mut r, previous);
+                            r["health"] = json!("rolled_back");
+                        }
+                    }
+                    failure = Some(e);
+                }
+                Err(e) => return Err(e),
+            }
+        }
+        self.checkpoint()?;
+        r["last_operation"] = self.state["name"].clone();
+        r["policy"] = self.state["policy"].clone();
+        r["pin"] = self.state["pin"].clone();
+        r["checked_ms"] = json!(now());
+        r["next_ms"] = json!(self.program.probe_seconds.map(|s| now() + s * 1000));
+        save(&release, &r)?;
+        self.state["release"] = r;
+        if let Some(e) = failure {
+            return Err(e);
+        }
+        Ok(())
+    }
+}
+
+fn route<'a>(release: &'a Value, key: &str) -> &'a Value {
+    let hash = Sha256::digest(key.as_bytes());
+    let bucket = u16::from_be_bytes([hash[0], hash[1]]) % 100;
+    if !release["candidate"].is_null()
+        && u64::from(bucket) < release["percent"].as_u64().unwrap_or(0)
+    {
+        &release["candidate"]
+    } else {
+        &release["current"]
+    }
+}
+fn promote(r: &mut Value, set: Value) {
+    r["previous"] = r["current"].clone();
+    r["current"] = set;
+    r["candidate"] = Value::Null;
+    r["percent"] = json!(100);
+}
+fn fallback(r: &Value) -> Option<Value> {
+    let target = if r["candidate"].is_null() {
+        &r["previous"]
+    } else {
+        &r["current"]
+    };
+    target.is_object().then(|| target.clone())
+}
+fn rollback(r: &mut Value, set: Value) {
+    if r["candidate"].is_null() {
+        r["previous"] = Value::Null;
+    }
+    r["current"] = set;
+    r["candidate"] = Value::Null;
+    r["percent"] = json!(100);
+}
+
+fn project(v: &Value) -> Value {
+    let mut summary = public(v);
+    if let Some(output) = v.get("output") {
+        summary["output"] = output.clone();
+    }
+    summary
+}
+fn execute_saved(
+    original: &Home,
+    bundle: &Bundle,
+    dir: &Path,
+    path: &Path,
+    mut v: Value,
+) -> Result<Value, String> {
+    let result = (|| {
+        let request: RequestData = serde_json::from_value(v["request"].clone()).map_err(error)?;
+        let (program, _) = Program::load(original, &request.program)?;
+        let home = program.isolation.scope(original);
+        let mut operation = Operation {
+            home: &home,
+            bundle,
+            dir,
+            path,
+            state: v.take(),
+            program,
+            request,
+        };
+        let outcome = operation.run();
+        v = operation.state;
+        outcome
+    })();
+    let retries = v["retries"].as_u64().unwrap_or_default();
+    match result {
+        Ok(()) => {
+            v["status"] = json!("completed");
+            v["reason"] = Value::Null;
+        }
+        Err(e)
+            if e == "job_running"
+                || (matches!(
+                    e.as_str(),
+                    "factory_busy" | "factory_queue_full" | "job_being_submitted"
+                ) && retries < 5) =>
+        {
+            let wait = if e == "job_running" {
+                5000
+            } else {
+                v["retries"] = json!(retries + 1);
+                1000 << retries
+            };
+            v["status"] = json!("waiting");
+            v["reason"] = json!(e);
+            v["next_ms"] = json!(now() + wait);
+            save(path, &v)?;
+            return Ok(project(&v));
+        }
+        Err(e) => {
+            v["status"] = json!("failed");
+            v["reason"] = json!(if e.len() < 96
+                && e.bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || b"_:- .".contains(&c))
+            {
+                e
+            } else {
+                "operation_failed".into()
+            });
+        }
+    }
+    v["finished_ms"] = json!(now());
+    v.as_object_mut().ok_or("invalid_record")?.remove("request");
+    v["next_ms"] = Value::Null;
+    save(path, &v)?;
+    Ok(project(&v))
+}
+
+fn dispatch(
+    home: &Home,
+    bundle: &Bundle,
+    dir: &Path,
+    name: &str,
+    initial: Option<Value>,
+    background: bool,
+) -> Result<Value, String> {
+    let path = file(dir, "operations", name)?;
+    let marker = file(dir, "pending", name)?;
+    let admission = lease(&dir.join("admission.lock"))?.ok_or("factory_busy")?;
+    let mut v = read(&path)?;
+    if let Some(new) = initial {
+        if v.is_null() {
+            if records(dir, "pending")?.len() >= 16 {
+                return Err("factory_queue_full".into());
+            }
+            save(&marker, &json!(true))?;
+            save(&path, &new)?;
+            v = new;
+        } else if v["fingerprint"] != new["fingerprint"] {
+            return Err("operation_name_conflict".into());
+        }
+    }
+    if v.is_null() || !v["finished_ms"].is_null() {
+        let _ = fs::remove_file(&marker);
+        return Ok(project(&v));
+    }
+    if v["next_ms"].as_u64().unwrap_or_default() > now() {
+        return Ok(project(&v));
+    }
+    let Some(lock) = lease(&path.with_extension("lock"))? else {
+        return Ok(project(&v));
+    };
+    drop(admission);
+    let accepted = project(&v);
+    let home = home.clone();
+    let bundle = bundle.clone();
+    let dir = dir.to_owned();
+    let id = caller::current_caller();
+    let run = move || {
+        let _lock = lock;
+        let result = caller::with_caller(id, || execute_saved(&home, &bundle, &dir, &path, v))?;
+        if !result["finished_ms"].is_null() {
+            let _ = fs::remove_file(marker);
+        }
+        Ok(result)
+    };
+    if background {
+        thread::Builder::new()
+            .name("factory-controller".into())
+            .spawn(run)
+            .map_err(error)?;
+        Ok(accepted)
+    } else {
+        run()
+    }
+}
+
+struct Context<'a> {
+    home: &'a Home,
+    bundle: &'a Bundle,
+    dir: &'a Path,
+    background: bool,
+}
+impl Context<'_> {
+    fn start(
+        &self,
+        action: &str,
+        name: &str,
+        req: RequestData,
+        kind: Option<&str>,
+    ) -> Result<Value, String> {
+        let (p, digest) = Program::load(self.home, &req.program)?;
+        let home = &p.isolation.scope(self.home);
+        guard(self.home, self.bundle, action)?;
+        guard(home, self.bundle, action)?;
+        let pin = p.identity(home, &digest)?;
+        req.validate(action, &p, &pin)?;
+        if req.deploy || !p.integration.is_empty() {
+            guard(home, self.bundle, "factory.rollout")?;
+        }
+        let fingerprint = evidence::hash(json!([action, req, kind]).to_string().as_bytes());
+        let v = json!({"action":action,"name":name,"fingerprint":fingerprint,"request":req,"program":req.program,"maintenance":kind,"pin":pin,"policy":self.bundle.policy_hash,"status":"queued","submitted_ms":now(),"retries":0,"timeline":{}});
+        dispatch(
+            self.home,
+            self.bundle,
+            self.dir,
+            name,
+            Some(v),
+            self.background,
+        )
+    }
+
+    fn schedule(&self, name: &str, text: &str) -> Result<Value, String> {
+        let path = file(self.dir, "schedules", name)?;
+        let _lock = lease(&path.with_extension("lock"))?.ok_or("factory_busy")?;
+        let mut v = read(&path)?;
+        match text {
+            "start" => {
+                let (p, digest) = Program::load(self.home, name)?;
+                let home = &p.isolation.scope(self.home);
+                guard(home, self.bundle, "factory.objective")?;
+                guard(home, self.bundle, "factory.schedule")?;
+                let pin = p.identity(home, &digest)?;
+                let interval = p.interval_seconds.ok_or("maintenance_disabled")?;
+                if v["enabled"] != true || v["pin"] != pin || v["policy"] != self.bundle.policy_hash
+                {
+                    v = json!({"enabled":true,"next_ms":now(),"index":0,"interval_seconds":interval,"pin":pin,"policy":self.bundle.policy_hash});
+                    save(&path, &v)?;
+                }
+            }
+            "stop" => {
+                v["enabled"] = json!(false);
+                save(&path, &v)?;
+            }
+            "" | "status" => (),
+            _ => return Err("invalid_schedule".into()),
+        }
+        Ok(v)
+    }
+    fn due(&self, section: &str, name: &str) -> Result<(), String> {
+        let path = file(self.dir, section, name)?;
+        let _lock = lease(&path.with_extension("lock"))?.ok_or("factory_busy")?;
+        let mut v = read(&path)?;
+        let maintenance = section == "schedules";
+        if maintenance && v["enabled"] != true {
+            return Ok(());
+        }
+        let Some(due) = v["next_ms"].as_u64().filter(|t| *t <= now()) else {
+            return Ok(());
+        };
+        let (p, digest) = Program::load(self.home, name)?;
+        let home = &p.isolation.scope(self.home);
+        let pin = p.identity(home, &digest)?;
+        if v["pin"] != pin || v["policy"] != self.bundle.policy_hash {
+            return Err("schedule_changed".into());
+        }
+        let mut req = RequestData {
+            program: name.into(),
+            program_sha256: Some(pin),
+            ..Default::default()
+        };
+        let key = evidence::hash(json!([name, section, due]).to_string().as_bytes());
+        let op = format!("auto-{}", &key[..28]);
+        if maintenance {
+            guard(home, self.bundle, "factory.schedule")?;
+            if let Some(last) = v["last_operation"].as_str() {
+                let prev = read(&file(self.dir, "operations", last)?)?;
+                if prev["finished_ms"].is_null() {
+                    return Ok(());
+                }
+            }
+            let index = v["index"].as_u64().unwrap_or_default() as usize;
+            let task = p.maintenance.get(index).ok_or("maintenance_disabled")?;
+            req.goal = task.goal.clone();
+            req.files = task.files.clone();
+            req.deploy = task.deploy;
+            self.start("factory.objective", &op, req, Some(&task.kind))?;
+            v["last_operation"] = json!(op);
+            v["index"] = json!((index + 1) % p.maintenance.len());
+            v["next_ms"] = json!(now() + p.interval_seconds.ok_or("maintenance_disabled")? * 1000);
+            save(&path, &v)?;
+        } else {
+            req.op = Some(
+                if v["candidate"].is_null() {
+                    "check"
+                } else {
+                    "advance"
+                }
+                .into(),
+            );
+            // The operation takes the same release lease. Allow it to start
+            // only after the due record is read. A second tick uses the same ID.
+            drop(_lock);
+            let result = self.start("factory.rollout", &op, req, Some("health"))?;
+            if result["status"] == "failed" {
+                let _guard = lease(&path.with_extension("lock"))?.ok_or("factory_busy")?;
+                v = read(&path)?;
+                if v["next_ms"] == due {
+                    v["next_ms"] = json!(now() + p.probe_seconds.ok_or("probes_disabled")? * 1000);
+                    v["last_probe_error"] = result["reason"].clone();
+                    save(&path, &v)?;
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+pub(crate) fn supervise(home: &Home) {
+    let Ok(root) = paths::confined_join(&home.root, Path::new("factory/installed")) else {
+        return;
+    };
+    let Ok(scopes) = fs::read_dir(root) else {
+        return;
+    };
+    let Ok(bundle) = crate::gate::load_vault_bundle(home) else {
+        return;
+    };
+    for entry in scopes.flatten() {
+        let scope = entry.file_name();
+        let Some(scope) = scope.to_str() else {
+            continue;
+        };
+        let id = if scope == "operator" {
+            None
+        } else if let Some(id) = scope.strip_prefix("caller-").filter(|s| caller::safe_id(s)) {
+            Some(id.to_owned())
+        } else {
+            continue;
+        };
+        caller::with_caller(id, || {
+            let Ok(dir) = crate::factory::directory(home) else {
+                return;
+            };
+            let ctx = Context {
+                home,
+                bundle: &bundle,
+                dir: &dir,
+                background: true,
+            };
+            for name in records(&dir, "pending").unwrap_or_default() {
+                let _ = dispatch(home, &bundle, &dir, &name, None, true);
+            }
+            for section in ["schedules", "releases"] {
+                for name in records(&dir, section).unwrap_or_default() {
+                    let _ = ctx.due(section, &name);
+                }
+            }
+        });
+    }
+}
+
+pub(super) fn execute(
+    home: &Home,
+    bundle: &Bundle,
+    dir: &Path,
+    action: &str,
+    target: Option<&str>,
+    text: &str,
+) -> Result<Value, String> {
+    guard(home, bundle, action)?;
+    for folder in ["memory", "operations", "schedules", "releases", "pending"] {
+        fs::create_dir_all(paths::confined_join(dir, Path::new(folder))?).map_err(error)?;
+    }
+    let ctx = Context {
+        home,
+        bundle,
+        dir,
+        background: !matches!(caller::current_origin(), None | Some(Origin::Direct)),
+    };
+    if action == "factory.progress" && target.is_none() {
+        return history(dir);
+    }
+    if action == "factory.negotiate" && target.is_none() {
+        let root = paths::confined_join(&home.root, Path::new("factory"))?;
+        return Ok(json!({"programs":records(&root,"programs")?}));
+    }
+    let name = name_of(target)?;
+    match action {
+        "factory.negotiate" => negotiate(home, bundle, dir, name),
+        "factory.memory" => {
+            if workflow::load(home, name)?.0.requirements()["memory"] != true {
+                return Err("memory_disabled".into());
+            }
+            if text.is_empty() {
+                return memory(dir, name);
+            }
+            if text.trim().is_empty() || text.len() > 512 {
+                return Err("invalid_note".into());
+            }
+            remember(dir, name, json!({"note":text}))
+        }
+        "factory.progress" => {
+            let v = read(&file(dir, "operations", name)?)?;
+            if v.is_null() {
+                return Err("operation_not_found".into());
+            }
+            Ok(project(&v))
+        }
+        "factory.schedule" => ctx.schedule(name, text),
+        _ => ctx.start(
+            action,
+            name,
+            serde_json::from_str(text).map_err(|_| "invalid_operation")?,
+            None,
+        ),
+    }
+}
+
+pub(super) fn history(dir: &Path) -> Result<Value, String> {
+    let mut recent = std::collections::BinaryHeap::new();
+    for name in records(dir, "operations")? {
+        let path = file(dir, "operations", &name)?;
+        recent.push(std::cmp::Reverse((
+            fs::metadata(&path)
+                .and_then(|m| m.modified())
+                .map_err(error)?,
+            path,
+        )));
+        if recent.len() > 32 {
+            recent.pop();
+        }
+    }
+    let mut states = vec![];
+    let mut stages = BTreeMap::<String, u64>::new();
+    for std::cmp::Reverse((_, path)) in recent.into_sorted_vec() {
+        let v = public(&read(&path)?);
+        if let Some(timeline) = v["timeline"].as_object() {
+            for (stage, step) in timeline {
+                let total = stages
+                    .entry(stage.split('-').next().unwrap_or_default().to_string())
+                    .or_default();
+                *total = total.saturating_add(step["duration_ms"].as_u64().unwrap_or_default());
+            }
+        }
+        states.push(v);
+    }
+    let trends=states.chunks(8).map(|group|json!({"count":group.len(),"passed":group.iter().filter(|v|v["status"]=="completed").count(),"failed":group.iter().filter(|v|v["status"]=="failed").count()})).collect::<Vec<_>>();
+    let bottleneck = stages
+        .iter()
+        .max_by_key(|(_, ms)| *ms)
+        .map(|(stage, ms)| json!({"stage":stage,"total_ms":ms}));
+    let mut releases = json!({});
+    for name in records(dir, "releases")? {
+        releases[&name] = read(&file(dir, "releases", &name)?)?;
+    }
+    Ok(json!({"operations":states,"trends":trends,"bottleneck":bottleneck,"releases":releases}))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn program_controls_require_closed_groups_and_checked_limits() {
+        let folder = tempfile::tempdir().unwrap();
+        let home = Home::new(folder.path());
+        let path = home.root.join("factory/programs/group.json");
+        let check = |p: Value| {
+            save(&path, &p).unwrap();
+            Program::load(&home, "group").is_ok()
+        };
+        let body = json!({"pipelines":["sales","fees"],"isolation":"container","rollout":[5,25,100],
+            "health":{"sales":{"input":"x","expect":"y"},"fees":{"input":"","expect":"0"}},
+            "probeSeconds":60,"integration":[{"path":["sales","fees"],"input":"1","expect":"2"}]});
+        assert!(check(body.clone()));
+        for (field, value) in [
+            ("pipelines", json!(["sales", "sales"])),
+            ("health", json!({"sales":{"input":"","expect":""}})),
+            ("rollout", json!([45, 10, 100])),
+            ("rollout", json!([20])),
+            ("probeSeconds", json!(0)),
+            (
+                "integration",
+                json!([{"path":["sales","other"],"input":"","expect":""}]),
+            ),
+            ("intervalSeconds", json!(60)),
+            ("isolation", json!("native")),
+            ("shell", json!("true")),
+        ] {
+            let mut bad = body.clone();
+            bad[field] = value;
+            assert!(!check(bad), "{field}");
+        }
+    }
+    #[test]
+    fn deterministic_canary_has_one_checked_rollback_target() {
+        let mut r = Value::Null;
+        promote(&mut r, json!({"a":"first","b":"second"}));
+        assert!(fallback(&r).is_none());
+        r["candidate"] = json!({"a":"third","b":"fourth"});
+        r["percent"] = json!(10);
+        let picks = (0..1000)
+            .filter(|id| route(&r, &id.to_string()) == &r["candidate"])
+            .count();
+        assert!((70..130).contains(&picks));
+        let target = fallback(&r).unwrap();
+        rollback(&mut r, target.clone());
+        assert_eq!(*route(&r, "trial"), target);
+        assert!(r["candidate"].is_null());
+    }
+    #[test]
+    fn history_withholds_raw_work_and_scopes_memory() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        fs::create_dir_all(dir.join("memory")).unwrap();
+        for n in 0..11 {
+            remember(
+                dir,
+                "sales",
+                json!({"job":format!("job-{n}"),"note":"hidden"}),
+            )
+            .unwrap();
+        }
+        assert_eq!(memory(dir, "sales").unwrap().as_array().unwrap().len(), 8);
+        assert_eq!(memory(dir, "other").unwrap(), json!([]));
+        assert!(memory(dir, "../../wrong").is_err());
+        let op = json!({"name":"check","request":{"goal":"private"},"output":"private","status":"completed",
+           "timeline":{"verify-sales":{"duration_ms":44},"probe-sales":{"duration_ms":12}}});
+        save(&file(dir, "operations", "check").unwrap(), &op).unwrap();
+        let view = history(dir).unwrap();
+        assert!(!view.to_string().contains("private"));
+        assert_eq!(view["bottleneck"]["stage"], "verify");
+        assert_eq!(view["trends"][0]["passed"], 1);
+    }
+}

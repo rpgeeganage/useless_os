@@ -13,12 +13,13 @@ For a task-specific check, run `python3 -B -m examples.factory.onboard repair --
 
 Commands run from a reviewed checkout. Local trials use temporary state and are optional on a prepared device. A direct `useless do` runs in the operator’s scope. Keep the original enrollment and job name for status, recovery and artifacts.
 
+- [Run a factory program](#run-a-factory-program) or [check and advance a release](#check-and-advance-a-release).
 - [Verify your first job](#verify-your-first-job) or [generate a tested worker](#generate-a-tested-worker).
 - [Inspect a repository](#inspect-a-repository-before-building), [generate regression tests](#guard-a-change-with-regression-tests), [schedule jobs](#schedule-work-across-devices) or [promote a worker](#promote-and-roll-back-a-worker).
 - [Connect a runtime](#connect-a-runtime) or [add a reviewer](#add-a-reviewer-role).
 - Start with [sandbox code](#run-code-in-a-sandbox), [building a project](#build-a-project-offline) or [repairing a bug](#repair-a-refund-bug).
 - Try [a local model](#delegate-a-fix-to-a-local-model), [GitHub review](#turn-an-issue-into-a-draft) or [incident intake](#turn-an-alert-into-a-proposal).
-- Verify [the evidence](#inspect-the-signed-patch), [interrupted work](#recover-an-interrupted-job), [observability](#follow-a-job-across-stages) and [isolation](#check-sandbox-isolation).
+- Verify [the evidence](#inspect-the-signed-patch), [interrupted work](#recover-an-interrupted-job), [metrics](#export-factory-metrics), [observability](#follow-a-job-across-stages) and [isolation](#check-sandbox-isolation).
 
 ## Verify your first job
 
@@ -290,6 +291,71 @@ JSON
 > Check for `verification: passed`, `verified: true` and `cleanup: clear`. Read the [signed evidence](#inspect-the-signed-patch) before using the result.
 
 > Stop if the device cannot reproduce the bug. Recheck the source and private cases before changing the tests.
+
+## Run a factory program
+
+Give one objective to Useless OS. A program groups up to four approved projects and keeps their release together when one check fails.
+
+### Check the contract
+
+Use `factory.negotiate` to list programs and check one by name. The examples assume a configured `refunds` program on the container route. Use your own approved name and route. Require `ready` and review `files_required`, the budget and the available checks.
+
+```sh
+python3 -B -m examples.factory.program list
+python3 -B -m examples.factory.program check refunds
+```
+
+### Submit one objective
+
+This example assumes a builder. The client pins `program_sha256` and sends `factory.objective`. If a pipeline needs changes from you, add `files` keyed by pipeline and editable path. Omit `deploy` for a proposal. To request a release, first check delivery authority and the device health policy.
+
+```sh
+printf '%s' '{"program":"refunds","goal":"Include negative refunds in totals"}' | python3 -B -m examples.factory.program submit refund-check --isolation container
+```
+
+### Reconnect to the result
+
+Call `factory.progress` with the same operation name. Inspect the timeline and use `factory.status` and `factory.artifacts` for each job in `changes`. When enabled, `factory.memory` retains short project decisions and outcomes. A separately authorized `factory.schedule` request can start or stop routine upkeep.
+
+```sh
+python3 -B -m examples.factory.program progress refund-check
+```
+
+> Check that every change passed independent verification, the source matches the prepared archive and cleanup is clear. Verify the signed evidence before using the patch elsewhere.
+
+> Stop on a changed contract, failed case or unknown outcome. Reconnect to the original operation before considering a new request.
+
+## Check and advance a release
+
+An approved program can serve verified workers on demand. Inspect the release and run a probe before asking for more traffic.
+
+### Find the active release
+
+Check `factory.negotiate` for the program and `factory.progress` without a target for the current caller’s releases. The first activation takes all traffic. An update can start at the percentage specified by the owner.
+
+```sh
+python3 -B -m examples.factory.program check refunds
+```
+
+### Invoke a worker
+
+The paired client calls `factory.rollout` and follows `factory.progress`. Each invocation checks the signed worker in a fresh sandbox. Use the actual deployed pipeline name and a permitted input.
+
+```sh
+printf '%s' '{"program":"refunds","op":"invoke","pipeline":"refunds","input":"50 -8","expect":"42"}' | python3 -B -m examples.factory.program submit check-refunds --isolation container
+```
+
+### Advance a healthy canary
+
+Ask for `check` first. Use `advance` only for an authorized, healthy candidate. When the owner enables periodic checks the running service can advance it automatically. An explicit `rollback` checks the fallback before restoring it.
+
+```sh
+printf '%s' '{"program":"refunds","op":"check"}' | python3 -B -m examples.factory.program submit probe-refunds --isolation container
+```
+
+> Check the actual output, the active jobs, the candidate percentage and the latest health result. A successful probe applies to the tested cases only.
+
+> Stop if a check fails. Inspect whether the device restored the previous release or blocked invocation. Never direct traffic to an unchecked fallback.
 
 ## Delegate a fix to a local model
 
@@ -602,6 +668,38 @@ python3 -B examples/factory/submit.py fix-refunds --recover
 > Check `resume_count`, verification and cleanup. A job allows at most two explicit recoveries. No publication is replayed.
 
 > Stop if the policy, pipeline, source or runtime changed. If recovery is unavailable, use `factory.cancel` for pending cleanup. Cleanup discards a saved candidate. Inspect the original work before submitting a new job.
+
+## Export factory metrics
+
+Read aggregate measurements without exporting the job inputs, source, outputs or caller names. Each paired agent sees its own recent work.
+
+### Check access
+
+Ask `factory.onboard` for the metrics task. Use the intended profile. This read works without a connected sandbox or a telemetry collector.
+
+```sh
+python3 -B -m examples.factory.onboard metrics
+```
+
+### Extract a snapshot
+
+Call `factory.metrics` without arguments. Store the JSON only in an approved location. The sample time is in Unix milliseconds. Each caller window contains at most 32 recent jobs and 32 recent operations.
+
+```sh
+python3 -B -m examples.factory.metrics
+```
+
+### Connect a dashboard
+
+For Prometheus, use the device HTTPS origin with the path `/a2c/metrics` and an authorized bearer from a credential file. A collector holding that token has the token’s full permissions. For a collector that should never hold a token, have the paired agent supply a textfile snapshot instead.
+
+```sh
+python3 -B -m examples.factory.metrics --format prometheus --output useless_metrics.prom
+```
+
+> Check the window sizes, queue and execution p95, verified jobs with clear cleanup and operations waiting for capacity. These values are gauges. Missing latency or cost means there was no measurement.
+
+> Stop if identity, permission or freshness is uncertain. A failed scrape must never be reported as zero failures. Keep credentials out of labels and logs.
 
 ## Follow a job across stages
 

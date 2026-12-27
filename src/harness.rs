@@ -459,9 +459,15 @@ pub fn tool_schema(action: &str) -> serde_json::Value {
         "factory.cancel" | "factory.resume" => {
             schema_target(true, "Job name from factory.execute, factory.event, factory.solve, factory.prepare, factory.submit or sandbox.run")
         }
-        "factory.onboard" => schema_target_text(false, false, "Factory task name, default first-run", "Optional JSON with pipeline, event and isolation (managed, container, gateway, gvisor or microvm). Returns missing prerequisites without submitting."),
-        "factory.discover" => schema_none(),
-        "factory.execute" => schema_target_text(true,true,"Fresh job name","JSON with pipeline and goal. Optional files maps editable paths to replacement text or null for deletion. Optional renames maps old paths to new paths. Use factory.status and factory.artifacts. Optional top-level isolation from factory.onboard."),
+        "factory.negotiate" => schema_target_text(false,false,"Approved program or omit to list","Check capabilities, required files, isolation and program_sha256 before dispatch."),
+        "factory.objective" => schema_target_text(true,true,"Fresh operation name","JSON with program, program_sha256, goal, optional files keyed by pipeline and deploy. Poll factory.progress."),
+        "factory.progress" => schema_target_text(false,false,"Operation name or omit for history","Read the operation timeline, bottlenecks, trends and release health."),
+        "factory.memory" => schema_target_text(true,false,"Pipeline","Read caller memory or add a short decision as plain text."),
+        "factory.schedule" => schema_target_text(true,false,"Approved program","Read status or send start or stop for recurring maintenance."),
+        "factory.rollout" => schema_target_text(true,true,"Fresh operation name","JSON with program and op check, advance, rollback or invoke. For invoke supply pipeline, input and optional expect. Poll factory.progress."),
+        "factory.onboard" => schema_target_text(false, false, "Factory task name, default first-run", "Optional JSON with program, pipeline, event and isolation (managed, container, gateway, gvisor or microvm). Returns missing prerequisites without submitting."),
+        "factory.discover" | "factory.metrics" => schema_none(),
+        "factory.execute" => schema_target_text(true,true,"Fresh job name","JSON with pipeline and goal. Optional workflow_sha256 and source_sha256 bind the policy and archive. Optional files maps editable paths to replacement text or null for deletion. Optional renames maps old paths to new paths. Use factory.status and factory.artifacts. Optional top-level isolation from factory.onboard."),
         "factory.event" => schema_target_text(true,true,"Stable event job name","JSON with pipeline, signal and event (alert, test_failure or github_issue). The agent diagnoses and proposes a verified change. Optional top-level isolation from factory.onboard."),
         "factory.artifacts" => schema_target_text(true,false,"Verified job name","manifest (default), patch, files or sbom"),
         "factory.publish" => schema_target_text(true,true,"Verified job name","The artifact_sha256 returned by factory.status. Device-authorized Git branch or draft PR only."),

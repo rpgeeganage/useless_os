@@ -92,6 +92,7 @@ pub fn named_route_allowed_for(method: &str, path: &str) -> bool {
             | ("POST", "/acp")
             | ("POST", "/a2c")
             | ("GET", "/a2c/tools")
+            | ("GET", "/a2c/metrics")
     )
 }
 

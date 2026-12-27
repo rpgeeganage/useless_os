@@ -62,7 +62,7 @@ def connect(profile, pin):
 
 
 def database(root):
-    db = sqlite3.connect(root / "pool.sqlite3", isolation_level=None)
+    db = sqlite3.connect(root / "pool.sqlite3" if root is not None else ":memory:", isolation_level=None)
     db.row_factory = sqlite3.Row
     db.executescript("""
         PRAGMA secure_delete=ON;
@@ -71,12 +71,15 @@ def database(root):
           priority INTEGER, tier TEXT, pins TEXT, request TEXT, digest TEXT, recovery INTEGER,
           state TEXT DEFAULT 'waiting', owner TEXT, backend TEXT, result TEXT,
           retries INTEGER DEFAULT 0, cleaned INTEGER DEFAULT 0, decision TEXT);
+        CREATE TABLE IF NOT EXISTS samples(device TEXT, at INTEGER, free INTEGER,
+                                          PRIMARY KEY(device, at));
+        CREATE TABLE IF NOT EXISTS requirements(name TEXT PRIMARY KEY, resources TEXT);
         CREATE TABLE IF NOT EXISTS notes(project TEXT, created INTEGER, note TEXT);
     """)
     return db
 
 
-def enqueue(db, name, project, profiles, request, priority=1, tier="survival", recover=False):
+def enqueue(db, name, project, profiles, request, priority=1, tier="survival", recover=False, resources=None):
     if (not valid(name) or not valid(project) or tier not in TIERS or priority not in range(4)
             or not 1 <= len(profiles) <= 8 or not isinstance(request, dict)
             or request.get("isolation") not in submit.ISOLATION):
@@ -85,11 +88,21 @@ def enqueue(db, name, project, profiles, request, priority=1, tier="survival", r
             or not isinstance(request.get("source", {}), dict)
             or ("pipeline" in request and not valid(request["pipeline"]))):
         raise ValueError("unknown job")
+    resources = resources or {}
+    if set(resources) - {"cpu","ram_mib","disk_mib","seconds"} or any(
+            type(v) is not int or v < 0 or v > 2**31 for v in resources.values()):
+        raise ValueError("invalid resource request")
+    resources = {k:v for k,v in resources.items() if v}
+    if "pipeline" in request and not re.fullmatch("[a-f0-9]{64}", str(request.get("workflow_sha256", ""))):
+        raise ValueError("queue requires workflow_sha256 from an approved factory.onboard result")
     payload = json.dumps(request, sort_keys=True, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
     if len(payload.encode()) > 16000:
         raise ValueError("request too large")
     pins = {p: pairing(p) for p in profiles}
-    digest = hashlib.sha256(json.dumps([project, pins, payload, priority, tier, recover],
+    intent = [project, pins, payload, priority, tier, recover]
+    if resources:
+        intent.append(resources)
+    digest = hashlib.sha256(json.dumps(intent,
                                        sort_keys=True).encode()).hexdigest()
     existing = db.execute("SELECT digest,state FROM jobs WHERE name=?", (name,)).fetchone()
     if existing:
@@ -99,9 +112,16 @@ def enqueue(db, name, project, profiles, request, priority=1, tier="survival", r
     if db.execute("SELECT count(*) FROM jobs WHERE request IS NOT NULL").fetchone()[0] >= 256:
         raise ValueError("queue full")
     now = int(time.time())
-    db.execute("""INSERT INTO jobs(name,project,created,updated,priority,tier,pins,request,digest,recovery)
+    db.execute("BEGIN IMMEDIATE")
+    try:
+        db.execute("INSERT INTO requirements VALUES(?,?)", (name,json.dumps(resources)))
+        db.execute("""INSERT INTO jobs(name,project,created,updated,priority,tier,pins,request,digest,recovery)
                 VALUES (?,?,?,?,?,?,?,?,?,?)""",
                (name, project, now, now, priority, tier, json.dumps(pins), payload, digest, recover))
+        db.execute("COMMIT")
+    except sqlite3.Error:
+        db.execute("ROLLBACK")
+        raise
     return {"name": name, "state": "waiting"}
 
 
@@ -128,7 +148,20 @@ def ranked(rows, active, now):
         counts[project] = counts.get(project, 0) + 1
 
 
-def placement(candidates, request, tier, priority, reserve):
+def forecast(db, device, free, now, horizon):
+    """Use distinct observations over at least a minute. A rising trend needs no reserve."""
+    db.execute("INSERT OR REPLACE INTO samples VALUES(?,?,?)", (device,now,free))
+    db.execute("DELETE FROM samples WHERE at<?", (now - 86400,))
+    history = db.execute("SELECT at,free FROM samples WHERE device=? ORDER BY at DESC LIMIT 60",
+                         (device,)).fetchall()
+    if len(history)<3 or now-history[-1][0]<60:
+        return free
+    rate = max(0, history[-1][1]-free) / (now-history[-1][0])
+    return max(0, int(free-rate*horizon))
+
+
+def placement(candidates, request, tier, priority, reserve, needs=None):
+    needs = needs or {}
     choices = []
     for profile, info in candidates.items():
         if (not info.get("ready") or info["tier"] not in TIERS
@@ -137,12 +170,25 @@ def placement(candidates, request, tier, priority, reserve):
         backend = submit.ISOLATION[request["isolation"]] or info["backend"]
         if info["backend"] != backend or request.get("source", {}).get("backend", backend) != backend:
             continue
+        if "pipeline" in request and (not request.get("workflow_sha256") or
+                (info.get("pipeline") or {}).get("workflow_sha256") != request["workflow_sha256"]):
+            continue
+        resources = info.get("resources") or {}
+        used = info.get("reserved", {})
+        if any(resources.get(key,0)-used.get(key,0) < needs.get(key,0) for key in ("cpu","ram_mib")):
+            continue
+        if ("free_mib" in resources or needs.get("disk_mib")) and (
+                info.get("forecast_mib", resources.get("free_mib", 0))-used.get("disk_mib",0)
+                < 256+needs.get("disk_mib",0)):
+            continue
         slots = info["parallel_jobs"]
         held = min(reserve, max(slots - 1, 0)) if priority < 3 else 0
         if slots <= info["busy"] + held:
             continue
-        # Prefer a small capable device, then the least occupied one.
-        choices.append((TIERS.index(info["tier"]), info["busy"] / slots, profile))
+        # Prefer a small capable device for short jobs. Long jobs favor spare capacity.
+        duration = needs.get("seconds",0)
+        pressure = (info["busy"]+1)/slots
+        choices.append((TIERS.index(info["tier"]) + duration/300 * pressure, pressure, profile))
     return min(choices)[2] if choices else None
 
 
@@ -163,6 +209,9 @@ def reconcile(db, row, device, report=None):
     if (report.get("name") != name or report.get("isolation") != job["isolation"]
             or report.get("backend") != row["backend"] or report.get("tool") != submit.route(job)[0]):
         raise RuntimeError("job identity mismatch")
+    if "pipeline" in job and (report.get("workflow_sha256") != job.get("workflow_sha256")
+                              or report.get("pipeline") != job["pipeline"]):
+        raise RuntimeError("workflow identity mismatch")
     state = report["status"]
     if state not in ("queued", "running", "completed", "failed", "cancelled", "interrupted"):
         raise RuntimeError("unexpected job status")
@@ -190,7 +239,14 @@ def reconcile(db, row, device, report=None):
 
 def tick(db, reserve=0):
     clients, loads, checks, running, held = {}, {}, {}, {}, {}
-    health = {}
+    health, booked = {}, {}
+    needs = {r[0]:json.loads(r[1]) for r in db.execute(
+        "SELECT name,resources FROM requirements JOIN jobs USING(name) WHERE request IS NOT NULL")}
+
+    def book(device, name):
+        use = booked.setdefault(device,{})
+        for k,v in needs.get(name,{}).items():
+            use[k] = use.get(k,0)+v
 
     def client(profile, pin):
         key = (profile, *pin)
@@ -209,6 +265,7 @@ def tick(db, reserve=0):
         except ERRORS:
             db.execute("UPDATE jobs SET state='unknown',decision='poll_original' WHERE name=?", (row["name"],))
         if db.execute("SELECT request FROM jobs WHERE name=?", (row["name"],)).fetchone()[0]:
+            book(pin[0], row["name"])
             running[row["project"]] = running.get(row["project"], 0) + 1
             held[pin[0]] = held.get(pin[0], 0) + 1
 
@@ -230,15 +287,25 @@ def tick(db, reserve=0):
                 if profile not in loads:
                     loads[profile] = sum(j["status"] in ("running", "queued")
                                          for j in device.call("factory.jobs")["jobs"])
-                choices[profile] = {**check, "busy": max(held.get(pin[0], 0), loads[profile])}
+                candidate = {**check, "busy": max(held.get(pin[0], 0), loads[profile]),
+                             "reserved": booked.get(pin[0],{})}
+                free = (check.get("resources") or {}).get("free_mib")
+                if free is not None:
+                    horizon = max(300, needs.get(row["name"],{}).get("seconds",0))
+                    candidate["forecast_mib"] = forecast(db,pin[0],free,int(time.time()),horizon)
+                    health[profile]["projected_free_mib"] = candidate["forecast_mib"]
+                    if candidate["forecast_mib"] < 256:
+                        health[profile].update(ready=False, blocked=["forecast_storage_pressure"])
+                choices[profile] = candidate
             except ERRORS:
                 health[profile] = {"ready": False, "blocked": ["profile_or_device_unavailable"]}
-        owner = placement(choices, job, row["tier"], row["priority"], reserve)
+        owner = placement(choices, job, row["tier"], row["priority"], reserve, needs.get(row["name"]))
         if owner is None:
             db.execute("UPDATE jobs SET decision=? WHERE name=?",
                        ("capacity_or_route" if choices else "prerequisites", row["name"]))
             continue
         pin = pins[owner]
+        book(pin[0],row["name"])
         # Persist the sticky assignment before the first potentially mutating call.
         db.execute("UPDATE jobs SET state='sending',owner=?,backend=?,decision=NULL WHERE name=?",
                    (owner, choices[owner]["backend"], row["name"]))
@@ -323,7 +390,40 @@ def simulate():
     result["outage"] = assign("large", 3)
     large.update(ready=True, busy=0)
     result["reconnected"] = assign("large")
-    return {"simulated": True, "placements": result}
+    with contextlib.closing(database(None)) as db:
+        for t,free in [(0,1600),(60,1300),(120,1000)]:
+            projected = forecast(db,"server",free,t,300)
+        drift = {"pipeline":"patch","isolation":"container","workflow_sha256":"a"*64}
+        faults = {"disk_exhaustion":projected < 256,
+                  "workflow_drift":placement(nodes,drift,"compact",1,0) is None,
+                  "ram_shortage":placement(nodes,{"isolation":"container"},"compact",1,0,{"ram_mib":4096}) is None,
+                  "offline":result["outage"] is None, "reserved":result["reserved"] is None,
+                  "restored":result["reconnected"]=="server"}
+        # An uncertain acknowledgement binds the job to its original device.
+        request = {"isolation":"container","python":"print(42)"}
+        db.execute("INSERT INTO jobs(name,project,request,backend,state,owner) VALUES(?,?,?,?,?,?)",
+                   ("timeout","simulation",json.dumps(request),"docker","unknown","server"))
+        row = db.execute("SELECT * FROM jobs WHERE name='timeout'").fetchone()
+        class Offline:
+            def call(self, action, **args):
+                if action != "factory.status":
+                    raise AssertionError("uncertain job was resubmitted")
+                raise TimeoutError("offline")
+        try:
+            reconcile(db, row, Offline())
+        except TimeoutError:
+            faults["lost_acknowledgement"] = db.execute(
+                "SELECT owner FROM jobs WHERE name='timeout'").fetchone()[0] == "server"
+        class Recovered:
+            def call(self, action, **args):
+                if action != "factory.status" or json.loads(args["text"]) != request:
+                    raise AssertionError("must confirm original request")
+                return dict(name="timeout", isolation="container", tool="sandbox.run", status="completed",
+                            backend="docker", request_matches=True, verified=True, cleanup="clear")
+        reconcile(db,row,Recovered())
+        faults["timeout_reconciled"] = db.execute(
+            "SELECT request FROM jobs WHERE name='timeout'").fetchone()[0] is None
+    return {"simulated": True, "placements": result, "fault_checks": faults}
 
 
 def main():
@@ -336,6 +436,8 @@ def main():
     add.add_argument("--priority", type=int, default=1, choices=range(4))
     add.add_argument("--tier", choices=TIERS, default="survival")
     add.add_argument("--recover", action="store_true")
+    for opt in ("cpu","ram-mib","disk-mib","seconds"):
+        add.add_argument("--"+opt, type=int, default=0)
     for action in ("tick", "drain"):
         cmd = commands.add_parser(action)
         cmd.add_argument("--reserve", type=int, default=0, choices=range(9))
@@ -361,7 +463,8 @@ def main():
             with contextlib.closing(database(root)) as db:
                 if args.action == "enqueue":
                     result = enqueue(db, args.name, args.project, args.profiles, json.load(sys.stdin),
-                                     args.priority, args.tier, args.recover)
+                                     args.priority, args.tier, args.recover,
+                                     {k:vars(args)[k] for k in ("cpu","ram_mib","disk_mib","seconds")})
                 elif args.action == "withdraw":
                     with locked(root, "dispatch.lock"):
                         result = withdraw(db, args.name)

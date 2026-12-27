@@ -1,6 +1,6 @@
 //! Device-owned pipelines. The caller supplies an objective or candidate,
 //! never the checks, agent endpoints, publication target or retry budget.
-use super::{delivery, evidence, integrations, managed, matches_output, name_of, Job};
+use super::{delivery, evidence, integrations, managed, matches_output, name_of, recipes, Job};
 use crate::{bundle::Bundle, caller, capacity, paths, state::Home};
 use managed::workspace::{Changes, Sources, Workspace};
 use serde::{Deserialize, Serialize};
@@ -19,6 +19,10 @@ pub(super) struct Work {
     #[serde(default, skip_serializing_if = "crate::factory::Isolation::is_default")]
     pub(super) isolation: crate::factory::Isolation,
     pipeline: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    workflow_sha256: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    source_sha256: Option<String>,
     #[serde(default)]
     goal: String,
     #[serde(default)]
@@ -47,7 +51,7 @@ struct Document {
     spec: Spec,
 }
 
-#[derive(Deserialize, Default)]
+#[derive(Deserialize, Default, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Agents {
     planner: Option<String>,
@@ -66,7 +70,24 @@ struct Case {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct Mutation {
+    path: String,
+    find: String,
+    replace: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub(super) struct Spec {
+    #[serde(default)]
+    use_memory: bool,
+    #[serde(default)]
+    integration_cases: Vec<Case>,
+    max_case_ms: Option<u64>,
+    #[serde(default)]
+    mutations: Vec<Mutation>,
+    #[serde(default)]
+    pub share_build: bool,
     pub source: managed::Project,
     editable: Vec<String>,
     #[serde(default)]
@@ -147,11 +168,23 @@ impl Spec {
                     .is_none_or(|first| first == second)
                     || self.calls() < 2
             })
+            || self.integration_cases.len() > 12
+            || self.max_case_ms.is_some_and(|n| !(1..=30000).contains(&n))
+            || self.mutations.len() > 4
+            || self.mutations.iter().any(|m| {
+                !self.editable.contains(&m.path)
+                    || m.find.is_empty()
+                    || m.find == m.replace
+                    || m.find.len() > 256
+                    || m.replace.len() > 256
+                    || m.replace.contains('\0')
+            })
             || self.holdouts.is_empty()
             || self.holdouts.len() > 12
             || self
                 .holdouts
                 .iter()
+                .chain(&self.integration_cases)
                 .any(|v| v.input.len() > 8192 || v.expect.len() > 8192)
             || self.checks.len() > 5
             || self.checks.iter().any(|c| {
@@ -233,20 +266,53 @@ impl Spec {
     }
 }
 
-pub(super) fn load(home: &Home, name: &str) -> Result<(Spec, String), String> {
+pub(super) fn definition(home: &Home, name: &str) -> Result<(Spec, String, bool), String> {
     name_of(Some(name))?;
-    let raw = device_file(
-        home,
-        &format!("factory/pipelines/{name}/factory.yaml"),
-        64 * 1024,
-    )
-    .map_err(|_| "pipeline_unavailable")?;
-    let file: Document = serde_yaml_ng::from_slice(&raw).map_err(|_| "invalid_pipeline")?;
-    if file.api_version != "useless.os/v1alpha1" || file.kind != "SoftwareFactory" {
-        return Err("unsupported_pipeline".into());
+    let path = format!("factory/pipelines/{name}/factory.yaml");
+    let (mut spec, mut digest, recipe) = if paths::confined_join(&home.root, Path::new(&path))?
+        .try_exists()
+        .map_err(super::error)?
+    {
+        let raw = device_file(home, &path, 64 * 1024).map_err(|_| "pipeline_unavailable")?;
+        let file: Document = serde_yaml_ng::from_slice(&raw).map_err(|_| "invalid_pipeline")?;
+        if file.api_version != "useless.os/v1alpha1" || file.kind != "SoftwareFactory" {
+            return Err("unsupported_pipeline".into());
+        }
+        (file.spec, evidence::hash(&raw), false)
+    } else {
+        let (spec, digest) = recipes::compile(home, name)?;
+        (spec, digest, true)
+    };
+    let a = &mut spec.agents;
+    if [&a.planner, &a.builder, &a.reviewer, &a.second_reviewer]
+        .iter()
+        .any(|v| v.as_deref() == Some("auto"))
+    {
+        let mut roles = json!(a);
+        let binding = recipes::select(home, &mut roles, &spec.source.build_name())?;
+        *a = serde_json::from_value(roles).map_err(super::error)?;
+        digest = evidence::hash(format!("{digest}:{binding}").as_bytes());
     }
-    file.spec.validate()?;
-    Ok((file.spec, evidence::hash(&raw)))
+    spec.validate()?;
+    Ok((spec, digest, recipe))
+}
+
+pub(super) fn load(home: &Home, name: &str) -> Result<(Spec, String), String> {
+    let (spec, digest, recipe) = definition(home, name)?;
+    if recipe && !recipes::active(home, name, &digest) {
+        return Err("preparation_required".into());
+    }
+    Ok((spec, digest))
+}
+
+impl Spec {
+    pub(super) fn requirements(&self) -> Value {
+        json!({"builder":self.agents.builder.is_some(),"planner":self.agents.planner.is_some(),
+            "reviewers":usize::from(self.agents.reviewer.is_some())+usize::from(self.agents.second_reviewer.is_some()),
+            "attempts":self.attempts(),"calls":self.calls(),"timeout_seconds":self.seconds(),
+            "build":self.source.build_name(),"integration_cases":self.integration_cases.len(),
+            "mutations":self.mutations.len(),"max_case_ms":self.max_case_ms,"memory":self.use_memory})
+    }
 }
 
 pub(super) fn discover(home: &Home, bundle: &Bundle) -> Result<Value, String> {
@@ -289,7 +355,7 @@ pub(super) fn discover(home: &Home, bundle: &Bundle) -> Result<Value, String> {
                     } else {
                         managed::validate_job(home, bundle, Some(&spec.source))
                     };
-                    json!({"workflow_sha256":digest,"resumable":spec.resumable && allowed("factory.resume"),"cost_per_call_micros":spec.cost_per_call_micros,"editable":spec.editable,"github":managed::github_path(&spec.source.repo),"build":spec.source.build_name(),"backend":spec.source.backend,"max_attempts":spec.attempts(),"max_agent_calls":spec.calls(),"timeout_seconds":spec.seconds(),
+                    json!({"workflow_sha256":digest,"controls":spec.requirements(),"resumable":spec.resumable && allowed("factory.resume"),"cost_per_call_micros":spec.cost_per_call_micros,"editable":spec.editable,"github":managed::github_path(&spec.source.repo),"build":spec.source.build_name(),"backend":spec.source.backend,"max_attempts":spec.attempts(),"max_agent_calls":spec.calls(),"timeout_seconds":spec.seconds(),
                     "requirements":validation.err(),"builder":agents && spec.agents.builder.is_some(),
                     "planner":agents && spec.agents.planner.is_some(),
                     "reviewer":agents && spec.agents.reviewer.is_some(),
@@ -300,6 +366,7 @@ pub(super) fn discover(home: &Home, bundle: &Bundle) -> Result<Value, String> {
                     "events":if agents && allowed("factory.event"){spec.events.clone()}else{vec![]},
                     "publish":allowed("factory.publish") && spec.publish.as_ref().is_some_and(delivery::authorized)})
                 }
+                Err(e) if e == "preparation_required" => json!({"requirements":e}),
                 Err(_) => json!({"requirements":"invalid_pipeline"}),
             };
             pipelines.insert(name, overview);
@@ -337,7 +404,14 @@ impl Work {
     }
 
     pub(super) fn validate(&self, home: &Home, bundle: &Bundle) -> Result<(), String> {
-        let (spec, _) = load(home, &self.pipeline)?;
+        let (spec, hash) = load(home, &self.pipeline)?;
+        if self
+            .workflow_sha256
+            .as_ref()
+            .is_some_and(|expected| expected != &hash)
+        {
+            return Err("workflow_changed".into());
+        }
         let action = if let Some(event) = &self.event {
             if !spec.events.contains(event) {
                 return Err("event_not_enabled".into());
@@ -386,6 +460,13 @@ impl Work {
     }
     pub(super) fn bind(&self, job: &mut Job, home: &Home) -> Result<(), String> {
         let (spec, hash) = load(home, &self.pipeline)?;
+        if self
+            .workflow_sha256
+            .as_ref()
+            .is_some_and(|expected| expected != &hash)
+        {
+            return Err("workflow_changed".into());
+        }
         job.report["pipeline"] = json!(self.pipeline);
         job.report["workflow_sha256"] = json!(hash);
         job.report["max_attempts"] = json!(spec.attempts());
@@ -502,7 +583,13 @@ impl Run<'_> {
             .spec
             .source
             .snapshot(self.home, self.bundle, self.archive)?;
-        if self.job.candidate.is_some() && self.job.report["source_sha256"] != digest {
+        if self
+            .work
+            .source_sha256
+            .as_ref()
+            .is_some_and(|pin| pin != &digest)
+            || self.job.candidate.is_some() && self.job.report["source_sha256"] != digest
+        {
             return Err("source_changed".into());
         }
         self.job.report["source_sha256"] = json!(digest);
@@ -589,20 +676,90 @@ impl Run<'_> {
         self.checkpoint()?;
         env.check("build")?;
         inventory["output"] = env.inventory(true)?;
-        for case in &self.spec.holdouts {
+        let mut worst = 0;
+        for (index, case) in self
+            .spec
+            .holdouts
+            .iter()
+            .chain(&self.spec.integration_cases)
+            .enumerate()
+        {
+            if index == self.spec.holdouts.len() {
+                self.job.note("holdout", "passed");
+                self.stage("integration")?;
+            }
             self.checkpoint()?;
+            let start = Instant::now();
             if !matches_output(&env.evaluate(&case.input)?, &case.expect) {
-                return Err("holdout_failed".into());
+                return Err(if index < self.spec.holdouts.len() {
+                    "holdout_failed"
+                } else {
+                    "integration_failed"
+                }
+                .into());
+            }
+            worst = worst.max(start.elapsed().as_millis() as u64);
+            if self.spec.max_case_ms.is_some_and(|n| worst > n) {
+                return Err("performance_regression".into());
             }
         }
-        self.job.note("holdout", "passed");
+        self.job.note(
+            if self.spec.integration_cases.is_empty() {
+                "holdout"
+            } else {
+                "integration"
+            },
+            "passed",
+        );
         self.retire()?;
+        for m in &self.spec.mutations {
+            let mut mutant = changes.clone();
+            let file = mutant
+                .get_mut(&m.path)
+                .and_then(Option::as_mut)
+                .ok_or("mutation_target_missing")?;
+            if file.matches(&m.find).count() != 1 {
+                return Err("mutation_target_ambiguous".into());
+            }
+            *file = file.replacen(&m.find, &m.replace, 1);
+            self.fresh()?;
+            self.stage("mutation")?;
+            let env = Workspace::open(self.home, self.dir, &self.job.sandbox, &self.spec.source)?;
+            env.prepare(self.archive, &[], &mutant, &self.executable)?;
+            env.check("build")?;
+            let mut killed = false;
+            for case in self
+                .spec
+                .holdouts
+                .iter()
+                .chain(&self.spec.integration_cases)
+            {
+                self.checkpoint()?;
+                if !matches_output(&env.evaluate(&case.input)?, &case.expect) {
+                    killed = true;
+                    break;
+                }
+            }
+            if !killed {
+                return Err("mutation_survived".into());
+            }
+            self.job.note("mutation", "passed");
+            self.retire()?;
+        }
+        self.job.report["quality"] = json!({"slowest_case_ms":worst,"limit_ms":self.spec.max_case_ms,"integration_passed":self.spec.integration_cases.len(),"mutations_killed":self.spec.mutations.len()});
         Ok(inventory)
     }
 
     fn execute(&mut self) -> Result<String, String> {
         let inputs = self.inspect()?;
-        let task = json!({"goal":self.work.goal,"event":self.work.event,"signal":self.work.signal,"source":inputs,"editable":self.spec.editable});
+        let memory = if self.spec.use_memory
+            && super::controller::guard(self.home, self.bundle, "factory.memory").is_ok()
+        {
+            super::controller::memory(self.dir, &self.work.pipeline)?
+        } else {
+            Value::Null
+        };
+        let task = json!({"memory":memory,"goal":self.work.goal,"event":self.work.event,"signal":self.work.signal,"source":inputs,"editable":self.spec.editable});
         let plan = if self.job.candidate.is_some() {
             self.job.report["plan"].clone()
         } else if let Some(agent) = &self.spec.agents.planner {
@@ -624,6 +781,7 @@ impl Run<'_> {
         for attempt in first..=self.spec.attempts() {
             self.job.report["attempt"] = json!(attempt);
             self.job.report["review_votes"] = Value::Null;
+            self.job.report["quality"] = Value::Null;
             self.job.report["coverage_percent"] = Value::Null;
             self.executable = original_modes.clone();
             if let Some(candidate) = &self.job.candidate {
@@ -731,6 +889,9 @@ impl Run<'_> {
                         "verification_failed"
                             | "coverage_too_low"
                             | "holdout_failed"
+                            | "integration_failed"
+                            | "performance_regression"
+                            | "mutation_survived"
                             | "review_failed"
                             | "worker_execution_failed"
                     ) && attempt < self.spec.attempts()
@@ -776,6 +937,10 @@ mod tests {
         for field in [
             "  run: python\n",
             "  checks: [shell]\n",
+            "  maxCaseMs: 0\n",
+            "  integrationCases: [{input: bad}]\n",
+            "  mutations: [{path: test_worker.py, find: a, replace: b}]\n",
+            "  mutations: [{path: worker.py, find: a, replace: a}]\n",
             "  minCoveragePercent: 101\n",
             "  agents: {secondReviewer: audit}\n",
             "  agents: {reviewer: audit, secondReviewer: audit}\n",
@@ -792,6 +957,15 @@ mod tests {
         ] {
             assert!(!valid(&sample.replace(before, after)));
         }
+        let work = Work::parse(
+            "factory.execute",
+            &json!({"pipeline":"refunds","goal":"repair","workflow_sha256":"a".repeat(64)})
+                .to_string(),
+        )
+        .unwrap();
+        fs::write(&path, &sample).unwrap();
+        let mut job = super::super::tests::record(temp.path().join("test-job"));
+        assert_eq!(work.bind(&mut job, &home).unwrap_err(), "workflow_changed");
         let event = r#"{"event":"alert","pipeline":"refunds","signal":"sales mismatch"}"#;
         assert!(Work::parse("factory.event", event).is_ok());
         assert!(Work::parse("factory.execute", event).is_err());

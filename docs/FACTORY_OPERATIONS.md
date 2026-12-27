@@ -2,7 +2,7 @@
 
 [How-tos](FACTORY_HOWTOS.md) · [Device workflows](FACTORY_WORKFLOWS.md) · [Isolation](ISOLATION.md) · [Validation](VALIDATION.md)
 
-A resident or paired agent can inspect an approved source, propose a change, run checks and collect evidence. A paired controller can also place work on several devices and activate a verified worker. The controller is a Python client in a reviewed checkout. Run it under a dedicated account that owns the approved profiles. A routine job never needs the console.
+A resident or paired agent can inspect an approved source, propose a change, run checks and collect evidence. A [device program](FACTORY_AUTONOMY.md) can coordinate changes and operate a release through native actions. The optional cross-device controller is a Python client in a reviewed checkout. Run it under a dedicated account that owns the approved profiles. A routine job never needs the console.
 
 The device owns its runtime, source approvals, holdouts, agent endpoints, signing key and call budgets. A controller maintainer authorizes target policies. Keep these files outside agent workspaces. A caller with local write access to the controller account can change its policy. Keep credentials, private inputs and the controller directory out of repositories.
 
@@ -39,7 +39,7 @@ printf '{"wheels":{"example==1.0":"%s"}}\n' "$digest"
 
 Merge that field with the existing profile, replacing the example name and exact version. Normalize the name to lowercase and replace each run of dots, dashes or underscores with a single dash. The device allows 12 entries and 16 MiB compressed in total. A wheel may contain up to 1,500 entries and 12 MiB expanded. The sandbox checks the digest, name, version, `py3-none-any` tag and pure library marker. It rejects links, path escapes, overwrites, `.pth`, native libraries, data relocation and transitive requirements. No installer hooks or network resolver run.
 
-All wheels in a configured profile may enter a sandbox. Use only material every approved caller on that route can read. A Python survey reports installed, restored or missing pins in `requirements.txt`. If the profile enables the cache, Python builds also enforce the supported pins. Without the map, ordinary builds retain image-based dependency handling. Lockfiles for other builders inform the inventory and draft pins. Provide those dependencies in the image or approved source. A partial inventory is never an assertion of completeness.
+All wheels in a configured profile may enter a sandbox. Use only material every approved caller on that route can read. A Python survey reports installed, restored or missing pins in `requirements.txt`. If the profile enables the cache, Python builds also enforce the supported pins. Without the map, ordinary builds retain image-based dependency handling. Other builders can restore [approved dependency packs](FACTORY_AUTONOMY.md#offline-dependencies-and-shared-builds). Otherwise provide dependencies in the image or approved source. A partial inventory is never an assertion of completeness.
 
 ## Require quality checks
 
@@ -62,6 +62,8 @@ A second reviewer requires a different configured name and a first reviewer. Dis
 ## Schedule across devices
 
 Pair each device once through [agent setup](AGENT_SETUP.md). Use a private Linux or macOS controller with Python 3.12 or later. The controller uses authenticated A2C over HTTPS or a loopback tunnel. It rechecks the device identity, origin and enrollment before use. The SQLite journal lives in `~/.config/useless-os/controller` under the controller account. It stores queued source privately until terminal status. It never stores the paired bearer tokens. Project names organize work in one trust domain.
+
+For pipeline jobs include `workflow_sha256` from the selected `factory.onboard` result. Pass `--cpu`, `--ram-mib`, `--disk-mib` and `--seconds` to `enqueue` for placement. The controller subtracts current reservations, prefers spare slots for longer work and keeps 256 MiB free beyond projected storage use. Three readings over at least a minute enable a linear forecast over the larger of five minutes and the requested duration. These are admission estimates. Runtime limits still apply.
 
 Start with [the queue example](FACTORY_HOWTOS.md#schedule-work-across-devices). All commands below run from the reviewed checkout.
 
@@ -108,6 +110,26 @@ python3 -B -m examples.factory.release totals bind < target.json
 Binding records the enrolled device and caller fingerprints and refuses to overwrite an existing target. The destination requires an explicit route with inline Python enabled. Use a new target for a new workflow or enrollment. Limit access to local policy changes to the maintainer. Pairing on its own grants no controller filesystem access.
 
 Follow [promotion and rollback](FACTORY_HOWTOS.md#promote-and-roll-back-a-worker). Each call validates the signed evidence, exact artifact digest, approved pipeline, caller scope and worker bytes. The packet must change only `worker.py`. A health match and clear cleanup precede the atomic switch. A failed promotion leaves the current selection untouched. A confirmed failure on `check` causes a separate health probe before automatic rollback. An uncertain response leaves the selection unchanged. Query the destination by the reported job name. `invoke` takes only `input` and `expect`. Schedule `check` at the desired interval from the supervising agent.
+
+## Extract aggregate metrics
+
+The [metrics how-to](FACTORY_HOWTOS.md#export-factory-metrics) works without an OTLP destination. `factory.metrics` is a read-only action with no arguments. The response contains Unix time `observed_ms` and a flat `gauges` object with numeric values. It uses at most 32 recent jobs and 32 operations from the requesting enrollment. No caller, project, job, source or endpoint labels are exported. A service identity with no jobs of its own sees empty windows. It cannot scrape other agents by changing a query or header.
+
+A collector can read `GET /a2c/metrics` with the same authorized bearer. This endpoint always requires a bearer, even on development loopback. Use HTTPS or a private loopback tunnel. The Prometheus text response prefixes each gauge with `useless_factory_` and carries the measurement time in `useless_factory_observed_ms`. For collectors outside the credential trust boundary, prefer the [textfile exporter](../examples/factory/metrics.py). It uses an atomic, private file replacement. Arrange read access through the same account and alert on stale file timestamps.
+
+| Gauge names before the prefix | Meaning |
+| --- | --- |
+| `jobs_window`, `operations_window` | Recent sample sizes. State gauges such as `jobs_running`, `jobs_failed` and `operations_waiting` cover those windows. |
+| `jobs_verified_clear`, `jobs_terminal`, `jobs_verified_percent` | Verified completions with clear cleanup, terminal outcomes and whole percent when the denominator exists. |
+| `queue_p95_ms`, `execution_p95_ms` | Observed timing percentiles. Each also has `mean_ms` and `samples`. Missing timings are omitted. |
+| `jobs_cleanup_pending`, `jobs_export_attention` | Cleanup is unknown or pending, or export is queued, partial or failed. |
+| `jobs_retried`, `jobs_recovered` | Terminal jobs with retries and the subset that passed verification and cleanup. |
+| `jobs_estimated_cost_micros`, `jobs_priced_jobs`, `jobs_unpriced_agent_jobs` | Known estimated USD millionths and pricing coverage. Missing cost is unknown. |
+| `stage_verify_ms`, `stage_probe_ms` | Cumulative stage duration within the operation window. Also available for prepare, accept, recovery, rollback and invoke. |
+| `releases_configured`, `releases_canary`, `releases_failed`, `releases_rolled_back`, `releases_probe_overdue` | Current release selections across the visible scope. Probes count as overdue five seconds past their due time, including checks still running. |
+| `mutations_killed`, `integration_passed`, `cache_hit`, `cache_stored`, `cache_bypassed` | Observed quality outcomes and build reuse in the job window. |
+
+These gauges can decrease when older samples leave the window. Avoid treating them as monotonic counters or adding successive snapshots. For a longer history retain time-stamped measurements externally. For individual spans and events configure [OpenTelemetry](FACTORY_HOWTOS.md#follow-a-job-across-stages). Operator downloads use the console’s wider cross-caller window.
 
 ## Observe and validate
 
