@@ -244,12 +244,54 @@ def collect_evidence(device, name):
     return packet
 
 
+def runtime_history(device):
+    """Only disclose fixed backend labels and observed numerical distributions."""
+    report = device.call("factory.jobs")
+    if not isinstance(report, dict) or not isinstance(report.get("jobs"), list):
+        raise RuntimeError("invalid job history")
+    count = len(report["jobs"])
+    if not count:
+        return {"window": 0, "runtimes": {}}
+    analytics = report.get("analytics")
+    if (not isinstance(analytics, dict) or analytics.get("window") != count
+            or not isinstance(analytics.get("runtimes"), dict)):
+        raise RuntimeError("runtime history unavailable")
+
+    def number(row, key):
+        value = row.get(key) if isinstance(row, dict) else None
+        if type(value) is not int or value < 0:
+            raise RuntimeError("invalid runtime measurement")
+        return value
+
+    groups = {}
+    for backend in ISOLATION.values():
+        if not backend or backend not in analytics["runtimes"]:
+            continue
+        row = analytics["runtimes"][backend]
+        group = {k: number(row, k) for k in ("jobs", "verified_clear")}
+        for key in ("execution_ms", "cpu_usec", "memory_peak_bytes"):
+            sample = row.get(key)
+            group[key] = None if sample is None else {
+                field: number(sample, field) for field in ("samples", "mean", "p95")}
+        groups[backend] = group
+    return {"window": count, "runtimes": groups}
+
+
 def summary(report):
     """Only export device lifecycle fields. Exclude inputs, names, errors and worker output."""
-    fields = ("backend", "isolation", "tool", "stage", "status", "submitted_ms", "started_ms", "stage_started_ms",
+    fields = ("backend", "isolation", "tool", "language", "test_only", "provision_retries", "stage", "status", "submitted_ms", "started_ms", "stage_started_ms",
               "finished_ms", "interrupted_ms", "attempt", "max_attempts", "agent_calls", "estimated_cost_micros",
               "coverage_percent", "quality", "build_cache", "review_votes", "verification", "verified", "cleanup", "telemetry", "resumable", "resume_count")
     result = {key: report[key] for key in fields if key in report}
+    samples = []
+    for sample in report.get("resource_samples") or []:
+        if isinstance(sample, dict):
+            values = {k: sample[k] for k in ("cpu_usec", "memory_peak_bytes")
+                      if type(sample.get(k)) is int and sample[k] >= 0}
+            if values:
+                samples.append(values)
+    if samples:
+        result["resource_samples"] = samples
     result["steps"] = [{k: step[k] for k in ("action", "status", "at_ms", "duration_ms", "attempt") if k in step}
                        for step in report.get("steps", [])]
     return result
@@ -280,6 +322,7 @@ def main():
     action.add_argument("--tasks", nargs="?", const="all", metavar="TASK", help="print all tasks or one named task offline")
     action.add_argument("--preflight", action="store_true", help="check caller and runtime prerequisites without submitting work")
     action.add_argument("--discover", action="store_true", help="list approved pipelines and device limits")
+    action.add_argument("--runtime-history", action="store_true", help="read caller runtime sample counts, means and p95")
     action.add_argument("--summary", action="store_true", help="read a lifecycle snapshot without inputs or outputs")
     action.add_argument("--evidence", action="store_true", help="collect all four parts of a verified change for private verification")
     action.add_argument("--artifact", choices=("manifest", "files", "patch", "sbom"))
@@ -291,7 +334,7 @@ def main():
     args = parser.parse_args()
     if args.wait < 0:
         parser.error("wait must be nonnegative")
-    inspect = args.discover or args.tasks is not None or args.preflight
+    inspect = args.runtime_history or args.discover or args.tasks is not None or args.preflight
     if inspect == (args.name is not None):
         parser.error("supply a job name unless using --discover, --preflight or --tasks")
     if args.tasks is not None:
@@ -310,6 +353,9 @@ def main():
             return 2 if result["blocked"] else 0
         if args.discover:
             print(json.dumps(device.call("factory.discover")))
+            return 0
+        if args.runtime_history:
+            print(json.dumps(runtime_history(device)))
             return 0
         if args.summary:
             report = device.call("factory.status", target=args.name)

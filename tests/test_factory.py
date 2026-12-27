@@ -126,14 +126,40 @@ class FactoryClientTests(unittest.TestCase):
             run.assert_not_called()
         self.assertEqual({method for method, args in device.calls}, {"sandbox.status"})
 
+    def test_runtime_history_reads_only_caller_aggregates(self):
+        device = Fixture()
+        with patch.object(device, "call", return_value={"jobs":[]}) as call:
+            self.assertEqual(submit.runtime_history(device), {"window":0,"runtimes":{}})
+            call.assert_called_once_with("factory.jobs")
+        row = {"jobs":1, "verified_clear":1, "cpu_usec":{"mean":0,"p95":0,"samples":1,"input":"private"}}
+        response = {"jobs":[{"name":"private"}],"analytics":{"window":1,"runtimes":{"docker":row,"private":row}}}
+        with patch.object(device, "call", return_value=response):
+            result = submit.runtime_history(device)
+            self.assertNotIn("private", json.dumps(result))
+            self.assertEqual(result["runtimes"]["docker"]["cpu_usec"]["mean"], 0)
+            self.assertIsNone(result["runtimes"]["docker"]["memory_peak_bytes"])
+            row["cpu_usec"]["mean"] = False
+            with self.assertRaisesRegex(RuntimeError, "measurement"):
+                submit.runtime_history(device)
+            del response["analytics"]
+            with self.assertRaisesRegex(RuntimeError, "unavailable"):
+                submit.runtime_history(device)
+
     def test_lifecycle_summary_and_evidence_boundaries(self):
         report = {"name":"private", "output":"private", "plan":"private", "error":"private", "stage":"test",
                   "steps":[{"status":"failed", "action":"test", "output":"private", "duration_ms":11}],
+                  "language":"go", "test_only":True, "provision_retries":1, "session":{"id":"private"},
+                  "resource_samples":[{"cpu_usec":0,"memory_peak_bytes":4096,"id":"private"},
+                                      {"cpu_usec":"private"}, {"memory_peak_bytes":False}, None],
                   "agent_calls":2, "estimated_cost_micros":115}
         snapshot = submit.summary(report)
         self.assertNotIn("private", json.dumps(snapshot))
         self.assertEqual(snapshot["steps"][0]["duration_ms"], 11)
         self.assertEqual(snapshot["estimated_cost_micros"], 115)
+        self.assertEqual(snapshot["language"], "go")
+        self.assertIs(snapshot["test_only"], True)
+        self.assertEqual(snapshot["provision_retries"], 1)
+        self.assertEqual(snapshot["resource_samples"], [{"cpu_usec":0,"memory_peak_bytes":4096}])
         device = Fixture()
         with self.assertRaisesRegex(RuntimeError, "require a completed"):
             submit.collect_evidence(device, "demo")

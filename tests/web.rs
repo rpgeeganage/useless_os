@@ -1761,6 +1761,7 @@ fn t05_named_tokens_reach_protocol_routes_only() {
         "/api/secret",
         "/api/callers",
         "/api/status",
+        "/api/status?view=console",
         "/api/invented",
     ] {
         let reply = if path == "/api/turn" || path == "/api/callers" {

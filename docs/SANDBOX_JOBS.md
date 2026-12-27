@@ -70,7 +70,13 @@ Inspect `provision_retries` and `steps` in `factory.status`. The cleanup path re
 
 ## Compare recent jobs
 
-Request `factory.jobs` without arguments. Under `analytics.runtimes` compare at most 32 caller-visible jobs grouped by backend. Each group reports its job count, verified results with clear cleanup and execution times in milliseconds. Only records with both start and finish times contribute to duration. Compare similar workloads under the same conditions.
+From an enrolled client, run the read-only comparison below. It returns `window` and `runtimes` without job names or outputs. An empty history returns an empty group map. Missing distributions stay `null`.
+
+```sh
+python3 -B examples/factory/submit.py --runtime-history
+```
+
+Resident agents request `factory.jobs` without arguments. Under `analytics.runtimes` compare at most 32 caller-visible jobs grouped by backend. Each group reports its job count, verified results with clear cleanup and execution times in milliseconds. Only records with both start and finish times contribute to duration. Compare similar workloads under the same conditions.
 
 When a disposable Docker-family sandbox has private cgroup counters, the device samples CPU time in microseconds and peak memory in bytes before removal. Resource observations are per sandbox, so a workflow with several boxes may have multiple observations. Session reuse, unsupported backends and missing kernel counters do not contribute samples. The numbers include preparation and test overhead. They are diagnostics and cannot certify isolation or attribute resource consumption to a single line of code.
 

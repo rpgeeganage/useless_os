@@ -372,6 +372,16 @@ impl Job {
         self.save()?;
         Ok(req)
     }
+    // Keep work type visible even while queued or when provisioning fails.
+    fn describe_request(&mut self, req: &Request) {
+        match req {
+            Request::Python(inline) => self.report["language"] = inline.language(),
+            Request::Project(project) if project.test_only => {
+                self.report["test_only"] = json!(true)
+            }
+            _ => {}
+        }
+    }
     fn summary(&self, name: &str) -> Value {
         let mut out = json!({"name":name,"cancel_requested":self.active()&&self.cancelled()});
         for key in [
@@ -399,7 +409,6 @@ impl Job {
             "review_votes",
             "attempt",
             "provision_retries",
-            "resource_samples",
             "language",
             "test_only",
             "max_attempts",
@@ -411,6 +420,22 @@ impl Job {
         ] {
             out[key] = self.report[key].clone();
         }
+        out["resource_samples"] =
+            self.report["resource_samples"]
+                .as_array()
+                .map_or(Value::Null, |samples| {
+                    Value::Array(
+                        samples
+                            .iter()
+                            .filter_map(|sample| {
+                                let cpu = sample["cpu_usec"].as_u64();
+                                let peak = sample["memory_peak_bytes"].as_u64();
+                                (cpu.is_some() || peak.is_some())
+                                    .then(|| json!({"cpu_usec":cpu,"memory_peak_bytes":peak}))
+                            })
+                            .collect(),
+                    )
+                });
         // Keep export delivery separate from the outcome of the work itself.
         let mut attention = vec![];
         if matches!(out["cleanup"].as_str(), Some("pending" | "unknown")) {
@@ -649,7 +674,6 @@ impl Job {
                 }
             }
             Request::Project(p) if p.test_only => {
-                self.report["test_only"] = json!(true);
                 self.stage(home, bundle, "factory.build")?;
                 let temp = tempfile::tempdir().map_err(error)?;
                 let archive = temp.path().join("source.tar.gz");
@@ -1095,6 +1119,7 @@ pub(super) fn execute(
                 "steps":[],"verified":null,"cleanup":"not_started","next":"factory.status"
             }),
         };
+        job.describe_request(&request);
         if let Request::Workflow(work) = &request {
             work.bind(&mut job, home)?;
         }
@@ -1143,6 +1168,32 @@ mod tests {
         }
     }
 
+    #[test]
+    fn summaries_describe_queued_work_and_exclude_private_session_data() {
+        let mut job = record(PathBuf::new());
+        job.describe_request(
+            &Request::parse("sandbox.run", r#"{"language":"node","code":"private"}"#).unwrap(),
+        );
+        assert_eq!(job.summary("check")["language"], "node");
+        job.report["session"] = json!({"id":"private"});
+        job.report["cleanup"] = json!("retained");
+        job.report["status"] = json!("completed");
+        job.report["verified"] = json!(true);
+        let summary = job.summary("check");
+        assert_eq!(summary["attention"], json!([]));
+        assert!(!summary.to_string().contains("private"));
+
+        let mut job = record(PathBuf::new());
+        job.describe_request(&Request::parse("factory.submit", r#"{"source":{"repo":"local:logs","revision":"rev","backend":"docker","build":"python"},"test_only":true}"#).unwrap());
+        job.report["resource_samples"] =
+            json!([{"cpu_usec":0,"memory_peak_bytes":42,"id":"private"},{"error":"private"}]);
+        let summary = job.summary("test");
+        assert_eq!(summary["test_only"], true);
+        assert_eq!(
+            summary["resource_samples"],
+            json!([{"cpu_usec":0,"memory_peak_bytes":42}])
+        );
+    }
     #[test]
     fn export_attention_never_changes_the_job_result() {
         let mut job = record(PathBuf::new());

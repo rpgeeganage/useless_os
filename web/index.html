@@ -150,92 +150,126 @@
             <span id="features-meta">Loading…</span>
           </header>
           <div class="panel-scroll">
-            <h2>A2C capabilities</h2>
-            <p id="features-board" class="panel-note">Checking the operator’s A2C access…</p>
-            <ul id="capabilities" class="records"></ul>
             <details class="capacity">
               <summary>Hardware capacity and feature flags</summary>
               <p id="capacity-note" class="panel-note"></p>
               <ul id="features-list" class="records"></ul>
             </details>
+            <h2>A2C capabilities</h2>
+            <p id="features-board" class="panel-note">Checking the operator’s A2C access…</p>
+            <div id="tool-filters" hidden>
+              <input id="tool-find" type="search" aria-label="Find a capability or action" placeholder="Find a capability or action" aria-controls="capabilities">
+              <select id="tool-access" aria-label="Operator access" aria-controls="capabilities">
+                <option value="all">All access states</option>
+                <option value="available">Available</option>
+                <option value="policy_denied">Policy denied</option>
+                <option value="backend_unavailable">Backend unavailable</option>
+              </select>
+              <p id="tool-count" class="panel-note" role="status"></p>
+            </div>
+            <ul id="capabilities" class="records"></ul>
           </div>
         </div>
 
         <div class="panel" data-panel="factory" id="panel-factory">
           <div class="factory-wrap">
             <header class="factory-top">
-              <div><h1>Software factory</h1><p id="factory-note" role="status">Checking device jobs…</p></div>
+              <div><h1>Software factory</h1><p id="factory-note">Checking device jobs…</p></div>
               <div class="factory-tools">
-                <button id="factory-pause" type="button" aria-pressed="false">Pause updates</button>
+                <button id="factory-pause" type="button" aria-pressed="false" disabled>Pause updates</button>
                 <button id="factory-refresh" type="button">Refresh</button>
               </div>
             </header>
             <p class="factory-alert" id="factory-alert" role="alert" hidden></p>
-            <div class="runtime-strip">
-              <div><small>Default sandbox runtime</small><strong id="engine-name">Checking…</strong></div>
-              <label id="route-picker" hidden><span class="sr">Isolation to check</span>
-                <select id="engine-route">
-                  <option value="">Device default</option>
-                  <option value="container">Container · Docker</option>
-                  <option value="gateway">Gateway · OpenShell</option>
-                  <option value="gvisor">gVisor · runsc</option>
-                  <option value="microvm">MicroVM · Kata</option>
-                </select>
-              </label>
-              <span id="engine-status" role="status">Connection unchecked</span>
-              <button id="engine-check" type="button" disabled>Check runtime</button>
-              <div id="engine-links"></div>
+            <div id="factory-snapshot">
+              <div id="factory-quick" role="group" aria-label="Inspect the current snapshot" hidden>
+                <button type="button" data-view="active" aria-controls="factory-jobs"><strong id="active-count"></strong>Active jobs<small id="active-note"></small></button>
+                <button type="button" data-view="work" aria-controls="factory-jobs"><strong id="work-count"></strong>Job issues<small id="work-note"></small></button>
+                <button type="button" data-view="export" aria-controls="factory-jobs"><strong id="export-count"></strong>Export issues<small id="export-note"></small></button>
+                <button type="button" data-view="delivery" aria-controls="delivery-window"><strong id="delivery-count"></strong>Delivery alerts<small id="delivery-scope"></small></button>
+              </div>
+              <details id="delivery-window" hidden>
+                <summary>Delivery health <span id="delivery-note"></span></summary>
+                <ul id="delivery-list" aria-label="Release and automation status"></ul>
+                <p>Reservations cover today’s UTC allowance. Service status reflects its most recent check. Use the original agent to inspect individual results.</p>
+              </details>
+              <details id="program-window" hidden>
+                <summary>Program activity <span id="program-note"></span></summary>
+                <p id="program-outcomes" hidden></p>
+                <p id="program-trend"></p>
+                <ol id="program-timeline"></ol>
+              </details>
+              <details id="job-window" hidden>
+                <summary>Factory health <span id="job-window-note"></span></summary>
+                <div id="job-measures"></div>
+                <p id="job-breakdown"></p>
+                <section id="runtime-history" aria-labelledby="runtime-title" hidden>
+                  <h3 id="runtime-title">Runtime history</h3>
+                  <p id="runtime-scope"></p>
+                  <ul id="runtime-samples"></ul>
+                  <p>Execution time is per timed job. CPU time and peak memory are per measured disposable sandbox, including setup. Missing samples are unknown. Compare similar workloads only.</p>
+                </section>
+                <button id="metrics-export" type="button" hidden>Download metrics · JSON</button>
+              </details>
+              <details id="engine-inspector">
+                <summary>Runtime details <span id="engine-count"></span></summary>
+                <div class="runtime-strip">
+                  <div><small>Default sandbox runtime</small><strong id="engine-name">Checking…</strong></div>
+                  <label id="route-picker" hidden><span class="sr">Isolation to check</span>
+                    <select id="engine-route">
+                      <option value="">Device default</option>
+                      <option value="container">Container · Docker</option>
+                      <option value="gateway">Gateway · OpenShell</option>
+                      <option value="gvisor">gVisor · runsc</option>
+                      <option value="microvm">MicroVM · Kata</option>
+                    </select>
+                  </label>
+                  <span id="engine-status" role="status">Connection unchecked</span>
+                  <button id="engine-check" type="button" disabled>Check runtime</button>
+                  <div id="engine-links"></div>
+                </div>
+                <p id="factory-budget"></p>
+                <p id="engine-config">Check the runtime to see its capabilities.</p>
+                <ul id="engine-list" class="records"></ul>
+                <p id="engine-help"></p>
+                <p id="engine-guide">A maintainer can connect dashboard links in factory/interfaces.json.</p>
+              </details>
+              <div class="factory-grid">
+                <section class="job-pane">
+                  <div class="job-head">
+                    <h2>Recent jobs</h2>
+                    <input type="search" id="job-find" aria-label="Filter by job, caller, runtime, language, mode or issue" placeholder="Search jobs or issues">
+                  </div>
+                  <div class="job-filters" role="group" aria-label="Job status">
+                    <button type="button" data-jobs="all" aria-pressed="true">All <b>0</b></button>
+                    <button type="button" data-jobs="active" aria-pressed="false">Active <b>0</b></button>
+                    <button type="button" data-jobs="attention" aria-pressed="false">Needs attention <b>0</b></button>
+                  </div>
+                  <label id="issue-filter" hidden>Issue
+                    <select id="job-kind">
+                      <option value="all">All issues</option>
+                      <option value="work">Job issues</option>
+                      <option value="cleanup">Cleanup to confirm</option>
+                      <option value="recovery">Recovery available</option>
+                      <option value="export">Export issues</option>
+                    </select>
+                  </label>
+                  <ul id="factory-jobs" aria-label="Factory jobs"></ul>
+                  <p id="jobs-empty" role="status">Loading…</p>
+                </section>
+                <section id="job-details" aria-label="Selected job" tabindex="-1" hidden>
+                  <div id="job-report"></div>
+                  <button type="button" id="job-action" hidden></button>
+                  <div id="job-confirm" hidden>
+                    <p id="job-warning"></p>
+                    <button type="button" id="job-back">Go back</button>
+                    <button type="button" id="job-apply"></button>
+                  </div>
+                </section>
+              </div>
+              <p id="job-feedback" role="status"></p>
+              <p class="factory-foot">Operator view · Job inputs, code and output stay with each caller. Use factory.status with the original credential for full results.</p>
             </div>
-            <p id="factory-budget"></p>
-            <details id="delivery-window" hidden>
-              <summary>Delivery health <span id="delivery-note"></span></summary>
-              <ul id="delivery-list" aria-label="Release and automation status"></ul>
-              <p>Reservations cover today’s UTC allowance. Service status reflects its most recent check. Use the original agent to inspect individual results.</p>
-            </details>
-            <details id="job-window" hidden>
-              <summary>Factory health <span id="job-window-note"></span></summary>
-              <div id="job-measures"></div>
-              <p id="job-breakdown"></p>
-              <button id="metrics-export" type="button" hidden>Download metrics · JSON</button>
-            </details>
-            <details id="program-window" hidden>
-              <summary>Program activity <span id="program-note"></span></summary>
-              <p id="program-trend"></p>
-              <ol id="program-timeline"></ol>
-            </details>
-            <details id="engine-inspector">
-              <summary>Runtime details <span id="engine-count"></span></summary>
-              <p id="engine-config">Check the runtime to see its capabilities.</p>
-              <ul id="engine-list" class="records"></ul>
-              <p id="engine-help"></p>
-              <p id="engine-guide">A maintainer can connect dashboard links in factory/interfaces.json.</p>
-            </details>
-            <div class="factory-grid">
-              <section class="job-pane">
-                <div class="job-head">
-                  <h2>Recent jobs</h2>
-                  <input type="search" id="job-find" aria-label="Filter by job, caller, runtime or issue" placeholder="Search jobs or issues">
-                </div>
-                <div class="job-filters" role="group" aria-label="Job status">
-                  <button type="button" data-jobs="all" aria-pressed="true">All <b>0</b></button>
-                  <button type="button" data-jobs="active" aria-pressed="false">Active <b>0</b></button>
-                  <button type="button" data-jobs="attention" aria-pressed="false">Needs attention <b>0</b></button>
-                </div>
-                <ul id="factory-jobs" aria-label="Factory jobs"></ul>
-                <p id="jobs-empty">Loading…</p>
-              </section>
-              <section id="job-details" aria-label="Selected job" tabindex="-1" hidden>
-                <div id="job-report"></div>
-                <button type="button" id="job-action" hidden></button>
-                <div id="job-confirm" hidden>
-                  <p id="job-warning"></p>
-                  <button type="button" id="job-back">Go back</button>
-                  <button type="button" id="job-apply"></button>
-                </div>
-              </section>
-            </div>
-            <p id="job-feedback" role="status"></p>
-            <p class="factory-foot">Operator view · Job inputs, code and output stay with each caller. Use factory.status with the original credential for full results.</p>
           </div>
         </div>
 
@@ -276,6 +310,11 @@
             <span id="device-profile"></span>
           </header>
           <div class="device-grid">
+            <section>
+              <h2>Device health</h2>
+              <p id="health-note" class="panel-note">Waiting for the device…</p>
+              <ul id="health-list" class="panel-list" aria-label="Host readings"></ul>
+            </section>
             <section class="provider-card">
               <h2>Provider</h2>
               <p id="provider-help" class="panel-note"></p>

@@ -45,6 +45,19 @@ async function request(url, body, signal = session.signal) {
   return data;
 }
 
+async function readSnapshot(url, timeoutMs=6000, controller=new AbortController()) {
+  const cancel = () => controller.abort();
+  const timer = setTimeout(cancel,timeoutMs);
+  session.signal.addEventListener("abort",cancel,{once:true});
+  try {
+    if (session.signal.aborted) cancel();
+    return await request(url,undefined,controller.signal);
+  } finally {
+    clearTimeout(timer);
+    session.signal.removeEventListener("abort",cancel);
+  }
+}
+
 function label(id, text) {
   if (get(id).textContent !== text) get(id).textContent = text;
 }
@@ -138,7 +151,38 @@ function setStatus() {
 function connection(online) {
   if (online) lastSeen = utcStamp(true) + " UTC";
   get("online-state").classList.toggle("offline", !online);
-  label("device-state", online ? "Device online" : lastSeen ? "Last seen " + lastSeen : "Connecting");
+  label("device-state", online ? "Device online" : lastSeen ? "Last seen " + lastSeen : "Retrying…");
+  label("health-note",online ? "Last read "+lastSeen : lastSeen ? "Stale readings · Last seen "+lastSeen : "Readings unavailable");
+  get("health-note").classList.toggle("attention",!online);
+}
+
+function renderHealth({health:h,disk,network}) {
+  const missing="Unavailable";
+  const bytes=(value,total,scale=1)=>{
+    const size=n=>{
+      const units=["B","KiB","MiB","GiB","TiB"];
+      let amount=n*scale, i=0;
+      while (amount>=1024 && i<units.length-1) { amount/=1024; i++; }
+      return amount.toFixed(i ? 1 : 0)+" "+units[i];
+    };
+    if (!Number.isFinite(value) || value<0) return total>0 ? missing+" · "+size(total)+" total" : missing;
+    return size(value)+(total>0 ? " of "+size(total) : "");
+  };
+  const seconds=h?.uptime_seconds;
+  const uptime=Number.isFinite(seconds) ? Math.floor(seconds/86400)+"d "+Math.floor(seconds/3600%24)+"h "+Math.floor(seconds/60%60)+"m" : missing;
+  const load=Array.isArray(h?.load) && h.load.length===3 && h.load.every(Number.isFinite) ?
+    h.load.map(value=>value.toFixed(2)).join(" · ") : missing;
+  records("health-list",[
+    ["OS",h?.os || missing],
+    ["Uptime",uptime],
+    ["CPUs",h?.cpu_count ?? missing],
+    ["Load · 1, 5, 15 min",load],
+    ["Memory available",bytes(h?.memory_available_kb,h?.memory_total_kb,1024)],
+    ["Disk free",bytes(disk?.filesystem_free_bytes,disk?.filesystem_total_bytes)],
+    ["Workspace used",bytes(disk?.workspace_used_bytes)],
+    ["Default route",network?.default_route===true ? "Detected" :
+      network?.default_route===false && network.interfaces?.length ? "Not detected" : missing]
+  ]);
 }
 
 function inference(provider, state) {
@@ -156,14 +200,16 @@ function inference(provider, state) {
   }
 }
 
+const consoleStatus = "/api/status?view=console";
 let statusRevision = 0;
 async function refreshStatus() {
   const revision = ++statusRevision;
   try {
-    const data = await request("/api/status");
+    const data = await readSnapshot(consoleStatus);
     if (revision !== statusRevision || !unlocked) return;
     if (!data.booted) throw new Error("No active bundle");
     connection(true);
+    renderHealth(data);
     const profile = data.profile || "Unknown";
     const provider = data.provider || {};
     const [mode, explanation] = inference(provider, data.model_state);
@@ -463,20 +509,26 @@ let featureRevision = 0;
 function refreshFeatures() {
   const revision = ++featureRevision;
   const update = async (url, render) => {
-    const controller = new AbortController();
-    const cancel = () => controller.abort();
-    const timeout = setTimeout(cancel, 6000);
-    session.signal.addEventListener("abort", cancel, {once:true});
-    try {
-      const data = await request(url, undefined, controller.signal).catch(() => null);
-      if (unlocked && revision === featureRevision) render(data);
-    } finally {
-      clearTimeout(timeout);
-      session.signal.removeEventListener("abort", cancel);
-    }
+    const data = await readSnapshot(url).catch(() => null);
+    if (unlocked && revision === featureRevision) render(data);
   };
   return Promise.all([update("/a2c/tools", renderTools), update("/api/features", renderCapacity)]);
 }
+
+function filterTools() {
+  const list=get("capabilities");
+  const query=get("tool-find").value.trim().toLowerCase();
+  const access=get("tool-access").value;
+  let count=0;
+  for (const row of list.children) {
+    row.hidden=(access!=="all" && row.dataset.access!==access) || !row.textContent.toLowerCase().includes(query);
+    if (!row.hidden) count++;
+  }
+  label("tool-count",count ? count+" of "+list.children.length+" capabilities" :
+    list.children.length ? "No matches. Clear the search or change the access filter." : "No capabilities advertised.");
+}
+get("tool-find").addEventListener("input",filterTools);
+get("tool-access").addEventListener("change",filterTools);
 
 function renderTools(data) {
   const target = data?.target;
@@ -485,10 +537,12 @@ function renderTools(data) {
   if (!target || !Array.isArray(capabilities)) {
     label("features-meta", "Unknown");
     label("features-board", "A2C discovery unavailable.");
+    get("tool-filters").hidden=true;
     list.replaceChildren();
     list.renderKey = null;
   } else {
     label("features-meta", "Contract " + data.capability_contract);
+    get("tool-filters").hidden=false;
     const scope = [target.scope, target.distribution, target.architecture, target.support].filter(Boolean).join(" · ");
     const isolated = data.isolation?.per_agent_sandbox;
     const boundary = isolated === false ? "No per-agent sandbox by default. Factory jobs use the device default or an explicitly required isolation profile." :
@@ -500,6 +554,7 @@ function renderTools(data) {
       const states = {available: "Available", policy_denied: "Policy denied", backend_unavailable: "Backend unavailable"};
       list.replaceChildren(...capabilities.map(item => {
         const row = document.createElement("li");
+        row.dataset.access=item.status;
         const details = document.createElement("details");
         const title = document.createElement("summary");
         const state = document.createElement("span");
@@ -512,6 +567,7 @@ function renderTools(data) {
         row.append(details);
         return row;
       }));
+      filterTools();
     }
   }
 }
@@ -869,7 +925,7 @@ function refreshTool(force = false) {
     case "features": return refreshFeatures();
     case "agents": return refreshAgents();
     case "files": return refreshFiles(force);
-    case "factory": return refreshFactory(force);
+    case "factory": return refreshFactory();
     case "desktop": if (force) return loadView(false);
   }
 }
@@ -965,10 +1021,11 @@ async function startConsole(hello) {
   if (hello.attached?.length) addLine("event", "Connected devices · " + hello.attached.join(", "));
   if (hello.capacity_notice?.includes("limiting")) addLine("status", hello.capacity_notice);
   setTab(tabFromQuery(), "replace");
-  await Promise.all([loadHistory(), refreshStatus(), pollEvents(false).catch(() => {})]);
+  tickClock();
+  poll(refreshStatus,5000);
+  await Promise.all([loadHistory(), pollEvents(false).catch(() => {})]);
   if (!unlocked) return;
   setInterval(tickClock, 1000);
-  setTimeout(() => poll(refreshStatus, 5000), 5000);
   setTimeout(() => poll(refreshTool, 8000), 8000);
   poll(() => pollEvents(true), 2000);
   poll(refreshPending, 5000);
@@ -981,7 +1038,7 @@ async function bootPage() {
     credentials = hello.auth_required ? "same-origin" : "omit";
     if (hello.auth_required) {
       try {
-        await request("/api/status");
+        await readSnapshot(consoleStatus);
       } catch (error) {
         if (error.status === 401) return showLogin();
         throw error;
@@ -1013,7 +1070,7 @@ get("login").addEventListener("submit", async event => {
 
 // The operator sees lifecycle metadata only. Runtime probes and changes are explicit.
 let factoryData = null, chosenJob = "", jobFilter = "all", pendingAction = null;
-let updatesPaused = false, factoryLoading = false, factoryStale = true, jobWriting = false;
+let updatesPaused = false, factoryRead = null, factoryStale = true, jobWriting = false;
 let engineLoading = false;
 function uiNode(tag, text, cls = "") {
   const item = document.createElement(tag);
@@ -1036,10 +1093,50 @@ function duration(ms) {
   if (ms < 60000) return Math.round(ms/100)/10 + " s";
   return Math.floor(ms/60000) + "m " + Math.floor(ms/1000 % 60) + "s";
 }
+const sandboxLanguage = job => ({python:"Python",node:"Node.js",go:"Go",rust:"Rust"})[job.language];
+function workType(job) {
+  return [sandboxLanguage(job),job.test_only && "Tests only",job.cleanup==="retained" && "Session retained",
+    job.provision_retries && "Provisioning retry"].filter(Boolean).join(" · ");
+}
+function cpuTime(value) {
+  if (!Number.isFinite(value)) return "Unknown";
+  return value < 1000 ? value+" µs" : (value/1000).toLocaleString("en-US")+" ms";
+}
+function peakMemory(value) {
+  if (!Number.isFinite(value)) return "Unknown";
+  if (value<1024) return value+" B";
+  return value<1048576 ? +(value/1024).toFixed(2)+" KiB" : +(value/1048576).toFixed(2)+" MiB";
+}
 const activeJob = job => ["running","queued"].includes(job.status);
 const executionProblem = job => ["failed","interrupted"].includes(job.status) ||
   ["pending","unknown"].includes(job.cleanup) || job.verified === false;
 const needsHelp = job => executionProblem(job) || job.attention?.length > 0;
+const jobKinds = {
+  all:needsHelp,
+  work:job=>executionProblem(job) || job.resumable,
+  cleanup:job=>["pending","unknown"].includes(job.cleanup),
+  recovery:job=>job.resumable,
+  export:job=>job.attention?.some(code=>code==="export_queued" || code==="check_export")
+};
+const deliveryProblem = row => row.decision==="paused" || row.probe_blocked || row.schedule_blocked ||
+  row.health==="failed" || row.service==="blocked" || ["blocked","repair_failed"].includes(row.incidents?.[0]?.status);
+function rolloutLabel(row,canary) {
+  if (row.lifecycle && row.lifecycle!=="enabled") return "Application "+readable(row.lifecycle);
+  if (row.decision==="paused") return "Stable release serving all traffic";
+  if (!Number.isFinite(row.percent)) return "";
+  return row.percent===100 ? "Full rollout" : canary;
+}
+const nextStep = {
+  renegotiate:"Check the new program and permissions before restarting.",
+  check_budget:"Review capacity and the remaining allowance.",
+  inspect_incident:"Check the failed probe and recovery result.",
+  inspect_operation:"Ask the original caller to inspect this operation with factory.progress.",
+  check_authorization:"Check enrollment and policy.",
+  check_capacity:"Check worker slots and queue depth.",
+  check_cleanup:"Review pending sandbox cleanup.",
+  inspect_release:"Check the active release before retrying.",
+  wait_for_retry:"A retry is scheduled."
+};
 function jobIssues(job) {
   const labels = {
     check_cleanup:"Check cleanup", review_recovery:"Recovery available",
@@ -1055,8 +1152,15 @@ function closeConfirmation() {
   pendingAction = null;
   get("job-confirm").hidden = true;
 }
+function syncJobControls() {
+  const disabled = !!factoryRead || factoryStale || jobWriting || updatesPaused;
+  get("factory-pause").disabled = jobWriting || (!factoryData && !updatesPaused);
+  get("factory-refresh").disabled = !!factoryRead || jobWriting;
+  get("job-action").disabled = disabled;
+  get("job-apply").disabled = disabled;
+}
 function renderJob(job) {
-  if (pendingAction && (pendingAction.id !== job?.id || pendingAction.operation !== job?.operation)) closeConfirmation();
+  if (pendingAction && ["id","operation","caller","resumable"].some(key=>pendingAction[key]!==job?.[key])) closeConfirmation();
   get("job-details").hidden = !job;
   if (!job) return;
   const end = job.finished_ms || job.interrupted_ms || factoryData.observed_ms;
@@ -1069,9 +1173,13 @@ function renderJob(job) {
     ["Elapsed",duration(end-job.submitted_ms)],
     ["Queue wait",duration((job.started_ms || end)-job.submitted_ms)],
     ["Last stage",job.stage || "—"],
+    job.test_only ? ["Test suite",job.verified === true ? "Passed" : job.status==="failed" ? "Did not pass" : "Unverified"] :
     job.verification ? ["Independent checks",readable(job.verification)] : ["Output check",job.verified === true ? "Matched" : job.verified === false ? "Mismatch" : "Unverified"],
-    ["Cleanup",readable(job.cleanup)]
+    ["Cleanup",job.cleanup==="retained" ? "Session retained" : readable(job.cleanup)]
   ];
+  if (sandboxLanguage(job)) facts.push(["Language",sandboxLanguage(job)]);
+  if (job.test_only) facts.push(["Project mode","Tests only · No install or worker run"]);
+  if (job.provision_retries != null) facts.push(["Provisioning retries",String(job.provision_retries)]);
   if (job.isolation) facts.push(["Requested isolation",({managed:"Device default",container:"Container",gateway:"Gateway",gvisor:"gVisor",microvm:"MicroVM"})[job.isolation] || "Unknown"]);
   if (job.quality) {
     facts.push(["Slowest acceptance case",duration(job.quality.slowest_case_ms)]);
@@ -1102,6 +1210,8 @@ function renderJob(job) {
     events.append(row);
   }
   const report = [title,about];
+  if (job.cleanup==="retained") report.push(uiNode("p",
+    "This session is intentionally open for reuse. Ask the original caller to finish or close it, then confirm clear cleanup."));
   if (job.resumable) report.push(uiNode("p","The original caller can use factory.resume to recheck the saved change. Retrying cleanup discards it."));
   if (job.reason) report.push(uiNode("p","Failure · " + readable(job.reason),"job-error"));
   if (job.cancel_requested) report.push(uiNode("p","Stop requested. The current stage can still finish."));
@@ -1111,23 +1221,41 @@ function renderJob(job) {
   if (job.attention?.includes("check_export")) report.push(uiNode("p",
     "Telemetry "+readable(job.telemetry)+". Check the collector and export settings. Keep the original job result.","job-notice"));
   report.push(detail);
+  if (job.resource_samples?.length) {
+    const samples = uiNode("ol","","resource-list");
+    for (const sample of job.resource_samples) {
+      samples.append(uiNode("li","CPU time "+cpuTime(sample.cpu_usec)+" · Peak memory "+peakMemory(sample.memory_peak_bytes)));
+    }
+    report.push(uiNode("h3","Disposable sandbox samples"),samples);
+  } else if (!activeJob(job)) {
+    report.push(uiNode("p","No resource sample. Reused sessions and runtimes without private counters are excluded."));
+  }
   if (job.steps.length) report.push(uiNode("h3","Stage history"),events);
   else report.push(uiNode("p",activeJob(job) ? "Waiting for the first stage to finish." : "No recorded stages."));
   get("job-report").replaceChildren(...report);
   const control = get("job-action");
   control.hidden = !job.operation || !!pendingAction;
-  control.disabled = factoryStale || jobWriting || updatesPaused;
+  syncJobControls();
   control.textContent = job.operation === "cancel" ? "Request cancellation" : "Retry cleanup";
 }
 function renderPrograms(rows = []) {
   const box = get("program-window");
   box.hidden = !rows.length;
   if (!rows.length) return;
-  const rollbacks = rows.filter(r => r.health === "rolled_back" || r.health === "failed");
-  const issues = new Set(rollbacks.map(r => r.caller + "/" + r.program));
-  const count=rows.length===1 ? "1 recent operation" : rows.length+" recent operations";
-  const attention=issues.size===1 ? "1 release needs attention" : issues.size+" releases need attention";
-  label("program-note"," · "+count+(issues.size ? " · "+attention : ""));
+  const failed=rows.filter(r=>r.status==="failed").length;
+  const waiting=rows.filter(r=>r.status==="waiting").length;
+  const active=rows.filter(activeJob).length;
+  label("program-note",[rows.length+(rows.length===1 ? " recent operation" : " recent operations"),
+    active && active+" active",waiting && waiting+" waiting",failed && failed+" failed"].filter(Boolean).join(" · "));
+  box.classList.toggle("needs-attention",failed>0);
+  const gauges=factoryData.metrics?.gauges;
+  get("program-outcomes").hidden=!gauges?.objectives_finished;
+  if (gauges?.objectives_finished) {
+    const unit=gauges.cost_per_accepted_change_micros;
+    label("program-outcomes","Accepted changes · "+gauges.objectives_accepted+" of "+gauges.objectives_finished+
+      " finished objectives"+(gauges.objectives_accepted ? " · Estimated model cost per accepted change "+
+      (unit==null ? "unpriced" : "USD "+(unit/1e6).toFixed(6)) : ""));
+  }
   const windows = [];
   const totals = new Map();
   for (let i=0; i<rows.length; i+=8) {
@@ -1141,65 +1269,71 @@ function renderPrograms(rows = []) {
   const slowest = [...totals].sort((a,b)=>b[1]-a[1])[0];
   label("program-trend","Completed, newest group first · "+windows.join(" / ")+
     (slowest?.[1] ? ". Most time spent on "+slowest[0]+" · "+duration(slowest[1]) : ""));
-  get("program-timeline").replaceChildren(...rows.map(row=>{
+  const timeline=get("program-timeline");
+  const key=JSON.stringify(rows);
+  if (timeline.renderKey===key) return;
+  const focus=timeline.contains(document.activeElement) && document.activeElement.dataset.job;
+  timeline.renderKey=key;
+  timeline.replaceChildren(...rows.map(row=>{
     const item=uiNode("li","");
     const heading=uiNode("strong",[row.program,row.name,readable(row.status)].join(" · "));
-    const rollout=row.health ? ["Current health "+readable(row.health),row.percent<100 ? "Canary "+row.percent+"%" : "Full rollout",
-      row.next_probe_ms && "Next probe "+stamp(row.next_probe_ms)].filter(Boolean).join(" · ") : "";
-    const meta=uiNode("small",[row.caller,stamp(row.submitted_ms),rollout].filter(Boolean).join(" · "));
+    const rollout=[row.health && "Current health "+readable(row.health),rolloutLabel(row,"Canary "+row.percent+"%"),
+      row.probe_blocked ? "Probes paused" : row.next_probe_ms && "Next probe "+stamp(row.next_probe_ms)].filter(Boolean).join(" · ");
+    const type=({"factory.objective":"Objective","factory.rollout":"Rollout"})[row.action];
+    const meta=uiNode("small",[row.caller,type,stamp(row.submitted_ms),row.stage && "Stage "+row.stage,
+      row.finished_ms && "Finished "+stamp(row.finished_ms),rollout].filter(Boolean).join(" · "));
+    item.append(heading,meta);
+    if (row.status==="waiting" && row.next_ms) item.append(uiNode("p","Next check "+stamp(row.next_ms),"job-notice"));
+    if (row.status==="failed") item.append(uiNode("p",nextStep[row.next_action] || nextStep.inspect_operation,"job-notice"));
     const stages=uiNode("div","");
     for (const step of row.stages) {
-      const button=uiNode("button",step.stage+" · "+(step.duration_ms!=null ? duration(step.duration_ms) : readable(step.status)));
+      const detail=[step.stage,readable(step.status),step.duration_ms!=null && duration(step.duration_ms)].filter(Boolean).join(" · ");
+      // Labels and job names can be shared by different enrollments.
+      const job=step.job_id && factoryData.jobs.find(j=>j.id===step.job_id);
+      if (!job) {
+        stages.append(uiNode("small",detail+(step.job ? " · Job unavailable in this view" : " · No separate job")));
+        continue;
+      }
+      const button=uiNode("button",detail);
       button.type="button";
-      button.title=step.job+" · "+readable(step.status);
+      button.title="Inspect "+job.name;
+      button.dataset.job=job.id;
       button.dataset.state=step.status;
-      const job=factoryData?.jobs?.find(j=>j.name===step.job && j.caller===row.caller);
-      button.disabled=!job;
       button.addEventListener("click",()=>{
-        if (!job) return;
         jobFilter="all";
         get("job-find").value="";
         chosenJob=job.id;
         renderJobs();
-        get("job-details").scrollIntoView({block:"nearest"});
+        get("job-details").focus({preventScroll:true});
+        get("job-details").scrollIntoView({block:"start"});
       });
       stages.append(button);
     }
-    item.append(heading,meta,stages);
+    item.append(stages);
     return item;
   }));
+  if (focus) {
+    const target=[...timeline.querySelectorAll("button")].find(button=>button.dataset.job===focus);
+    (target || box.querySelector("summary")).focus({preventScroll:true});
+  }
 }
 function renderDelivery(rows = [], total = rows.length) {
   const panel = get("delivery-window");
   panel.hidden = !rows.length;
-  const attention = r => r.decision==="paused" || r.probe_blocked || r.schedule_blocked || r.health==="failed" ||
-    r.service==="blocked" || ["blocked","repair_failed"].includes(r.incidents?.[0]?.status);
-  const count = rows.filter(attention).length;
-  label("delivery-note"," · "+(total>rows.length ? rows.length+" of " : "")+total+
+  const count = rows.filter(deliveryProblem).length;
+  label("delivery-note",(total>rows.length ? rows.length+" of " : "")+total+
     (total===1 ? " program" : " programs")+(count ? " · "+count+(count===1 ? " needs attention" : " need attention") : ""));
   panel.classList.toggle("needs-attention", count>0);
-  const next = {
-    renegotiate:"Check the new program and permissions before restarting.",
-    check_budget:"Review capacity and the remaining allowance.",
-    inspect_incident:"Check the failed probe and recovery result.",
-    inspect_operation:"Review the latest operation and its stages.",
-    check_authorization:"Check enrollment and policy.",
-    check_capacity:"Check worker slots and queue depth.",
-    check_cleanup:"Review pending sandbox cleanup.",
-    inspect_release:"Check the active release before retrying.",
-    wait_for_retry:"A retry is scheduled."
-  };
   get("delivery-list").replaceChildren(...rows.map(r=>{
     const item=uiNode("li","");
     const head=uiNode("div","","delivery-head");
     const status=r.health ? readable(r.health) : "No active release";
     head.append(uiNode("strong",r.program+" · "+r.caller),
-      uiNode("span",(attention(r) ? "Attention · " : "")+(r.health ? "Health "+status : status),attention(r) ? "job-error" : ""));
+      uiNode("span",(deliveryProblem(r) ? "Attention · " : "")+(r.health ? "Health "+status : status),deliveryProblem(r) ? "job-error" : ""));
     item.append(head);
     const statusLine = [
       r.environment && readable(r.environment),
-      r.lifecycle && r.lifecycle!=="enabled" ? "Application "+readable(r.lifecycle) :
-      r.decision==="paused" ? "Stable release serving all traffic" : r.percent!=null && (r.percent===100 ? "Full rollout" : r.percent+"% canary"),
+      rolloutLabel(r,r.percent+"% canary"),
       ({sqlite:"SQLite",postgresql:"PostgreSQL",mysql:"MySQL"})[r.storage],
       r.service && "Last service status "+readable(r.service)+(r.service_observed_ms ? " at "+stamp(r.service_observed_ms) : ""),
       r.checked_ms && "Checked "+stamp(r.checked_ms)
@@ -1214,7 +1348,7 @@ function renderDelivery(rows = [], total = rows.length) {
       r.schedule_enabled && "Maintenance enabled",r.schedule_success_ms && "Last success "+stamp(r.schedule_success_ms),
       r.blocker && readable(r.blocker)].filter(Boolean);
     if (timers.length) item.append(uiNode("p",timers.join(" · "),r.blocker ? "job-notice" : ""));
-    if (r.next_action) item.append(uiNode("p",next[r.next_action] || readable(r.next_action),"job-notice"));
+    if (nextStep[r.next_action]) item.append(uiNode("p",nextStep[r.next_action],"job-notice"));
     if (r.budget) item.append(uiNode("p","Reserved today · "+r.budget.objectives+(r.budget.objectives===1 ? " objective · " : " objectives · ")+r.budget.calls+
       (r.budget.calls===1 ? " call · " : " calls · ")+(r.budget.unpriced_calls ? r.budget.unpriced_calls+" unpriced" :
         "USD "+(r.budget.cost_micros/1e6).toFixed(6))));
@@ -1227,18 +1361,47 @@ function renderDelivery(rows = [], total = rows.length) {
     return item;
   }));
 }
+function renderRuntimeHistory(runtimes) {
+  const rows = Object.entries(runtimes || {});
+  get("runtime-history").hidden = !rows.length;
+  label("runtime-scope",rows.length===1 ? "One runtime in this window. No comparison yet." :
+    "Recent jobs grouped by runtime, before filters. These measurements cover different jobs.");
+  const series = [["Execution","execution_ms",duration],["CPU time","cpu_usec",cpuTime],
+    ["Peak memory","memory_peak_bytes",peakMemory]];
+  get("runtime-samples").replaceChildren(...rows.map(([backend,row])=>{
+    const item=uiNode("li","");
+    item.append(uiNode("strong",engineName(backend)),
+      uiNode("small",row.jobs+(row.jobs===1 ? " job" : " jobs")+" · "+row.verified_clear+" verified and clear"));
+    const readings=uiNode("dl","");
+    for (const [title,field,format] of series) {
+      const stat=row[field];
+      const measured=stat?.samples>0 && Number.isFinite(stat.mean) && Number.isFinite(stat.p95);
+      readings.append(uiNode("dt",title),uiNode("dd",measured ?
+        stat.samples+(stat.samples===1 ? " sample" : " samples")+" · Mean "+format(stat.mean)+" · p95 "+format(stat.p95) :
+        "No samples"));
+    }
+    item.append(readings);
+    return item;
+  }));
+}
 function renderAnalytics(a) {
-  get("job-window").hidden = !a?.window;
-  if (!a?.window) return;
+  renderRuntimeHistory(a?.window ? a.runtimes : null);
+  get("job-window").hidden = !a?.window && !factoryData.metrics?.gauges;
+  if (!a?.window) {
+    label("job-window-note","No jobs in this snapshot");
+    get("job-measures").replaceChildren();
+    label("job-breakdown","");
+    return;
+  }
   const timing = metric => metric ? duration(metric.p95_ms) : "—";
-  label("job-window-note",a.terminal ? " · "+a.verified_clear+" of "+a.terminal+" finished jobs verified with clear cleanup" : " · No finished jobs");
+  label("job-window-note",a.terminal ? a.verified_clear+" of "+a.terminal+" finished jobs verified with clear cleanup" : "No finished jobs");
   const stats = [
     ["Queue wait · p95",timing(a.queue)],
     ["Execution · p95",timing(a.execution)],
     ["Recovered after retry",a.recovered+" of "+a.retried],
     ["Cleanup pending",a.cleanup_pending],
     ["Check export",a.export_attention],
-    ["Estimated cost",a.estimated_cost_micros == null ? "Unpriced" : "USD "+(a.estimated_cost_micros/1e6).toFixed(6)]
+    [a.unpriced_agent_jobs ? "Priced calls only" : "Estimated cost",a.estimated_cost_micros == null ? "Unpriced" : "USD "+(a.estimated_cost_micros/1e6).toFixed(6)]
   ];
   get("job-measures").replaceChildren(...stats.map(([name,value])=>{
     const stat=uiNode("div","");
@@ -1246,27 +1409,32 @@ function renderAnalytics(a) {
     return stat;
   }));
   const failures=Object.entries(a.failure_stages).sort((a,b)=>b[1]-a[1]).map(([stage,n])=>stage+" ("+n+")");
+  const retained = factoryData.jobs.filter(job=>job.cleanup==="retained").length;
   label("job-breakdown","Latest "+a.window+" jobs before filtering. "+
+    (retained ? retained+(retained===1 ? " job retained a session for reuse. " : " jobs retained sessions for reuse. ") : "")+
     (failures.length ? "Failures and interruptions by stage include "+failures.join(", ")+". " : "No failures or interruptions. ")+
     (a.unpriced_agent_jobs ? a.unpriced_agent_jobs+" jobs with agent calls lack a cost estimate." : ""));
 }
 function renderJobs() {
   if (!factoryData) return;
   const query = get("job-find").value.trim().toLowerCase();
-  const jobs = factoryData.jobs.filter(job => [job.name,job.caller,job.tool,job.backend,job.isolation,job.stage,jobIssues(job)].join(" ").toLowerCase().includes(query));
+  const jobs = factoryData.jobs.filter(job => [job.name,job.caller,job.tool,job.backend,job.isolation,job.stage,workType(job),job.language,job.test_only ? "test-only" : "",jobIssues(job)].join(" ").toLowerCase().includes(query));
   const groups = {all:jobs,active:jobs.filter(activeJob),attention:jobs.filter(needsHelp)};
   for (const button of document.querySelectorAll("[data-jobs]")) {
     button.setAttribute("aria-pressed",String(button.dataset.jobs === jobFilter));
     button.querySelector("b").textContent = groups[button.dataset.jobs].length;
   }
-  const rows = groups[jobFilter];
+  get("issue-filter").hidden=jobFilter!=="attention";
+  const rows = jobFilter==="attention" ? groups.attention.filter(jobKinds[get("job-kind").value]) : groups[jobFilter];
   const selected = rows.find(job => job.id === chosenJob) || rows[0];
   chosenJob = selected?.id || "";
   get("jobs-empty").hidden = rows.length > 0;
-  label("jobs-empty",factoryData.total ? "No jobs match this view." : "No jobs recorded. Ask an agent to check factory.onboard first-run before submitting a job.");
+  label("jobs-empty",factoryData.jobs.length ? "No jobs match this view. Clear search and select All to reset." :
+    factoryData.unreadable ? "No readable jobs in this snapshot. Check the device records and refresh." :
+    "No jobs recorded. Ask an agent to check factory.onboard first-run before submitting a job.");
   const list = get("factory-jobs");
   const focus = list.contains(document.activeElement) && document.activeElement.dataset.job;
-  const key = JSON.stringify([chosenJob,rows.map(j=>[j.id,j.status,j.stage,j.cleanup,j.cancel_requested,j.attention,j.reason,j.telemetry,j.verified])]);
+  const key = JSON.stringify([chosenJob,rows.map(j=>[j.id,j.caller,j.backend,workType(j),j.status,j.stage,j.cleanup,j.cancel_requested,j.attention,j.reason,j.telemetry,j.verified])]);
   if (key !== list.renderKey) {
     list.renderKey = key;
     list.replaceChildren(...rows.map(job=>{
@@ -1276,7 +1444,7 @@ function renderJobs() {
       button.dataset.job = job.id;
       button.setAttribute("aria-pressed",String(job.id === chosenJob));
       button.append(uiNode("strong",job.name),uiNode("span",stateLabel(job),"job-state "+tone(job)),
-        uiNode("small",[job.caller,job.stage,job.backend && engineName(job.backend)].filter(Boolean).join(" · ")));
+        uiNode("small",[job.caller,job.stage,job.backend && engineName(job.backend),workType(job)].filter(Boolean).join(" · ")));
       const issues = jobIssues(job);
       if (issues) button.append(uiNode("small",issues,"job-notice"));
       row.append(button);
@@ -1291,6 +1459,49 @@ function updateFactoryNote() {
   label("factory-note",(updatesPaused ? "Paused" : factoryStale ? "Last read" : "Updated") + " · " +
     stamp(factoryData.observed_ms) + " · " + factoryData.jobs.length + " of " + factoryData.total + " jobs");
 }
+function renderQuickViews({jobs,overview,program_count}) {
+  get("factory-quick").hidden=!jobs.length && !overview.length;
+  const counts={
+    active:jobs.filter(activeJob).length,
+    work:jobs.filter(jobKinds.work).length,
+    export:jobs.filter(jobKinds.export).length,
+    delivery:overview.filter(deliveryProblem).length
+  };
+  for (const button of get("factory-quick").querySelectorAll("button")) {
+    const count=counts[button.dataset.view];
+    label(button.dataset.view+"-count",String(count));
+    button.disabled=!count;
+  }
+  const queued=jobs.filter(j=>j.status==="queued").length;
+  label("active-note",(counts.active-queued)+" running · "+queued+" queued");
+  const cleanup=jobs.filter(jobKinds.cleanup).length;
+  label("work-note",cleanup ? cleanup+(cleanup===1 ? " cleanup check" : " cleanup checks") :
+    counts.work ? "Review execution" : "No pending checks");
+  label("export-note",jobs.filter(j=>j.attention?.includes("export_queued")).length+" queued for retry");
+  label("delivery-scope",overview.length+(program_count>overview.length ? " of "+program_count : "")+
+    (program_count===1 ? " program shown" : " programs shown"));
+}
+get("factory-quick").addEventListener("click",event=>{
+  const view=event.target.closest("button")?.dataset.view;
+  if (!view || !factoryData) return;
+  if (view==="delivery") {
+    const panel=get("delivery-window");
+    panel.open=true;
+    get("delivery-list").scrollTop=0;
+    panel.querySelector("summary").focus({preventScroll:true});
+    panel.scrollIntoView({block:"start"});
+    return;
+  }
+  jobFilter=view==="active" ? "active" : "attention";
+  get("job-kind").value=view==="active" ? "all" : view;
+  get("job-find").value="";
+  chosenJob="";
+  renderJobs();
+  const list=get("factory-jobs");
+  list.scrollTop=0;
+  list.querySelector("button")?.focus({preventScroll:true});
+  list.closest("section").scrollIntoView({block:"start"});
+});
 function renderEngine(data) {
   const picker = get("engine-route");
   get("route-picker").hidden = !data.can_check_routes;
@@ -1303,7 +1514,10 @@ function renderEngine(data) {
   label("engine-name",engineName(data.runtime));
   label("factory-budget",factoryCapacity(data) + (data.telemetry_pending ? " · " + data.telemetry_pending + " exports pending" : ""));
   get("engine-check").disabled = !data.can_check || engineLoading;
-  label("engine-count",data.environments.length + " registered");
+  const count=data.interfaces.length;
+  label("engine-count",[engineName(data.runtime),data.environments.length+" registered",
+    count && count+(count===1 ? " dashboard" : " dashboards"),data.interfaces_invalid && "Check dashboard settings"].filter(Boolean).join(" · "));
+  if (!factoryData && !data.total && !data.program_count) get("engine-inspector").open=true;
   records("engine-list",data.environments.map(e=>[e.name,[e.caller,engineName(e.backend),readable(e.phase)].join(" · ")]),
     "No registered sandboxes on this device.");
   const links=get("engine-links");
@@ -1331,36 +1545,40 @@ function renderEngine(data) {
     "A maintainer can add dashboard links in factory/interfaces.json."));
 }
 async function refreshFactory(force = false) {
-  if (factoryLoading || jobWriting || (!force && updatesPaused)) return;
-  factoryLoading=true;
-  get("factory-refresh").disabled=true;
+  if (factoryRead || jobWriting || (!force && updatesPaused)) return;
+  const read = new AbortController();
+  factoryRead=read;
+  syncJobControls();
   try {
-    const data = await request("/api/factory");
-    if (!unlocked) return;
+    const data = await readSnapshot("/api/factory",10000,read);
+    if (!unlocked || factoryRead!==read) return;
     renderEngine(data);
-    renderAnalytics(data.analytics);
     factoryData=data;
+    renderAnalytics(data.analytics);
+    renderQuickViews(data);
     renderPrograms(data.operations);
     renderDelivery(data.overview,data.program_count);
     get("metrics-export").hidden=!data.metrics?.gauges;
     factoryStale=false;
     const alert=get("factory-alert");
     alert.hidden=!data.unreadable;
-    alert.textContent=data.unreadable ? data.unreadable+" unreadable records. The list may be incomplete." : "";
+    alert.textContent=data.unreadable ? data.unreadable+(data.unreadable===1 ? " unreadable record." : " unreadable records.")+" Counts may be incomplete." : "";
     renderJobs();
-  } catch {
-    if (!unlocked) return;
+    get("factory-snapshot").hidden=false;
+  } catch (error) {
+    if (!unlocked || factoryRead!==read) return;
     factoryStale=true;
     closeConfirmation();
-    label("factory-alert","Factory unavailable. Check the device connection and operator policy. Displayed data may be stale.");
+    if (error.status===403) factoryData=null;
+    get("factory-snapshot").hidden=!factoryData;
+    label("factory-alert",error.status===403 ? "Factory access denied. Check the operator policy." :
+      "Factory unavailable. Check the connection and refresh."+(factoryData ? " Showing the last snapshot. Job actions are disabled." : ""));
     get("factory-alert").hidden=false;
-    get("job-action").disabled=true;
     if (!factoryData) label("factory-note","No data available");
-    get("jobs-empty").hidden=true;
   } finally {
-    factoryLoading=false;
-    if (unlocked) {
-      get("factory-refresh").disabled=false;
+    if (unlocked && factoryRead===read) {
+      factoryRead=null;
+      syncJobControls();
       updateFactoryNote();
     }
   }
@@ -1377,17 +1595,33 @@ get("metrics-export").addEventListener("click",()=>{
 });
 get("factory-pause").addEventListener("click",()=>{
   updatesPaused=!updatesPaused;
+  factoryRead?.abort();
+  factoryRead=null;
+  if (!updatesPaused) factoryStale=true;
   closeConfirmation();
   get("factory-pause").setAttribute("aria-pressed",String(updatesPaused));
   label("factory-pause",updatesPaused ? "Resume updates" : "Pause updates");
   updateFactoryNote();
+  syncJobControls();
   renderJobs();
   if (!updatesPaused) refreshFactory(true);
 });
 get("factory-refresh").addEventListener("click",()=>refreshFactory(true));
+document.addEventListener("visibilitychange",()=>{
+  if (!unlocked || currentTab!=="factory" || updatesPaused) return;
+  if (!document.hidden) return refreshFactory();
+  factoryRead?.abort();
+  factoryRead=null;
+  factoryStale=true;
+  closeConfirmation();
+  renderJobs();
+  syncJobControls();
+});
 get("job-find").addEventListener("input",renderJobs);
+get("job-kind").addEventListener("change",renderJobs);
 for (const button of document.querySelectorAll("[data-jobs]")) button.addEventListener("click",()=>{
   jobFilter=button.dataset.jobs;
+  get("job-kind").value="all";
   renderJobs();
 });
 get("factory-jobs").addEventListener("click",event=>{
@@ -1395,12 +1629,15 @@ get("factory-jobs").addEventListener("click",event=>{
   if (!button) return;
   chosenJob=button.dataset.job;
   renderJobs();
-  if (window.innerWidth<=760) get("job-details").scrollIntoView({block:"start"});
+  if (window.innerWidth<=760) {
+    get("job-details").focus({preventScroll:true});
+    get("job-details").scrollIntoView({block:"start"});
+  }
 });
 get("job-action").addEventListener("click",()=>{
-  const job=factoryData.jobs.find(j=>j.id===chosenJob);
-  if (!job?.operation || jobWriting || factoryStale || updatesPaused) return;
-  pendingAction={id:job.id,operation:job.operation};
+  const job=factoryData?.jobs.find(j=>j.id===chosenJob);
+  if (!job?.operation || get("job-action").disabled) return;
+  pendingAction={id:job.id,name:job.name,caller:job.caller,operation:job.operation,resumable:job.resumable};
   const cancel=job.operation==="cancel";
   label("job-warning",(cancel ? "Request a stop at the next stage boundary for " : "Retry removal of the temporary sandbox for ")+
     job.name+" ("+job.caller+")? "+(!cancel && job.resumable ?
@@ -1416,16 +1653,18 @@ get("job-back").addEventListener("click",()=>{
   get("job-action").focus();
 });
 get("job-apply").addEventListener("click",async()=>{
-  if (!pendingAction || jobWriting || factoryStale || updatesPaused) return;
+  if (!pendingAction || get("job-apply").disabled) return;
   jobWriting=true;
-  const action=pendingAction;
+  syncJobControls();
+  const {id,operation,name,caller}=pendingAction;
+  const subject=name+" ("+caller+") · ";
   closeConfirmation();
-  label("job-feedback","Waiting for confirmation…");
+  label("job-feedback",subject+"Waiting for confirmation…");
   try {
-    const reply=await request("/api/factory/intervene",action);
-    if (unlocked) label("job-feedback",readable(reply.status)+". Check the updated job.");
+    const reply=await request("/api/factory/intervene",{id,operation});
+    if (unlocked) label("job-feedback",subject+readable(reply.status)+". Check the updated job.");
   } catch {
-    if (unlocked) label("job-feedback","Change unconfirmed. Inspect job status before retrying.");
+    if (unlocked) label("job-feedback",subject+"Change unconfirmed. Inspect job status before retrying.");
   } finally {
     jobWriting=false;
     if (unlocked) await refreshFactory(true);

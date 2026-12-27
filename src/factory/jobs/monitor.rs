@@ -138,6 +138,27 @@ fn permission(home: &Home, bundle: &Bundle, tool: &str) -> bool {
     bundle.policy.allows(tool) && crate::capacity::allows(home, tool).is_ok()
 }
 
+fn operation_view(record: &Value, history: &Value, caller: &str) -> Value {
+    let program = record["program"].as_str().unwrap_or_default();
+    let release = &history["releases"][program];
+    let mut stages = Vec::new();
+    if let Some(steps) = record["timeline"].as_object() {
+        for (name, step) in steps {
+            stages.push(json!({"stage":name, "status":step["status"],
+                "duration_ms":step["duration_ms"], "started_ms":step["started_ms"], "job":step["job"]}));
+        }
+    }
+    stages.sort_by_key(|step| step["started_ms"].as_u64());
+    // Never include the request, reason, changes, or service response in this projection.
+    json!({"caller":caller, "program":record["program"], "name":record["name"],
+        "status":record["status"], "action":record["action"], "stage":record["stage"],
+        "next_action":record["next_action"], "next_ms":record["next_ms"],
+        "submitted_ms":record["submitted_ms"], "finished_ms":record["finished_ms"], "stages":stages,
+        "health":release["health"], "percent":release["percent"], "decision":release["traffic"]["decision"],
+        "lifecycle":history["lifecycle"][program]["state"], "probe_blocked":release["blocked"]==true,
+        "next_probe_ms":release["next_ms"]})
+}
+
 pub(in crate::factory) fn execute(
     home: &Home,
     bundle: &Bundle,
@@ -170,6 +191,7 @@ pub(in crate::factory) fn execute(
     };
     let mut environments = vec![];
     let mut programs = vec![];
+    let mut job_ids = std::collections::BTreeMap::new();
     let mut overview = vec![];
     let mut releases = vec![];
     let mut recent = std::collections::BinaryHeap::new();
@@ -191,7 +213,7 @@ pub(in crate::factory) fn execute(
             }
             if !change {
                 match super::controller::history(&base) {
-                    Ok(data) => {
+                    Ok(mut data) => {
                         for mut item in super::metrics::overview(&data) {
                             item["caller"] = json!(owner(&scope));
                             overview.push(item);
@@ -199,21 +221,15 @@ pub(in crate::factory) fn execute(
                         if let Some(map) = data["releases"].as_object() {
                             releases.extend(map.values().cloned());
                         }
-                        if let Some(rows) = data["operations"].as_array() {
-                            for v in rows {
-                                let mut timeline = vec![];
-                                if let Some(steps) = v["timeline"].as_object() {
-                                    for (name, s) in steps {
-                                        timeline.push(json!({"stage":name,"status":s["status"],"duration_ms":s["duration_ms"],"started_ms":s["started_ms"],"job":s["job"]}));
-                                    }
-                                }
-                                timeline.sort_by_key(|step| step["started_ms"].as_u64());
-                                let release =
-                                    &data["releases"][v["program"].as_str().unwrap_or_default()];
-                                programs.push(json!({"caller":owner(&scope),"program":v["program"],"name":v["name"],"status":v["status"],"submitted_ms":v["submitted_ms"],"stages":timeline,
-                                "health":release["health"],"percent":release["percent"],"next_probe_ms":release["next_ms"]}));
-                            }
+                        let mut rows = data["operations"].take();
+                        for record in rows.as_array_mut().into_iter().flatten() {
+                            let view = operation_view(record, &data, owner(&scope));
+                            programs.push((scope.clone(), record.take(), view));
                         }
+                        // Bound the private metric inputs to the same window as the display.
+                        programs
+                            .sort_by_key(|(_, v, _)| std::cmp::Reverse(v["submitted_ms"].as_u64()));
+                        programs.truncate(32);
                     }
                     Err(_) => unreadable += 1,
                 }
@@ -293,6 +309,7 @@ pub(in crate::factory) fn execute(
         }
         let label = owner(&scope);
         let mut summary = job.summary(&name);
+        job_ids.insert((scope.clone(), name.clone()), id.clone());
         summary["id"] = json!(id);
         summary["caller"] = json!(label);
         summary["local"] = json!(scope == "operator");
@@ -309,8 +326,18 @@ pub(in crate::factory) fn execute(
     if change {
         return Err("job_not_found".into());
     }
-    programs.sort_by_key(|v| std::cmp::Reverse(v["submitted_ms"].as_u64()));
-    programs.truncate(32);
+    // Display labels can coincide, especially after an enrollment is revoked.
+    let (metric_inputs, programs): (Vec<_>, Vec<_>) = programs
+        .into_iter()
+        .map(|(scope, record, mut view)| {
+            for step in view["stages"].as_array_mut().into_iter().flatten() {
+                step["job_id"] = json!(step["job"]
+                    .as_str()
+                    .and_then(|name| job_ids.get(&(scope.clone(), name.to_owned()))));
+            }
+            (record, view)
+        })
+        .unzip();
     overview.sort_by_key(|v| {
         std::cmp::Reverse((
             v["probe_blocked"] == true
@@ -327,7 +354,7 @@ pub(in crate::factory) fn execute(
     });
     let metrics = permission(home, bundle, "factory.metrics").then(|| {
         super::metrics::with_programs(
-            super::metrics::snapshot(&jobs, &programs, releases.iter()),
+            super::metrics::snapshot(&jobs, &metric_inputs, releases.iter()),
             &overview,
         )
     });

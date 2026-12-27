@@ -849,7 +849,7 @@ python3 -B -m examples.factory.onboard metrics
 
 ### Extract a snapshot
 
-Compare [sandbox performance](SANDBOX_JOBS.md#compare-recent-jobs) through `factory.jobs` under `analytics.runtimes`. Use sample counts alongside queue time, execution time, CPU and peak memory. Missing counters are unknown.
+Compare `objectives_accepted` with `objectives_finished`. The estimate `cost_per_accepted_change_micros` includes priced model calls from failed objectives in the same window. An unpriced call or zero accepted changes leaves the estimate unavailable. Never substitute zero. Compare [sandbox performance](SANDBOX_JOBS.md#compare-recent-jobs) with the sample counts on each runtime gauge.
 
 Call `factory.metrics` without arguments. Store the JSON only in an approved location. The sample time is in Unix milliseconds. Each caller window contains at most 32 recent jobs and 32 recent operations.
 
@@ -907,7 +907,7 @@ python3 -B -m examples.factory.health show --targets targets.json --format prome
 
 ## Follow a job across stages
 
-See where a job spent time, which checks failed and whether cleanup finished. Export selected lifecycle data to a collector you control.
+Check job progress, cleanup and runtime history with the original caller. Optionally export selected lifecycle data to a collector you control.
 
 ### Inspect the device
 
@@ -916,6 +916,16 @@ The submitting agent can find a job with `factory.jobs`. Use its name to read a 
 ```sh
 python3 -B examples/factory/submit.py "${JOB:?Set JOB}" --summary
 ```
+
+Check `language` and `test_only`. A tests-only project skips installation and worker execution. A fresh sandbox can retry provisioning once before execution. Read `provision_retries` separately from workflow attempts. A retained session is intentionally open. Confirm `cleanup=clear` after final use. Never retry cleanup on an active session.
+
+To compare runtimes without starting work, use `factory.jobs` and read `analytics.runtimes`. The paired client can extract these numbers without names or outputs.
+
+```sh
+python3 -B examples/factory/submit.py --runtime-history
+```
+
+Each caller sees up to 32 recent jobs. Compare the sample count, mean and p95 of `execution_ms` per timed job and `cpu_usec` and `memory_peak_bytes` per measured disposable sandbox. Session reuse and missing private counters yield no resource sample. A single backend provides no ranking.
 
 For a nonempty window, `analytics` reports verified jobs with clear cleanup, p95 queue and execution times, failures by stage, recoveries and known costs. Read [the metric definitions](FACTORY_OPERATIONS.md#observe-and-validate) before comparing devices.
 
@@ -942,9 +952,9 @@ python3 -B scripts/model_smoke.py --model "$MODEL" --image useless-worker:local 
   --collector http://127.0.0.1:14318
 ```
 
-> Check for logs, metrics and spans at the collector. The service reports `exported` after all configured signals succeed.
+> Check the original job’s status, verification and cleanup. For comparisons report samples, mean and p95 by runtime. For an authorized collector trial check logs, metrics and spans. The service reports `exported` after all configured signals succeed.
 
-> Stop and inspect `telemetry_pending` if exports build up. The web service retries transient failures. A partial or failed export leaves the local job result intact.
+> Stop on missing authority. Treat missing counters as unknown and compare similar workloads only. A partial or failed export leaves the local job result intact. Never resubmit a job to repair telemetry.
 
 ## Check sandbox isolation
 

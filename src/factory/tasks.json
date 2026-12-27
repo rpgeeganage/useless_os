@@ -181,7 +181,7 @@
     "client": "factory-observability", "device": "diagnose-factory",
     "inputs": "A paired profile with factory.metrics permission and an approved destination for aggregate measurements.",
     "actions": ["factory.metrics"],
-    "instruction": "Read the caller’s gauges with factory.metrics. Preserve the sample time and both window sizes. Use the authenticated Prometheus endpoint only for approved monitoring. Keep credentials and raw job data out of exports."
+    "instruction": "Read the caller’s gauges with factory.metrics. Preserve the sample time and both window sizes. Report accepted changes over finished objectives and estimated model cost per accepted change when priced. Use the authenticated Prometheus endpoint only for approved monitoring. Keep credentials and raw job data out of exports."
   },
   "targets": {
     "onboard_scope": "caller",
@@ -197,7 +197,7 @@
     "client": "factory-observability", "device": "diagnose-factory",
     "inputs": "The original caller and job name or permission to inspect recent jobs.",
     "actions": ["factory.jobs", "factory.status"],
-    "instruction": "Summarize status, failed stages, duration, attempts, estimated cost, telemetry and cleanup without private payloads. A local operator agent can additionally inspect factory.monitor. Do not infer job failure from a failed export."
+    "instruction": "Read factory.jobs and factory.status under the original caller. Report language, tests-only mode, provisioning retries, failed stages, duration, verification and cleanup. A retained session is still open. Compare similar workloads using analytics.runtimes with sample counts, mean and p95. Keep missing counters unknown. Separate export delays from job failures. Redact private payloads."
   },
   "isolation": {
     "onboard_scope": "runtime",

@@ -179,7 +179,10 @@ fn handle(session: Arc<Session>, mut request: Request) {
         (Method::Get, "/vendor/wterm.js") => asset("text/javascript; charset=utf-8", WTERM_JS),
         (Method::Get, "/vendor/wterm.css") => asset("text/css; charset=utf-8", WTERM_CSS),
         (Method::Get, "/api/pending") => pending_preview(&session, &identity),
-        (Method::Get, "/api/status") => json_ok(status(&session)),
+        (Method::Get, "/api/status") => json_ok(status(
+            &session,
+            request.url() == "/api/status?view=console",
+        )),
         (Method::Get, "/api/llm") => llm_status_http(&session),
         (Method::Post, "/api/llm") => match read_body(&mut request) {
             Ok(body) => llm_configure_http(&session, &body),
@@ -628,9 +631,9 @@ fn report_file(runtime: &Runtime, name: &str) -> Result<Option<u64>, ()> {
     }
 }
 
-fn status(session: &Session) -> Value {
+fn status(session: &Session, console: bool) -> Value {
     let bundle = session.runtime.current_bundle().ok();
-    json!({
+    let mut data = json!({
         "booted": bundle.as_ref().map(|item| item.bundle_hash.clone()),
         "driver": bundle.as_ref().map(|item| item.llm.driver.clone()),
         "model": bundle.as_ref().map(|item| item.llm.model.name.clone()),
@@ -639,15 +642,10 @@ fn status(session: &Session) -> Value {
         "bench": bundle.as_ref().is_some_and(|item| is_bench_policy(&item.policy)),
         "profile": bundle.as_ref().map(|item| action_profile(&item.policy)),
         "evaluation_enabled": crate::eval::collection_enabled(&session.runtime.home).ok(),
-        "time": fact(session, "time.read"),
         "health": fact(session, "health.read"),
         "disk": fact(session, "disk.read"),
         "network": fact(session, "net.status"),
-        "wifi": fact(session, "wifi.status"),
-        "mail": fact(session, "mail.status"),
-        "secrets": fact(session, "secret.status"),
         "guests": fact(session, "guest.list"),
-        "self": fact(session, "self.read"),
         "frontier_ready": crate::llm::frontier_ready(&session.runtime.home),
         "frontier_notice": crate::banner::mode_notice(
             bundle
@@ -665,7 +663,20 @@ fn status(session: &Session) -> Value {
         "mode": bundle
             .as_ref()
             .map(|item| crate::provider::active_mode(&session.runtime.home, item)),
-    })
+    });
+    // Regular console polling does not need a Wi-Fi scan or account diagnostics.
+    if !console {
+        for (key, action) in [
+            ("time", "time.read"),
+            ("wifi", "wifi.status"),
+            ("mail", "mail.status"),
+            ("secrets", "secret.status"),
+            ("self", "self.read"),
+        ] {
+            data[key] = fact(session, action);
+        }
+    }
+    data
 }
 
 fn llm_status_http(session: &Session) -> Response<std::io::Cursor<Vec<u8>>> {
