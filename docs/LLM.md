@@ -34,7 +34,7 @@ Bench stays on `llama.cpp` and forbids remote inference. On development, the [pr
 
 - **`none`** is Core. Boot does not require a model file or `llama-cli`.
 - **`stub`** lets host tests exercise prompts and storage without running a live model. Use direct actions for repeatable results.
-- **`llama.cpp`** uses a local model. Boot checks for `llama-cli`. The resident owner starts `llama-server` with `--jinja` and checks its health. Direct completion can use the CLI when there is no resident server.
+- **`llama.cpp`** uses a local model. Boot checks for `llama-cli`. The resident owner starts `llama-server` with `--jinja` and checks its health. Direct completion can use the CLI when there is no resident server. The pinned `llama.cpp` revision `e251ff1` reads both messages from private files through `--system-prompt-file` and `--file`. Prompts stay off process arguments.
 - **`openai`** is the OpenAI-compatible remote driver. Development policy may use it as the signed primary driver. Bench excludes it.
 
 ## Configure Remote

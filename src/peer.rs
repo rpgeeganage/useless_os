@@ -1,8 +1,9 @@
 use crate::state::Home;
 use rusqlite::params;
 use serde::Serialize;
-use std::io::Write;
+use std::io::{Seek, Write};
 use std::process::{Command, Stdio};
+use std::time::Duration;
 
 #[derive(Serialize)]
 struct Peer {
@@ -75,34 +76,13 @@ pub fn login(home: &Home, target: Option<&str>, text: Option<&str>) -> Result<St
         json_string(pass),
         json_string(&caller)
     );
-    let mut child = Command::new("curl")
-        .args([
-            "-fsS",
-            "--max-redirs",
-            "0",
-            "--max-time",
-            "8",
-            "-H",
-            "Content-Type: application/json",
-            "-d",
-            "@-",
-        ])
-        .arg(format!("{}/api/login", addr.trim_end_matches('/')))
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|err| err.to_string())?;
-    if let Some(mut stdin) = child.stdin.take() {
-        stdin
-            .write_all(payload.as_bytes())
-            .map_err(|err| err.to_string())?;
-    }
-    let output = child.wait_with_output().map_err(|err| err.to_string())?;
-    if !output.status.success() {
-        return Err(format!("peer {name} login failed"));
-    }
-    let body = String::from_utf8_lossy(&output.stdout);
+    let body = private_peer_post(
+        &format!("{}/api/login", addr.trim_end_matches('/')),
+        payload.as_bytes(),
+        None,
+        8,
+    )
+    .map_err(|_| format!("peer {name} login failed"))?;
     let parsed: serde_json::Value = serde_json::from_str(&body).map_err(|err| err.to_string())?;
     let token = parsed
         .get("token")
@@ -145,30 +125,17 @@ fn tell_a2a(addr: &str, token: Option<&str>, prompt: &str) -> Result<String, Str
             }
         }
     });
-    let mut command = Command::new("curl");
-    command.args([
-        "-fsS",
-        "--max-redirs",
-        "0",
-        "--max-time",
-        "900",
-        "-H",
-        "Content-Type: application/json",
-    ]);
     if let Some(token) = token {
-        command.args(["-H", &format!("Authorization: Bearer {token}")]);
+        if token.is_empty() || !token.bytes().all(|b| b.is_ascii_graphic()) {
+            return Err("invalid peer token".into());
+        }
     }
-    let output = command
-        .arg("-d")
-        .arg(payload.to_string())
-        .arg(format!("{}/a2a", addr.trim_end_matches('/')))
-        .stdin(Stdio::null())
-        .output()
-        .map_err(|err| err.to_string())?;
-    if !output.status.success() {
-        return Err("a2a failed".into());
-    }
-    let body = String::from_utf8_lossy(&output.stdout);
+    let body = private_peer_post(
+        &format!("{}/a2a", addr.trim_end_matches('/')),
+        payload.to_string().as_bytes(),
+        token,
+        900,
+    )?;
     let parsed: serde_json::Value =
         serde_json::from_str(&body).map_err(|_| "a2a reply malformed".to_string())?;
     if parsed.get("error").is_some() {
@@ -280,6 +247,57 @@ fn fs_write_tokens(
     .map_err(|err| err.to_string())
 }
 
+fn private_peer_post(
+    url: &str,
+    body: &[u8],
+    token: Option<&str>,
+    timeout: u64,
+) -> Result<String, String> {
+    let mut input = tempfile::tempfile().map_err(|err| err.to_string())?;
+    input.write_all(body).map_err(|err| err.to_string())?;
+    input.rewind().map_err(|err| err.to_string())?;
+    let mut headers = tempfile::NamedTempFile::new().map_err(|err| err.to_string())?;
+    writeln!(headers, "Content-Type: application/json").map_err(|err| err.to_string())?;
+    if let Some(token) = token {
+        writeln!(headers, "Authorization: Bearer {token}").map_err(|err| err.to_string())?;
+    }
+    headers.flush().map_err(|err| err.to_string())?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(headers.path(), std::fs::Permissions::from_mode(0o600))
+            .map_err(|err| err.to_string())?;
+    }
+    let mut command = Command::new(crate::process::curl_program());
+    command.env_clear().env("PATH", "/usr/bin:/bin").args([
+        "--disable",
+        "--silent",
+        "--show-error",
+        "--fail",
+        "--noproxy",
+        "*",
+        "--max-redirs",
+        "0",
+        "--max-time",
+        &timeout.to_string(),
+        "--header",
+        &format!("@{}", headers.path().display()),
+        "--data-binary",
+        "@-",
+        "--url",
+        url,
+    ]);
+    let raw = crate::process::worker_output(
+        command,
+        Duration::from_secs(timeout.saturating_add(1)),
+        65536,
+        input.into(),
+    )
+    .map_err(|_| "a2a failed".to_string())?;
+    drop(headers);
+    Ok(raw)
+}
+
 fn json_string(value: &str) -> String {
     serde_json::to_string(value).unwrap_or_else(|_| "\"\"".into())
 }
@@ -306,4 +324,89 @@ fn local_caller_name() -> String {
         name = name.trim_end_matches('-').to_string();
     }
     name
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{add, store_token, tell};
+    use std::fs;
+    use std::path::{Path, PathBuf};
+
+    fn curl_lock() -> std::sync::MutexGuard<'static, ()> {
+        static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        LOCK.lock().unwrap()
+    }
+
+    fn install_fake_curl(dir: &Path, reply: &str, fail: bool) -> PathBuf {
+        let path = dir.join("fake-curl");
+        let log = dir.join("curl-log");
+        fs::create_dir_all(&log).unwrap();
+        let body = if fail {
+            "#!/usr/bin/env python3\nimport pathlib, sys\npathlib.Path(__file__).with_name('curl-log').joinpath('argv.txt').write_text('\\n'.join(sys.argv))\nsys.stdin.read()\nsys.exit(1)\n".to_string()
+        } else {
+            format!(
+                "#!/usr/bin/env python3\nimport pathlib, sys\nroot = pathlib.Path(__file__).with_name('curl-log')\nroot.joinpath('argv.txt').write_text('\\n'.join(sys.argv))\nroot.joinpath('stdin.txt').write_text(sys.stdin.read())\nheaders = ''\nfor i, arg in enumerate(sys.argv):\n    if arg == '--header' and i + 1 < len(sys.argv) and sys.argv[i+1].startswith('@'):\n        headers = pathlib.Path(sys.argv[i+1][1:]).read_text()\nroot.joinpath('headers.txt').write_text(headers)\nprint({reply:?})\n"
+            )
+        };
+        fs::write(&path, body).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        path
+    }
+
+    fn peer_home() -> (tempfile::TempDir, crate::state::Home) {
+        let dir = tempfile::tempdir().unwrap();
+        let home = crate::state::Home::new(dir.path());
+        home.ensure_layout().unwrap();
+        add(&home, Some("lab"), Some("http://127.0.0.1:9")).unwrap();
+        (dir, home)
+    }
+
+    #[test]
+    fn uos_h04_authenticated_and_plain_sends_keep_secrets_out_of_argv() {
+        let _guard = curl_lock();
+        let artifact = r#"{"result":{"task":{"artifacts":[{"parts":[{"text":"artifact-ok"}]}]}}}"#;
+        let history = r#"{"result":{"task":{"history":[{},{"parts":[{"text":"history-ok"}]}]}}}"#;
+        let (dir, home) = peer_home();
+        let curl = install_fake_curl(dir.path(), artifact, false);
+        crate::process::set_test_curl(Some(curl.into()));
+        let plain = tell(&home, Some("lab"), Some("PROMPT-H04")).unwrap();
+        assert_eq!(plain, "artifact-ok");
+        let argv = fs::read_to_string(dir.path().join("curl-log/argv.txt")).unwrap();
+        let stdin = fs::read_to_string(dir.path().join("curl-log/stdin.txt")).unwrap();
+        assert!(stdin.contains("PROMPT-H04"));
+        assert!(!argv.contains("PROMPT-H04"));
+        store_token(&home, "lab", "synth-peer-token").unwrap();
+        let curl = install_fake_curl(dir.path(), history, false);
+        crate::process::set_test_curl(Some(curl.into()));
+        let authed = tell(&home, Some("lab"), Some("PROMPT-H04-AUTH")).unwrap();
+        crate::process::set_test_curl(None);
+        assert_eq!(authed, "history-ok");
+        let argv = fs::read_to_string(dir.path().join("curl-log/argv.txt")).unwrap();
+        let headers = fs::read_to_string(dir.path().join("curl-log/headers.txt")).unwrap();
+        assert!(headers.contains("synth-peer-token"));
+        assert!(!argv.contains("synth-peer-token") && !argv.contains("PROMPT-H04-AUTH"));
+    }
+
+    #[test]
+    fn uos_h04_invalid_header_and_failed_response_leave_no_secrets() {
+        let _guard = curl_lock();
+        let (dir, home) = peer_home();
+        store_token(&home, "lab", "bad\ntoken").unwrap();
+        let curl = install_fake_curl(dir.path(), "{}", false);
+        crate::process::set_test_curl(Some(curl.into()));
+        let denied = tell(&home, Some("lab"), Some("PROMPT-H04"));
+        assert!(denied.unwrap_err().contains("invalid peer token"));
+        assert!(!dir.path().join("curl-log/argv.txt").exists());
+        store_token(&home, "lab", "synth-peer-token").unwrap();
+        let fail = install_fake_curl(dir.path(), "{}", true);
+        crate::process::set_test_curl(Some(fail.into()));
+        let failed = tell(&home, Some("lab"), Some("FAIL-PROMPT-H04"));
+        crate::process::set_test_curl(None);
+        let err = failed.unwrap_err();
+        assert!(!err.contains("FAIL-PROMPT-H04") && !err.contains("synth-peer-token"));
+    }
 }

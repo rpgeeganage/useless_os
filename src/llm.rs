@@ -1,9 +1,10 @@
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::fs::{self, File};
-use std::io::Read;
+use std::io::{Read, Seek, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::time::Duration;
 use thiserror::Error;
 
 #[derive(Debug, Error)]
@@ -158,6 +159,18 @@ impl LlmDriver for LlamaCppDriver {
         }
         let binary = llama_binary()?;
         let output_file = llama_output_path();
+        let mut system_file = tempfile::NamedTempFile::new()?;
+        let mut user_file = tempfile::NamedTempFile::new()?;
+        system_file.write_all(system.as_bytes())?;
+        user_file.write_all(user.as_bytes())?;
+        system_file.flush()?;
+        user_file.flush()?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(system_file.path(), fs::Permissions::from_mode(0o600))?;
+            fs::set_permissions(user_file.path(), fs::Permissions::from_mode(0o600))?;
+        }
         let output = Command::new(&binary)
             .arg("-m")
             .arg(model_path)
@@ -169,10 +182,10 @@ impl LlmDriver for LlamaCppDriver {
             .arg(runtime.threads.to_string())
             .arg("--temp")
             .arg("0.2")
-            .arg("--system-prompt")
-            .arg(system)
-            .arg("-p")
-            .arg(user)
+            .arg("--system-prompt-file")
+            .arg(system_file.path())
+            .arg("--file")
+            .arg(user_file.path())
             .arg("--single-turn")
             .arg("--no-display-prompt")
             .arg("--no-show-timings")
@@ -188,12 +201,10 @@ impl LlmDriver for LlamaCppDriver {
             .output()?;
         let file_text = fs::read_to_string(&output_file).unwrap_or_default();
         let _ = fs::remove_file(&output_file);
+        drop(system_file);
+        drop(user_file);
         if !output.status.success() {
-            let err = String::from_utf8_lossy(&output.stderr);
-            return Err(LlmError::Runtime(format!(
-                "llama.cpp driver failed: {}",
-                err.trim()
-            )));
+            return Err(LlmError::Runtime("llama.cpp driver failed".into()));
         }
         let text = extract_llama_reply(&file_text, &String::from_utf8_lossy(&output.stdout), user);
         if text.is_empty() {
@@ -625,6 +636,12 @@ fn llama_server_complete(
     user: &str,
     runtime: &LlmRuntime,
 ) -> Result<String, LlmError> {
+    let host = crate::provider::host_of(base).unwrap_or_default();
+    if !crate::provider::is_loopback(&host) {
+        return Err(LlmError::Runtime(
+            "llama.cpp server endpoint is not loopback".into(),
+        ));
+    }
     let endpoint = format!("{}/v1/chat/completions", base.trim_end_matches('/'));
     let body = serde_json::json!({
         "temperature": 0.2,
@@ -634,35 +651,12 @@ fn llama_server_complete(
             {"role": "user", "content": user}
         ]
     });
-    let output = Command::new("curl")
-        .arg("-sS")
-        .arg("--fail")
-        .arg("--max-time")
-        .arg("180")
-        .arg("-H")
-        .arg("Content-Type: application/json")
-        .arg("-d")
-        .arg(body.to_string())
-        .arg(endpoint)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .output()?;
-    if !output.status.success() {
-        return Err(LlmError::Runtime("llama.cpp server request failed".into()));
-    }
-    let parsed: serde_json::Value = serde_json::from_slice(&output.stdout)?;
-    let text = parsed["choices"][0]["message"]["content"]
-        .as_str()
-        .unwrap_or("")
-        .trim()
-        .to_string();
-    if text.is_empty() {
-        return Err(LlmError::Runtime(
-            "llama.cpp server returned no text".into(),
-        ));
-    }
-    Ok(text)
+    private_curl_json(&endpoint, &body, 180, "").map_err(|err| match err {
+        LlmError::Runtime(message) if message.contains("returned no text") => {
+            LlmError::Runtime("llama.cpp server returned no text".into())
+        }
+        _ => LlmError::Runtime("llama.cpp server request failed".into()),
+    })
 }
 
 fn openai_complete(
@@ -728,6 +722,9 @@ pub(crate) fn openai_formatted(
     {
         return Err(LlmError::Runtime("provider key is not configured".into()));
     }
+    if !key.is_empty() && !key.bytes().all(|b| b.is_ascii_graphic()) {
+        return Err(LlmError::Runtime("provider key is invalid".into()));
+    }
     let endpoint = format!("{}/chat/completions", base.trim_end_matches('/'));
     let mut body = serde_json::json!({
         "model": model,
@@ -741,31 +738,57 @@ pub(crate) fn openai_formatted(
     if json {
         body["response_format"] = serde_json::json!({"type":"json_object"});
     }
-    let mut command = Command::new("curl");
-    command
-        .arg("-sS")
-        .arg("--fail")
-        .arg("--max-time")
-        .arg(timeout_s.to_string())
-        .arg("-H")
-        .arg("Content-Type: application/json");
-    if !key.trim().is_empty() {
-        command
-            .arg("-H")
-            .arg(format!("Authorization: Bearer {key}"));
+    private_curl_json(&endpoint, &body, timeout_s, key.trim())
+}
+
+fn private_curl_json(
+    endpoint: &str,
+    body: &serde_json::Value,
+    timeout_s: u64,
+    key: &str,
+) -> Result<String, LlmError> {
+    let mut input = tempfile::tempfile()?;
+    serde_json::to_writer(&mut input, body)?;
+    input.rewind()?;
+    let mut headers = tempfile::NamedTempFile::new()?;
+    writeln!(headers, "Content-Type: application/json")?;
+    if !key.is_empty() {
+        writeln!(headers, "Authorization: Bearer {key}")?;
     }
-    let output = command
-        .arg("-d")
-        .arg(body.to_string())
-        .arg(endpoint)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .output()?;
-    if !output.status.success() {
-        return Err(LlmError::Runtime("frontier driver request failed".into()));
+    headers.flush()?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(headers.path(), fs::Permissions::from_mode(0o600))?;
     }
-    let parsed: serde_json::Value = serde_json::from_slice(&output.stdout)?;
+    let header_path = headers.path().display().to_string();
+    let mut command = Command::new(crate::process::curl_program());
+    command.env_clear().env("PATH", "/usr/bin:/bin").args([
+        "--disable",
+        "--silent",
+        "--show-error",
+        "--fail",
+        "--noproxy",
+        "*",
+        "--max-time",
+        &timeout_s.to_string(),
+        "--header",
+        &format!("@{header_path}"),
+        "--data-binary",
+        "@-",
+        "--url",
+        endpoint,
+    ]);
+    let raw = crate::process::worker_output(
+        command,
+        Duration::from_secs(timeout_s.saturating_add(1)),
+        65536,
+        input.into(),
+    )
+    .map_err(|_| LlmError::Runtime("frontier driver request failed".into()))?;
+    drop(headers);
+    let parsed: serde_json::Value = serde_json::from_str(raw.trim())
+        .map_err(|_| LlmError::Runtime("frontier driver returned no text".into()))?;
     let text = parsed["choices"][0]["message"]["content"]
         .as_str()
         .unwrap_or("")
@@ -785,8 +808,9 @@ fn which(name: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{assistant_reply, extract_llama_reply, hash_file};
+    use super::{assistant_reply, extract_llama_reply, hash_file, LlmDriver};
     use std::fs;
+    use std::path::{Path, PathBuf};
 
     #[test]
     fn hash_file_notices_same_length_rewrite() {
@@ -827,5 +851,252 @@ mod tests {
             extract_llama_reply(file, stdout, "what can you do"),
             "I can manage files."
         );
+    }
+
+    fn curl_lock() -> std::sync::MutexGuard<'static, ()> {
+        static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        LOCK.lock().unwrap()
+    }
+
+    fn temp_home() -> (tempfile::TempDir, crate::state::Home) {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join("mind")).unwrap();
+        (dir, crate::state::Home::new(std::env::temp_dir()))
+    }
+
+    fn install_fake_curl(dir: &Path, fail: bool) -> PathBuf {
+        let path = dir.join("fake-curl");
+        let log = dir.join("curl-log");
+        fs::create_dir_all(&log).unwrap();
+        let body = if fail {
+            "#!/usr/bin/env python3\nimport pathlib, sys\npathlib.Path(__file__).with_name('curl-log').joinpath('argv.txt').write_text('\\n'.join(sys.argv))\nsys.stdin.read()\nsys.exit(1)\n"
+        } else {
+            "#!/usr/bin/env python3\nimport json, pathlib, sys\nroot = pathlib.Path(__file__).with_name('curl-log')\nroot.joinpath('argv.txt').write_text('\\n'.join(sys.argv))\nroot.joinpath('stdin.txt').write_text(sys.stdin.read())\nheaders = ''\nfor i, arg in enumerate(sys.argv):\n    if arg == '--header' and i + 1 < len(sys.argv) and sys.argv[i+1].startswith('@'):\n        headers = pathlib.Path(sys.argv[i+1][1:]).read_text()\nroot.joinpath('headers.txt').write_text(headers)\nprint(json.dumps({'choices':[{'message':{'content':'ok-reply'}}]}))\n"
+        };
+        fs::write(&path, body).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        path
+    }
+
+    #[test]
+    fn uos_h01_private_body_and_header_stay_out_of_argv() {
+        let _guard = curl_lock();
+        let (dir, _) = temp_home();
+        let home = crate::state::Home::new(dir.path());
+        fs::create_dir_all(home.mind_dir()).unwrap();
+        crate::state::write_private(&home.frontier_key_path(), "synth-key-h01").unwrap();
+        let curl = install_fake_curl(dir.path(), false);
+        crate::process::set_test_curl(Some(curl.into()));
+        let reply = super::openai_formatted(
+            &home,
+            "SYS-MARKER-H01",
+            "USER-MARKER-H01",
+            5,
+            "http://127.0.0.1:9",
+            "synth-model",
+            true,
+        )
+        .unwrap();
+        crate::process::set_test_curl(None);
+        assert_eq!(reply, "ok-reply");
+        let argv = fs::read_to_string(dir.path().join("curl-log/argv.txt")).unwrap();
+        let stdin = fs::read_to_string(dir.path().join("curl-log/stdin.txt")).unwrap();
+        let headers = fs::read_to_string(dir.path().join("curl-log/headers.txt")).unwrap();
+        assert!(stdin.contains("SYS-MARKER-H01") && stdin.contains("USER-MARKER-H01"));
+        assert!(stdin.contains("json_object"));
+        assert!(headers.contains("Authorization: Bearer synth-key-h01"));
+        assert!(!argv.contains("SYS-MARKER-H01"));
+        assert!(!argv.contains("USER-MARKER-H01"));
+        assert!(!argv.contains("synth-key-h01"));
+        assert!(argv.contains("--disable"));
+        assert!(argv.contains("@-"));
+    }
+
+    #[test]
+    fn uos_h01_rejects_control_bytes_and_cleans_failed_child() {
+        let _guard = curl_lock();
+        let (dir, _) = temp_home();
+        let home = crate::state::Home::new(dir.path());
+        fs::create_dir_all(home.mind_dir()).unwrap();
+        crate::state::write_private(&home.frontier_key_path(), "bad\nkey").unwrap();
+        let curl = install_fake_curl(dir.path(), false);
+        crate::process::set_test_curl(Some(curl.into()));
+        let denied = super::openai_formatted(
+            &home,
+            "sys",
+            "user",
+            5,
+            "http://127.0.0.1:9",
+            "synth-model",
+            false,
+        );
+        assert!(denied.is_err());
+        assert!(!dir.path().join("curl-log/argv.txt").exists());
+        crate::state::write_private(&home.frontier_key_path(), "").unwrap();
+        let nokey = super::openai_formatted(
+            &home,
+            "sys",
+            "NOKEY-MARKER",
+            5,
+            "http://127.0.0.1:9",
+            "synth-model",
+            false,
+        )
+        .unwrap();
+        assert_eq!(nokey, "ok-reply");
+        let headers = fs::read_to_string(dir.path().join("curl-log/headers.txt")).unwrap();
+        assert!(!headers.contains("Authorization"));
+        let fail_curl = install_fake_curl(dir.path(), true);
+        crate::process::set_test_curl(Some(fail_curl.into()));
+        let failed = super::openai_formatted(
+            &home,
+            "FAIL-SYS-MARKER",
+            "FAIL-USER-MARKER",
+            5,
+            "http://127.0.0.1:9",
+            "synth-model",
+            false,
+        );
+        crate::process::set_test_curl(None);
+        let err = failed.unwrap_err().to_string();
+        assert!(!err.contains("FAIL-SYS-MARKER"));
+        assert!(!err.contains("FAIL-USER-MARKER"));
+        assert!(err.contains("frontier driver request failed"));
+    }
+
+    #[test]
+    fn uos_h02_resident_prompts_stay_in_private_body() {
+        let _guard = curl_lock();
+        let dir = tempfile::tempdir().unwrap();
+        let curl = install_fake_curl(dir.path(), false);
+        crate::process::set_test_curl(Some(curl.into()));
+        let runtime = super::LlmRuntime {
+            context: 128,
+            max_tokens: 16,
+            threads: 1,
+        };
+        let reply = super::llama_server_complete(
+            "http://127.0.0.1:9",
+            "SYS-H02\n雪",
+            "USER-H02\nline",
+            &runtime,
+        )
+        .unwrap();
+        crate::process::set_test_curl(None);
+        assert_eq!(reply, "ok-reply");
+        let argv = fs::read_to_string(dir.path().join("curl-log/argv.txt")).unwrap();
+        let stdin = fs::read_to_string(dir.path().join("curl-log/stdin.txt")).unwrap();
+        assert!(stdin.contains("SYS-H02") && stdin.contains("USER-H02") && stdin.contains("雪"));
+        assert_eq!(stdin.matches("SYS-H02").count(), 1);
+        assert!(!argv.contains("SYS-H02") && !argv.contains("USER-H02"));
+    }
+
+    #[test]
+    fn uos_h02_failed_resident_call_does_not_retry_or_echo() {
+        let _guard = curl_lock();
+        let dir = tempfile::tempdir().unwrap();
+        let curl = install_fake_curl(dir.path(), true);
+        crate::process::set_test_curl(Some(curl.into()));
+        let runtime = super::LlmRuntime {
+            context: 128,
+            max_tokens: 16,
+            threads: 1,
+        };
+        let failed = super::llama_server_complete(
+            "http://127.0.0.1:9",
+            "FAIL-SYS-H02",
+            "FAIL-USER-H02",
+            &runtime,
+        );
+        let remote = super::llama_server_complete(
+            "https://example.invalid",
+            "FAIL-SYS-H02",
+            "FAIL-USER-H02",
+            &runtime,
+        );
+        crate::process::set_test_curl(None);
+        let err = failed.unwrap_err().to_string();
+        assert!(err.contains("llama.cpp server request failed"));
+        assert!(!err.contains("FAIL-SYS-H02") && !err.contains("FAIL-USER-H02"));
+        assert!(remote.is_err());
+        let argv = fs::read_to_string(dir.path().join("curl-log/argv.txt")).unwrap();
+        assert!(!argv.contains("FAIL-SYS-H02"));
+    }
+
+    fn install_fake_llama(dir: &Path, fail: bool) -> PathBuf {
+        let path = dir.join("fake-llama");
+        let body = if fail {
+            "#!/usr/bin/env python3\nimport pathlib, sys\npathlib.Path(__file__).with_name('llama-argv.txt').write_text('\\n'.join(sys.argv))\nsys.exit(2)\n"
+        } else {
+            "#!/usr/bin/env python3\nimport pathlib, sys\nroot = pathlib.Path(__file__).parent\nroot.joinpath('llama-argv.txt').write_text('\\n'.join(sys.argv))\nsystem = user = out = ''\nargs = sys.argv[1:]\nfor i, arg in enumerate(args):\n    if arg == '--system-prompt-file':\n        system = pathlib.Path(args[i+1]).read_text()\n    if arg == '--file':\n        user = pathlib.Path(args[i+1]).read_text()\n    if arg == '--output-file':\n        out = args[i+1]\nroot.joinpath('llama-system.txt').write_text(system)\nroot.joinpath('llama-user.txt').write_text(user)\npathlib.Path(out).write_text('\\nAssistant:\\nfixture-reply\\n')\n"
+        };
+        fs::write(&path, body).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        path
+    }
+
+    #[test]
+    fn uos_h03_cli_reads_private_prompt_files() {
+        let _guard = curl_lock();
+        let dir = tempfile::tempdir().unwrap();
+        let model = dir.path().join("model.gguf");
+        fs::write(&model, "stub").unwrap();
+        let bin = install_fake_llama(dir.path(), false);
+        std::env::set_var("USELESS_LLAMA_BIN", &bin);
+        let runtime = super::LlmRuntime {
+            context: 128,
+            max_tokens: 16,
+            threads: 1,
+        };
+        let reply = super::LlamaCppDriver
+            .complete(&model, "SYS-H03\n雪", "USER-H03\nline", &runtime)
+            .unwrap();
+        std::env::remove_var("USELESS_LLAMA_BIN");
+        assert_eq!(reply, "fixture-reply");
+        let argv = fs::read_to_string(dir.path().join("llama-argv.txt")).unwrap();
+        assert!(argv.contains("--system-prompt-file") && argv.contains("--file"));
+        assert!(!argv.contains("SYS-H03") && !argv.contains("USER-H03"));
+        assert_eq!(
+            fs::read_to_string(dir.path().join("llama-system.txt")).unwrap(),
+            "SYS-H03\n雪"
+        );
+        assert_eq!(
+            fs::read_to_string(dir.path().join("llama-user.txt")).unwrap(),
+            "USER-H03\nline"
+        );
+    }
+
+    #[test]
+    fn uos_h03_cli_failure_cleans_prompt_files_without_stderr() {
+        let _guard = curl_lock();
+        let dir = tempfile::tempdir().unwrap();
+        let model = dir.path().join("model.gguf");
+        fs::write(&model, "stub").unwrap();
+        let bin = install_fake_llama(dir.path(), true);
+        std::env::set_var("USELESS_LLAMA_BIN", &bin);
+        let runtime = super::LlmRuntime {
+            context: 128,
+            max_tokens: 16,
+            threads: 1,
+        };
+        let failed =
+            super::LlamaCppDriver.complete(&model, "FAIL-SYS-H03", "FAIL-USER-H03", &runtime);
+        std::env::remove_var("USELESS_LLAMA_BIN");
+        let err = failed.unwrap_err().to_string();
+        assert_eq!(err, "llama.cpp driver failed");
+        assert!(!err.contains("FAIL-SYS-H03"));
+        let argv = fs::read_to_string(dir.path().join("llama-argv.txt")).unwrap();
+        assert!(!argv.contains("FAIL-SYS-H03"));
+        assert!(!argv
+            .split('\n')
+            .any(|arg| arg == "-p" || arg == "--prompt" || arg == "--system-prompt"));
     }
 }
