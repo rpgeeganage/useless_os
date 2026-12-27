@@ -31,6 +31,27 @@ class ValidationTracker(unittest.TestCase):
         self.assertTrue({"Independent onboarding", "OpenShell gateway", "Kata microVM",
                          "Raspberry Pi boot and pairing"} <= names)
 
+    def test_continuity_evidence_is_scoped_to_disposable_local_trials(self):
+        report = json.loads((DOCS / "validation/continuity.json").read_text())
+        self.assertIs(report["scripted"], True)
+        self.assertIs(report["external_writes"], False)
+        self.assertEqual((report["independent_trials"], report["physical_trials"]), (0, 0))
+        expected = {
+            "scripts/continuity_smoke.py": {"stale_promotion_refused", "revoked_history_refused",
+                                             "fault_rollback", "one_approved_repair"},
+            "scripts/service_smoke.py": {"recover_committed_receipt", "failed_health_rollback",
+                                          "duplicate_write", "stop_under_resource_pressure"},
+        }
+        checks = {row["script"]: row["passed"] for row in report["checks"]}
+        self.assertEqual(checks.keys(), expected.keys())
+        for script, required in expected.items():
+            self.assertTrue((DOCS.parent / script).is_file())
+            self.assertTrue(required.issubset(checks[script]), script)
+        recorded = [row for row in (DOCS / "VALIDATION.md").read_text().splitlines()
+                    if "(validation/continuity.json)" in row]
+        self.assertEqual(len(recorded), 2)
+        self.assertTrue(all(f"| Passed | {report['checked']} |" in row for row in recorded))
+
     def test_local_suite_evidence(self):
         report = json.loads((DOCS / "validation/docker.json").read_text())
         self.assertEqual((report["suite"], report["backend"]), ("full", "docker"))
