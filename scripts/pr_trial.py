@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import json
+import math
 import os
 import re
 import sys
@@ -14,9 +15,16 @@ MAX_PAIR_BYTES = 1024
 MAX_PAIRS = 12
 ID_RE = re.compile(r"[a-z0-9-]{1,48}\Z")
 REV_RE = re.compile(r"[0-9a-f]{40}\Z")
+DIGEST_RE = re.compile(r"[0-9a-f]{64}\Z")
 ROSTER_FIELDS = ("id", "repo", "base", "head", "ticket")
 CASE_FIELDS = ("id", "status", "seconds", "pairs")
 PAIR_FIELDS = ("input", "expect")
+LABEL_FIELDS = ("id", "label", "corroborated")
+RUN_FIELDS = ("id", "arm", "result", "digest")
+PAIRED_FIELDS = ("id", "seed", "model", "budget", "evaluator", "arm", "result")
+ARMS = ("ci", "review", "private")
+PAIRED_ARMS = ("visible", "withheld")
+RESULTS = ("pass", "flag", "unrun")
 
 
 class TrialError(Exception):
@@ -176,6 +184,263 @@ def read_cases(stream, roster):
     return rows
 
 
+def read_labels(stream, roster):
+    known = {row["id"] for row in roster}
+    rows = []
+    seen = set()
+    for index, item in _iter_objects(stream):
+        _require_fields(item, LABEL_FIELDS, index)
+        if _has_nul(item):
+            raise TrialError("nul", index)
+        ident, label, corroborated = (item[name] for name in LABEL_FIELDS)
+        if not isinstance(ident, str) or not ID_RE.fullmatch(ident):
+            raise TrialError("invalid_id", index)
+        if ident not in known:
+            raise TrialError("unknown_id", index)
+        if ident in seen:
+            raise TrialError("duplicate_id", index)
+        if label not in ("defect", "clean", "unknown"):
+            raise TrialError("invalid_label", index)
+        if not isinstance(corroborated, bool):
+            raise TrialError("invalid_corroboration", index)
+        if label in ("defect", "clean") and corroborated is not True:
+            raise TrialError("uncorroborated", index)
+        if label == "unknown" and corroborated is not False:
+            raise TrialError("contradictory_label", index)
+        seen.add(ident)
+        rows.append({"id": ident, "label": label, "corroborated": corroborated})
+    if seen != known:
+        raise TrialError("missing_label", 0)
+    return rows
+
+
+def read_runs(stream, roster, digest):
+    if not isinstance(digest, str) or not DIGEST_RE.fullmatch(digest):
+        raise TrialError("invalid_digest", 0)
+    known = {row["id"] for row in roster}
+    rows = []
+    seen = set()
+    for index, item in _iter_objects(stream):
+        _require_fields(item, RUN_FIELDS, index)
+        if _has_nul(item):
+            raise TrialError("nul", index)
+        ident, arm, result, row_digest = (item[name] for name in RUN_FIELDS)
+        if not isinstance(ident, str) or not ID_RE.fullmatch(ident):
+            raise TrialError("invalid_id", index)
+        if ident not in known:
+            raise TrialError("unknown_id", index)
+        if arm not in ARMS:
+            raise TrialError("invalid_arm", index)
+        if result not in RESULTS:
+            raise TrialError("invalid_result", index)
+        if not isinstance(row_digest, str) or not DIGEST_RE.fullmatch(row_digest):
+            raise TrialError("invalid_digest", index)
+        if row_digest != digest:
+            raise TrialError("stale_digest", index)
+        key = (ident, arm)
+        if key in seen:
+            raise TrialError("duplicate_run", index)
+        seen.add(key)
+        rows.append({"id": ident, "arm": arm, "result": result, "digest": row_digest})
+    return rows
+
+
+def fill_unrun(roster, runs, digest):
+    present = {(row["id"], row["arm"]): row for row in runs}
+    filled = []
+    for item in roster:
+        for arm in ARMS:
+            row = present.get((item["id"], arm))
+            if row is None:
+                filled.append({"id": item["id"], "arm": arm, "result": "unrun", "digest": digest})
+            else:
+                filled.append(row)
+    return filled
+
+
+def is_success(result):
+    return result == "pass"
+
+
+def _rank(values, percentile):
+    if not values:
+        return None
+    ordered = sorted(values)
+    rank = math.ceil(percentile * len(ordered))
+    rank = min(max(rank, 1), len(ordered))
+    return ordered[rank - 1]
+
+
+def score(roster, cases, labels, runs, digest):
+    if freeze(cases) != digest:
+        raise TrialError("stale_digest", 0)
+    filled = fill_unrun(roster, runs, digest)
+    by_case = {row["id"]: row for row in cases}
+    by_label = {row["id"]: row for row in labels}
+    by_run = {(row["id"], row["arm"]): row for row in filled}
+    selected = len(roster)
+    defects = sum(1 for row in labels if row["label"] == "defect" and row["corroborated"])
+    controls = sum(1 for row in labels if row["label"] == "clean" and row["corroborated"])
+    unknown = sum(1 for row in labels if row["label"] == "unknown")
+    cannot_author = sum(1 for row in cases if row["status"] == "cannot_author")
+    unrun = {arm: sum(1 for row in filled if row["arm"] == arm and row["result"] == "unrun") for arm in ARMS}
+    ci_passes = sum(1 for row in filled if row["arm"] == "ci" and row["result"] == "pass")
+    private_obs = 0
+    complete_pairs = 0
+    catches = 0
+    false_alerts = 0
+    reviewer_pairs = 0
+    reviewer_agree = 0
+    incomplete = False
+    for item in roster:
+        ident = item["id"]
+        case = by_case[ident]
+        label = by_label[ident]
+        ci = by_run[(ident, "ci")]["result"]
+        private = by_run[(ident, "private")]["result"]
+        review = by_run[(ident, "review")]["result"]
+        if case["status"] == "cannot_author":
+            private = "unrun"
+        if private != "unrun":
+            private_obs += 1
+        if ci != "unrun" and private != "unrun":
+            complete_pairs += 1
+        if case["status"] == "ready" and (ci == "unrun" or private == "unrun"):
+            incomplete = True
+        if review != "unrun" and private != "unrun":
+            reviewer_pairs += 1
+            if review == private:
+                reviewer_agree += 1
+        if label["label"] == "defect" and label["corroborated"] and ci == "pass" and private == "flag":
+            catches += 1
+        if label["label"] == "clean" and label["corroborated"] and ci == "pass" and private == "flag":
+            false_alerts += 1
+    seconds = [row["seconds"] for row in cases]
+    precision = None if catches + false_alerts == 0 else catches / (catches + false_alerts)
+    time_ok = all(value < 900 for value in seconds) if seconds else False
+    complete = (
+        not incomplete
+        and defects == 25
+        and controls == 25
+        and unknown == 0
+        and ci_passes == 50
+        and private_obs == 50
+        and selected == 50
+    )
+    if not complete:
+        screen = "incomplete"
+    elif catches >= 5 and false_alerts <= 1 and time_ok:
+        screen = "met"
+    else:
+        screen = "missed"
+    return {
+        "selected": selected,
+        "defects": defects,
+        "controls": controls,
+        "unknown": unknown,
+        "cannot_author": cannot_author,
+        "unrun": unrun,
+        "complete_pairs": complete_pairs,
+        "coverage": None if selected == 0 else complete_pairs / selected,
+        "catches": catches,
+        "catch_denominator": defects,
+        "false_alerts": false_alerts,
+        "false_alert_denominator": controls,
+        "precision": precision,
+        "reviewer_pairs": reviewer_pairs,
+        "reviewer_agree": reviewer_agree,
+        "median_seconds": _rank(seconds, 0.5),
+        "p90_seconds": _rank(seconds, 0.9),
+        "max_seconds": max(seconds) if seconds else None,
+        "time_ok": time_ok,
+        "screen": screen,
+        "secrecy_effect": None,
+        "decision": None,
+    }
+
+
+def read_paired(stream):
+    rows = []
+    seen = set()
+    for index, item in _iter_objects(stream):
+        _require_fields(item, PAIRED_FIELDS, index)
+        if _has_nul(item):
+            raise TrialError("nul", index)
+        ident, seed, model, budget, evaluator, arm, result = (item[name] for name in PAIRED_FIELDS)
+        if not isinstance(ident, str) or not ID_RE.fullmatch(ident):
+            raise TrialError("invalid_id", index)
+        if isinstance(seed, bool) or not isinstance(seed, int) or seed < 0:
+            raise TrialError("invalid_seed", index)
+        if not isinstance(model, str) or not model.strip() or len(model) > 64:
+            raise TrialError("invalid_model", index)
+        if isinstance(budget, bool) or not isinstance(budget, int) or budget < 1:
+            raise TrialError("invalid_budget", index)
+        if not isinstance(evaluator, str) or not DIGEST_RE.fullmatch(evaluator):
+            raise TrialError("invalid_digest", index)
+        if arm not in PAIRED_ARMS:
+            raise TrialError("invalid_arm", index)
+        if result not in RESULTS:
+            raise TrialError("invalid_result", index)
+        key = (ident, seed, model, budget, arm)
+        if key in seen:
+            raise TrialError("duplicate_arm", index)
+        seen.add(key)
+        rows.append({
+            "id": ident, "seed": seed, "model": model, "budget": budget,
+            "evaluator": evaluator, "arm": arm, "result": result,
+        })
+    return rows
+
+
+def paired(rows):
+    groups = {}
+    for row in rows:
+        key = (row["id"], row["seed"], row["model"])
+        groups.setdefault(key, []).append(row)
+    counts = {
+        "both_pass": 0,
+        "both_fail": 0,
+        "visible_only": 0,
+        "withheld_only": 0,
+        "incomplete": 0,
+    }
+    for group in groups.values():
+        by_arm = {}
+        budgets = set()
+        evaluators = set()
+        duplicate = False
+        for row in group:
+            budgets.add(row["budget"])
+            evaluators.add(row["evaluator"])
+            if row["arm"] in by_arm:
+                duplicate = True
+            by_arm[row["arm"]] = row
+        if duplicate:
+            raise TrialError("duplicate_arm", 0)
+        visible = by_arm.get("visible")
+        withheld = by_arm.get("withheld")
+        if (
+            visible is None or withheld is None
+            or len(budgets) != 1 or len(evaluators) != 1
+            or visible["result"] == "unrun" or withheld["result"] == "unrun"
+        ):
+            counts["incomplete"] += 1
+            continue
+        if visible["result"] == "pass" and withheld["result"] == "pass":
+            counts["both_pass"] += 1
+        elif visible["result"] == "flag" and withheld["result"] == "flag":
+            counts["both_fail"] += 1
+        elif visible["result"] == "pass" and withheld["result"] == "flag":
+            counts["visible_only"] += 1
+        elif visible["result"] == "flag" and withheld["result"] == "pass":
+            counts["withheld_only"] += 1
+        else:
+            counts["incomplete"] += 1
+    counts["secrecy_effect"] = None
+    counts["decision"] = None
+    return counts
+
+
 def freeze(cases):
     ordered = sorted(cases, key=lambda row: row["id"])
     payload = json.dumps(ordered, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
@@ -203,6 +468,18 @@ def _open_text(path):
         raise TrialError("unreadable", 0) from None
 
 
+def _read_freeze(path):
+    try:
+        with open(path, encoding="utf-8") as stream:
+            text = stream.read()
+    except (OSError, UnicodeError):
+        raise TrialError("unreadable", 0) from None
+    digest = text[:-1] if text.endswith("\n") else text
+    if text != digest + "\n" or not DIGEST_RE.fullmatch(digest):
+        raise TrialError("invalid_digest", 0)
+    return digest
+
+
 def _write_freeze(path, digest):
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
     try:
@@ -225,6 +502,14 @@ def main(argv=None):
     frozen.add_argument("roster")
     frozen.add_argument("cases")
     frozen.add_argument("--out", required=True)
+    scored = sub.add_parser("score")
+    scored.add_argument("roster")
+    scored.add_argument("cases")
+    scored.add_argument("labels")
+    scored.add_argument("runs")
+    scored.add_argument("--freeze-file", required=True)
+    paired_cmd = sub.add_parser("paired")
+    paired_cmd.add_argument("paired")
     args = parser.parse_args(argv)
     try:
         if args.command == "blind":
@@ -233,12 +518,30 @@ def main(argv=None):
             for row in blind_rows(rows):
                 print(json.dumps(row, separators=(",", ":"), ensure_ascii=False))
             return 0
+        if args.command == "freeze":
+            with _open_text(args.roster) as stream:
+                roster = read_roster(stream)
+            with _open_text(args.cases) as stream:
+                cases = read_cases(stream, roster)
+            report = freeze_report(cases)
+            _write_freeze(args.out, report["digest"])
+            print(json.dumps(report, separators=(",", ":"), sort_keys=True))
+            return 0
+        if args.command == "paired":
+            with _open_text(args.paired) as stream:
+                rows = read_paired(stream)
+            print(json.dumps(paired(rows), separators=(",", ":"), sort_keys=True))
+            return 0
+        digest = _read_freeze(args.freeze_file)
         with _open_text(args.roster) as stream:
             roster = read_roster(stream)
         with _open_text(args.cases) as stream:
             cases = read_cases(stream, roster)
-        report = freeze_report(cases)
-        _write_freeze(args.out, report["digest"])
+        with _open_text(args.labels) as stream:
+            labels = read_labels(stream, roster)
+        with _open_text(args.runs) as stream:
+            runs = read_runs(stream, roster, digest)
+        report = score(roster, cases, labels, runs, digest)
         print(json.dumps(report, separators=(",", ":"), sort_keys=True))
         return 0
     except TrialError as exc:
@@ -246,6 +549,9 @@ def main(argv=None):
         return 2
     except UnicodeError:
         print("unreadable line 0", file=sys.stderr)
+        return 2
+    except Exception:
+        print("invalid line 0", file=sys.stderr)
         return 2
 
 

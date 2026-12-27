@@ -392,3 +392,410 @@ class FreezeCasesTests(unittest.TestCase):
             self.assertNotIn(PRIVATE_MARKER, result.stdout)
             self.assertNotIn(PRIVATE_MARKER, result.stderr)
             self.assertIn("unknown_id", result.stderr)
+
+
+DIGEST = "ab" * 32
+OTHER_DIGEST = "cd" * 32
+
+
+def label_row(**overrides):
+    row = {"id": "ticket-01", "label": "defect", "corroborated": True}
+    row.update(overrides)
+    return row
+
+
+def run_row(**overrides):
+    row = {"id": "ticket-01", "arm": "ci", "result": "pass", "digest": DIGEST}
+    row.update(overrides)
+    return row
+
+
+def jsonl(*rows):
+    return "".join(json.dumps(row, separators=(",", ":")) + "\n" for row in rows)
+
+
+class LabelRunTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.trial = load_pr_trial()
+
+    def roster(self):
+        return self.trial.read_roster(io.StringIO(roster_text(
+            roster_row(),
+            roster_row(id="ticket-02", repo="repo-beta", base=REV_C, head=REV_D,
+                       ticket="Include refunds in the sales total."),
+            roster_row(id="ticket-03", repo="repo-gamma", base="e" * 40, head="f" * 40,
+                       ticket="Keep the original sales total."),
+        )))
+
+    def test_uos_t04_reads_defect_clean_and_unknown_labels(self):
+        roster = self.roster()
+        labels = self.trial.read_labels(io.StringIO(jsonl(
+            label_row(),
+            label_row(id="ticket-02", label="clean", corroborated=True),
+            label_row(id="ticket-03", label="unknown", corroborated=False),
+        )), roster)
+        self.assertEqual([row["label"] for row in labels], ["defect", "clean", "unknown"])
+        runs = self.trial.read_runs(io.StringIO(jsonl(
+            run_row(),
+            run_row(arm="private", result="flag"),
+            run_row(id="ticket-02", result="pass"),
+            run_row(id="ticket-02", arm="private", result="pass"),
+        )), roster, DIGEST)
+        filled = self.trial.fill_unrun(roster, runs, DIGEST)
+        missing = [row for row in filled if row["id"] == "ticket-03" and row["arm"] == "private"]
+        self.assertEqual(missing[0]["result"], "unrun")
+        self.assertFalse(self.trial.is_success("unrun"))
+        self.assertTrue(self.trial.is_success("pass"))
+
+    def test_uos_t04_rejects_stale_digest_unknown_ids_duplicates_and_reverts(self):
+        roster = self.roster()
+        labels = jsonl(
+            label_row(),
+            label_row(id="ticket-02", label="clean", corroborated=True),
+            label_row(id="ticket-03", label="unknown", corroborated=False),
+        )
+        self.trial.read_labels(io.StringIO(labels), roster)
+        with self.assertRaises(self.trial.TrialError) as stale:
+            self.trial.read_runs(io.StringIO(jsonl(run_row(digest=OTHER_DIGEST))), roster, DIGEST)
+        self.assertEqual(stale.exception.code, "stale_digest")
+        with self.assertRaises(self.trial.TrialError) as unknown:
+            self.trial.read_labels(io.StringIO(jsonl(
+                label_row(id="ticket-99"),
+                label_row(id="ticket-02", label="clean", corroborated=True),
+                label_row(id="ticket-03", label="unknown", corroborated=False),
+            )), roster)
+        self.assertEqual(unknown.exception.code, "unknown_id")
+        with self.assertRaises(self.trial.TrialError) as duplicate:
+            self.trial.read_runs(io.StringIO(jsonl(run_row(), run_row())), roster, DIGEST)
+        self.assertEqual(duplicate.exception.code, "duplicate_run")
+        with self.assertRaises(self.trial.TrialError) as revert:
+            self.trial.read_labels(io.StringIO(jsonl(
+                label_row(corroborated=False),
+                label_row(id="ticket-02", label="clean", corroborated=True),
+                label_row(id="ticket-03", label="unknown", corroborated=False),
+            )), roster)
+        self.assertEqual(revert.exception.code, "uncorroborated")
+        with self.assertRaises(self.trial.TrialError) as conflict:
+            self.trial.read_labels(io.StringIO(jsonl(
+                label_row(),
+                label_row(id="ticket-02", label="clean", corroborated=True),
+                label_row(id="ticket-03", label="unknown", corroborated=True),
+            )), roster)
+        self.assertEqual(conflict.exception.code, "contradictory_label")
+        self.assertFalse(self.trial.is_success("unrun"))
+        self.assertFalse(self.trial.is_success("flag"))
+
+
+def hex40(n):
+    return f"{n:040x}"
+
+
+def study_bundle(trial, catches=5, false_alerts=1, seconds=600, drop_private=False, zero_alerts=False):
+    roster_rows = []
+    case_rows = []
+    label_rows = []
+    run_rows = []
+    if zero_alerts:
+        catches = 0
+        false_alerts = 0
+    for n in range(1, 51):
+        ident = f"t{n:02d}"
+        roster_rows.append({
+            "id": ident,
+            "repo": f"r{n:02d}",
+            "base": hex40(n),
+            "head": hex40(n + 100),
+            "ticket": f"Synthetic ticket {n} needs a checked total.",
+        })
+        case_rows.append({
+            "id": ident,
+            "status": "ready",
+            "seconds": seconds,
+            "pairs": [{"input": "1 2", "expect": "3"}],
+        })
+        defect = n <= 25
+        label_rows.append({
+            "id": ident,
+            "label": "defect" if defect else "clean",
+            "corroborated": True,
+        })
+    roster = trial.read_roster(io.StringIO(jsonl(*roster_rows)))
+    cases = trial.read_cases(io.StringIO(jsonl(*case_rows)), roster)
+    labels = trial.read_labels(io.StringIO(jsonl(*label_rows)), roster)
+    digest = trial.freeze(cases)
+    for n in range(1, 51):
+        ident = f"t{n:02d}"
+        private = "pass"
+        if n <= catches:
+            private = "flag"
+        if n > 25 and n <= 25 + false_alerts:
+            private = "flag"
+        run_rows.append({"id": ident, "arm": "ci", "result": "pass", "digest": digest})
+        if not (drop_private and n == 50):
+            run_rows.append({"id": ident, "arm": "private", "result": private, "digest": digest})
+    runs = trial.read_runs(io.StringIO(jsonl(*run_rows)), roster, digest)
+    return roster, cases, labels, runs, digest
+
+
+class ScoreTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.trial = load_pr_trial()
+
+    def test_uos_t05_screen_meets_with_five_catches_and_one_alert(self):
+        report = self.trial.score(*study_bundle(self.trial))
+        self.assertEqual(report["screen"], "met")
+        self.assertEqual(report["catches"], 5)
+        self.assertEqual(report["catch_denominator"], 25)
+        self.assertEqual(report["false_alerts"], 1)
+        self.assertEqual(report["false_alert_denominator"], 25)
+        self.assertEqual(report["precision"], 5 / 6)
+        self.assertEqual(report["median_seconds"], 600)
+        self.assertEqual(report["p90_seconds"], 600)
+        self.assertIsNone(report["secrecy_effect"])
+        self.assertIsNone(report["decision"])
+        self.assertNotIn("projected_precision", report)
+
+    def test_uos_t05_miss_incomplete_and_null_precision(self):
+        missed_catches = self.trial.score(*study_bundle(self.trial, catches=4))
+        self.assertEqual(missed_catches["screen"], "missed")
+        missed_alerts = self.trial.score(*study_bundle(self.trial, false_alerts=2))
+        self.assertEqual(missed_alerts["screen"], "missed")
+        incomplete = self.trial.score(*study_bundle(self.trial, drop_private=True))
+        self.assertEqual(incomplete["screen"], "incomplete")
+        zero = self.trial.score(*study_bundle(self.trial, zero_alerts=True))
+        self.assertEqual(zero["catches"], 0)
+        self.assertEqual(zero["false_alerts"], 0)
+        self.assertIsNone(zero["precision"])
+        self.assertIsNone(zero["decision"])
+
+
+SECRET = "SECRET-MARKER-T06"
+
+
+def write_study(tmp, trial, **kwargs):
+    roster, cases, labels, runs, digest = study_bundle(trial, **kwargs)
+    paths = {
+        "roster": Path(tmp) / "roster.jsonl",
+        "cases": Path(tmp) / "cases.jsonl",
+        "labels": Path(tmp) / "labels.jsonl",
+        "runs": Path(tmp) / "runs.jsonl",
+        "freeze": Path(tmp) / "freeze.txt",
+    }
+    paths["roster"].write_text(jsonl(*roster))
+    paths["cases"].write_text(jsonl(*[
+        {**row, "pairs": [{"input": "1 2", "expect": SECRET}]} for row in cases
+    ]))
+    # Rebuild cases through the public reader after writing the marker into answers.
+    loaded = trial.read_cases(io.StringIO(paths["cases"].read_text()), roster)
+    digest = trial.freeze(loaded)
+    paths["freeze"].write_text(digest + "\n")
+    paths["labels"].write_text(jsonl(*labels))
+    paths["runs"].write_text(jsonl(*[{**row, "digest": digest} for row in runs]))
+    return paths, trial.score(roster, loaded, labels, [{**row, "digest": digest} for row in runs], digest)
+
+
+def run_cli(*args):
+    return subprocess.run(
+        [sys.executable, "-B", str(ROOT / "scripts" / "pr_trial.py"), *args],
+        capture_output=True, text=True, check=False,
+    )
+
+
+class CliScoreTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.trial = load_pr_trial()
+
+    def test_uos_t06_cli_reports_met_missed_and_incomplete(self):
+        for kwargs, screen in (({}, "met"), ({"catches": 4}, "missed"), ({"drop_private": True}, "incomplete")):
+            with tempfile.TemporaryDirectory() as tmp:
+                paths, expected = write_study(tmp, self.trial, **kwargs)
+                blind = run_cli("blind", str(paths["roster"]))
+                self.assertEqual(blind.returncode, 0, blind.stderr)
+                freeze_out = Path(tmp) / "freeze-cli.txt"
+                frozen = run_cli("freeze", str(paths["roster"]), str(paths["cases"]), "--out", str(freeze_out))
+                self.assertEqual(frozen.returncode, 0, frozen.stderr)
+                scored = run_cli(
+                    "score", str(paths["roster"]), str(paths["cases"]), str(paths["labels"]),
+                    str(paths["runs"]), "--freeze-file", str(paths["freeze"]),
+                )
+                self.assertEqual(scored.returncode, 0, scored.stderr)
+                report = json.loads(scored.stdout)
+                self.assertEqual(report["screen"], screen)
+                self.assertEqual(report["catches"], expected["catches"])
+                self.assertEqual(report["precision"], expected["precision"])
+                for stream in (blind.stdout, blind.stderr, frozen.stdout, frozen.stderr, scored.stdout, scored.stderr):
+                    self.assertNotIn(SECRET, stream)
+                    self.assertNotIn("Traceback", stream)
+                    self.assertNotIn(str(paths["cases"]), stream)
+
+    def test_uos_t06_cli_refuses_changed_cases_malformed_json_and_existing_freeze(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            paths, _expected = write_study(tmp, self.trial)
+            changed = Path(tmp) / "changed.jsonl"
+            rows = [json.loads(line) for line in paths["cases"].read_text().splitlines()]
+            rows[0]["pairs"][0]["expect"] = "changed"
+            changed.write_text(jsonl(*rows))
+            stale = run_cli(
+                "score", str(paths["roster"]), str(changed), str(paths["labels"]),
+                str(paths["runs"]), "--freeze-file", str(paths["freeze"]),
+            )
+            self.assertEqual(stale.returncode, 2)
+            self.assertNotIn("Traceback", stale.stderr)
+            bad = Path(tmp) / "bad.jsonl"
+            bad.write_text("{not json\n")
+            malformed = run_cli("blind", str(bad))
+            self.assertEqual(malformed.returncode, 2)
+            self.assertNotIn("Traceback", malformed.stderr)
+            existing = run_cli("freeze", str(paths["roster"]), str(paths["cases"]), "--out", str(paths["freeze"]))
+            self.assertEqual(existing.returncode, 2)
+            self.assertEqual(paths["freeze"].read_text().count("\n"), 1)
+            self.assertNotIn(SECRET, existing.stdout + existing.stderr)
+            source = (ROOT / "scripts" / "pr_trial.py").read_text()
+            self.assertNotIn("labels.jsonl", source)
+
+
+EVAL = "11" * 32
+
+
+def paired_row(**overrides):
+    row = {
+        "id": "pair-01",
+        "seed": 1,
+        "model": "synth-model",
+        "budget": 100,
+        "evaluator": EVAL,
+        "arm": "visible",
+        "result": "pass",
+    }
+    row.update(overrides)
+    return row
+
+
+class PairedTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.trial = load_pr_trial()
+
+    def test_uos_t07_five_pairs_cover_each_outcome(self):
+        rows = []
+        outcomes = (
+            ("p1", "pass", "pass"),
+            ("p2", "flag", "flag"),
+            ("p3", "pass", "flag"),
+            ("p4", "flag", "pass"),
+            ("p5", "unrun", "pass"),
+        )
+        for ident, visible, withheld in outcomes:
+            rows.append(paired_row(id=ident, arm="visible", result=visible))
+            rows.append(paired_row(id=ident, arm="withheld", result=withheld))
+        report = self.trial.paired(self.trial.read_paired(io.StringIO(jsonl(*rows))))
+        self.assertEqual(report["both_pass"], 1)
+        self.assertEqual(report["both_fail"], 1)
+        self.assertEqual(report["visible_only"], 1)
+        self.assertEqual(report["withheld_only"], 1)
+        self.assertEqual(report["incomplete"], 1)
+        self.assertIsNone(report["secrecy_effect"])
+        historical = self.trial.score(*study_bundle(self.trial))
+        self.assertIsNone(historical["secrecy_effect"])
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "paired.jsonl"
+            path.write_text(jsonl(*rows))
+            result = run_cli("paired", str(path))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout)["visible_only"], 1)
+        source = (ROOT / "scripts" / "pr_trial.py").read_text()
+        self.assertNotIn("openai", source)
+        self.assertNotIn("anthropic", source)
+
+    def test_uos_t07_mismatched_budget_and_duplicate_arms_do_not_compare(self):
+        mismatched = self.trial.read_paired(io.StringIO(jsonl(
+            paired_row(id="p1", arm="visible", budget=100),
+            paired_row(id="p1", arm="withheld", budget=200),
+        )))
+        report = self.trial.paired(mismatched)
+        self.assertEqual(report["incomplete"], 1)
+        self.assertEqual(report["both_pass"], 0)
+        with self.assertRaises(self.trial.TrialError) as duplicate:
+            self.trial.read_paired(io.StringIO(jsonl(
+                paired_row(arm="visible"),
+                paired_row(arm="visible"),
+            )))
+        self.assertEqual(duplicate.exception.code, "duplicate_arm")
+        missing = self.trial.paired(self.trial.read_paired(io.StringIO(jsonl(
+            paired_row(id="p9", arm="visible"),
+        ))))
+        self.assertEqual(missing["incomplete"], 1)
+
+
+class RehearsalTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.trial = load_pr_trial()
+        cls.doc = (ROOT / "docs" / "PR_TRIAL.md").read_text()
+
+    def test_uos_t08_rehearses_fifty_synthetic_ids_and_documented_flags(self):
+        self.assertIn("python3 -B scripts/pr_trial.py blind ROSTER", self.doc)
+        self.assertIn("python3 -B scripts/pr_trial.py freeze ROSTER CASES --out FREEZE", self.doc)
+        self.assertIn("python3 -B scripts/pr_trial.py score ROSTER CASES LABELS RUNS --freeze-file FREEZE", self.doc)
+        self.assertIn("python3 -B scripts/pr_trial.py paired PAIRED", self.doc)
+        self.assertIn("synthetic", self.doc.lower())
+        self.assertIn("no permission to start P0", self.doc)
+        with tempfile.TemporaryDirectory() as tmp:
+            paths, expected = write_study(tmp, self.trial)
+            ids = [json.loads(line)["id"] for line in paths["roster"].read_text().splitlines()]
+            self.assertEqual(len(ids), 50)
+            self.assertEqual(len(set(ids)), 50)
+            self.assertEqual(run_cli("blind", str(paths["roster"])).returncode, 0)
+            freeze_out = Path(tmp) / "freeze-cli.txt"
+            self.assertEqual(run_cli("freeze", str(paths["roster"]), str(paths["cases"]),
+                                     "--out", str(freeze_out)).returncode, 0)
+            scored = run_cli("score", str(paths["roster"]), str(paths["cases"]), str(paths["labels"]),
+                             str(paths["runs"]), "--freeze-file", str(paths["freeze"]))
+            self.assertEqual(json.loads(scored.stdout)["screen"], "met")
+            missed_dir = Path(tmp) / "missed"
+            missed_dir.mkdir()
+            missed_paths, _ = write_study(missed_dir, self.trial, catches=4)
+            missed = run_cli("score", str(missed_paths["roster"]), str(missed_paths["cases"]),
+                             str(missed_paths["labels"]), str(missed_paths["runs"]),
+                             "--freeze-file", str(missed_paths["freeze"]))
+            self.assertEqual(json.loads(missed.stdout)["screen"], "missed")
+            incomplete_dir = Path(tmp) / "incomplete"
+            incomplete_dir.mkdir()
+            incomplete_paths, _ = write_study(incomplete_dir, self.trial, drop_private=True)
+            incomplete = run_cli("score", str(incomplete_paths["roster"]), str(incomplete_paths["cases"]),
+                                 str(incomplete_paths["labels"]), str(incomplete_paths["runs"]),
+                                 "--freeze-file", str(incomplete_paths["freeze"]))
+            self.assertEqual(json.loads(incomplete.stdout)["screen"], "incomplete")
+            paired_path = Path(tmp) / "paired.jsonl"
+            paired_path.write_text(jsonl(
+                paired_row(id="p1", arm="visible"),
+                paired_row(id="p1", arm="withheld"),
+            ))
+            self.assertEqual(run_cli("paired", str(paired_path)).returncode, 0)
+            self.assertEqual(expected["screen"], "met")
+
+    def test_uos_t08_declined_cases_and_changed_freeze_break_scoring(self):
+        roster = self.trial.read_roster(io.StringIO(roster_text(
+            roster_row(),
+            roster_row(id="ticket-02", repo="repo-beta", base=REV_C, head=REV_D,
+                       ticket="Include refunds in the sales total."),
+        )))
+        cases = self.trial.read_cases(io.StringIO(case_text(
+            case_row(),
+            case_row(id="ticket-02", status="cannot_author", seconds=11, pairs=[]),
+        )), roster)
+        self.assertEqual(cases[1]["status"], "cannot_author")
+        self.assertEqual(sum(row["seconds"] for row in cases), 23)
+        with tempfile.TemporaryDirectory() as tmp:
+            paths, _ = write_study(tmp, self.trial)
+            rows = [json.loads(line) for line in paths["cases"].read_text().splitlines()]
+            rows[0]["pairs"][0]["expect"] = "changed-after-freeze"
+            paths["cases"].write_text(jsonl(*rows))
+            scored = run_cli("score", str(paths["roster"]), str(paths["cases"]), str(paths["labels"]),
+                             str(paths["runs"]), "--freeze-file", str(paths["freeze"]))
+            self.assertEqual(scored.returncode, 2)
+            self.assertIn("stale_digest", scored.stderr)
+            self.assertNotIn("Traceback", scored.stderr)
