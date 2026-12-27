@@ -84,6 +84,12 @@ struct Specialist {
     builders: Vec<String>,
     rank: u16,
     enabled: bool,
+    #[serde(default)]
+    trials: u32,
+    #[serde(default)]
+    accepted: u32,
+    #[serde(default, rename = "costMicros")]
+    cost_micros: Option<u32>,
 }
 
 pub(super) fn select(home: &Home, roles: &mut Value, build: &Value) -> Result<String, String> {
@@ -93,7 +99,20 @@ pub(super) fn select(home: &Home, roles: &mut Value, build: &Value) -> Result<St
     if candidates.len() > 64 {
         return Err("invalid_specialists".into());
     }
-    candidates.sort_by_key(|c| (c.rank, c.name.clone()));
+    if candidates.iter().any(|c| c.accepted > c.trials) {
+        return Err("invalid_specialist_history".into());
+    }
+    // Within an owner's priority band prefer the smoothed acceptance rate,
+    // breaking ties by quoted price. A deployment pins this frozen roster.
+    candidates.sort_by_key(|c| {
+        let score = 10000 * (u64::from(c.accepted) + 1) / (u64::from(c.trials) + 2);
+        (
+            c.rank,
+            std::cmp::Reverse(score),
+            c.cost_micros.unwrap_or(u32::MAX),
+            c.name.clone(),
+        )
+    });
     let mut used: BTreeSet<String> = roles
         .as_object()
         .ok_or("invalid_roles")?
@@ -167,6 +186,23 @@ mod tests {
         crate::state::write_private(&config, &json!(roster).to_string()).unwrap();
         select(&home, &mut roles, &json!("go")).unwrap();
         assert_eq!(roles, json!({"reviewer":"first","secondReviewer":"second"}));
+        for i in [3, 4] {
+            roster[i]["rank"] = json!(1);
+            roster[i]["trials"] = json!(10);
+        }
+        roster[3]["accepted"] = json!(7);
+        roster[4]["accepted"] = json!(8);
+        crate::state::write_private(&config, &json!(roster).to_string()).unwrap();
+        roles = json!({"reviewer":"auto","secondReviewer":"auto"});
+        select(&home, &mut roles, &json!("go")).unwrap();
+        assert_eq!(roles["reviewer"], "second");
+        roster[3]["accepted"] = json!(8);
+        roster[3]["costMicros"] = json!(100);
+        roster[4]["costMicros"] = json!(200);
+        crate::state::write_private(&config, &json!(roster).to_string()).unwrap();
+        roles = json!({"reviewer":"auto","secondReviewer":"auto"});
+        select(&home, &mut roles, &json!("go")).unwrap();
+        assert_eq!(roles["reviewer"], "first");
         roles["secondReviewer"] = json!("auto");
         roster.pop();
         crate::state::write_private(&config, &json!(roster).to_string()).unwrap();

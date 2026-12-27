@@ -13,6 +13,7 @@ For a task-specific check, run `python3 -B -m examples.factory.onboard repair --
 
 Commands run from a reviewed checkout. Local trials use temporary state and are optional on a prepared device. A direct `useless do` runs in the operator’s scope. Keep the original enrollment and job name for status, recovery and artifacts.
 
+- [Create an application](#create-an-application-from-a-requirement), [preview an objective](#preview-and-cancel-an-objective), [choose storage](#choose-a-service-database) or [move a verified application](#move-a-verified-application).
 - [Run a stateful service](#run-a-stateful-service) or [monitor and recover a program](#monitor-and-recover-a-program).
 - [Run a factory program](#run-a-factory-program) or [check and advance a release](#check-and-advance-a-release).
 - [Verify your first job](#verify-your-first-job) or [generate a tested worker](#generate-a-tested-worker).
@@ -968,3 +969,137 @@ Docker, gVisor and Kata runs also check for active non-loopback interfaces and I
 > Check for two clean non-root runs, no visible Docker socket and clear cleanup. The maintainer trial also checks an environment sentinel.
 
 > Stop on any unexpected access or unavailable backend. Keep native fallback disabled. These checks cover specific properties and provide no tenant isolation guarantee.
+
+## Create an application from a requirement
+
+Ask for an inventory counter, a title page, a deduplicating worker or a scheduled sum. A provisioning agent can prepare a matching project and tests under a preapproved rule. For custom features use a pinned repository with a builder or supplied edits.
+
+### Match the approved requirement
+
+On the device, a provisioning agent uses an [intake rule](FACTORY_APPLICATIONS.md#approve-intake) for the named application. The example assumes the testing program named `inventory` and a device-approved local source. A paired caller can skip this step for an existing program.
+
+```sh
+printf '%s' '{"objective":"Build an inventory counter API","environment":"testing"}' |
+  python3 -B -m examples.factory.provision inventory --home "${DEVICE_HOME:?Set DEVICE_HOME}"
+```
+
+### Preview the work
+
+As the paired caller, check the environment and boundary. The client supplies the matching starter implementation and the device runs independent tests. A preview submits no work.
+
+```sh
+printf '%s' '{"objective":"Build an inventory counter API","environment":"testing","isolation":"container","starter":true,"deploy":true}' |
+  python3 -B -m examples.factory.application plan inventory
+```
+
+### Submit the approved request
+
+Use the returned program digest as `PROGRAM_PIN`. Request delivery only if authorized. A resident agent can send the matching file proposal in `factory.objective` and follow `factory.progress`. Use the same caller to [start the service](#run-a-stateful-service) after successful delivery.
+
+```sh
+python3 -B -c 'import json,os; print(json.dumps(dict(objective="Build an inventory counter API",environment="testing",isolation="container",starter=True,deploy=True,name="inventory-first",program_sha256=os.environ["PROGRAM_PIN"])))' |
+  python3 -B -m examples.factory.application create inventory --wait 300
+```
+
+> Check for completed work, successful tests, signed changes and clear cleanup. Inspect the release before starting the application.
+
+> Stop if the request does not fit the approved contract or if the environment, digest or isolation changed. Never invent a new approval.
+
+## Preview and cancel an objective
+
+Inspect the work, cost estimate and affected applications before dispatch. An authorized caller can stop an unfinished objective and its children.
+
+### Ask for a plan
+
+Send the proposed objective to `factory.negotiate` with the approved program as target. The result lists workflow steps, dependencies, consumers and resource estimates. Supply any required files before dispatch.
+
+```sh
+printf '%s' '{"goal":"Correct negative refunds","isolation":"container","constraints":{"memory_mib":512,"max_cost_micros":2000000}}' |
+  python3 -B -m examples.factory.program plan refunds
+```
+
+### Wait for an event
+
+After [submitting the approved operation](#run-a-factory-program), use its original name. The authenticated request waits up to twenty seconds. A pending event keeps the operation alive. Reconnect to the same name for the next event.
+
+```sh
+python3 -B -m examples.factory.program watch refund-check --wait 20
+```
+
+### Cancel only on instruction
+
+For cancellation send `factory.cancel` with the objective name and text `objective`. The device requests cleanup and blocks pending publication. A completed release needs its own [checked rollback](#check-and-advance-a-release).
+
+```sh
+python3 -B -m examples.factory.program cancel refund-check --wait 30
+```
+
+> Check for terminal status cancelled, clear child cleanup and an unchanged release. An accepted cancellation request can still be pending.
+
+> Stop on an unpriced request with a cost ceiling, a changed plan or an unknown result. Read the original operation before deciding what to do next.
+
+## Choose a service database
+
+Use SQLite on a local device or a team database running PostgreSQL or MySQL. The service contract stays the same for callers.
+
+### Select a storage profile
+
+The provisioning agent installs a [private database profile](FACTORY_APPLICATIONS.md#choose-storage) and references it in the approved service. Omit storage for SQLite. This example configures a testing namespace on PostgreSQL.
+
+```json
+{"storage":{"backend":"postgresql","profile":"team","namespace":"inventory-test"}}
+```
+
+### Confirm the selected backend
+
+A resident agent calls `factory.negotiate` for the program. Inspect `service.storage` and `storage_ready`. A connection check cannot prove write access. Use the first authorized service operation to check the transaction.
+
+```sh
+python3 -B -m examples.factory.onboard storage --program inventory --isolation container
+```
+
+### Verify a saved record
+
+After [starting the service](#run-a-stateful-service), send a permitted write once and read the record back with a fresh operation name. An authorized provisioning agent can run the same disposable service exercise against both database engines using a local worker image.
+
+```sh
+python3 -B scripts/database_smoke.py --image "${IMAGE:?Set IMAGE}"
+```
+
+> Check the expected backend, restored values and a single update after a repeated operation. Verify a signed backup and its restore drill before moving data.
+
+> Stop when the profile is unavailable. Never supply database credentials in a prompt, worker input or agent call. Changing profiles does not copy records.
+
+## Move a verified application
+
+Transfer signed changes between two devices that already approve the same source and workflow. A provisioning agent controls the transfer, and the destination repeats verification.
+
+### Export a checked release
+
+Use the source device's local operator scope. The package can include private code and records. Choose a new private output path. Include a slot only after [checking the signed backup](#verify-a-service-backup).
+
+```sh
+useless --home "${SOURCE_HOME:?Set SOURCE_HOME}" application export inventory inventory.package --slot 1
+```
+
+### Check the destination
+
+Transfer the package through an authorized private channel. Verify the sender key and package digest independently. The target needs a matching approved program, an empty release and an unused state slot with restore permission.
+
+```sh
+umask 077
+useless --home "${TARGET_HOME:?Set TARGET_HOME}" application import inventory inventory.package \
+  --trust "${SENDER_KEY:?Set SENDER_KEY}" --sha256 "${PACKAGE_DIGEST:?Set PACKAGE_DIGEST}" --slot 2 > handoff.json
+```
+
+### Repeat the acceptance checks
+
+Submit the returned proposal on the target with `factory.objective` in the same local scope. Delivery requires separate authorization. Check the new evidence before using `service-restore` with the returned slot and digest on a stopped service. Start it and verify a known record. The [local two-device exercise](../scripts/agent_smoke.py) uses disposable homes.
+
+```sh
+python3 -B scripts/agent_smoke.py --image "${IMAGE:?Set IMAGE}"
+```
+
+> Check the signature, program and source identities, independent tests, stopped restore and confirmed readback.
+
+> Stop on any mismatch. A package cannot grant execution authority, carry database credentials or replace target policy.

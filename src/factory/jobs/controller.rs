@@ -4,6 +4,10 @@ mod automation;
 mod budget;
 mod canary;
 mod incidents;
+mod lifecycle;
+mod plan;
+mod portable;
+pub use portable::Package;
 mod service;
 use super::*;
 use crate::factory::Isolation;
@@ -37,6 +41,7 @@ struct Chain {
 #[serde(deny_unknown_fields)]
 struct Maintenance {
     kind: String,
+    slot: Option<u8>,
     #[serde(default)]
     run: Option<Probe>,
     #[serde(default)]
@@ -49,6 +54,8 @@ struct Maintenance {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct Program {
+    #[serde(default = "development")]
+    environment: String,
     pipelines: Vec<String>,
     isolation: Isolation,
     #[serde(default)]
@@ -74,13 +81,19 @@ struct Program {
     approved_history: BTreeMap<String, Vec<String>>,
 }
 
+fn development() -> String {
+    "development".into()
+}
 impl Program {
     fn load(home: &Home, name: &str) -> Result<(Self, String), String> {
         name_of(Some(name))?;
         let raw = workflow::device_file(home, &format!("factory/programs/{name}.json"), 65536)?;
         let p: Self = serde_json::from_slice(&raw).map_err(|_| "invalid_program")?;
         let members = p.pipelines.iter().collect::<BTreeSet<_>>();
-        if p.reconcile_upstream && !p.continuous
+        if !matches!(
+            p.environment.as_str(),
+            "development" | "testing" | "staging" | "production"
+        ) || p.reconcile_upstream && !p.continuous
             || p.service.as_ref().is_some_and(|s| !s.valid(&p))
             || p.repair.as_ref().is_some_and(|v| {
                 p.probe_seconds.is_none()
@@ -128,6 +141,19 @@ impl Program {
             || p.maintenance.is_empty() != p.interval_seconds.is_none()
             || p.maintenance.len() > 12
             || p.maintenance.iter().any(|m| {
+                if m.kind == "recovery" {
+                    return !p
+                        .service
+                        .as_ref()
+                        .is_some_and(|spec| spec.valid_slot(m.slot))
+                        || m.deploy
+                        || !m.goal.is_empty()
+                        || !m.files.is_empty()
+                        || m.run.is_some();
+                }
+                if m.slot.is_some() {
+                    return true;
+                }
                 if m.kind == "prune" {
                     return p.limits.snapshot_retention_days.is_none()
                         || m.deploy
@@ -181,6 +207,8 @@ impl Program {
 #[derive(Serialize, Deserialize, Default)]
 #[serde(deny_unknown_fields)]
 struct RequestData {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    constraints: Option<plan::Constraints>,
     program: String,
     program_sha256: Option<String>,
     isolation: Option<Isolation>,
@@ -231,7 +259,11 @@ impl RequestData {
                 return Err("invalid_objective".into());
             }
         } else {
-            if !self.goal.is_empty() || self.deploy || !self.files.is_empty() {
+            if self.constraints.is_some()
+                || !self.goal.is_empty()
+                || self.deploy
+                || !self.files.is_empty()
+            {
                 return Err("invalid_rollout".into());
             }
             match self.op.as_deref() {
@@ -457,6 +489,10 @@ pub(super) fn negotiate(
     if let Err(e) = p.limits.check(home) {
         blocked.push(e);
     }
+    let lifecycle = lifecycle::state(dir, name)?;
+    if lifecycle != "enabled" {
+        blocked.push("application_inactive".into());
+    }
     let mut operation_blocked = blocked.clone();
     if p.health.is_empty() {
         operation_blocked.push("health_policy_required".into());
@@ -530,7 +566,19 @@ pub(super) fn negotiate(
         blocked.push("program_unavailable".into());
         operation_blocked.push("program_unavailable".into());
     }
-    let service_control_ready = p.service.is_some()
+    let storage_ready = if let Some(spec) = &p.service {
+        match spec.storage_check(home) {
+            Ok(()) => true,
+            Err(_) => {
+                operation_blocked.push("service_database_unavailable".into());
+                false
+            }
+        }
+    } else {
+        true
+    };
+    let service_control_ready = storage_ready
+        && p.service.is_some()
         && id.is_some()
         && ["factory.progress", "factory.rollout"]
             .iter()
@@ -548,10 +596,10 @@ pub(super) fn negotiate(
         operation_blocked.push("runtime_unavailable".into());
     }
     Ok(
-        json!({"status":runtime["status"],"backend":runtime["backend"],"program":name,"program_sha256":id,"ready":blocked.is_empty(),"blocked":blocked,"isolation":p.isolation,"pipelines":requirements,
+        json!({"status":runtime["status"],"backend":runtime["backend"],"program":name,"environment":p.environment,"lifecycle":lifecycle,"program_sha256":id,"ready":blocked.is_empty(),"blocked":blocked,"isolation":p.isolation,"pipelines":requirements,
         "rollout_ready":operation_blocked.is_empty(),"rollout_blocked":operation_blocked,
         "delivery":!p.health.is_empty() && guard(home,bundle,"factory.rollout").is_ok(),
-        "service_control_ready":service_control_ready,"service":p.service.as_ref().map(service::Service::summary),"automatic_repair":p.repair.is_some(),"limits":p.limits,"canary":p.canary,"continuous":p.continuous,"reconcile_upstream":p.reconcile_upstream,"approved_history":p.approved_history,"maintenance":p.maintenance.iter().map(|m|&m.kind).collect::<Vec<_>>(),"probe_seconds":p.probe_seconds,
+        "storage_ready":storage_ready,"service_control_ready":service_control_ready,"service":p.service.as_ref().map(service::Service::summary),"automatic_repair":p.repair.is_some(),"limits":p.limits,"canary":p.canary,"continuous":p.continuous,"reconcile_upstream":p.reconcile_upstream,"approved_history":p.approved_history,"maintenance":p.maintenance.iter().map(|m|&m.kind).collect::<Vec<_>>(),"probe_seconds":p.probe_seconds,
         "resources":{"cpu":c.cpu_count,"ram_mib":c.ram_kb/1024,"free_mib":c.disk_free_bytes/(1024*1024),"parallel_jobs":c.parallel_jobs,"queue_capacity":c.queue_capacity}}),
     )
 }
@@ -564,6 +612,7 @@ fn public(v: &Value) -> Value {
         "action",
         "status",
         "stage",
+        "environment",
         "submitted_ms",
         "finished_ms",
         "retries",
@@ -596,8 +645,17 @@ struct Operation<'a> {
 }
 impl Operation<'_> {
     fn checkpoint(&self) -> Result<(), String> {
+        if self
+            .path
+            .with_extension("cancel")
+            .try_exists()
+            .map_err(error)?
+        {
+            return Err("cancelled".into());
+        }
         let action = self.state["action"].as_str().ok_or("invalid_action")?;
         guard(self.home, self.bundle, action)?;
+        lifecycle::admits(self.dir, &self.request.program, self.request.op.as_deref())?;
         // Stopping and inspecting a service launch no workers. Keep these
         // available under resource pressure, with all authority checks intact.
         if !matches!(
@@ -643,6 +701,7 @@ impl Operation<'_> {
     }
     fn child(&mut self, stage: &str, action: &str, data: Value) -> Result<Value, String> {
         self.checkpoint()?;
+        self.check_dependencies(stage)?;
         if action != "factory.replay" {
             guard(self.home, self.bundle, action)?;
         }
@@ -687,6 +746,8 @@ impl Operation<'_> {
         step["worker_ms"] = result["worker_ms"].clone();
         step["cache"] = result["build_cache"].clone();
         step["resumes"] = result["resume_count"].clone();
+        step["estimated_cost_micros"] = result["estimated_cost_micros"].clone();
+        step["agent_calls"] = result["agent_calls"].clone();
         step["quality"] = result["quality"].clone();
         step["attempt"] = result["attempt"].clone();
         save(self.path, &self.state)?;
@@ -785,7 +846,13 @@ impl Operation<'_> {
                 .filter(|_| self.request.deploy || self.request.op.is_some())
             {
                 let (input, expect) = (c.input.clone(), c.expect.clone());
-                self.invoke(&format!("{label}-{k}"), set, &k, &input, Some(&expect))?;
+                self.invoke(
+                    &plan::health_stage(label, &k),
+                    set,
+                    &k,
+                    &input,
+                    Some(&expect),
+                )?;
             }
         }
         if self.program.service.is_some() && (self.request.deploy || self.request.op.is_some()) {
@@ -803,6 +870,17 @@ impl Operation<'_> {
         }
         Ok(())
     }
+    fn deployment_storage(&self) -> Result<(), String> {
+        if self.request.deploy {
+            if let Some(service) = &self.program.service {
+                service
+                    .storage_check(self.home)
+                    .map_err(|_| "service_database_unavailable")?;
+            }
+        }
+        Ok(())
+    }
+
     fn run(&mut self) -> Result<(), String> {
         self.checkpoint()?;
         let release = file(self.dir, "releases", &self.request.program)?;
@@ -904,6 +982,7 @@ impl Operation<'_> {
             } else {
                 None
             };
+            self.deployment_storage()?;
             self.reserve()?;
             let set = self.implement(&r["current"])?;
             if let Some((name, files)) = expected {
@@ -1010,7 +1089,13 @@ impl Operation<'_> {
                 Err(e) => return Err(e),
             }
         }
+        self.deployment_storage()?;
         self.checkpoint()?;
+        let _finish = lease(&self.path.with_extension("commit"))?.ok_or("factory_busy")?;
+        self.checkpoint()?;
+        if self.request.deploy {
+            self.check_dependencies("publish")?;
+        }
         let _lock = lease(&release.with_extension("lock"))?.ok_or("factory_busy")?;
         let live = read(&release)?;
         if generation(&live) != &self.state["base"] {
@@ -1063,6 +1148,9 @@ impl Operation<'_> {
             deadline.filter(|&t| t > at).map_or(next, |t| next.min(t))
         }));
         save(&release, &r)?;
+        if self.request.deploy {
+            self.state["timeline"]["publish"] = json!({"status":"completed","finished_ms":now()});
+        }
         self.state["release"] = r;
         if let Some(e) = failure {
             return Err(e);
@@ -1111,6 +1199,9 @@ fn rollback(r: &mut Value, set: Value) {
 
 fn project(v: &Value) -> Value {
     let mut summary = public(v);
+    if let Some(plan) = v.get("plan") {
+        summary["plan"] = plan.clone();
+    }
     if let Some(output) = v.get("output") {
         summary["output"] = output.clone();
     }
@@ -1140,20 +1231,33 @@ fn execute_saved(
         v = operation.state;
         outcome
     })();
+    let mut result = result;
+    let _terminal = lease(&path.with_extension("commit"))?.ok_or("factory_busy")?;
+    if path.with_extension("cancel").try_exists().map_err(error)? {
+        result = match plan::cancel_children(original, bundle, dir, &v) {
+            Ok(true) => Err("cancelled".into()),
+            Ok(false) => Err("job_running".into()),
+            Err(e) => Err(e),
+        };
+    }
     let retries = v["retries"].as_u64().unwrap_or_default();
     match result {
         Ok(()) => {
             v["status"] = json!("completed");
             v["reason"] = Value::Null;
         }
+        Err(e) if e == "cancelled" => {
+            v["status"] = json!("cancelled");
+            v["reason"] = Value::Null;
+        }
         Err(e)
-            if e == "job_running"
+            if matches!(e.as_str(), "job_running" | "service_commit_uncertain")
                 || (matches!(
                     e.as_str(),
                     "factory_busy" | "factory_queue_full" | "job_being_submitted"
                 ) && retries < 5) =>
         {
-            let wait = if e == "job_running" {
+            let wait = if matches!(e.as_str(), "job_running" | "service_commit_uncertain") {
                 5000
             } else {
                 v["retries"] = json!(retries + 1);
@@ -1201,6 +1305,11 @@ fn dispatch(
     let mut v = read(&path)?;
     if let Some(new) = initial {
         if v.is_null() {
+            lifecycle::admits(
+                dir,
+                new["program"].as_str().ok_or("invalid_program")?,
+                new["request"]["op"].as_str(),
+            )?;
             if records(dir, "pending")?.len() >= 16 {
                 return Err("factory_queue_full".into());
             }
@@ -1215,7 +1324,9 @@ fn dispatch(
         let _ = fs::remove_file(&marker);
         return Ok(project(&v));
     }
-    if v["next_ms"].as_u64().unwrap_or_default() > now() {
+    if v["next_ms"].as_u64().unwrap_or_default() > now()
+        && !path.with_extension("cancel").try_exists().map_err(error)?
+    {
         return Ok(project(&v));
     }
     let Some(lock) = lease(&path.with_extension("lock"))? else {
@@ -1269,8 +1380,17 @@ impl Context<'_> {
         if req.deploy || !p.integration.is_empty() {
             guard(home, self.bundle, "factory.rollout")?;
         }
+        let plan = if action == "factory.objective" && kind != Some("dependencies") {
+            let plan = plan::describe(home, &p, req.deploy)?;
+            if let Some(limits) = &req.constraints {
+                limits.check(&plan["estimate"])?;
+            }
+            plan
+        } else {
+            Value::Null
+        };
         let fingerprint = evidence::hash(json!([action, req, kind]).to_string().as_bytes());
-        let v = json!({"action":action,"name":name,"fingerprint":fingerprint,"request":req,"program":req.program,"maintenance":kind,"pin":pin,"policy":self.bundle.policy_hash,"status":"queued","submitted_ms":now(),"retries":0,"timeline":{}});
+        let v = json!({"plan":plan,"environment":p.environment,"action":action,"name":name,"fingerprint":fingerprint,"request":req,"program":req.program,"maintenance":kind,"pin":pin,"policy":self.bundle.policy_hash,"status":"queued","submitted_ms":now(),"retries":0,"timeline":{}});
         dispatch(
             self.home,
             self.bundle,
@@ -1282,6 +1402,12 @@ impl Context<'_> {
     }
 
     fn schedule(&self, name: &str, text: &str) -> Result<Value, String> {
+        if text.contains(':') {
+            return self.lifecycle(name, text);
+        }
+        if text == "start" {
+            lifecycle::admits(self.dir, name, None)?;
+        }
         if text == "prune" {
             return self.prune(name);
         }
@@ -1294,17 +1420,19 @@ impl Context<'_> {
                 let home = &p.isolation.scope(self.home);
                 if p.maintenance
                     .iter()
-                    .any(|task| !matches!(task.kind.as_str(), "invoke" | "prune"))
+                    .any(|task| !matches!(task.kind.as_str(), "invoke" | "prune" | "recovery"))
                 {
                     guard(home, self.bundle, "factory.objective")?;
                 }
-                if p.maintenance
-                    .iter()
-                    .any(|task| matches!(task.kind.as_str(), "invoke" | "prune") || task.deploy)
-                {
+                if p.maintenance.iter().any(|task| {
+                    matches!(task.kind.as_str(), "invoke" | "prune" | "recovery") || task.deploy
+                }) {
                     guard(home, self.bundle, "factory.rollout")?;
                 }
-                if p.maintenance.iter().any(|task| task.kind == "prune") {
+                if p.maintenance
+                    .iter()
+                    .any(|task| matches!(task.kind.as_str(), "prune" | "recovery"))
+                {
                     guard(home, self.bundle, "factory.artifacts")?;
                 }
                 guard(home, self.bundle, "factory.schedule")?;
@@ -1371,7 +1499,11 @@ impl Context<'_> {
                 v["last_success_ms"] = json!(now());
                 v["last_operation"] = Value::Null;
             } else {
-                let action = if let Some(run) = &task.run {
+                let action = if task.kind == "recovery" {
+                    req.op = Some("service-backup".into());
+                    req.backup = Some(service::Backup::schedule(task.slot.ok_or("invalid_slot")?));
+                    "factory.rollout"
+                } else if let Some(run) = &task.run {
                     req.op = Some("invoke".into());
                     req.pipeline = Some(p.pipelines[0].clone());
                     req.input = Some(run.input.clone());
@@ -1445,6 +1577,11 @@ pub(crate) fn supervise(home: &Home) {
             let Ok(dir) = crate::factory::directory(home) else {
                 return;
             };
+            if guard(home, &bundle, "factory.metrics").is_ok()
+                && dir.join("metric-history.json").is_file()
+            {
+                let _ = targets::sample(&dir, None);
+            }
             let ctx = Context {
                 home,
                 bundle: &bundle,
@@ -1460,7 +1597,9 @@ pub(crate) fn supervise(home: &Home) {
             }
             for section in ["schedules", "releases"] {
                 for name in records(&dir, section).unwrap_or_default() {
-                    if ctx.tick(section, &name).is_err() {
+                    if lifecycle::admits(&dir, &name, None).is_ok()
+                        && ctx.tick(section, &name).is_err()
+                    {
                         eprintln!("factory: timer state unavailable");
                     }
                 }
@@ -1468,6 +1607,8 @@ pub(crate) fn supervise(home: &Home) {
         });
     }
 }
+
+pub(super) use plan::cancel;
 
 pub(super) fn execute(
     home: &Home,
@@ -1480,6 +1621,7 @@ pub(super) fn execute(
     guard(home, bundle, action)?;
     for folder in [
         "memory",
+        "lifecycle",
         "operations",
         "schedules",
         "releases",
@@ -1505,7 +1647,12 @@ pub(super) fn execute(
     }
     let name = name_of(target)?;
     match action {
-        "factory.negotiate" => negotiate(home, bundle, dir, name),
+        "factory.negotiate" => plan::simulate(home, bundle, dir, name, text),
+        "factory.memory"
+            if serde_json::from_str::<Value>(text).is_ok_and(|v| v == json!({"program":true})) =>
+        {
+            lifecycle::knowledge(home, dir, name)
+        }
         "factory.memory" => {
             if workflow::load(home, name)?.0.requirements()["memory"] != true {
                 return Err("memory_disabled".into());
@@ -1518,6 +1665,10 @@ pub(super) fn execute(
             }
             remember(dir, name, json!({"note":text}))
         }
+        "factory.progress" if text == "documentation" => {
+            lifecycle::documentation(home, bundle, dir, name)
+        }
+        "factory.progress" if !text.is_empty() => plan::notification(home, bundle, dir, name, text),
         "factory.progress" => {
             let v = read(&file(dir, "operations", name)?)?;
             if v.is_null() {
@@ -1576,12 +1727,16 @@ pub(super) fn history(dir: &Path) -> Result<Value, String> {
     for name in records(dir, "budgets")? {
         budgets[&name] = budget::summary(read(&file(dir, "budgets", &name)?)?);
     }
+    let mut lifecycle = json!({});
+    for name in records(dir, "lifecycle")? {
+        lifecycle[&name] = read(&file(dir, "lifecycle", &name)?)?;
+    }
     let mut schedules = json!({});
     for name in records(dir, "schedules")? {
         schedules[&name] = read(&file(dir, "schedules", &name)?)?;
     }
     Ok(
-        json!({"budgets":budgets,"schedules":schedules,"operations":states,"trends":trends,"bottleneck":bottleneck,"releases":releases}),
+        json!({"lifecycle":lifecycle,"budgets":budgets,"schedules":schedules,"operations":states,"trends":trends,"bottleneck":bottleneck,"releases":releases}),
     )
 }
 

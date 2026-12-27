@@ -12,6 +12,7 @@ mod onboard;
 mod recipes;
 mod replay;
 pub(in crate::factory) mod snapshots;
+mod targets;
 pub(super) mod telemetry;
 mod workflow;
 use super::{error, managed, name_of, solve::Goal, step};
@@ -805,8 +806,11 @@ pub(super) fn execute(
         return workflow::discover(home, bundle);
     }
     if action == "factory.metrics" {
-        if target.is_some() || !text.is_empty() {
-            return Err("metrics_takes_no_arguments".into());
+        if target.is_some() {
+            return Err("metrics_takes_no_target".into());
+        }
+        if !text.is_empty() {
+            return targets::sample(dir, Some(text));
         }
         return metrics::extract(&root, dir);
     }
@@ -843,6 +847,12 @@ pub(super) fn execute(
         return Ok(job.report);
     }
     if action == "factory.cancel" {
+        if text == "objective" {
+            return controller::cancel(home, bundle, dir, name);
+        }
+        if !text.is_empty() {
+            return Err("invalid_cancel_scope".into());
+        }
         let mut job = Job::inspect(&path)?;
         job.cancel(home, bundle, dir)?;
         if job.active() {

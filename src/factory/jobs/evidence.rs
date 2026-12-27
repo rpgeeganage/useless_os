@@ -22,7 +22,7 @@ pub(super) fn hash(bytes: &[u8]) -> String {
     hex::encode(Sha256::digest(bytes))
 }
 
-fn key(home: &Home, create: bool) -> Result<SigningKey, String> {
+pub(super) fn key(home: &Home, create: bool) -> Result<SigningKey, String> {
     let relative = "factory/provenance.key";
     let path = paths::confined_join(&home.root, Path::new(relative))?;
     if create && !path.try_exists().map_err(error)? {

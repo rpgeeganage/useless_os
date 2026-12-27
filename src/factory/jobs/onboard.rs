@@ -42,7 +42,15 @@ pub(super) fn inspect(
     };
     let program_task = matches!(
         name,
-        "program" | "rollout" | "service" | "backup" | "maintenance"
+        "program"
+            | "rollout"
+            | "service"
+            | "backup"
+            | "maintenance"
+            | "application"
+            | "planning"
+            | "storage"
+            | "transfer"
     );
     if !program_task && opts.program.is_some() {
         return Err("inapplicable_onboarding_options".into());
@@ -99,6 +107,17 @@ pub(super) fn inspect(
         if matches!(name, "rollout" | "service") && opts.program.is_some() {
             check["ready"] = check["rollout_ready"].clone();
             check["blocked"] = check["rollout_blocked"].clone();
+        }
+        if name == "storage" && opts.program.is_some() {
+            check["ready"] = json!(check["service_control_ready"] == true);
+            check["blocked"] = if check["ready"] == true {
+                json!([])
+            } else {
+                json!(["service_database_unavailable"])
+            };
+        }
+        if matches!(name, "transfer" | "application") && opts.program.is_some() {
+            check["provisioning_required"] = json!(true);
         }
         if name == "backup" && opts.program.is_some() {
             let available = check["service_control_ready"] == true

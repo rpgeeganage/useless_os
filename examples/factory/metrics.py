@@ -10,6 +10,7 @@ from .submit import Device
 
 
 GAUGES = {
+    "objectives_finished", "objectives_accepted", "objectives_accepted_percent", "cost_per_accepted_change_micros",
     "jobs_terminal", "jobs_verified_clear", "jobs_verified_percent", "jobs_retried", "jobs_recovered",
     "jobs_cleanup_pending", "jobs_export_attention", "jobs_estimated_cost_micros", "jobs_priced_jobs",
     "jobs_unpriced_agent_jobs", "cache_hit", "cache_stored", "cache_bypassed",

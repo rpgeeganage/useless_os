@@ -32,7 +32,7 @@ python3 -B examples/factory/submit.py --preflight
 
 The first command works offline. The second reads the enrolled tool list, `sandbox.status` and `factory.discover` where available. Check `missing_actions` for that task, `blocked` for new jobs and each pipeline’s requirements. Exit two can signal a blocked runtime even when existing jobs can still be inspected. A connected runtime can still lack a compiler, model or endpoint. For a resident agent, read `task_skills` in `factory.discover` and ask `skill.read` for the installed recipe. The API and policy determine actual access.
 
-Follow the [how-tos](FACTORY_HOWTOS.md) for the task. A paired agent can poll, [diagnose a failure](../skills/factory-observability/SKILL.md) and [verify the signed result](../skills/verify-change/SKILL.md). Contact the owner only for missing trust, authority or input. An incident job cannot publish.
+For project intake, lifecycle commands, environments, PostgreSQL, MySQL, SQLite, recovery drills and application packages see the [agent application guide](FACTORY_APPLICATIONS.md). Follow the [how-tos](FACTORY_HOWTOS.md) for the task. A paired agent can poll, [diagnose a failure](../skills/factory-observability/SKILL.md) and [verify the signed result](../skills/verify-change/SKILL.md). Contact the owner only for missing trust, authority or input. An incident job cannot publish.
 
 ## Check one task
 

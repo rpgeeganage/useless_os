@@ -77,7 +77,7 @@ impl Context<'_> {
                     v["last_status"] = prev["status"].clone();
                     match prev["status"].as_str() {
                         Some("completed") => v["last_success_ms"] = prev["finished_ms"].clone(),
-                        Some("failed") => {
+                        Some("failed" | "cancelled") => {
                             return Err(prev["reason"]
                                 .as_str()
                                 .unwrap_or("operation_failed")

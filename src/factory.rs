@@ -2,6 +2,7 @@
 //! authority comes from device approvals, outside all caller workspaces.
 mod docker;
 mod jobs;
+pub use jobs::controller::Package;
 mod managed;
 mod openshell;
 
@@ -477,7 +478,7 @@ fn step(
             "requires_catalog_approval":"prebuilt workers","sandbox":"Call sandbox.status to check the device runtime and use its backend. Managed builds require a device-approved repository.",
             "project":{"repo":"https://github.com/owner/project","revision":"full commit ID","backend":managed::backend(home).ok(),"build":"python"},
             "workflows":"Use factory.discover for approved pipelines. Ask factory.execute for a verified change or factory.event for diagnosis. Collect signed evidence with factory.artifacts.",
-            "autonomous":{"factory.negotiate":"List programs or check one. Send its program_sha256 with factory.objective. Track factory.progress. Use factory.rollout for checks, invocations, service routes and authorized backup slots. Use factory.schedule for recurring work, factory.metrics for gauges and factory.memory for scoped decisions.","factory.onboard":"Target a task to check readiness. Request isolation in JSON text and repeat it unchanged on the job. Options are managed, container, gateway, gvisor and microvm.",
+            "autonomous":{"factory.negotiate":"List programs or simulate objective JSON for the selected target. Inspect plan, lifecycle, environment and storage_ready. Send its program_sha256 with factory.objective. Track factory.progress with optional wait_seconds text. Send factory.cancel with text objective to cancel the operation and its children. Use factory.rollout for checks, invocations, service routes and authorized backup slots. Use factory.schedule for recurring work, factory.metrics for gauges and factory.memory for scoped decisions.","factory.onboard":"Target a task to check readiness. Request isolation in JSON text and repeat it unchanged on the job. Options are managed, container, gateway, gvisor and microvm.",
             "factory.solve":"When generate_python is enabled, supply goal, unittest tests, expect and optional input. Returns checked Python source after up to two attempts.",
             "factory.prepare":"Inspect an approved repo and revision in the selected runtime. Read preparation on factory.status. Inspect prepare_options, adaptation and onboarding before requesting owner approval.",
             "factory.submit":"Supply a unique job target and JSON text with source (the project above), task, and optional expect. The device builds, tests, runs, and cleans up.",

@@ -30,6 +30,22 @@ pub(super) fn record(r: &mut Value, state: &Value, reason: Option<&str>, enabled
         );
         let mut incident = json!({"operation":name,"cause":reason,"detected_ms":now(),"recovery":r["health"],
             "status":if can_repair{"pending"}else if r["health"]=="rolled_back"{"restored"}else{"blocked"}});
+        let repeated = history.iter().filter(|e| e["cause"] == reason).count();
+        let stage = state["timeline"]
+            .as_object()
+            .into_iter()
+            .flat_map(|m| m.iter())
+            .find(|(_, s)| s["status"] == "failed")
+            .and_then(|(k, _)| k.split('-').next())
+            .filter(|k| {
+                matches!(
+                    *k,
+                    "verify" | "prepare" | "accept" | "probe" | "invoke" | "recovery" | "rollback"
+                )
+            });
+        incident["diagnosis"] = json!({"earlier_matches":repeated,"failed_stage":stage,
+            "traffic_samples":r["traffic"]["samples"],"traffic_failures":r["traffic"]["failed"],
+            "previous_components":r["previous"].as_object().map(|m|m.len())});
         if can_repair {
             incident["repair"] = json!(format!("repair-{}", &id[..28]));
             r["repair_used"] = json!(true);
@@ -84,21 +100,26 @@ impl Context<'_> {
         }
         let task = program.repair.ok_or("repair_disabled")?;
         let reason = incident["cause"].as_str().ok_or("missing_incident")?;
+        let prompt=format!("Verified program failure: {reason}. Diagnostics {}. Recheck the original health contract.",incident["diagnosis"]);
         let req = RequestData {
             program: name.to_owned(),
             program_sha256: Some(pin),
             isolation: Some(program.isolation),
-            goal: format!(
-                "{}\nVerified program failure: {reason}. Recheck the original health contract.",
-                task.goal
-            ),
+            goal: if task.goal.len() + prompt.len() < 4096 {
+                format!("{}\n{prompt}", task.goal)
+            } else {
+                format!(
+                    "{}\nVerified program failure: {reason}. Recheck the original health contract.",
+                    task.goal
+                )
+            },
             files: task.files,
             deploy: true,
             ..Default::default()
         };
         let id = incident["repair"].as_str().ok_or("missing_incident")?;
         let result = self.start("factory.objective", id, req, Some("repair"))?;
-        if result["status"] == "failed" {
+        if matches!(result["status"].as_str(), Some("failed" | "cancelled")) {
             let path = file(self.dir, "releases", name)?;
             let _guard = lease(&path.with_extension("lock"))?.ok_or("factory_busy")?;
             let mut live = read(&path)?;

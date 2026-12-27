@@ -177,6 +177,8 @@ python3 -B -m examples.factory.issue "${PIPELINE:?Set PIPELINE}" "${ISSUE:?Set I
 
 ## Export telemetry
 
+Job summaries and issue requests expose `outcome`. Exit 0 indicates completion, 1 indicates failure or cancellation, and 2 means further inspection is needed. After a pending or timed-out result, read the original job before requesting publication.
+
 For individual jobs use [factory-observability](../skills/factory-observability/SKILL.md) and `python3 -B examples/factory/submit.py "${JOB:?Set JOB}" --summary`. The command returns a lifecycle snapshot and exits successfully on a successful read. Check `status`, `verification`, `verified` and `cleanup` in its JSON before declaring success.
 
 Optionally place `{"url":"https://collector.example.org/v1/logs","authenticated":true}` in `factory/telemetry.json` and a bearer token in `factory/telemetry.token`. The same endpoint restrictions apply. A finished execution attempts one [OTLP/HTTP JSON](https://opentelemetry.io/docs/specs/otlp/) log export with an opaque correlation ID, lifecycle fields, durations and available artifact, workflow and policy digests. No caller name, job name, code, signal, prompt, output or raw error is exported. Keep digests private if they identify sensitive work.

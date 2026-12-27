@@ -48,6 +48,41 @@ pub(super) fn snapshot<'a>(
         }
     }
     gauges["operations_window"] = json!(operations.len());
+    // Use the same population for both denominators. Failed attempts count
+    // toward cost. A missing price must never make a change look cheaper.
+    let mut cost = 0u64;
+    let mut unpriced = false;
+    let mut delivered = 0u64;
+    let mut finished = 0u64;
+    for v in operations
+        .iter()
+        .filter(|v| v["action"] == "factory.objective" && !v["finished_ms"].is_null())
+    {
+        finished += 1;
+        if v["status"] == "completed"
+            && v["stage"] != "already-installed"
+            && v["changes"].as_object().is_some_and(|m| !m.is_empty())
+        {
+            delivered += 1;
+        }
+        for step in v["timeline"]
+            .as_object()
+            .into_iter()
+            .flat_map(|m| m.values())
+        {
+            unpriced |= step["agent_calls"].as_u64().unwrap_or(0) > 0
+                && step["estimated_cost_micros"].is_null();
+            cost = cost.saturating_add(step["estimated_cost_micros"].as_u64().unwrap_or(0));
+        }
+    }
+    gauges["objectives_finished"] = json!(finished);
+    gauges["objectives_accepted"] = json!(delivered);
+    if let Some(rate) = (100 * delivered).checked_div(finished) {
+        gauges["objectives_accepted_percent"] = json!(rate);
+    }
+    if let Some(unit) = cost.checked_div(delivered).filter(|_| !unpriced) {
+        gauges["cost_per_accepted_change_micros"] = json!(unit);
+    }
     for outcome in ["hit", "stored", "bypassed"] {
         gauges[format!("cache_{outcome}")] =
             json!(jobs.iter().filter(|v| v["build_cache"] == outcome).count());
@@ -114,7 +149,7 @@ pub(super) fn overview(history: &Value) -> Vec<Value> {
     let operations = history["operations"]
         .as_array()
         .map_or(&[][..], Vec::as_slice);
-    let keys = ["releases", "schedules", "budgets"]
+    let keys = ["releases", "schedules", "budgets", "lifecycle"]
         .iter()
         .flat_map(|&key| {
             history[key]
@@ -150,7 +185,10 @@ pub(super) fn overview(history: &Value) -> Vec<Value> {
         let last = ops.next().unwrap_or(&Value::Null);
         let blocked = [s,r].into_iter().find(|v| v["blocked"] == true);
         let action = &blocked.unwrap_or(last)["next_action"];
-        json!({"program":name,"health":r["health"],"percent":r["percent"],"checked_ms":r["checked_ms"],
+        let app=&history["lifecycle"][name];
+        json!({"program":name,"lifecycle":app["state"],"environment":last.get("environment").unwrap_or(&app["environment"]),
+            "storage":service["service"]["storage"],"restore_drill":backup["service"]["backup"]["restore_drill"],
+            "health":r["health"],"percent":r["percent"],"checked_ms":r["checked_ms"],
             "probe_blocked":r["blocked"]==true,"schedule_blocked":s["blocked"]==true,
             "schedule_kind":s["last_kind"], "schedule_status":s["last_status"],
             "backup_operation":backup["service"]["backup_action"], "backup_ms":backup["finished_ms"],
@@ -251,6 +289,21 @@ pub(crate) fn prometheus(snapshot: &Value) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn cost_includes_failed_work_and_omits_unknown_prices() {
+        let mut rows = vec![
+            json!({"action":"factory.objective","finished_ms":1,"changes":{"app":"job"},"status":"completed","timeline":{"verify":{"estimated_cost_micros":120}}}),
+            json!({"action":"factory.objective","finished_ms":1,"status":"failed","timeline":{"verify":{"estimated_cost_micros":30,"agent_calls":1}}}),
+        ];
+        let metrics = snapshot(&[], &rows, std::iter::empty());
+        assert_eq!(metrics["gauges"]["cost_per_accepted_change_micros"], 150);
+        assert_eq!(metrics["gauges"]["objectives_accepted_percent"], 50);
+        rows[1]["timeline"]["verify"]["estimated_cost_micros"] = Value::Null;
+        assert!(snapshot(&[], &rows, std::iter::empty())["gauges"]
+            ["cost_per_accepted_change_micros"]
+            .is_null());
+    }
+
     #[test]
     fn program_gauges_mask_names_and_private_details() {
         let h = json!({"schedules":{"secret":{"blocked":true}},"releases":{"secret":{"incidents":[{"status":"repaired","operation":"secret"}],"traffic":{"samples":3,"failed":1}}},

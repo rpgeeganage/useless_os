@@ -13,7 +13,7 @@ from continuity_smoke import put
 from language_smoke import ROOT, arguments, setup, stage, web_service
 
 sys.path.insert(0, str(ROOT))
-from examples.factory import scaffold
+from examples.factory import scaffold, provision
 
 
 def load(path):
@@ -59,6 +59,17 @@ def exercise(root, options, kind):
     assert call("onboard","templates",{"isolation":"container"})["ready"]
     report = call("prepare", "inspect", {"repo": "local:demo", "revision": rev, "isolation": "container"})
     assert report["status"] == "completed", report
+    if kind == "worker":
+        code, checks, _, _, _ = scaffold.example(kind, "adopted")
+        rule = {"environment":"staging","isolation":"container","editable":["worker.py"],
+                "checks":checks,"source":dict(repo="local:demo",revision=rev,archive_sha256=digest,build="python")}
+        provision.install(factory, {"intake/adopted.json":provision.encode(rule)})
+        adopted = provision.intake(provision.Local(factory.parent, options.binary),factory,"adopted",
+                                   {"objective":"Deduplicate records","environment":"staging"})
+        assert adopted["ready"], adopted
+        receipt = call("objective","adopt",{"program":"adopted","goal":"Deduplicate records","files":{"adopted":{"worker.py":code}}})
+        assert receipt["status"] == "completed", receipt
+        print("Pinned repository intake and activation passed", flush=True)
     scaffold.draft(owner, "demo", report, digest, kind)
     if kind == "scheduled":
         path = owner / "templates/demo.json"
@@ -86,6 +97,12 @@ def exercise(root, options, kind):
     if kind != "scheduled":
         return
     state = factory / "installed/operator"
+    discovery = subprocess.check_output([sys.executable, "-B", "-m", "examples.factory.maintenance", "updates",
+        "--home",str(factory.parent), "--binary", str(options.binary), "--test-program", "demo"],
+        input="sample==1.0\n", text=True, cwd=ROOT)
+    advice = json.loads(discovery)
+    assert advice["compatible"] and advice["updates"][0]["to"] == "sample==2.0", advice
+    print("Discovered the approved update and verified compatibility without activation",flush=True)
     timer = state / "schedules/demo.json"
     active = state / "releases/demo.json"
     call("schedule", "demo", "start")

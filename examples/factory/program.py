@@ -1,11 +1,12 @@
 """Run or reconnect to one approved program through the paired agent API."""
 import argparse
+import http.client
 import json
 import re
 import sys
 import time
 
-from .submit import Device, ISOLATION
+from .submit import Device, ISOLATION, completion
 
 
 def request(device, name, body, isolation, timeout):
@@ -23,6 +24,8 @@ def request(device, name, body, isolation, timeout):
     if (not ready or not digest or not re.fullmatch("[0-9a-f]{64}", digest)
             or body.get("program_sha256", digest) != digest or body.get("isolation", isolation) != isolation):
         raise ValueError("program blocked or changed")
+    if body.get("deploy") and info.get("storage_ready") is False:
+        raise ValueError("service database unavailable")
     if (body.get("deploy") or "op" in body) and not info.get("delivery"):
         raise ValueError("delivery unavailable")
     if body.get("op") in ("request", "service-start", "service-stop", "service-status") and not info.get("service"):
@@ -44,19 +47,21 @@ def wait(device, name, result, timeout, program=None):
     while True:
         if result is None:
             result = device.call("factory.progress", target=name)
-        if result.get("name") != name or (program and program != result.get("program")):
+        if not isinstance(result, dict) or result.get("name") != name or (program and program != result.get("program")):
             raise RuntimeError("unexpected operation")
-        if result["status"] in ("failed", "completed") or time.monotonic() >= deadline:
+        if result.get("status") in ("failed", "completed", "cancelled"):
             return result
-        if result["status"] not in ("waiting", "queued", "running"):
+        if result.get("status") not in ("waiting", "queued", "running", "cancellation_requested"):
             raise RuntimeError("unknown operation state")
+        if time.monotonic() >= deadline:
+            return result
         time.sleep(1)
         result = None
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("history","list", "check", "submit", "progress", "schedule", "memory"))
+    parser.add_argument("command", choices=("documentation", "knowledge", "watch", "plan", "history","list", "check", "submit", "progress", "cancel", "schedule", "memory"))
     parser.add_argument("target", nargs="?")
     parser.add_argument("--isolation", choices=ISOLATION)
     parser.add_argument("--schedule", choices=("start", "stop", "status", "prune"), default="status")
@@ -66,26 +71,50 @@ def main():
         parser.error("a target is required")
     if args.command == "submit" and not args.isolation:
         parser.error("repeat the approved isolation")
+    if args.wait < 0:
+        parser.error("wait must be nonnegative")
     device = Device.from_env()
-    if args.command == "submit":
+    if args.command == "documentation":
+        result=device.call("factory.progress",target=args.target,text="documentation")
+        if result.get("operation")!=args.target or not result.get("markdown"):
+            raise RuntimeError("verified documentation unavailable")
+    elif args.command == "knowledge":
+        result=device.call("factory.memory",target=args.target,text='{"program":true}')
+    elif args.command == "watch":
+        result=device.call("factory.progress",target=args.target,text=json.dumps({"wait_seconds":min(args.wait,20)}))
+        if result.get("name")!=args.target or result.get("event") not in ("completed","failed","cancelled","pending","intervention"):
+            raise RuntimeError("unexpected notification")
+    elif args.command == "plan":
+        result=device.call("factory.negotiate",target=args.target,text=json.dumps(json.load(sys.stdin)))
+        if result.get("simulation") is not True:
+            raise RuntimeError("planning unavailable")
+    elif args.command == "submit":
         result = request(device, args.target, json.load(sys.stdin), args.isolation, args.wait)
     elif args.command == "history":
         result = device.call("factory.progress")
     elif args.command == "progress":
         result = wait(device, args.target, None, args.wait)
+    elif args.command == "cancel":
+        result = wait(device, args.target, device.call("factory.cancel", target=args.target, text="objective"), args.wait)
     elif args.command == "schedule":
         result = device.call("factory.schedule", target=args.target, text=args.schedule)
     elif args.command == "memory":
         result = device.call("factory.memory", target=args.target)
     else:
         result = device.call("factory.negotiate", **({"target": args.target} if args.target else {}))
+    if args.command in ("submit", "progress", "cancel", "watch"):
+        outcome, code = completion(result, args.wait, operation=True)
+        print(json.dumps(dict(result, outcome=outcome), ensure_ascii=False))
+        return code
     print(json.dumps(result, ensure_ascii=False))
-    if isinstance(result, dict) and (result.get("status") == "failed" or result.get("ready") is False):
-        sys.exit(1)
+    return int(isinstance(result, dict) and (result.get("status") == "failed" or result.get("ready") is False))
 
 
 if __name__ == "__main__":
     try:
-        main()
-    except (ValueError, OSError, RuntimeError, KeyError, TypeError) as exc:
-        sys.exit(f"{type(exc).__name__}. Check the approved program. After an uncertain send, use progress with the same name.")
+        sys.exit(main())
+    except (ValueError, OSError, http.client.HTTPException, RuntimeError, KeyError, TypeError) as exc:
+        print(json.dumps({"outcome": "unknown", "error": type(exc).__name__,
+                          "next": "Check the approved program. After an uncertain send, use progress with the same name."}),
+              file=sys.stderr)
+        sys.exit(2)

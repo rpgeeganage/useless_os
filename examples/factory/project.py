@@ -41,8 +41,11 @@ def main():
     args = parser.parse_args()
     try:
         report = inspect(submit.Device.from_env(), args.name, json.load(sys.stdin), args.run)
-        print(json.dumps(report))
-        return 0 if passed(report) else 2
+        outcome, code = submit.completion(report, 420)
+        if code == 0 and not passed(report):
+            outcome, code = "verification_required", 2
+        print(json.dumps(dict(report, outcome=outcome)))
+        return code
     except pool.ERRORS as exc:
         print(json.dumps({"error": str(exc), "next": "check both original job names before retrying"}))
         return 2

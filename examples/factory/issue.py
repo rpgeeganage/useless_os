@@ -7,7 +7,17 @@ import re
 import subprocess
 import sys
 
-from .submit import Device, ISOLATION, onboard, preflight, run, verified_change
+from .submit import Device, ISOLATION, completion, onboard, preflight, run, verified_change
+
+
+class UnverifiedJob(RuntimeError):
+    def __init__(self, name, report, wait):
+        super().__init__(f"inspect factory.status for {name} before retrying")
+        outcome, self.code = completion(report, wait)
+        if self.code == 0:
+            outcome, self.code = "verification_required", 2
+        self.receipt = {"outcome": outcome, "job": name, "status": report.get("status"),
+                        "next": "inspect factory.status with the same name"}
 
 
 def issue_goal(issue, number):
@@ -106,10 +116,10 @@ def repair(device, pipeline, issue, number, *, repo=None, draft=False, wait=900,
     if isolation is not None:
         work["isolation"] = isolation
     report = run(device, name, work, wait)
+    if not verified_change(report):
+        raise UnverifiedJob(name, report, wait)
     if report.get("workflow_sha256") != config["workflow_sha256"]:
         raise RuntimeError("pipeline changed after discovery")
-    if not verified_change(report):
-        raise RuntimeError(f"inspect factory.status for {name} before retrying")
     patch = device.call("factory.artifacts", target=name, text="patch")
     digest = sha256(patch["patch"].encode()).hexdigest()
     manifest = device.call("factory.artifacts", target=name, text="manifest")
@@ -130,14 +140,19 @@ def main():
     parser.add_argument("--draft", action="store_true", help="authorize a review branch and draft PR")
     parser.add_argument("--wait", type=int, default=900)
     args = parser.parse_args()
+    if args.wait < 0:
+        parser.error("wait must be nonnegative")
     repo, number = args.issue
     try:
         result = repair(Device.from_env(), args.pipeline, None, number, repo=repo,
                         draft=args.draft, wait=args.wait, isolation=args.isolation)
-        print(json.dumps(result))
+        print(json.dumps(dict(result, outcome="completed")))
+    except UnverifiedJob as exc:
+        print(json.dumps(exc.receipt))
+        return exc.code
     except (OSError, http.client.HTTPException, subprocess.SubprocessError, KeyError, RuntimeError, ValueError) as exc:
-        print(str(exc), file=sys.stderr)
-        return 1
+        print(json.dumps({"outcome": "unknown", "error": str(exc)}), file=sys.stderr)
+        return 2
     return 0
 
 

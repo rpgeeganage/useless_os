@@ -184,6 +184,8 @@ def run(device, name, job, timeout):
         report = device.call("factory.status", target=name)
     deadline = time.monotonic() + timeout
     while True:
+        if not isinstance(report, dict) or report.get("name", name) != name:
+            raise RuntimeError("unexpected job or runtime")
         if job is not None and "isolation" in job:
             if (report.get("name") != name or report.get("isolation") != job["isolation"]
                     or report.get("backend") != gateway["backend"]):
@@ -223,6 +225,20 @@ def summary(report):
     return result
 
 
+def completion(report, timeout, *, operation=False):
+    """Classify work separately from HTTP success and never imply a resubmit."""
+    status = report.get("status")
+    if status in ("queued", "running", "waiting", "cancellation_requested"):
+        return ("pending" if timeout == 0 else "timed_out", 2)
+    if status not in ("completed", "failed", "cancelled"):
+        return "unknown", 2
+    if not operation and report.get("cleanup") != "clear":
+        return "cleanup_required", 2
+    if status == "completed" and report.get("verified") is False:
+        return "verification_failed", 1
+    return status, int(status != "completed")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("name", nargs="?", help="unique lowercase job name")
@@ -238,6 +254,8 @@ def main():
     action.add_argument("--resume", action="store_true", help="read an existing job without submitting")
     parser.add_argument("--wait", type=int, default=900, help="seconds to poll, zero returns immediately")
     args = parser.parse_args()
+    if args.wait < 0:
+        parser.error("wait must be nonnegative")
     inspect = args.discover or args.tasks is not None or args.preflight
     if inspect == (args.name is not None):
         parser.error("supply a job name unless using --discover, --preflight or --tasks")
@@ -258,10 +276,15 @@ def main():
         if args.discover:
             print(json.dumps(device.call("factory.discover")))
             return 0
-        if args.summary or args.evidence:
-            result = (summary(device.call("factory.status", target=args.name)) if args.summary
-                      else collect_evidence(device, args.name))
-            print(json.dumps(result))
+        if args.summary:
+            report = device.call("factory.status", target=args.name)
+            if not isinstance(report, dict) or report.get("name") != args.name:
+                raise RuntimeError("unexpected job")
+            outcome, code = completion(report, 0)
+            print(json.dumps(dict(summary(report), outcome=outcome)))
+            return code
+        if args.evidence:
+            print(json.dumps(collect_evidence(device, args.name)))
             return 0
         if args.artifact or args.publish is not None:
             method = "factory.artifacts" if args.artifact else "factory.publish"
@@ -277,13 +300,12 @@ def main():
         if inspect:
             print(json.dumps({"error": str(exc)}), file=sys.stderr)
             return 2
-        print(json.dumps({"name": args.name, "error": str(exc), "next": "check factory.status before retrying"}),
+        print(json.dumps({"name": args.name, "outcome": "unknown", "error": str(exc), "next": "check factory.status before retrying"}),
               file=sys.stderr)
         return 2
-    print(json.dumps(report))
-    if report.get("cleanup") != "clear" or report["status"] in ("queued", "running", "interrupted"):
-        return 2
-    return 0 if report["status"] == "completed" and report.get("verified") is not False else 1
+    outcome, code = completion(report, args.wait)
+    print(json.dumps(dict(report, outcome=outcome)))
+    return code
 
 
 if __name__ == "__main__":

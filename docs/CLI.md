@@ -26,6 +26,7 @@ useless [--home DIR] do ACTION [TARGET] [--text TEXT]
 | `sign` | Review first. This replaces the signature on the pinned inputs and prints `signed <hash>`. |
 | `boot` | Verify and install a generation. Look for `booted` or `recovered` and check the hash. A failure may stop boot. |
 | `status` | Show the installed bundle hash. Inspect `mind/recovery.json` for the boot decision. |
+| `application COMMAND` | A local provisioning agent can [export or import a signed application](FACTORY_HOWTOS.md#move-a-verified-application) with a pinned source and separate verification. |
 | `eval COMMAND` | [Local evaluation](ONLINE_EVAL.md) of real work. Use `eval enable` to opt in, `eval report --since 7d` to inspect outcomes and `eval disable` to stop collection. Manage separate [evaluator tokens](EVAL_API.md) with `eval grant NAME`, `eval grants` and `eval revoke NAME`. |
 | `self-model` | Same as `do self.read`, subject to policy. |
 | `llm-status` | Show the installed driver, model and hashes. See [readiness](LLM.md#readiness) for the live process. |
@@ -137,14 +138,14 @@ These tables describe the development policy's action names. The [bench list](PO
 | `agent.stop` | deployment name | — | Sends `SIGTERM` to the recorded runtime |
 | `agent.restart` | deployment name | — | Restarts the saved manifest |
 | `agent.remove` | deployment name | — | Stops and removes the deployment record |
-| `factory.metrics` | None | None | [Read caller gauges](FACTORY_HOWTOS.md#export-factory-metrics) without job identifiers or payloads |
-| `factory.negotiate` | Optional program | None | List approved programs or check readiness and identity |
-| `factory.objective` | Fresh operation | JSON with `program`, `program_sha256`, `goal`, optional `files` by pipeline and `deploy` | [Coordinate verified changes](FACTORY_AUTONOMY.md) |
-| `factory.progress` | Optional operation | None | Read a result or the current caller's history and releases |
-| `factory.memory` | Pipeline | Optional decision text | Add a decision or inspect the last eight records |
-| `factory.schedule` | Program | `start`, `stop` or `status` | Control approved maintenance |
+| `factory.metrics` | None | Optional [history and target JSON](FACTORY_APPLICATIONS.md#measure-outcomes) | [Read caller gauges](FACTORY_HOWTOS.md#export-factory-metrics) without job identifiers or payloads |
+| `factory.negotiate` | Optional program | Optional objective JSON | List approved programs, check readiness or simulate an objective |
+| `factory.objective` | Fresh operation | JSON with `program`, `program_sha256`, `goal`, optional `files` by pipeline, `constraints` and `deploy` | [Coordinate verified changes](FACTORY_AUTONOMY.md) |
+| `factory.progress` | Optional operation | Optional `documentation` or `{"wait_seconds":20}` | Read a result or the current caller's history and releases |
+| `factory.memory` | Pipeline or program | Optional decision text or `{"program":true}` for program history | Add a decision or inspect the last eight records |
+| `factory.schedule` | Program | `start`, `stop`, `prune`, `status` or [lifecycle command with pin](FACTORY_APPLICATIONS.md#start-with-the-agent-api) | Control approved maintenance and application availability |
 | `factory.rollout` | Fresh operation | JSON with `program` and `op` | Check, advance, roll back or invoke a release |
-| `factory.onboard` | [Task slug](../src/factory/tasks.json), default `first-run` | Optional JSON with `isolation`, `pipeline` or `event` | [Check task readiness](SOFTWARE_FACTORY.md#check-one-task) as the caller without submitting |
+| `factory.onboard` | [Task slug](../src/factory/tasks.json), default `first-run` | Optional JSON with `isolation`, `program`, `pipeline` or `event` | [Check task readiness](SOFTWARE_FACTORY.md#check-one-task) as the caller without submitting |
 | `factory.discover` | — | — | List [approved workflows](FACTORY_WORKFLOWS.md), requirements, writable paths, budgets and caller publication eligibility |
 | `factory.resume` | job name | — | Recheck a saved candidate when the interrupted job reports `resumable` |
 | `factory.execute` | job name | JSON with `pipeline`, `goal` and optional `files` and `renames` | Propose a change and run independent checks against a pinned project |
@@ -159,7 +160,7 @@ These tables describe the development policy's action names. The [bench list](PO
 | `factory.jobs` | — | — | List up to 32 recently updated jobs for this caller |
 | `factory.monitor` | — | — | Direct operator only. [Inspect activity](GUIDE.md#monitor-the-factory) across enrollments |
 | `factory.intervene` | ID from monitor | `cancel` or `cleanup` | Direct operator only. Request the operation offered for this job |
-| `factory.cancel` | job name | — | Request cancellation between stages or retry cleanup |
+| `factory.cancel` | Job or objective name | Empty for a job, `objective` for the group | Request cancellation between stages or retry cleanup |
 | `sandbox.status` | optional name | — | Check the selected Docker, gVisor, Kata or OpenShell runtime or a [managed build](SOFTWARE_FACTORY.md) |
 | `sandbox.create` | project name | — | Allocate a fresh sandbox under the device policy |
 | `factory.build` | project name | source JSON | Stage a pinned repository and build inside its sandbox |

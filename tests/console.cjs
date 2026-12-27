@@ -51,7 +51,7 @@ async function test() {
     fs.mkdirSync(ops);
     fs.writeFileSync(path.join(ops,"release.json"),JSON.stringify({
       program:"refunds",name:"release",status:"completed",submitted_ms:Date.now()-8000,
-      service:{status:"active",backup_action:"service-verify",backup:{sha256:"private-pin"}},finished_ms:Date.now()-6000,
+      service:{status:"active",storage:"postgresql",backup_action:"service-verify",backup:{sha256:"private-pin",restore_drill:"passed"}},finished_ms:Date.now()-6000,
       request:{goal:"private-objective"},output:"private-output",
       timeline:{"verify-refunds":{job:"demo-job",duration_ms:5000,status:"completed"}}
     }));
@@ -113,7 +113,7 @@ async function test() {
     assert.equal(await el("#factory-jobs li").count(),4);
     await el("#delivery-window summary").click();
     const health=await el("#delivery-window").innerText();
-    for (const text of ["Last service status active at","Maintenance paused","schedule changed","Traffic paused","Stable release serving all traffic","Last backup activity","repaired","0.004800"]) assert.ok(health.includes(text),health);
+    for (const text of ["PostgreSQL","Restore drill passed","Last service status active at","Maintenance paused","schedule changed","Traffic paused","Stable release serving all traffic","Last backup activity","repaired","0.004800"]) assert.ok(health.includes(text),health);
     assert.doesNotMatch(health,/private/);
     await el("#delivery-window summary").click();
     await el("#program-window summary").click();

@@ -1,0 +1,77 @@
+{
+  "checked": "2026-12-27",
+  "environment": "Disposable device homes on one local Docker host",
+  "scripted": true,
+  "independent_trials": 0,
+  "physical_trials": 0,
+  "external_writes": false,
+  "checks": [
+    {
+      "script": "scripts/agent_smoke.py",
+      "passed": [
+        "approved_counter_intake",
+        "dry_run",
+        "verified_delivery",
+        "wait_event",
+        "restart_reused_verified_child",
+        "verified_documentation",
+        "program_memory",
+        "native_target",
+        "scheduled_restore_drill",
+        "reject_wrong_digest",
+        "signed_transfer",
+        "independent_rebuild",
+        "readback_on_second_home",
+        "child_cancellation",
+        "unchanged_release",
+        "empty_sandbox_list",
+        "suspend_resume_retire"
+      ]
+    },
+    {
+      "script": "scripts/maturity_smoke.py",
+      "passed": [
+        "approved_repository_activation",
+        "four_starters",
+        "approved_wheel_discovery",
+        "compatibility_without_deployment",
+        "scheduled_upgrade",
+        "unavailable_update_blocked"
+      ]
+    },
+    {
+      "scripts": [
+        "scripts/service_smoke.py",
+        "scripts/database_smoke.py"
+      ],
+      "remote_only": ["missing_profile_blocks_delivery", "no_local_fallback", "credentials_excluded"],
+      "engines": [
+        "SQLite",
+        "PostgreSQL",
+        "MySQL"
+      ],
+      "passed": [
+        "resource_denial_preview",
+        "local_service_request",
+        "duplicate_post",
+        "receipt_after_interruption",
+        "record_restore",
+        "refuse_active_restore",
+        "reject_tampered_backup",
+        "measured_canary",
+        "timeout_rollback",
+        "timeout_pause",
+        "migration_rollback",
+        "schema_check",
+        "stop_under_pressure"
+      ]
+    }
+  ],
+  "excluded": [
+    "external database failover",
+    "independent operator",
+    "second physical host",
+    "physical Raspberry Pi",
+    "live OpenShell and microVM validation"
+  ]
+}

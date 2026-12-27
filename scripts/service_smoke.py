@@ -21,7 +21,7 @@ else:
 """
 
 
-def exercise(root, options):
+def exercise(root, options, backend="sqlite", database_url=None):
     cmd, factory = setup(root, options, "counter")
     tree = root / "sources"
     tree.mkdir()
@@ -54,6 +54,13 @@ def exercise(root, options):
     service={"routes":[{"method":method,"path":"/total","pipeline":"counter"} for method in ("GET","POST")],
              "health":{"request":read,"expect":{"total":0}},"migrations":[{"field":"total","default":0}]}
     config={"isolation":"container","pipelines":["counter"],"health":{"counter":probe},"service":service}
+    if database_url:
+        profiles=factory/"databases"
+        profiles.mkdir(mode=0o700)
+        profile=profiles/"team.url"
+        profile.touch(mode=0o600)
+        profile.write_text(database_url)
+        service["storage"]={"backend":backend,"namespace":"trial","profile":"team"}
     service.update(backupSlots=2,allowRestore=True,canaryTraffic=True)
     config.update(rollout=[50,100],probeSeconds=300,canary={"minSamples":2,"soakSeconds":0,
                   "timeoutSeconds":120,"onTimeout":"rollback","maxFailurePercent":0})
@@ -66,8 +73,32 @@ def exercise(root, options):
         return json.loads(subprocess.check_output([*cmd,"do",action,name,"--text",
                              json.dumps({"program":"counter",**body})],timeout=360))
 
+    preview=json.loads(subprocess.check_output([*cmd,"do","factory.negotiate","counter","--text",
+                        json.dumps({"goal":"Count events","deploy":True,"constraints":{"memory_mib":256}})]))
+    assert not preview["ready"] and "constraint_exceeded_memory_mib" in preview["blocked"],preview
+    assert preview["plan"]["steps"][-1]["id"]=="publish" and preview["simulation"]
+    assert preview["storage_ready"] and preview["service"]["storage"]==backend,preview
+    assert not list((factory/"installed/operator/operations").glob("*.json"))
+    if database_url:
+        # Check failure before a job, without exposing credentials or selecting SQLite.
+        inactive=profile.with_suffix(".inactive")
+        profile.rename(inactive)
+        try:
+            request={"goal":"Count events","files":{"counter":{"worker.py":WORKER}},"deploy":True}
+            denied=json.loads(subprocess.check_output([*cmd,"do","factory.negotiate","counter","--text",
+                                                       json.dumps(request)]))
+            assert not denied["ready"] and not denied["storage_ready"] and not denied["rollout_ready"]
+            assert "service_database_unavailable" in denied["blocked"],denied
+            failed=call("unavailable",**request)
+            assert failed["status"]=="failed" and failed["reason"]=="service_database_unavailable",failed
+            assert not failed["timeline"] and database_url not in json.dumps([denied,failed])
+        finally:
+            inactive.rename(profile)
+    initial=call("before","service-status")
+    assert initial["status"]=="completed" and initial["service"]["status"]=="stopped",initial
     launched=call("publish",goal="Count events",files={"counter":{"worker.py":WORKER}},deploy=True)
     assert launched["status"]=="completed",launched
+    assert all(launched["timeline"][step["id"]]["status"]=="completed" for step in launched["plan"]["steps"])
     saved=wheel.read_bytes()
     wheel.unlink()  # replay must use the dependency snapshot
     onboard=json.loads(subprocess.check_output([*cmd,"do","factory.onboard","service","--text",
@@ -75,6 +106,10 @@ def exercise(root, options):
     assert onboard["ready"] and onboard["service"]["migrations"]==1,onboard
     status=call("start","service-start")
     assert status["status"]=="completed" and status["service"]["applied_migrations"]==1,status
+    assert status["service"]["storage"]==backend
+    if database_url:
+        assert not (factory/"installed/operator/services/counter.sqlite").exists()
+        assert database_url not in json.dumps([preview,status])
     written=call("write","request",api=update)
     assert written["output"]=={"total":4}
     # Simulate interruption after the database commit, before the final journal
@@ -95,7 +130,7 @@ def exercise(root, options):
     created=call("capture","service-backup",backup=slot)
     assert created["status"]=="completed",created
     summary=created["service"]["backup"]
-    assert summary["records"]==1 and "orders" not in json.dumps(created)
+    assert summary["restore_drill"]=="passed" and summary["records"]==1 and "orders" not in json.dumps(created)
     pinned={**slot,"sha256":summary["sha256"]}
     assert call("verify","service-verify",backup=pinned)["service"]["backup"]==summary
     assert call("overwrite","service-backup",backup=slot)["reason"]=="backup_slot_changed"

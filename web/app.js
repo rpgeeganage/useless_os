@@ -1197,14 +1197,18 @@ function renderDelivery(rows = [], total = rows.length) {
       uiNode("span",(attention(r) ? "Attention · " : "")+(r.health ? "Health "+status : status),attention(r) ? "job-error" : ""));
     item.append(head);
     const statusLine = [
+      r.environment && readable(r.environment),
+      r.lifecycle && r.lifecycle!=="enabled" ? "Application "+readable(r.lifecycle) :
       r.decision==="paused" ? "Stable release serving all traffic" : r.percent!=null && (r.percent===100 ? "Full rollout" : r.percent+"% canary"),
+      ({sqlite:"SQLite",postgresql:"PostgreSQL",mysql:"MySQL"})[r.storage],
       r.service && "Last service status "+readable(r.service)+(r.service_observed_ms ? " at "+stamp(r.service_observed_ms) : ""),
       r.checked_ms && "Checked "+stamp(r.checked_ms)
     ].filter(Boolean);
     if (statusLine.length) item.append(uiNode("small",statusLine.join(" · ")));
     if (r.decision) item.append(uiNode("p","Traffic "+readable(r.decision)+" · "+r.samples+" sampled · "+r.failed+" failed including "+r.slow+" slow"));
     if (r.decision==="paused") item.append(uiNode("p","Sample deadline reached. Check traffic and roll back the candidate before retrying.","job-notice"));
-    if (r.backup_ms) item.append(uiNode("p","Last backup activity · "+readable(r.backup_operation || "backup")+" · "+stamp(r.backup_ms)));
+    if (r.backup_ms) item.append(uiNode("p","Last backup activity · "+readable(r.backup_operation || "backup")+" · "+stamp(r.backup_ms)+
+      (r.restore_drill==="passed" ? " · Restore drill passed" : "")));
     const timers=[r.schedule_blocked && "Maintenance paused",r.probe_blocked && "Probes paused",
       r.schedule_kind && readable(r.schedule_kind)+" · "+readable(r.schedule_status),
       r.schedule_enabled && "Maintenance enabled",r.schedule_success_ms && "Last success "+stamp(r.schedule_success_ms),

@@ -95,7 +95,7 @@ pub(super) struct Spec {
     #[serde(default)]
     pub share_build: bool,
     pub source: managed::Project,
-    editable: Vec<String>,
+    pub(super) editable: Vec<String>,
     #[serde(default)]
     context: Vec<String>,
     #[serde(default)]
@@ -601,6 +601,9 @@ impl Run<'_> {
         }
         self.calls += 1;
         self.job.report["agent_calls"] = json!(self.calls);
+        // Persist only the selected endpoint name and counts, never the prompt.
+        let count = self.job.report["specialists"][agent].as_u64().unwrap_or(0);
+        self.job.report["specialists"][agent] = json!(count + 1);
         if let Some(rate) = self.spec.cost_per_call_micros {
             self.job.report["estimated_cost_micros"] = json!(self.calls * u64::from(rate));
         }

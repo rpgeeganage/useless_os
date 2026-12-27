@@ -33,6 +33,7 @@ The work can stay next to the equipment and data. A client can disconnect and la
 | Run an approved program | [Program setup and delivery](FACTORY_AUTONOMY.md) | Give the computer one objective, verify a group and operate a canary. |
 | Extract monitoring data | [Factory metrics](FACTORY_OPERATIONS.md#extract-aggregate-metrics) | Read scoped JSON, scrape Prometheus or use a textfile. |
 | Coordinate factory work | [Factory operations](FACTORY_OPERATIONS.md) | Inspect source, restore approved wheels, measure coverage, schedule jobs and roll back workers. |
+| Operate an application | [Application lifecycle](FACTORY_APPLICATIONS.md) | Provision an approved project, simulate a change, choose storage, control delivery and verify recovery. |
 | Follow a complete task | [Factory how-tos](FACTORY_HOWTOS.md) | Run code, build offline, repair a project, check evidence, publish for review, recover or trace a job. |
 | Delegate one software job | [Resident and external requests](SOFTWARE_FACTORY.md#delegate-one-job) | Submit a goal with tests, Python code or an approved project. Check the result, cancel or reconnect. |
 | Monitor software jobs | [Factory console](GUIDE.md#monitor-the-factory) | Check the runtime, inspect timing and results, open dashboards or retry cleanup. |

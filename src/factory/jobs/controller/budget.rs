@@ -54,6 +54,31 @@ impl Limits {
         Ok(())
     }
 
+    pub(super) fn preview(
+        &self,
+        dir: &Path,
+        program: &str,
+        estimate: &Value,
+    ) -> Result<(), String> {
+        if self.daily_calls.is_none()
+            && self.daily_cost_micros.is_none()
+            && self.daily_objectives.is_none()
+        {
+            return Ok(());
+        }
+        let ledger = read(&file(dir, "budgets", program)?)?;
+        let day = now() / DAY;
+        let calls = estimate["calls"].as_u64().ok_or("invalid_budget")?;
+        let price = estimate["cost_micros"].as_u64();
+        if calls > 0 && price.is_none() && self.daily_cost_micros.is_some() {
+            return Err("unpriced_agent".into());
+        }
+        // Empty names are invalid for submitted work. This exercises the same
+        // reservation without modifying the ledger or reusing a previous debit.
+        self.debit(&ledger, day, "", calls, price.unwrap_or_default())
+            .map(|_| ())
+    }
+
     fn debit(
         &self,
         prior: &Value,
@@ -62,6 +87,15 @@ impl Limits {
         calls: u64,
         cost: u64,
     ) -> Result<Value, String> {
+        if prior["day"].as_u64().is_some_and(|v| v > day) {
+            return Err("clock_changed".into());
+        }
+        if prior["day"] == day
+            && prior["unpriced_calls"].as_u64().unwrap_or_default() > 0
+            && self.daily_cost_micros.is_some()
+        {
+            return Err("unpriced_agent".into());
+        }
         let mut ledger = if prior["day"] == day {
             prior.clone()
         } else {
@@ -92,12 +126,23 @@ impl Limits {
 
 impl Operation<'_> {
     pub(super) fn deadline(&self) -> Option<u64> {
-        self.program.limits.timeout_seconds.map(|n| {
-            self.state["submitted_ms"]
-                .as_u64()
-                .unwrap_or_default()
-                .saturating_add(1000 * n)
-        })
+        let caller = self
+            .request
+            .constraints
+            .as_ref()
+            .and_then(|v| v.max_seconds);
+        self.program
+            .limits
+            .timeout_seconds
+            .into_iter()
+            .chain(caller)
+            .min()
+            .map(|n| {
+                self.state["submitted_ms"]
+                    .as_u64()
+                    .unwrap_or_default()
+                    .saturating_add(n.saturating_mul(1000))
+            })
     }
     pub(super) fn reserve(&mut self) -> Result<(), String> {
         let limits = &self.program.limits;
@@ -125,15 +170,6 @@ impl Operation<'_> {
         let _guard = lease(&path.with_extension("lock"))?.ok_or("factory_busy")?;
         let prior = read(&path)?;
         let day = now() / DAY;
-        if prior["day"].as_u64().is_some_and(|v| v > day) {
-            return Err("clock_changed".into());
-        }
-        if prior["day"] == day
-            && prior["unpriced_calls"].as_u64().unwrap_or_default() > 0
-            && limits.daily_cost_micros.is_some()
-        {
-            return Err("unpriced_agent".into());
-        }
         let mut ledger = limits.debit(
             &prior,
             day,

@@ -33,6 +33,11 @@ enum Command {
         #[command(subcommand)]
         command: useless_os::eval::Command,
     },
+    /// Transfer a signed application between approved devices.
+    Application {
+        #[command(subcommand)]
+        command: useless_os::factory::Package,
+    },
     SelfModel,
     LlmStatus,
     LlmUpdate,
@@ -82,6 +87,9 @@ fn main() {
             Ok(()) => return,
             Err(err) => Err(useless_os::runtime::RuntimeError::Message(err.to_string())),
         },
+        Command::Application { command } => command
+            .run(&runtime)
+            .map_err(useless_os::runtime::RuntimeError::Message),
         Command::Status => runtime
             .current_bundle()
             .map(|bundle| format!("booted {}", bundle.bundle_hash)),

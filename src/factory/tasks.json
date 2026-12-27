@@ -180,5 +180,37 @@
     "inputs": "An approved inline Python runtime and permission for two test jobs.",
     "actions": ["sandbox.status", "sandbox.run", "factory.status"],
     "instruction": "Use two separate disposable jobs. Check non-root execution, absence of a visible Docker socket and a clean temporary directory. Confirm cleanup twice. Report the limited scope of the probe and stop on unexpected access."
+  },
+  "application": {
+    "title": "Create an application from a requirement",
+    "client": "software-factory",
+    "device": "operate-program",
+    "inputs": "An approved intake rule, product requirement, environment and isolation.",
+    "actions": ["factory.negotiate", "factory.prepare", "factory.objective", "factory.progress", "factory.status", "factory.artifacts"],
+    "instruction": "Have a provisioning agent apply the matching intake rule. Use an approved starter or a pinned source with independent checks. Preview the plan and submit the pinned objective once. Confirm signed results, cleanup and health."
+  },
+  "planning": {
+    "title": "Preview and cancel an objective",
+    "client": "software-factory",
+    "device": "operate-program",
+    "inputs": "An approved program, requested environment and resource limits.",
+    "actions": ["factory.negotiate", "factory.objective", "factory.progress", "factory.cancel"],
+    "instruction": "Simulate the proposed goal. Check dependencies, affected programs and estimates before admission. Wait for a terminal event. Cancel the whole objective only when requested and confirm cleanup."
+  },
+  "storage": {
+    "title": "Choose a service database",
+    "client": "software-factory",
+    "device": "operate-program",
+    "inputs": "A service with an approved SQLite, PostgreSQL or MySQL profile.",
+    "actions": ["factory.negotiate", "factory.rollout", "factory.progress"],
+    "instruction": "Inspect storage_ready and the service storage backend. Never send a database URL or credentials. Require the approved backend and use the service API. Verify a signed backup and its isolated restore drill."
+  },
+  "transfer": {
+    "title": "Move a verified application",
+    "client": "software-factory",
+    "device": "operate-program",
+    "inputs": "Provisioning access to two approved devices, the trusted sender key and independent package digest.",
+    "actions": ["factory.negotiate", "factory.artifacts", "factory.objective", "factory.rollout", "factory.progress"],
+    "instruction": "Use a provisioning agent for package export and verification. Rebuild against the destination policy and compare test evidence. Restore data only to a stopped compatible service with explicit approval. Check the readback."
   }
 }

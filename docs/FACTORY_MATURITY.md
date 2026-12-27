@@ -60,13 +60,13 @@ Use `factory.schedule` with `start`, `status` or `stop` under the approved calle
 
 Enable slots in the existing `service` object. Set `backupSlots` to a number from 1 to 8 and set `allowRestore` to true only when this program may replace its stored records. Both default to off. A configuration change requires renewed approval. The new contract must pass authorized service startup before handling requests.
 
-Use [backup verification](FACTORY_HOWTOS.md#verify-a-service-backup) under the original enrollment. Require `factory.rollout`, `factory.progress` and `factory.artifacts`, an advertised operation and `service_control_ready`. Keep `program_sha256` and isolation pinned. Each call has its own fresh operation name. Reconnect by that same name after a lost response.
+Each successful backup and verification now performs an isolated restore and compares every record. For an automatic drill use [scheduled recovery](FACTORY_APPLICATIONS.md#recovery-and-portability). Use [backup verification](FACTORY_HOWTOS.md#verify-a-service-backup) under the original enrollment. Require `factory.rollout`, `factory.progress` and `factory.artifacts`, an advertised operation and `service_control_ready`. Keep `program_sha256` and isolation pinned. Each call has its own fresh operation name. Reconnect by that same name after a lost response.
 
 | Operation | Input under `backup` | Effect |
 | --- | --- | --- |
 | `service-backup` | `slot`, plus the existing `sha256` for a replacement | Signs a consistent records snapshot after checking the installed schema |
 | `service-verify` | `slot` and preferably the independently saved `sha256` | Verifies the device signature, scope, program, slot and exact migration contract |
-| `service-restore` | `slot` and required `sha256` | Replaces records in one SQLite transaction only while stopped and explicitly enabled |
+| `service-restore` | `slot` and required `sha256` | Replaces records in one transaction on the selected database only while stopped and explicitly enabled |
 
 Example request body for an explicitly authorized recovery after a verified stop. Supply the saved digest through the paired client. Keep a second verified recovery point for the current records when available.
 

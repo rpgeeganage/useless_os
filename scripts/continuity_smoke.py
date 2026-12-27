@@ -81,6 +81,9 @@ def exercise(root, options):
     assert call("schedule","sample","start")["enabled"]
     call("schedule","sample","stop")
     put(program,{**config,"limits":{"dailyObjectives":0}})
+    preview=call("negotiate","sample",{"goal":"Update worker","deploy":True,"files":{"sample":{"worker.py":code}}})
+    assert not preview["ready"] and "program_budget_exhausted" in preview["blocked"],preview
+    assert not (directory/"budgets/sample.json").exists()
     refusal=release("refuse",{"worker.py":code})
     assert refusal["reason"]=="program_budget_exhausted" and not refusal["timeline"]
     put(program,{**config,"limits":{"maxMemoryMib":256}})

@@ -72,7 +72,7 @@ Maintenance uses a separate schedule. Inspect `blocked`, `reason`, `next_action`
 
 ## Run a stateful service
 
-This optional service lives behind the authenticated agent API. Its lifecycle and records persist in the device's caller-scoped SQLite database. Each request executes a signed worker in a fresh managed sandbox. No public port is opened. Use [local deployment](AGENT_DEPLOYMENT.md) for a separately approved long-running native process.
+This optional service lives behind the authenticated agent API. Store records, activation, migration history and transaction receipts in [SQLite, PostgreSQL or MySQL](FACTORY_APPLICATIONS.md#choose-storage). Each caller has its own scope. Each request executes a signed worker in a fresh managed sandbox. No public port is opened. Use [local deployment](AGENT_DEPLOYMENT.md) for a separately approved long-running native process.
 
 Add the following object to a program with a `counter` pipeline, standard health case and independent holdouts. The [local example](../scripts/service_smoke.py) includes a complete worker, pinned offline wheel, tests and a failed migration exercise.
 

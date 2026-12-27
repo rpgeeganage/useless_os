@@ -6,6 +6,8 @@
 
 The unit of delivery is an on-demand worker. An optional [stateful service](FACTORY_CONTINUITY.md#run-a-stateful-service) stores records and exposes typed routes through the agent API. Each invocation gets a fresh managed sandbox. A release is a caller-scoped selection of verified jobs. This does not install a public endpoint, publish a branch, merge a pull request or provision a host. For a separately approved long-running process see [agent deployment](AGENT_DEPLOYMENT.md).
 
+Use the [application guide](FACTORY_APPLICATIONS.md) for intake, environment selection, resource limits, cancellation, storage profiles, alerts and portability. The [planning how-to](FACTORY_HOWTOS.md#preview-and-cancel-an-objective) includes a safe preview and notification example.
+
 ## Start as an agent
 
 Pair once using [agent setup](AGENT_SETUP.md). A resident agent can read `operate-program` and call the same actions. Keep the same identity for all calls. On A2C put the operation name in `args.target` and serialize the request as a string in `args.text`.
@@ -33,7 +35,7 @@ python3 -B -m examples.factory.program progress repair-sales
 
 The client pins the digest and route returned by negotiation. To bind to an earlier decision, send that `program_sha256` in the body too. For `files_required` supply full replacements grouped by pipeline, for example `{"files":{"refunds":{"amounts.py":"def total(items):\n    return sum(items)\n"}}}` as part of the objective. The combined input limit is 16 KiB. Use a new operation name for each distinct request. Only add `"deploy":true` for authorized activation.
 
-A queued, running or waiting operation still needs polling. On a lost response call `factory.progress` with the original name. Verify each job under `changes` with `factory.status` and [collect its evidence](FACTORY_HOWTOS.md#inspect-the-signed-patch). Check the group outcome before using any one worker. A signed patch can exist even when a later dependency or integration check fails.
+A queued, running or waiting operation still needs a terminal result. Use `watch` for a bounded wait or `progress` to reconnect. The client exits 0 for completed work, 1 for a terminal failure or cancellation, and 2 when work is pending, the wait expired or the result is uncertain. Read `outcome` and the original device status. On a lost response call `factory.progress` with the original name. Verify each job under `changes` with `factory.status` and [collect its evidence](FACTORY_HOWTOS.md#inspect-the-signed-patch). Check the group outcome before using any one worker. A signed patch can exist even when a later dependency or integration check fails.
 
 ## Approve a program once
 

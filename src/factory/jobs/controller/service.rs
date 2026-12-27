@@ -1,9 +1,13 @@
-//! An authenticated program API. Useless OS owns routing and SQLite state.
+//! An authenticated program API. Useless OS owns routing and transactional state.
 //! Application bytes run only in the normal verified worker sandbox.
 mod backup;
+mod storage;
+#[cfg(feature = "team-storage")]
+mod team;
 use super::*;
 pub(super) use backup::Backup;
 use rusqlite::{params, Connection, OptionalExtension};
+use storage::{Storage, Store};
 
 #[derive(Deserialize, Serialize, Clone)]
 #[serde(deny_unknown_fields)]
@@ -37,6 +41,8 @@ struct Health {
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub(super) struct Service {
     #[serde(default)]
+    storage: Storage,
+    #[serde(default)]
     backup_slots: u8,
     #[serde(default)]
     allow_restore: bool,
@@ -54,6 +60,9 @@ struct Reply {
 }
 
 impl Service {
+    pub(super) fn valid_slot(&self, slot: Option<u8>) -> bool {
+        slot.is_some_and(|v| (1..=self.backup_slots).contains(&v))
+    }
     pub(super) fn summary(&self) -> Value {
         let mut ops = vec!["service-start", "service-status", "request", "service-stop"];
         if self.backup_slots > 0 {
@@ -62,13 +71,17 @@ impl Service {
         if self.allow_restore {
             ops.push("service-restore");
         }
-        json!({"routes":self.routes,"migrations":self.migrations.len(),"transport":"agent","operations":ops,
+        json!({"storage":self.storage.backend(),"routes":self.routes,"migrations":self.migrations.len(),"transport":"agent","operations":ops,
             "backup_slots":self.backup_slots,"canary_traffic":self.canary_traffic})
+    }
+    pub(super) fn storage_check(&self, home: &Home) -> Result<(), String> {
+        self.storage.check(home)
     }
     pub(super) fn valid(&self, p: &Program) -> bool {
         let mut fields = BTreeSet::new();
         let mut routes = BTreeSet::new();
-        !p.health.is_empty()
+        self.storage.valid()
+            && !p.health.is_empty()
             && self.backup_slots <= 8
             && (!self.allow_restore || self.backup_slots > 0)
             && (!self.canary_traffic || p.canary.is_some())
@@ -123,7 +136,7 @@ impl Service {
         }
         Ok(())
     }
-    fn migrate(&self, tx: &rusqlite::Transaction<'_>) -> Result<(), String> {
+    fn migrate(&self, tx: &Connection) -> Result<(), String> {
         let prior: Vec<String> = tx
             .prepare("SELECT definition FROM migrations ORDER BY id")
             .map_err(db)?
@@ -254,9 +267,9 @@ impl Operation<'_> {
         let name = format!("{}.sqlite", self.request.program);
         paths::confined_join(&dir, Path::new(&name))
     }
-    fn restore_receipt(&mut self, conn: &Connection) -> Result<bool, String> {
+    fn restore_receipt(&mut self, conn: &mut Store) -> Result<bool, String> {
         let name = self.state["name"].as_str().ok_or("invalid_operation")?;
-        let Some(receipt) = stored(conn, name, &self.state["fingerprint"])? else {
+        let Some(receipt) = conn.receipt(name, &self.state["fingerprint"])? else {
             return Ok(false);
         };
         self.state["service"] = receipt["service"].clone();
@@ -266,29 +279,29 @@ impl Operation<'_> {
     }
     pub(super) fn recover_service_write(&mut self) -> Result<bool, String> {
         let path = self.database()?;
-        if !path.try_exists().map_err(error)? {
+        if self
+            .program
+            .service
+            .as_ref()
+            .is_some_and(|spec| matches!(spec.storage, Storage::Sqlite))
+            && !path.try_exists().map_err(error)?
+        {
             return Ok(false);
         }
         let _guard = lease(&path.with_extension("lock"))?.ok_or("factory_busy")?;
-        let conn = Connection::open_with_flags(&path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
-            .map_err(db)?;
-        self.restore_receipt(&conn)
+        let mut tx = Store::open(self, &path)?;
+        self.restore_receipt(&mut tx)
     }
     pub(super) fn service(&mut self, r: &Value, op: &str) -> Result<(), String> {
         let key = self.request.program.clone();
         let path = self.database()?;
         let _guard = lease(&path.with_extension("lock"))?.ok_or("factory_busy")?;
-        if !path.try_exists().map_err(error)? {
-            let dir = path.parent().ok_or("invalid_service_path")?;
-            paths::open_write_new(dir, Path::new(&format!("{key}.sqlite"))).map_err(error)?;
-        }
-        let mut conn = Connection::open(&path).map_err(db)?;
-        init(&conn)?;
+        let mut tx = Store::open(self, &path)?;
         let name = self.state["name"]
             .as_str()
             .ok_or("invalid_operation")?
             .to_string();
-        if self.restore_receipt(&conn)? {
+        if self.restore_receipt(&mut tx)? {
             if self.state["service"]["candidate"] == true
                 && self.sample_service(r, &Ok(String::new())).is_err()
             {
@@ -296,32 +309,9 @@ impl Operation<'_> {
             }
             return Ok(());
         }
-        // Receipts bridge an interruption between the SQLite commit and
-        // the terminal operation journal. Drop only receipts already journaled.
-        let mut finished = vec![];
-        {
-            let mut stmt = conn
-                .prepare("SELECT name FROM receipts ORDER BY rowid LIMIT 32")
-                .map_err(db)?;
-            for item in stmt.query_map([], |r| r.get::<_, String>(0)).map_err(db)? {
-                let op = item.map_err(db)?;
-                if !read(&file(self.dir, "operations", &op)?)?["finished_ms"].is_null() {
-                    finished.push(op);
-                }
-            }
-        }
-        for op in finished {
-            conn.execute("DELETE FROM receipts WHERE name=?1", [op])
-                .map_err(db)?;
-        }
+        tx.prune(self.dir)?;
         let mut output = Value::Null;
-        let tx = conn.transaction().map_err(db)?;
-        let enabled: Option<(String, String)> = tx
-            .query_row("SELECT pin,policy FROM service WHERE id=1", [], |row| {
-                Ok((row.get(0)?, row.get(1)?))
-            })
-            .optional()
-            .map_err(db)?;
+        let enabled = tx.active()?;
         let pin = self.state["pin"]
             .as_str()
             .ok_or("invalid_program")?
@@ -329,12 +319,14 @@ impl Operation<'_> {
         let active = enabled
             .as_ref()
             .is_some_and(|(p, b)| p == &pin && b == &self.bundle.policy_hash);
-        let healthy = r["health"] != "failed" && !r["current"].is_null();
+        let healthy = lifecycle::state(self.dir, &key)? == "enabled"
+            && r["health"] != "failed"
+            && !r["current"].is_null();
         let mut backup = None;
         let mut selected = &r["current"];
         let phase = match op {
             "service-backup" | "service-verify" | "service-restore" => {
-                backup = Some(self.archive(&tx, op, enabled.is_some())?);
+                backup = Some(self.archive(&mut tx, op, enabled.is_some())?);
                 if enabled.is_none() {
                     "stopped"
                 } else if active && healthy {
@@ -344,8 +336,7 @@ impl Operation<'_> {
                 }
             }
             "service-stop" => {
-                tx.execute("DELETE FROM service WHERE id=1", [])
-                    .map_err(db)?;
+                tx.activate(None)?;
                 "stopped"
             }
             "service-status" => {
@@ -361,17 +352,9 @@ impl Operation<'_> {
                 if !healthy || !r["candidate"].is_null() {
                     return Err("stable_release_required".into());
                 }
-                self.program
-                    .service
-                    .as_ref()
-                    .ok_or("service_disabled")?
-                    .migrate(&tx)?;
+                tx.migrate(self.program.service.as_ref().ok_or("service_disabled")?)?;
                 self.probes(&r["current"], "service-start")?;
-                tx.execute(
-                    "INSERT OR REPLACE INTO service(id,pin,policy) VALUES(1,?1,?2)",
-                    params![pin, &self.bundle.policy_hash],
-                )
-                .map_err(db)?;
+                tx.activate(Some((&pin, &self.bundle.policy_hash)))?;
                 "active"
             }
             "request" => {
@@ -380,12 +363,7 @@ impl Operation<'_> {
                 }
                 let spec = self.program.service.as_ref().ok_or("service_disabled")?;
                 let req = self.request.api.clone().ok_or("missing_api_request")?;
-                let prior: Option<String> = tx
-                    .query_row("SELECT data FROM records WHERE key=?1", [&req.key], |row| {
-                        row.get(0)
-                    })
-                    .optional()
-                    .map_err(db)?;
+                let prior = tx.get(&req.key)?;
                 let state = match prior {
                     Some(s) => serde_json::from_str(&s).map_err(|_| "invalid_service_state")?,
                     None => spec.defaults(),
@@ -405,11 +383,7 @@ impl Operation<'_> {
                 let result = reply?;
                 if req.method == "POST" {
                     let next = result.state.ok_or("missing_service_state")?;
-                    tx.execute(
-                        "INSERT OR REPLACE INTO records(key,data) VALUES(?1,?2)",
-                        params![req.key, next.to_string()],
-                    )
-                    .map_err(db)?;
+                    tx.put(&req.key, &next)?;
                 }
                 output = result.response;
                 "active"
@@ -422,10 +396,9 @@ impl Operation<'_> {
         if generation(&read(&path)?) != generation(r) {
             return Err("release_changed".into());
         }
-        let count: i64 = tx
-            .query_row("SELECT count(*) FROM migrations", [], |row| row.get(0))
-            .map_err(db)?;
-        let mut service = json!({"status":phase,"applied_migrations":count,"transport":"agent"});
+        let count = tx.count()?;
+        let mut service = json!({"status":phase,"applied_migrations":count,"transport":"agent",
+            "storage":self.program.service.as_ref().ok_or("service_disabled")?.storage.backend()});
         if let Some(info) = backup {
             service["backup"] = info;
             service["backup_action"] = json!(op);
@@ -434,16 +407,13 @@ impl Operation<'_> {
             service["candidate"] = json!(selected == &r["candidate"]);
         }
         let receipt = json!({"service":service,"output":output,"changes":selected});
-        tx.execute(
-            "INSERT INTO receipts(name,fingerprint,result) VALUES(?1,?2,?3)",
-            params![
-                name,
-                self.state["fingerprint"].as_str(),
-                receipt.to_string()
-            ],
-        )
-        .map_err(db)?;
-        tx.commit().map_err(db)?;
+        tx.finish(
+            &name,
+            self.state["fingerprint"]
+                .as_str()
+                .ok_or("invalid_operation")?,
+            &receipt,
+        )?;
         self.state["service"] = service;
         self.state["output"] = output;
         self.state["changes"] = selected.clone();

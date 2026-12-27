@@ -5,7 +5,7 @@ import http.client
 import json
 import sys
 
-from .submit import Device, ISOLATION, run
+from .submit import Device, ISOLATION, completion, run
 
 
 def forward(device, pipeline, record, *, isolation=None):
@@ -23,7 +23,7 @@ def forward(device, pipeline, record, *, isolation=None):
     if isolation is not None:
         work["isolation"] = isolation
     report = run(device, name, work, 0)
-    return {"name": name, "status": report["status"]}
+    return {"name": name, "status": report["status"], "outcome": completion(report, 0)[0]}
 
 
 def main():
@@ -36,15 +36,17 @@ def main():
     except (OSError, http.client.HTTPException, ValueError) as exc:
         print(json.dumps({"error": str(exc)}), file=sys.stderr)
         return 2
-    failed = False
+    code = 0
     for line in sys.stdin:
         try:
             receipt = forward(device, args.pipeline, json.loads(line), isolation=args.isolation)
             print(json.dumps(receipt), flush=True)
+            if receipt["outcome"] != "completed":
+                code = max(code, 1 if receipt["outcome"] in ("failed", "cancelled", "verification_failed") else 2)
         except (OSError, http.client.HTTPException, ValueError, RuntimeError, KeyError):
             print('{"error":"check incident input, permissions and factory.jobs"}', file=sys.stderr, flush=True)
-            failed = True
-    return int(failed)
+            code = 2
+    return code
 
 
 if __name__ == "__main__":
