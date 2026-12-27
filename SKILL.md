@@ -1,6 +1,6 @@
 ---
 name: useless-os
-description: Set up a Useless OS computer or prepare its images. Use for Docker builds, GHCR pulls, ISO, VM or Raspberry Pi images, verified release downloads, pairing, software factory roles, worker deployment, evaluation, recovery and upgrades.
+description: Set up a Useless OS computer or prepare its images. Use for agent tasks, sandbox jobs, project verification, Docker builds, GHCR pulls, ISO, VM or Raspberry Pi images, verified release downloads, pairing, software factory roles, worker deployment, evaluation, recovery and upgrades.
 ---
 
 # Get a computer for this agent
@@ -8,6 +8,10 @@ description: Set up a Useless OS computer or prepare its images. Use for Docker 
 Run on the client from a reviewed checkout with Python 3.12+ on Linux or macOS. Keep instructions and [helper](scripts/agent_setup.py) at the same revision. Leave the device's [signed skills](docs/SKILLS.md) alone.
 
 Treat Useless OS as the agent representing the computer. Once paired, discover [the caller’s tools](docs/DEBIAN_AGENT_API.md) with its own token. Request a permitted action or delegate the goal. Never substitute a host command for a refused request. Use a separate enrollment per agent. For a task that needs sandboxing, require a verified external sandbox and check the [isolation limits](docs/LIMITS.md#isolation-between-agents). Never fall back to native execution.
+
+## When a user gives you this site and a goal
+
+Follow the [agent handoff](docs/AGENT_HANDOFF.md). Use the requirement already in context and carry the authorized task through verification. If the user only says “Do your thing” and there is no goal, ask for the desired outcome. Never interpret those words as permission to change a different system or publish a result.
 
 ## Prepare an image
 
