@@ -8,7 +8,7 @@ The device owns its runtime, source approvals, holdouts, agent endpoints, signin
 
 ## Prepare a project
 
-Read the [intake and approval rules](FACTORY_CONTINUITY.md#start-from-the-right-source) for nested projects, skill hints and exact program matches.
+Read the [intake and approval rules](FACTORY_CONTINUITY.md#start-from-the-right-source) for nested projects, skill hints and exact program matches. A paired agent can [create a starter or draft owner files](FACTORY_MATURITY.md#start-a-project) after successful inspection.
 
 Check `factory.onboard` with target `prepare` and the desired isolation. Send `factory.prepare` a unique target and JSON text with `repo`, `revision` and `isolation`. Use a staged `local:` alias or an approved GitHub source with a full lowercase Git revision. Optional fields are `subdir` and `build`. Check `factory.status` on the same enrollment. A direct CLI call waits. An A2C submission usually returns while queued.
 
@@ -41,7 +41,7 @@ printf '{"wheels":{"example==1.0":"%s"}}\n' "$digest"
 
 Merge that field with the existing profile, replacing the example name and exact version. Normalize the name to lowercase and replace each run of dots, dashes or underscores with a single dash. The device allows 12 entries and 16 MiB compressed in total. A wheel may contain up to 1,500 entries and 12 MiB expanded. The sandbox checks the digest, name, version, `py3-none-any` tag and pure library marker. It rejects links, path escapes, overwrites, `.pth`, native libraries, data relocation and transitive requirements. No installer hooks or network resolver run.
 
-All wheels in a configured profile may enter a sandbox. Use only material every approved caller on that route can read. A Python survey reports installed, restored or missing pins in `requirements.txt`. If the profile enables the cache, Python builds also enforce the supported pins. Without the map, ordinary builds retain image-based dependency handling. Other builders can restore [approved dependency packs](FACTORY_AUTONOMY.md#offline-dependencies-and-shared-builds). Otherwise provide dependencies in the image or approved source. A partial inventory is never an assertion of completeness.
+All wheels in a configured profile may enter a sandbox. Use only material every approved caller on that route can read. A Python survey reports installed, restored or missing pins in `requirements.txt`. Managed workflow builds also enforce the supported pins. Without a wheel map, every listed requirement must already be available at the exact version in the image. Other builders can restore [approved dependency packs](FACTORY_AUTONOMY.md#offline-dependencies-and-shared-builds). Otherwise provide dependencies in the image or approved source. A partial inventory is never an assertion of completeness.
 
 ## Require quality checks
 
@@ -85,6 +85,8 @@ The scheduler ages priorities 0 through 3 every five minutes and favors less act
 
 The journal records the chosen owner before sending. Reopening the controller polls the same job. After a lost reply it sends the original request JSON to `factory.status`. The device compares the typed request with its saved fingerprint and returns `request_matches` on agreement. A mismatch or unavailable confirmation leaves `unknown` assigned. Verify the original device and enrollment before any manual reconciliation. An opted-in `--recover` allows one `factory.resume` for a confirmed interrupted, resumable candidate, or one cleanup attempt on terminal, nonresumable work. It never republishes or starts a replacement. A completed job still needs a matching result and clear cleanup. Inspect the controller response after every drain. Exit 2 indicates a pending queue or a blocked request. Exit 1 indicates an unsuccessful job in the drained batch.
 
+Only an explicit [failover delay](FACTORY_MATURITY.md#move-repeatable-work) permits reassignment after repeated transport loss for approved repeatable offline work. Never combine it with `--recover`. A previous execution may still finish.
+
 ## Bind a delivery target
 
 This delivery mechanism activates a standalone Python worker for on-demand sandbox calls. The controller stores its signed packet and the previous selection. The destination receives the verified Python for each call and removes the sandbox afterward. Persistent host services use [agent deployment](AGENT_DEPLOYMENT.md).
@@ -114,6 +116,8 @@ Binding records the enrolled device and caller fingerprints and refuses to overw
 Follow [promotion and rollback](FACTORY_HOWTOS.md#promote-and-roll-back-a-worker). Each call validates the signed evidence, exact artifact digest, approved pipeline, caller scope and worker bytes. The packet must change only `worker.py`. A health match and clear cleanup precede the atomic switch. A failed promotion leaves the current selection untouched. A confirmed failure on `check` causes a separate health probe before automatic rollback. An uncertain response leaves the selection unchanged. Query the destination by the reported job name. `invoke` takes only `input` and `expect`. Schedule `check` at the desired interval from the supervising agent.
 
 ## Extract aggregate metrics
+
+For historical comparisons and alerts see [service targets](FACTORY_MATURITY.md#measure-service-targets). The paired client evaluates complete minute windows. `releases_paused` counts candidates paused at the traffic deadline.
 
 The [metrics how-to](FACTORY_HOWTOS.md#export-factory-metrics) works without an OTLP destination. `factory.metrics` is a read-only action with no arguments. The response contains Unix time `observed_ms` and a flat `gauges` object with numeric values. It uses at most 32 recent jobs and 32 operations from the requesting enrollment. No caller, project, job, source or endpoint labels are exported. A service identity with no jobs of its own sees empty windows. It cannot scrape other agents by changing a query or header.
 

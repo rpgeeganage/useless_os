@@ -79,10 +79,12 @@ pub(super) fn snapshot<'a>(
         gauges[format!("stage_{stage}_ms")] = json!(ms);
     }
     let at = now();
-    let mut release_counts = [0u64; 5];
+    let mut release_counts = [0u64; 6];
     for r in releases {
         release_counts[0] += 1;
         release_counts[1] += u64::from(!r["candidate"].is_null());
+        release_counts[5] +=
+            u64::from(!r["candidate"].is_null() && r["traffic"]["decision"] == "paused");
         release_counts[2] += u64::from(r["health"] == "failed");
         release_counts[3] += u64::from(r["health"] == "rolled_back");
         release_counts[4] += u64::from(
@@ -97,6 +99,7 @@ pub(super) fn snapshot<'a>(
         "failed",
         "rolled_back",
         "probe_overdue",
+        "paused",
     ]
     .iter()
     .zip(release_counts)
@@ -143,11 +146,14 @@ pub(super) fn overview(history: &Value) -> Vec<Value> {
         let mut ops = operations.iter().filter(|v| v["program"] == name);
         // The latest service result in this window is an observation, not a live probe.
         let service = ops.clone().find(|v| v["service"]["status"].is_string()).unwrap_or(&Value::Null);
+        let backup = ops.clone().find(|v| v["service"]["backup"].is_object() && v["status"]=="completed").unwrap_or(&Value::Null);
         let last = ops.next().unwrap_or(&Value::Null);
         let blocked = [s,r].into_iter().find(|v| v["blocked"] == true);
         let action = &blocked.unwrap_or(last)["next_action"];
         json!({"program":name,"health":r["health"],"percent":r["percent"],"checked_ms":r["checked_ms"],
             "probe_blocked":r["blocked"]==true,"schedule_blocked":s["blocked"]==true,
+            "schedule_kind":s["last_kind"], "schedule_status":s["last_status"],
+            "backup_operation":backup["service"]["backup_action"], "backup_ms":backup["finished_ms"],
             "schedule_enabled":s["enabled"],"schedule_success_ms":s["last_success_ms"],
             "blocker":blocked.map(|v|&v["reason"]),"next_action":action,"incidents":incidents,
             "service":service["service"]["status"],"service_observed_ms":service["finished_ms"],

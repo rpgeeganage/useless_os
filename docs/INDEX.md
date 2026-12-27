@@ -28,6 +28,7 @@ The work can stay next to the equipment and data. A client can disconnect and la
 | Repair an approved project | [Factory workflows](FACTORY_WORKFLOWS.md) | Follow an incident through a multi-file change, private checks, signed evidence and optional review branch. |
 | Set device limits | [Hardware and feature flags](FEATURES.md) | Inspect eligibility, container quotas, queue limits and feature overrides. |
 | Choose a factory task | [Task index](../src/factory/tasks.json) · [Preflight](../skills/factory-preflight/SKILL.md) | Find the agent skills, required inputs and callable actions. Check the paired device. |
+| Start and operate an application | [Templates and maintenance](FACTORY_MATURITY.md) | Draft a program, reconcile upstream edits, schedule work, verify a backup and evaluate service targets. |
 | Maintain a service | [Continuous delivery](FACTORY_CONTINUITY.md) | Apply budgets, serve a stateful route, measure a canary and inspect recovery. |
 | Run an approved program | [Program setup and delivery](FACTORY_AUTONOMY.md) | Give the computer one objective, verify a group and operate a canary. |
 | Extract monitoring data | [Factory metrics](FACTORY_OPERATIONS.md#extract-aggregate-metrics) | Read scoped JSON, scrape Prometheus or use a textfile. |

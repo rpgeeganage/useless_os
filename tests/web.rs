@@ -3187,6 +3187,17 @@ fn software_factory_accepts_roles_and_only_reviewed_workers() {
     .contains("runtime_not_configured"));
     let metrics = call(&token, "metrics", "factory.metrics", json!({}));
     assert_eq!(metrics["gauges"]["jobs_window"], 0);
+    assert_eq!(metrics["gauges"]["releases_paused"], 0);
+    for (task, ready) in [("targets", true), ("templates", false), ("backup", false)] {
+        let check = call(
+            &token,
+            &format!("inspect-{task}"),
+            "factory.onboard",
+            json!({"target":task}),
+        );
+        assert_eq!(check["ready"], ready, "{check}");
+        assert_eq!(check["task"], task);
+    }
     assert_eq!(http_status(&get_auth(&addr, "/a2c/metrics", "")), 401);
     let scraped = get_auth(&addr, "/a2c/metrics", &token);
     assert_eq!(http_status(&scraped), 200, "{scraped}");

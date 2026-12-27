@@ -127,6 +127,13 @@ def exercise(root, options):
     config["approvedHistory"] = {"sample": [pin]}
     put(program, config)
     assert run("authorized")["output"].strip() == "alpha"
+    config["reconcileUpstream"]=True
+    put(program,config)
+    merged=release("reconcile", {"pause.txt": "accepted"},False)
+    assert merged["status"]=="completed",merged
+    assert call("artifacts",merged["changes"]["sample"],"files")["worker.py"]==code
+    config.pop("reconcileUpstream")
+    put(program,config)
     assert release("next", {"worker.py": code})["status"] == "completed"
     assert run("read-beta")["output"].strip() == "beta"
     assert run("restore", "rollback")["status"] == "completed"

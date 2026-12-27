@@ -18,7 +18,7 @@ GAUGES = {
     "daily_reserved_calls", "daily_reserved_unpriced_calls", "daily_reserved_cost_micros", "daily_reserved_objectives",
     *(f"services_last_{s}" for s in ("active", "blocked", "stopped")),
     *(f"incidents_{s}" for s in ("pending", "blocked", "repaired", "repair_failed", "restored", "validating", "superseded")),
-    *(f"releases_{state}" for state in ("configured","canary","failed","rolled_back","probe_overdue")),
+    *(f"releases_{state}" for state in ("configured","canary","failed","rolled_back","probe_overdue","paused")),
     *(f"{kind}_{stat}" for kind in ("execution", "queue") for stat in ("mean_ms", "p95_ms", "samples")),
     *(f"stage_{stage}_ms" for stage in ("prepare", "verify", "accept", "probe", "recovery", "rollback", "invoke")),
     *(f"{kind}_{state}" for kind in ("jobs", "operations") for state in

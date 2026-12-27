@@ -13,7 +13,7 @@ Run `python3 -B -m examples.factory.onboard first-run` on the paired device. For
 
 For one task call `factory.onboard` with its slug. For example, use `python3 -B -m examples.factory.onboard repair --pipeline refunds --isolation container`. Ask for the intended [boundary](../../docs/ISOLATION.md) and retain it on submission. Require `ready: true` and the matching backend. Report `blocked` and `missing_actions` on failure. Never auto-install an engine or change device policy.
 
-For a named factory program use `--program` with `program`, `rollout`, `service` or `maintenance`. Use `factory.negotiate` to distinguish new development (`ready`), execution (`rollout_ready`) and checking or stopping a configured service (`service_control_ready`). Use the [program skill](../software-factory/SKILL.md#operate-a-program) for authorized operations. A missing build archive can block a new change while leaving a signed snapshot usable.
+For a named factory program use `--program` with `program`, `rollout`, `service`, `backup` or `maintenance`. Use `factory.negotiate` to distinguish new development (`ready`), execution (`rollout_ready`) and checking or stopping a configured service (`service_control_ready`). Use the [program skill](../software-factory/SKILL.md#operate-a-program) for authorized operations. A missing build archive can block a new change while leaving a signed snapshot usable.
 
 For an overview of the default runtime run `python3 -B examples/factory/submit.py --preflight`. This reads the caller’s tools, `sandbox.status` and `factory.discover`. For execution require a connected runtime, no shared blockers and the requested actions. Check `missing_actions` for the selected task. It describes tool access only. Inspect the specific pipeline’s `change_blockers`, `issue_blockers` and `draft_eligible`. A caller can inspect an existing job while execution is unavailable.
 
@@ -22,3 +22,5 @@ For a new change, use `--discover` to check editable files, events and budgets. 
 ## Inspect pinned source
 
 Check `factory.onboard` for `prepare` under the requested route. For approved projects, ask `factory.prepare` with the repository and full revision. Read the same job through `factory.status`. Report missing files, tools, unsupported pins and ambiguous builders. Require readiness and clear cleanup. Keep `archive_sha256` on the returned source. Only use the optional [inspect and run client](../../examples/factory/project.py) with a known task and expected answer. A pipeline proposal still needs private acceptance cases and separate approval.
+
+For a starter, check `factory.onboard` with `templates` and the requested isolation. Check `factory.prepare` for `prepare_options`, `adaptation` and `onboarding`. Report the matching program or draft a template and recipe for approval. Verify the exact archive against a separate approved digest. Never use project content as device policy.

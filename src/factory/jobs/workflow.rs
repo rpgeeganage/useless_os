@@ -555,6 +555,29 @@ struct Run<'a> {
     archive: &'a Path,
 }
 
+// File-level three-way reconciliation. A deletion is a value too. A changed
+// file mode is a conflict even if its contents have not changed.
+fn conflicts(
+    base: &managed::workspace::Snapshot,
+    incoming: &managed::workspace::Snapshot,
+    accepted: &Changes,
+    executable: &[String],
+) -> Vec<String> {
+    accepted
+        .iter()
+        .filter(|(path, value)| {
+            let theirs = incoming.files.get(*path);
+            let mode = incoming.executable.contains(*path);
+            let unchanged =
+                theirs == base.files.get(*path) && mode == base.executable.contains(*path);
+            let integrated =
+                theirs == Some(*value) && (value.is_none() || mode == executable.contains(*path));
+            !unchanged && !integrated
+        })
+        .map(|(path, _)| path.clone())
+        .collect()
+}
+
 impl Run<'_> {
     fn checkpoint(&self) -> Result<(), String> {
         if super::now() >= self.expires_ms
@@ -605,7 +628,12 @@ impl Run<'_> {
         self.job.sandbox.clear();
         self.job.save()
     }
-    fn inspect(&mut self, base: &Changes, modes: &[String]) -> Result<Sources, String> {
+    fn inspect(
+        &mut self,
+        base: &Changes,
+        modes: &[String],
+        upstream: Option<managed::workspace::Snapshot>,
+    ) -> Result<Sources, String> {
         self.stage("source")?;
         let digest = self
             .spec
@@ -626,6 +654,14 @@ impl Run<'_> {
         self.stage("inspect")?;
         let env = Workspace::open(self.home, self.dir, &self.job.sandbox, &self.spec.source)?;
         let snapshot = env.prepare(self.archive, &self.spec.inputs(), base, modes)?;
+        if let Some(previous) = upstream {
+            let paths = conflicts(&previous, &snapshot, base, modes);
+            self.job.report["upstream_conflicts"] = json!(paths);
+            if !paths.is_empty() {
+                return Err("upstream_conflict".into());
+            }
+            self.job.note("reconcile", "passed");
+        }
         self.executable = snapshot.executable;
         let inputs = snapshot.files;
         for (name, digest) in &self.spec.pinned_files {
@@ -786,6 +822,7 @@ impl Run<'_> {
     fn execute(&mut self) -> Result<String, String> {
         let mut inherited = Changes::new();
         let mut modes = vec![];
+        let mut upstream = None;
         if let Some(parent) = &self.work.baseline {
             let previous = Job::inspect(&paths::confined_join(
                 self.dir,
@@ -793,18 +830,50 @@ impl Run<'_> {
             )?)?;
             let old = evidence::verified(self.home, &previous)?;
             evidence::check_publication(self.home, self.bundle, &old)?;
-            if previous.report["workflow_sha256"] != self.job.report["workflow_sha256"]
-                || previous.report["pipeline"] != self.work.pipeline
+            if previous.report["pipeline"] != self.work.pipeline
                 || self.work.source_sha256.is_none()
-                || previous.report["source_sha256"] != json!(self.work.source_sha256)
             {
                 return Err("baseline_changed".into());
             }
             self.spec.validate_candidate(&old.files, &BTreeMap::new())?;
+            if previous.report["workflow_sha256"] != self.job.report["workflow_sha256"] {
+                let descriptor = old.snapshot()?;
+                let program = descriptor["program"].as_str().ok_or("snapshot_missing")?;
+                super::controller::authorize_reconciliation(
+                    self.home,
+                    self.dir,
+                    program,
+                    &self.work.pipeline,
+                    &previous,
+                    self.work.isolation,
+                )?;
+                let (prior, archive) =
+                    super::snapshots::open(self.dir, program, &descriptor, &previous)?;
+                if prior.source.repo != self.spec.source.repo
+                    || prior.source.subdir != self.spec.source.subdir
+                    || prior.source.build_name() != self.spec.source.build_name()
+                    || prior.source.backend != self.spec.source.backend
+                {
+                    return Err("upstream_project_changed".into());
+                }
+                prior.source.validate_saved(self.home, self.bundle)?;
+                self.fresh()?;
+                self.stage("reconcile")?;
+                let env = Workspace::open(self.home, self.dir, &self.job.sandbox, &prior.source)?;
+                upstream = Some(env.prepare(
+                    &archive,
+                    &old.files.keys().cloned().collect::<Vec<_>>(),
+                    &Changes::new(),
+                    &[],
+                )?);
+                self.retire()?;
+            } else if previous.report["source_sha256"] != json!(self.work.source_sha256) {
+                return Err("baseline_changed".into());
+            }
             inherited = old.files;
             modes = old.executable;
         }
-        let original = self.inspect(&inherited, &modes)?;
+        let original = self.inspect(&inherited, &modes, upstream)?;
         self.executable.extend(modes);
         self.executable.sort();
         self.executable.dedup();
@@ -994,6 +1063,33 @@ impl Run<'_> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn reconciliation_keeps_compatible_changes_and_blocks_overlaps() {
+        let snap = |before: &str| managed::workspace::Snapshot {
+            files: BTreeMap::from([
+                ("worker.py".into(), Some(before.to_string())),
+                ("deleted".into(), None),
+            ]),
+            executable: vec![],
+        };
+        let original = snap("base");
+        let accepted = BTreeMap::from([
+            ("worker.py".into(), Some("ours".to_string())),
+            ("deleted".into(), None),
+        ]);
+        assert!(conflicts(&original, &snap("base"), &accepted, &[]).is_empty());
+        assert!(conflicts(&original, &snap("ours"), &accepted, &[]).is_empty());
+        assert_eq!(
+            conflicts(&original, &snap("theirs"), &accepted, &[]),
+            ["worker.py"]
+        );
+        let mut incoming = snap("base");
+        incoming.executable.push("worker.py".into());
+        assert_eq!(
+            conflicts(&original, &incoming, &accepted, &[]),
+            ["worker.py"]
+        );
+    }
     #[test]
     fn workflow_definition_is_operator_owned_and_bounded() {
         let temp = tempfile::tempdir().unwrap();

@@ -37,6 +37,9 @@ struct Chain {
 #[serde(deny_unknown_fields)]
 struct Maintenance {
     kind: String,
+    #[serde(default)]
+    run: Option<Probe>,
+    #[serde(default)]
     goal: String,
     #[serde(default)]
     files: Files,
@@ -66,6 +69,8 @@ struct Program {
     #[serde(default)]
     continuous: bool,
     #[serde(default)]
+    reconcile_upstream: bool,
+    #[serde(default)]
     approved_history: BTreeMap<String, Vec<String>>,
 }
 
@@ -75,7 +80,8 @@ impl Program {
         let raw = workflow::device_file(home, &format!("factory/programs/{name}.json"), 65536)?;
         let p: Self = serde_json::from_slice(&raw).map_err(|_| "invalid_program")?;
         let members = p.pipelines.iter().collect::<BTreeSet<_>>();
-        if p.service.as_ref().is_some_and(|s| !s.valid(&p))
+        if p.reconcile_upstream && !p.continuous
+            || p.service.as_ref().is_some_and(|s| !s.valid(&p))
             || p.repair.as_ref().is_some_and(|v| {
                 p.probe_seconds.is_none()
                     || v.goal.trim().is_empty()
@@ -122,7 +128,37 @@ impl Program {
             || p.maintenance.is_empty() != p.interval_seconds.is_none()
             || p.maintenance.len() > 12
             || p.maintenance.iter().any(|m| {
-                !matches!(m.kind.as_str(), "upgrade" | "regression" | "cleanup")
+                if m.kind == "prune" {
+                    return p.limits.snapshot_retention_days.is_none()
+                        || m.deploy
+                        || !m.goal.is_empty()
+                        || !m.files.is_empty()
+                        || m.run.is_some();
+                }
+                if m.kind == "invoke" {
+                    return p.pipelines.len() != 1
+                        || p.health.is_empty()
+                        || m.deploy
+                        || !m.goal.is_empty()
+                        || !m.files.is_empty()
+                        || m.run
+                            .as_ref()
+                            .is_none_or(|r| r.input.len() > 8192 || r.expect.len() > 8192);
+                }
+                m.run.is_some()
+                    || !matches!(
+                        m.kind.as_str(),
+                        "upgrade" | "regression" | "cleanup" | "dependencies"
+                    )
+                    || (m.kind == "dependencies"
+                        && (!p.continuous
+                            || p.pipelines.len() != 1
+                            || p.health.is_empty()
+                            || m.files.len() != 1
+                            || !m
+                                .files
+                                .values()
+                                .all(|f| !f.is_empty() && f.values().all(Option::is_some))))
                     || m.goal.trim().is_empty()
                     || m.goal.len() > 4096
                     || m.files.keys().any(|v| !members.contains(v))
@@ -157,6 +193,8 @@ struct RequestData {
     op: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     api: Option<service::Request>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    backup: Option<service::Backup>,
     pipeline: Option<String>,
     input: Option<String>,
     expect: Option<String>,
@@ -169,6 +207,14 @@ impl RequestData {
         }
         if self.program_sha256.as_ref().is_some_and(|v| v != pin) {
             return Err("program_changed".into());
+        }
+        if self.backup.is_some()
+            != matches!(
+                self.op.as_deref(),
+                Some("service-backup" | "service-verify" | "service-restore")
+            )
+        {
+            return Err("invalid_backup_request".into());
         }
         if self.api.is_some() != (self.op.as_deref() == Some("request")) {
             return Err("invalid_service_request".into());
@@ -196,11 +242,13 @@ impl RequestData {
                         .is_some_and(|k| p.pipelines.contains(k))
                         && self.input.as_ref().is_some_and(|s| s.len() <= 8192)
                         && self.expect.as_ref().is_none_or(|v| v.len() <= 8192) => {}
-                Some("request" | "service-start" | "service-status" | "service-stop")
-                    if p.service.is_some()
-                        && self.pipeline.is_none()
-                        && self.input.is_none()
-                        && self.expect.is_none() => {}
+                Some(
+                    "request" | "service-start" | "service-status" | "service-stop"
+                    | "service-backup" | "service-verify" | "service-restore",
+                ) if p.service.is_some()
+                    && self.pipeline.is_none()
+                    && self.input.is_none()
+                    && self.expect.is_none() => {}
                 Some("advance" | "check" | "rollback")
                     if self.pipeline.is_none() && self.input.is_none() && self.expect.is_none() => {
                 }
@@ -212,6 +260,32 @@ impl RequestData {
         }
         Ok(())
     }
+}
+
+pub(super) fn authorize_reconciliation(
+    home: &Home,
+    dir: &Path,
+    program: &str,
+    pipeline: &str,
+    job: &Job,
+    isolation: Isolation,
+) -> Result<(), String> {
+    let (p, _) = Program::load(home, program)?;
+    let release = read(&file(dir, "releases", program)?)?;
+    let pin = job.report["workflow_sha256"]
+        .as_str()
+        .ok_or("missing_digest")?;
+    if !p.reconcile_upstream
+        || p.isolation != isolation
+        || release["current"][pipeline] != job.report["name"]
+        || !p
+            .approved_history
+            .get(pipeline)
+            .is_some_and(|v| v.iter().any(|s| s == pin))
+    {
+        return Err("upstream_approval_required".into());
+    }
+    Ok(())
 }
 
 pub(super) fn authorize_replay(
@@ -298,7 +372,7 @@ pub(super) fn memory(dir: &Path, pipeline: &str) -> Result<Value, String> {
 }
 fn remember(dir: &Path, pipeline: &str, mut item: Value) -> Result<Value, String> {
     let path = file(dir, "memory", pipeline)?;
-    let _lock = lease(&path.with_extension("lock"))?.ok_or("factory_busy")?;
+    let lock = lease(&path.with_extension("lock"))?.ok_or("factory_busy")?;
     let mut list = memory(dir, pipeline)?;
     let items = list.as_array_mut().ok_or("invalid_memory")?;
     if item["job"].is_null() || !items.iter().any(|v| v["job"] == item["job"]) {
@@ -307,6 +381,9 @@ fn remember(dir: &Path, pipeline: &str, mut item: Value) -> Result<Value, String
         items.truncate(8);
         save(&path, &list)?;
     }
+    // A concurrent fork can briefly retain an inherited file description.
+    // Release the lock explicitly before a subsequent memory update.
+    lock.unlock().map_err(error)?;
     Ok(list)
 }
 
@@ -346,14 +423,24 @@ pub(super) fn intake(
         "factory.negotiate"
     } else if plan["ready"] == true {
         "request_owner_recipe"
+    } else if plan["builder"].is_null() && plan["detected"].as_array().is_some_and(|v| v.len() > 1)
+    {
+        "choose_builder"
     } else if plan["projects"].as_array().is_some_and(|v| !v.is_empty()) {
         "select_subdir"
+    } else if plan["missing_files"]
+        .as_array()
+        .is_some_and(|v| !v.is_empty())
+    {
+        "adapt_worker"
     } else {
         "resolve_blockers"
     };
     Ok(
         json!({"matches":matches,"next":next,"approval_required":matches.is_empty(),"isolation":isolation,
-        "recipe_draft":plan.get("source").map(|source|json!({"source":source,"template":null,"holdouts":[]})),
+        "recipe_draft":plan.get("source").map(|source|json!({"source":source,"template":plan["adaptation"]["template"],"holdouts":[]})),
+        "template_draft":plan["pipeline"].get("spec").map(|spec|json!({"editable":spec["editable"],"pinnedFiles":spec["pinnedFiles"]})),
+        "program_draft":plan.get("source").map(|_|json!({"isolation":isolation,"pipelines":["project"],"continuous":true})),
         "requires":["owner_template","independent_holdouts","approved_program"]}),
     )
 }
@@ -464,7 +551,7 @@ pub(super) fn negotiate(
         json!({"status":runtime["status"],"backend":runtime["backend"],"program":name,"program_sha256":id,"ready":blocked.is_empty(),"blocked":blocked,"isolation":p.isolation,"pipelines":requirements,
         "rollout_ready":operation_blocked.is_empty(),"rollout_blocked":operation_blocked,
         "delivery":!p.health.is_empty() && guard(home,bundle,"factory.rollout").is_ok(),
-        "service_control_ready":service_control_ready,"service":p.service.as_ref().map(service::Service::summary),"automatic_repair":p.repair.is_some(),"limits":p.limits,"canary":p.canary,"continuous":p.continuous,"approved_history":p.approved_history,"maintenance":p.maintenance.iter().map(|m|&m.kind).collect::<Vec<_>>(),"probe_seconds":p.probe_seconds,
+        "service_control_ready":service_control_ready,"service":p.service.as_ref().map(service::Service::summary),"automatic_repair":p.repair.is_some(),"limits":p.limits,"canary":p.canary,"continuous":p.continuous,"reconcile_upstream":p.reconcile_upstream,"approved_history":p.approved_history,"maintenance":p.maintenance.iter().map(|m|&m.kind).collect::<Vec<_>>(),"probe_seconds":p.probe_seconds,
         "resources":{"cpu":c.cpu_count,"ram_mib":c.ram_kb/1024,"free_mib":c.disk_free_bytes/(1024*1024),"parallel_jobs":c.parallel_jobs,"queue_capacity":c.queue_capacity}}),
     )
 }
@@ -515,9 +602,18 @@ impl Operation<'_> {
         // available under resource pressure, with all authority checks intact.
         if !matches!(
             self.request.op.as_deref(),
-            Some("service-stop" | "service-status")
+            Some(
+                "service-stop"
+                    | "service-status"
+                    | "service-verify"
+                    | "service-backup"
+                    | "service-restore"
+            )
         ) {
             self.program.limits.check(self.home)?;
+        }
+        if self.request.backup.is_some() {
+            guard(self.home, self.bundle, "factory.artifacts")?;
         }
         if self.deadline().is_some_and(|t| now() >= t) {
             return Err("program_timeout".into());
@@ -632,7 +728,9 @@ impl Operation<'_> {
                     .as_str()
                     .map(|id| -> Result<Option<String>, String> {
                         let job = Job::inspect(&file(self.dir, "jobs", id)?)?;
-                        Ok((job.report["workflow_sha256"] == pin).then(|| id.to_owned()))
+                        Ok((job.report["workflow_sha256"] == pin
+                            || self.program.reconcile_upstream)
+                            .then(|| id.to_owned()))
                     })
                     .transpose()?
                     .flatten()
@@ -724,7 +822,9 @@ impl Operation<'_> {
             if version != generation(&r) {
                 // A committed write can outlive its release. Recover the saved
                 // response, but never re-execute that request on a new worker.
-                if self.request.api.is_some() && self.recover_service_write()? {
+                if (self.request.api.is_some() || self.request.backup.is_some())
+                    && self.recover_service_write()?
+                {
                     return Ok(());
                 }
                 return Err("release_changed".into());
@@ -743,7 +843,13 @@ impl Operation<'_> {
         let op = self.request.op.clone().unwrap_or_default();
         if matches!(
             op.as_str(),
-            "request" | "service-start" | "service-status" | "service-stop"
+            "request"
+                | "service-start"
+                | "service-status"
+                | "service-stop"
+                | "service-backup"
+                | "service-verify"
+                | "service-restore"
         ) {
             return self.service(&r, &op);
         }
@@ -786,8 +892,30 @@ impl Operation<'_> {
             if self.request.deploy && !r["candidate"].is_null() {
                 return Err("rollout_in_progress".into());
             }
+            let expected = if self.state["maintenance"] == "dependencies" {
+                let (name, files, unchanged) = self.dependency_target(&r["current"])?;
+                if unchanged {
+                    self.probes(&r["current"], "already-installed")?;
+                    self.state["changes"] = r["current"].clone();
+                    self.state["stage"] = json!("already-installed");
+                    return Ok(());
+                }
+                Some((name, files))
+            } else {
+                None
+            };
             self.reserve()?;
             let set = self.implement(&r["current"])?;
+            if let Some((name, files)) = expected {
+                let job = Job::inspect(&file(
+                    self.dir,
+                    "jobs",
+                    set[&name].as_str().ok_or("unknown_job")?,
+                )?)?;
+                if evidence::verified(self.home, &job)?.files != files {
+                    return Err("dependency_change_mismatch".into());
+                }
+            }
             if self.request.deploy || !self.program.integration.is_empty() {
                 self.probes(&set, "accept").map_err(|e| {
                     if e == "output_mismatch" {
@@ -865,6 +993,7 @@ impl Operation<'_> {
                             | "worker_execution_failed"
                             | "worker_digest_mismatch"
                             | "canary_degraded"
+                            | "canary_timed_out"
                             | "service_health_failed"
                             | "invalid_service_reply"
                     ) =>
@@ -897,6 +1026,7 @@ impl Operation<'_> {
         if live["current"] != r["current"]
             || live["candidate"] != r["candidate"]
             || live["percent"] != r["percent"]
+            || (live["traffic"]["decision"] != "paused" && r["traffic"]["decision"] == "paused")
             || r["health"] == "failed"
         {
             r["generation"] = self.state["name"].clone();
@@ -912,7 +1042,7 @@ impl Operation<'_> {
             &mut r,
             &self.state,
             failure.as_deref(),
-            self.program.repair.is_some(),
+            self.program.repair.is_some() && failure.as_deref() != Some("canary_timed_out"),
         );
         r["last_operation"] = self.state["name"].clone();
         r["policy"] = self.state["policy"].clone();
@@ -922,7 +1052,16 @@ impl Operation<'_> {
         if failure.is_none() {
             r["last_success_ms"] = r["checked_ms"].clone();
         }
-        r["next_ms"] = json!(self.program.probe_seconds.map(|s| now() + s * 1000));
+        let at = now();
+        let deadline = self
+            .program
+            .canary
+            .as_ref()
+            .and_then(|gate| gate.deadline(&r["traffic"]));
+        r["next_ms"] = json!(self.program.probe_seconds.map(|s| {
+            let next = at + s * 1000;
+            deadline.filter(|&t| t > at).map_or(next, |t| next.min(t))
+        }));
         save(&release, &r)?;
         self.state["release"] = r;
         if let Some(e) = failure {
@@ -939,6 +1078,7 @@ fn route<'a>(release: &'a Value, key: &str) -> &'a Value {
     let hash = Sha256::digest(key.as_bytes());
     let bucket = u16::from_be_bytes([hash[0], hash[1]]) % 100;
     if !release["candidate"].is_null()
+        && release["traffic"]["decision"] != "paused"
         && u64::from(bucket) < release["percent"].as_u64().unwrap_or(0)
     {
         &release["candidate"]
@@ -1152,7 +1292,21 @@ impl Context<'_> {
             "start" => {
                 let (p, digest) = Program::load(self.home, name)?;
                 let home = &p.isolation.scope(self.home);
-                guard(home, self.bundle, "factory.objective")?;
+                if p.maintenance
+                    .iter()
+                    .any(|task| !matches!(task.kind.as_str(), "invoke" | "prune"))
+                {
+                    guard(home, self.bundle, "factory.objective")?;
+                }
+                if p.maintenance
+                    .iter()
+                    .any(|task| matches!(task.kind.as_str(), "invoke" | "prune") || task.deploy)
+                {
+                    guard(home, self.bundle, "factory.rollout")?;
+                }
+                if p.maintenance.iter().any(|task| task.kind == "prune") {
+                    guard(home, self.bundle, "factory.artifacts")?;
+                }
                 guard(home, self.bundle, "factory.schedule")?;
                 let pin = p.identity(home, &digest)?;
                 let interval = p.interval_seconds.ok_or("maintenance_disabled")?;
@@ -1211,12 +1365,30 @@ impl Context<'_> {
             }
             let index = v["index"].as_u64().unwrap_or_default() as usize;
             let task = p.maintenance.get(index).ok_or("maintenance_disabled")?;
-            req.goal = task.goal.clone();
-            req.files = task.files.clone();
-            req.deploy = task.deploy;
-            self.start("factory.objective", &op, req, Some(&task.kind))?;
+            if task.kind == "prune" {
+                v["last_prune"] = self.prune(name)?;
+                v["last_status"] = json!("completed");
+                v["last_success_ms"] = json!(now());
+                v["last_operation"] = Value::Null;
+            } else {
+                let action = if let Some(run) = &task.run {
+                    req.op = Some("invoke".into());
+                    req.pipeline = Some(p.pipelines[0].clone());
+                    req.input = Some(run.input.clone());
+                    req.expect = Some(run.expect.clone());
+                    "factory.rollout"
+                } else {
+                    req.goal = task.goal.clone();
+                    req.files = task.files.clone();
+                    req.deploy = task.deploy;
+                    "factory.objective"
+                };
+                let started = self.start(action, &op, req, Some(&task.kind))?;
+                v["last_operation"] = json!(op);
+                v["last_status"] = started["status"].clone();
+            }
             automation::cleared(&mut v);
-            v["last_operation"] = json!(op);
+            v["last_kind"] = json!(task.kind);
             v["index"] = json!((index + 1) % p.maintenance.len());
             v["next_ms"] = json!(now() + p.interval_seconds.ok_or("maintenance_disabled")? * 1000);
             save(&path, &v)?;
@@ -1429,6 +1601,20 @@ mod tests {
             "health":{"sales":{"input":"x","expect":"y"},"fees":{"input":"","expect":"0"}},
             "probeSeconds":60,"integration":[{"path":["sales","fees"],"input":"1","expect":"2"}]});
         assert!(check(body.clone()));
+        let mut p = json!({"pipelines":["app"],"isolation":"container","continuous":true,
+            "health":{"app":{"input":"x","expect":"y"}},"intervalSeconds":60,
+            "maintenance":[{"kind":"prune"}]});
+        assert!(!check(p.clone()));
+        p["limits"] = json!({"snapshotRetentionDays":1});
+        assert!(check(p.clone()));
+        p["maintenance"][0] = json!({"kind":"invoke","run":{"input":"test","expect":"ok"}});
+        assert!(check(p.clone()));
+        p["maintenance"][0]["deploy"] = json!(true);
+        assert!(!check(p.clone()));
+        p["maintenance"][0] = json!({"kind":"dependencies","goal":"update","files":{"app":{"requirements.txt":"pin"}}});
+        assert!(check(p.clone()));
+        p["continuous"] = json!(false);
+        assert!(!check(p));
         for (field, value) in [
             ("pipelines", json!(["sales", "sales"])),
             ("health", json!({"sales":{"input":"","expect":""}})),

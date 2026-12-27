@@ -20,7 +20,8 @@ pub(super) fn advice(reason: &str) -> &'static str {
         | "worker_execution_failed"
         | "worker_digest_mismatch"
         | "output_mismatch"
-        | "canary_degraded" => "inspect_incident",
+        | "canary_degraded"
+        | "canary_timed_out" => "inspect_incident",
         "caller_revoked" | "policy_denied" | "feature_disabled" => "check_authorization",
         "cleanup_required" => "check_cleanup",
         _ => "inspect_operation",
@@ -144,6 +145,46 @@ pub(super) fn cleared(v: &mut Value) {
         }
     }
     v["blocked"] = json!(false);
+}
+
+// Only change approved manifests on a signed active release from this exact
+// workflow. Never let a builder's repair broaden an unattended dependency edit.
+impl Operation<'_> {
+    pub(super) fn dependency_target(
+        &self,
+        current: &Value,
+    ) -> Result<(String, managed::workspace::Changes, bool), String> {
+        let name = self.program.pipelines[0].clone();
+        let (spec, pin, _) = workflow::definition(self.home, &name)?;
+        let builder = spec.source.build_name();
+        let allowed: &[&str] = match builder.as_str() {
+            Some("python") => &["requirements.txt"],
+            Some("rust") => &["Cargo.toml", "Cargo.lock"],
+            Some("node") => &["package.json", "package-lock.json"],
+            Some("go") => &["go.mod", "go.sum"],
+            _ => return Err("unsupported_dependency_manifest".into()),
+        };
+        let targets = self
+            .request
+            .files
+            .get(&name)
+            .ok_or("missing_dependency_target")?;
+        if targets.keys().any(|k| !allowed.contains(&k.as_str())) {
+            return Err("unsupported_dependency_manifest".into());
+        }
+        let job = Job::inspect(&file(
+            self.dir,
+            "jobs",
+            current[&name].as_str().ok_or("no_active_release")?,
+        )?)?;
+        if job.report["workflow_sha256"] != pin {
+            return Err("baseline_changed".into());
+        }
+        let mut files = evidence::verified(self.home, &job)?.files;
+        let unchanged = targets.iter().all(|(k, v)| files.get(k) == Some(v));
+        files.extend(targets.clone());
+        Ok((name, files, unchanged))
+    }
 }
 
 #[cfg(test)]

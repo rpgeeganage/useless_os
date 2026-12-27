@@ -17,7 +17,8 @@ def request(device, name, body, isolation, timeout):
         raise ValueError("program or isolation mismatch")
     digest = info.get("program_sha256", "")
     ready = info.get("rollout_ready", info.get("ready")) if "op" in body else info.get("ready")
-    if body.get("op") in ("service-stop", "service-status"):
+    backup = body.get("op") in ("service-backup", "service-verify", "service-restore")
+    if backup or body.get("op") in ("service-stop", "service-status"):
         ready = info.get("service_control_ready", ready)
     if (not ready or not digest or not re.fullmatch("[0-9a-f]{64}", digest)
             or body.get("program_sha256", digest) != digest or body.get("isolation", isolation) != isolation):
@@ -26,6 +27,8 @@ def request(device, name, body, isolation, timeout):
         raise ValueError("delivery unavailable")
     if body.get("op") in ("request", "service-start", "service-stop", "service-status") and not info.get("service"):
         raise ValueError("service unavailable")
+    if backup and body["op"] not in (info.get("service") or {}).get("operations", []):
+        raise ValueError("backup operation not enabled")
     if "op" not in body:
         for k, spec in info["pipelines"].items():
             if spec.get("files_required") and not body.get("files", {}).get(k):

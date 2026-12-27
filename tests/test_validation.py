@@ -40,7 +40,11 @@ class ValidationTracker(unittest.TestCase):
             "scripts/continuity_smoke.py": {"stale_promotion_refused", "revoked_history_refused",
                                              "fault_rollback", "one_approved_repair"},
             "scripts/service_smoke.py": {"recover_committed_receipt", "failed_health_rollback",
-                                          "duplicate_write", "stop_under_resource_pressure"},
+                                          "duplicate_write", "stop_under_resource_pressure", "signed_record_restore",
+                                          "canary_request_deduplication", "low_traffic_rollback", "low_traffic_pause",
+                                          "paused_gauge", "schema_mismatch_refused", "signed_slot_rotation"},
+            "scripts/maturity_smoke.py": {"prepared_owner_draft", "api_starter", "escaped_html_starter",
+                                          "batch_starter", "scheduled_starter", "unavailable_dependency_blocked"},
         }
         checks = {row["script"]: row["passed"] for row in report["checks"]}
         self.assertEqual(checks.keys(), expected.keys())
@@ -49,7 +53,7 @@ class ValidationTracker(unittest.TestCase):
             self.assertTrue(required.issubset(checks[script]), script)
         recorded = [row for row in (DOCS / "VALIDATION.md").read_text().splitlines()
                     if "(validation/continuity.json)" in row]
-        self.assertEqual(len(recorded), 2)
+        self.assertEqual(len(recorded), len(expected))
         self.assertTrue(all(f"| Passed | {report['checked']} |" in row for row in recorded))
 
     def test_local_suite_evidence(self):

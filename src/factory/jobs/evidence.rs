@@ -43,6 +43,24 @@ fn key(home: &Home, create: bool) -> Result<SigningKey, String> {
     ))
 }
 
+// Domain-separate service archives from verified source attestations.
+pub(super) fn sign_service(home: &Home, digest: &str) -> Result<String, String> {
+    let message = format!("useless.os/service-backup/{digest}");
+    Ok(hex::encode(
+        key(home, true)?.sign(message.as_bytes()).to_bytes(),
+    ))
+}
+
+pub(super) fn verify_service(home: &Home, digest: &str, signature: &str) -> Result<(), String> {
+    let message = format!("useless.os/service-backup/{digest}");
+    let raw = hex::decode(signature).map_err(|_| "invalid_backup_signature")?;
+    let sig = Signature::from_slice(&raw).map_err(|_| "invalid_backup_signature")?;
+    key(home, false)?
+        .verifying_key()
+        .verify(message.as_bytes(), &sig)
+        .map_err(|_| "invalid_backup_signature".into())
+}
+
 pub(super) fn public_key(home: &Home) -> Option<String> {
     key(home, false)
         .ok()

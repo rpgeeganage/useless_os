@@ -54,6 +54,9 @@ def exercise(root, options):
     service={"routes":[{"method":method,"path":"/total","pipeline":"counter"} for method in ("GET","POST")],
              "health":{"request":read,"expect":{"total":0}},"migrations":[{"field":"total","default":0}]}
     config={"isolation":"container","pipelines":["counter"],"health":{"counter":probe},"service":service}
+    service.update(backupSlots=2,allowRestore=True,canaryTraffic=True)
+    config.update(rollout=[50,100],probeSeconds=300,canary={"minSamples":2,"soakSeconds":0,
+                  "timeoutSeconds":120,"onTimeout":"rollback","maxFailurePercent":0})
     put(path,config)
 
     def call(name,op=None,**body):
@@ -65,6 +68,7 @@ def exercise(root, options):
 
     launched=call("publish",goal="Count events",files={"counter":{"worker.py":WORKER}},deploy=True)
     assert launched["status"]=="completed",launched
+    saved=wheel.read_bytes()
     wheel.unlink()  # replay must use the dependency snapshot
     onboard=json.loads(subprocess.check_output([*cmd,"do","factory.onboard","service","--text",
         json.dumps({"program":"counter","isolation":"container"})]))
@@ -87,6 +91,68 @@ def exercise(root, options):
     assert call("write","request",api=update)["output"]=={"total":4}
     assert call("read","request",api=read)["output"]=={"total":4}
     assert call("wrong","request",api={**read,"path":"/unknown"})["reason"]=="unknown_service_route"
+    slot={"slot":1}
+    created=call("capture","service-backup",backup=slot)
+    assert created["status"]=="completed",created
+    summary=created["service"]["backup"]
+    assert summary["records"]==1 and "orders" not in json.dumps(created)
+    pinned={**slot,"sha256":summary["sha256"]}
+    assert call("verify","service-verify",backup=pinned)["service"]["backup"]==summary
+    assert call("overwrite","service-backup",backup=slot)["reason"]=="backup_slot_changed"
+    assert call("forbidden","service-restore",backup=pinned)["status"]=="failed"
+    assert call("increment","request",api=update)["output"]=={"total":8}
+    call("pause","service-stop")
+    archive_file=factory/"installed/operator/services/counter.1.backup"
+    data=archive_file.read_bytes()
+    altered=json.loads(data)
+    altered["body"]["records"]["orders"]["total"]=42
+    put(archive_file,altered)
+    assert call("tamper","service-restore",backup=pinned)["reason"]=="invalid_backup_signature"
+    archive_file.write_bytes(data)
+    assert call("restore","service-restore",backup=pinned)["service"]["status"]=="stopped"
+    assert call("restart","service-start")["status"]=="completed"
+    assert call("restored","request",api=read)["output"]=={"total":4}
+    print("Verified backup and restore, refused live replacement and tampering",flush=True)
+
+    wheel.write_bytes(saved)
+    def candidate(name):
+        changed=WORKER+"\n# "+name+"\n"
+        result=call(name,goal="Maintain counter",files={"counter":{"worker.py":changed}},deploy=True)
+        assert result["status"]=="completed" and result["release"]["percent"]==50,result
+    candidate("next")
+    target=next(k for k in ("key-"+str(i) for i in range(100))
+                if int(hashlib.sha256(k.encode()).hexdigest()[:4],16)%100<50)
+    message={**update,"key":target}
+    first=call("real-write","request",api=message)
+    assert first["service"]["candidate"] and first["output"]=={"total":4},first
+    assert call("real-write","request",api=message)==first
+    release=factory/"installed/operator/releases/counter.json"
+    assert json.loads(release.read_text())["traffic"]["samples"]==1
+    assert call("real-read","request",api={**read,"key":target})["output"]=={"total":4}
+    promoted=call("promote","advance")
+    assert promoted["release"]["percent"]==100,promoted
+    candidate("unvisited")
+    previous=json.loads(release.read_text())
+    previous["traffic"]["started_ms"]-=121000
+    put(release,previous)
+    result=call("timeout","advance")
+    assert result["reason"]=="canary_timed_out" and result["release"]["health"]=="rolled_back",result
+    assert result["release"]["current"]==promoted["release"]["current"]
+    print("Stateful traffic, duplicate POST, measured promotion and low-traffic rollback passed",flush=True)
+    config["canary"]["onTimeout"]="pause"
+    put(path,config)
+    assert call("arm","service-start")["status"]=="completed"
+    candidate("quiet")
+    previous=json.loads(release.read_text())
+    previous["traffic"]["started_ms"]-=121000
+    put(release,previous)
+    paused=call("deadline","advance")["release"]
+    assert paused["traffic"]["decision"]=="paused" and paused["generation"]!=previous["generation"]
+    assert call("after-pause","request",api={**read,"key":target})["service"]["candidate"] is False
+    gauges=json.loads(subprocess.check_output([*cmd,"do","factory.metrics"]))["gauges"]
+    assert gauges["releases_paused"]==1
+    assert call("discard","rollback")["status"]=="completed"
+    print("Pause sent all traffic to stable and flagged the release for attention",flush=True)
     service["migrations"].append({"field":"pending","default":False})
     put(path,config)
     assert call("changed","service-status")["service"]["status"]=="blocked"
@@ -96,6 +162,8 @@ def exercise(root, options):
     put(path,config)
     assert call("migrate","service-start")["service"]["applied_migrations"]==2
     assert call("migrated","request",api=read)["output"]=={"total":4,"pending":False}
+    assert call("incompatible","service-verify",backup=pinned)["reason"]=="backup_contract_changed"
+    assert call("rotate","service-backup",backup=pinned)["service"]["backup"]["sha256"]!=pinned["sha256"]
     assert call("stop","service-stop")["service"]["status"]=="stopped"
     assert call("refuse","request",api=read)["reason"]=="service_inactive"
     config["limits"]={"maxMemoryMib":1}

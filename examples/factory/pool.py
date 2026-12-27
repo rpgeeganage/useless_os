@@ -9,6 +9,7 @@ from pathlib import Path
 import re
 import shutil
 import sqlite3
+import ssl
 import sys
 import time
 
@@ -74,12 +75,34 @@ def database(root):
         CREATE TABLE IF NOT EXISTS samples(device TEXT, at INTEGER, free INTEGER,
                                           PRIMARY KEY(device, at));
         CREATE TABLE IF NOT EXISTS requirements(name TEXT PRIMARY KEY, resources TEXT);
+        CREATE TABLE IF NOT EXISTS failover(name TEXT PRIMARY KEY, delay INTEGER NOT NULL,
+          since INTEGER, prior TEXT NOT NULL DEFAULT '[]');
         CREATE TABLE IF NOT EXISTS notes(project TEXT, created INTEGER, note TEXT);
     """)
     return db
 
 
-def enqueue(db, name, project, profiles, request, priority=1, tier="survival", recover=False, resources=None):
+def repeatable(job):
+    # A disconnected sender may still finish. Only reassign a bounded offline
+    # computation with an expected answer, or read-only source inspection.
+    if job["isolation"] not in ("container", "microvm", "gvisor"):
+        return False
+    tool, _ = submit.route(job)
+    if tool == "factory.prepare":
+        return (not set(job) - {"repo", "revision", "build", "subdir", "isolation"}
+                and bool(re.fullmatch("[a-f0-9]{40}", str(job.get("revision", "")))))
+    if not isinstance(job.get("expect"), str) or not job["expect"].strip():
+        return False
+    if tool == "sandbox.run":
+        return (not set(job) - {"python", "input", "tests", "expect", "isolation"}
+                and isinstance(job["python"], str) and bool(job["python"].strip()))
+    return (tool == "factory.submit" and "source" in job and isinstance(job.get("task"), str)
+            and bool(job["task"].strip()) and not set(job) - {"source", "task", "expect", "isolation"}
+            and bool(re.fullmatch("[a-f0-9]{64}", str(job["source"].get("archive_sha256", "")))))
+
+
+def enqueue(db, name, project, profiles, request, priority=1, tier="survival", recover=False, resources=None,
+            failover_after=0):
     if (not valid(name) or not valid(project) or tier not in TIERS or priority not in range(4)
             or not 1 <= len(profiles) <= 8 or not isinstance(request, dict)
             or request.get("isolation") not in submit.ISOLATION):
@@ -102,6 +125,11 @@ def enqueue(db, name, project, profiles, request, priority=1, tier="survival", r
     intent = [project, pins, payload, priority, tier, recover]
     if resources:
         intent.append(resources)
+    if failover_after:
+        if (type(failover_after) is not int or not 30 <= failover_after <= 86400 or recover
+                or len({p[0] for p in pins.values()}) < 2 or not repeatable(request)):
+            raise ValueError("failover requires repeatable offline work, distinct devices and 30..86400 seconds without recovery")
+        intent.append(["failover", failover_after])
     digest = hashlib.sha256(json.dumps(intent,
                                        sort_keys=True).encode()).hexdigest()
     existing = db.execute("SELECT digest,state FROM jobs WHERE name=?", (name,)).fetchone()
@@ -114,6 +142,8 @@ def enqueue(db, name, project, profiles, request, priority=1, tier="survival", r
     now = int(time.time())
     db.execute("BEGIN IMMEDIATE")
     try:
+        if failover_after:
+            db.execute("INSERT INTO failover(name,delay) VALUES(?,?)", (name, failover_after))
         db.execute("INSERT INTO requirements VALUES(?,?)", (name,json.dumps(resources)))
         db.execute("""INSERT INTO jobs(name,project,created,updated,priority,tier,pins,request,digest,recovery)
                 VALUES (?,?,?,?,?,?,?,?,?,?)""",
@@ -238,6 +268,8 @@ def reconcile(db, row, device, report=None):
 
 
 def tick(db, reserve=0):
+    replacements = {}
+    now = int(time.time())
     clients, loads, checks, running, held = {}, {}, {}, {}, {}
     health, booked = {}, {}
     needs = {r[0]:json.loads(r[1]) for r in db.execute(
@@ -261,20 +293,41 @@ def tick(db, reserve=0):
         profile = row["owner"]
         pin = json.loads(row["pins"])[profile]
         try:
-            reconcile(db, row, client(profile, pin))
+            device = client(profile, pin)
         except ERRORS:
-            db.execute("UPDATE jobs SET state='unknown',decision='poll_original' WHERE name=?", (row["name"],))
+            # Local profile errors (including changed pairing) are never an outage.
+            db.execute("UPDATE failover SET since=NULL WHERE name=?", (row["name"],))
+            db.execute("UPDATE jobs SET state='unknown',decision='check_profile' WHERE name=?", (row["name"],))
+        else:
+            name = row["name"]
+            try:
+                reconcile(db, row, device)
+                db.execute("UPDATE failover SET since=NULL WHERE name=?", (name,))
+            except ERRORS as exc:
+                db.execute("UPDATE jobs SET state='unknown',decision='poll_original' WHERE name=?", (name,))
+                if isinstance(exc, OSError) and not isinstance(exc, ssl.SSLError):
+                    db.execute("UPDATE failover SET since=coalesce(since,?) WHERE name=?", (now, name))
+                    policy = db.execute("SELECT * FROM failover WHERE name=? AND since+delay<=?", (name, now)).fetchone()
+                    if policy and repeatable(json.loads(row["request"])):
+                        replacements[name] = json.loads(policy["prior"]) + [profile]
+                else:
+                    db.execute("UPDATE failover SET since=NULL WHERE name=?", (name,))
         if db.execute("SELECT request FROM jobs WHERE name=?", (row["name"],)).fetchone()[0]:
             book(pin[0], row["name"])
             running[row["project"]] = running.get(row["project"], 0) + 1
             held[pin[0]] = held.get(pin[0], 0) + 1
 
     rows = db.execute("SELECT * FROM jobs WHERE state='waiting'").fetchall()
+    rows.extend(db.execute("SELECT * FROM jobs WHERE name=?", (name,)).fetchone() for name in replacements)
     for row in ranked(rows, running, int(time.time())):
         job = json.loads(row["request"])
         pins, choices = json.loads(row["pins"]), {}
         _, task = submit.route(job)
+        prior = replacements.get(row["name"], [])
+        excluded = {pins[profile][0] for profile in prior}
         for profile, pin in pins.items():
+            if pin[0] in excluded:
+                continue
             try:
                 device = client(profile, pin)
                 key = (profile, *pin, task, job["isolation"], job.get("pipeline"), job.get("event"))
@@ -301,14 +354,25 @@ def tick(db, reserve=0):
                 health[profile] = {"ready": False, "blocked": ["profile_or_device_unavailable"]}
         owner = placement(choices, job, row["tier"], row["priority"], reserve, needs.get(row["name"]))
         if owner is None:
+            if prior:
+                # Stay attached until a qualified replacement is available.
+                continue
             db.execute("UPDATE jobs SET decision=? WHERE name=?",
                        ("capacity_or_route" if choices else "prerequisites", row["name"]))
             continue
         pin = pins[owner]
         book(pin[0],row["name"])
         # Persist the sticky assignment before the first potentially mutating call.
-        db.execute("UPDATE jobs SET state='sending',owner=?,backend=?,decision=NULL WHERE name=?",
-                   (owner, choices[owner]["backend"], row["name"]))
+        db.execute("BEGIN IMMEDIATE")
+        try:
+            db.execute("UPDATE jobs SET state='sending',owner=?,backend=?,decision=NULL,result=NULL WHERE name=?",
+                       (owner, choices[owner]["backend"], row["name"]))
+            if prior:
+                db.execute("UPDATE failover SET prior=?,since=NULL WHERE name=?", (json.dumps(prior), row["name"]))
+            db.execute("COMMIT")
+        except sqlite3.Error:
+            db.execute("ROLLBACK")
+            raise
         held[pin[0]] = max(held.get(pin[0], 0), loads[owner]) + 1
         try:
             device = client(owner, pin)
@@ -325,7 +389,12 @@ def snapshot(db, project=None):
         created,updated,priority,result FROM jobs WHERE ? IS NULL OR project=? ORDER BY updated DESC,rowid DESC""",
                                          (project, project))]
     durations, active = [], {}
+    policies = {r["name"]: r for r in db.execute("SELECT * FROM failover")}
     for row in rows:
+        if policy := policies.get(row["name"]):
+            row["failover_after"] = policy["delay"]
+            row["unavailable_since"] = policy["since"]
+            row["previous_owners"] = json.loads(policy["prior"])
         row["result"] = json.loads(row["result"] or "null")
         report = row["result"] or {}
         if report.get("finished_ms") and report.get("started_ms"):
@@ -436,6 +505,8 @@ def main():
     add.add_argument("--priority", type=int, default=1, choices=range(4))
     add.add_argument("--tier", choices=TIERS, default="survival")
     add.add_argument("--recover", action="store_true")
+    add.add_argument("--failover-after", type=int, default=0, metavar="SECONDS",
+                     help="allow duplicate offline computation on another approved device after failed polls")
     for opt in ("cpu","ram-mib","disk-mib","seconds"):
         add.add_argument("--"+opt, type=int, default=0)
     for action in ("tick", "drain"):
@@ -464,7 +535,7 @@ def main():
                 if args.action == "enqueue":
                     result = enqueue(db, args.name, args.project, args.profiles, json.load(sys.stdin),
                                      args.priority, args.tier, args.recover,
-                                     {k:vars(args)[k] for k in ("cpu","ram_mib","disk_mib","seconds")})
+                                     {k:vars(args)[k] for k in ("cpu","ram_mib","disk_mib","seconds")}, args.failover_after)
                 elif args.action == "withdraw":
                     with locked(root, "dispatch.lock"):
                         result = withdraw(db, args.name)

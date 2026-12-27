@@ -51,14 +51,14 @@ async function test() {
     fs.mkdirSync(ops);
     fs.writeFileSync(path.join(ops,"release.json"),JSON.stringify({
       program:"refunds",name:"release",status:"completed",submitted_ms:Date.now()-8000,
-      service:{status:"active"},finished_ms:Date.now()-6000,
+      service:{status:"active",backup_action:"service-verify",backup:{sha256:"private-pin"}},finished_ms:Date.now()-6000,
       request:{goal:"private-objective"},output:"private-output",
       timeline:{"verify-refunds":{job:"demo-job",duration_ms:5000,status:"completed"}}
     }));
     for (const [section,item] of Object.entries({
       schedules:{blocked:true,reason:"schedule_changed",next_action:"renegotiate"},
       budgets:{day:Math.floor(Date.now()/86400000),calls:4,cost_micros:4800,objectives:1,reservations:{"private-op":true}},
-      releases:{health:"passed",percent:10,traffic:{samples:8,failed:1,slow:1,decision:"soaking"},
+      releases:{health:"passed",percent:10,candidate:{sample:"new"},traffic:{samples:8,failed:1,slow:1,decision:"paused"},
         incidents:[{cause:"output_mismatch",recovery:"rolled_back",status:"repaired",detected_ms:Date.now()-8000,operation:"private-incident"}]}
     })) {
       const folder=path.join(jobs,"..",section);
@@ -113,7 +113,7 @@ async function test() {
     assert.equal(await el("#factory-jobs li").count(),4);
     await el("#delivery-window summary").click();
     const health=await el("#delivery-window").innerText();
-    for (const text of ["Last service status active at","Maintenance paused","schedule changed","Traffic soaking","repaired","0.004800"]) assert.ok(health.includes(text),health);
+    for (const text of ["Last service status active at","Maintenance paused","schedule changed","Traffic paused","Stable release serving all traffic","Last backup activity","repaired","0.004800"]) assert.ok(health.includes(text),health);
     assert.doesNotMatch(health,/private/);
     await el("#delivery-window summary").click();
     await el("#program-window summary").click();

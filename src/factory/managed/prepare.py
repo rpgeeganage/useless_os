@@ -41,7 +41,7 @@ for name in spec["paths"]:
 for name, text in spec["files"].items():
     path = base / name
     if text is None:
-        path.unlink()
+        path.unlink(missing_ok=True)
         continue
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(text.encode("utf-8"))

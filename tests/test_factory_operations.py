@@ -37,6 +37,21 @@ class Preparation(unittest.TestCase):
             (root / "SKILL.md").write_text("---\nname: ../../other\n---")
             self.assertEqual(survey.skill_hint(root)["state"], "invalid_header")
 
+    def test_nested_candidates_and_worker_adaptation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for name in ("apps/backend/cart", "node_modules/other", "deep/d/e/f"):
+                entry = root / name / "app.py"
+                entry.parent.mkdir(parents=True)
+                entry.write_text("raise RuntimeError('never imported')")
+            self.assertEqual(survey.survey(root, None, {})["projects"],
+                             [{"subdir": "apps/backend/cart", "builders": ["python"]}])
+            plan = survey.survey(root/"apps/backend/cart", None, {})
+            self.assertFalse(plan["ready"])
+            self.assertEqual(plan["adaptation"]["template"], "python-worker")
+            self.assertEqual(plan["adaptation"]["possible_inputs"], ["app.py"])
+            self.assertIn("worker.py", plan["adaptation"]["required"])
+
     def test_read_only_and_missing_builder(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -141,6 +156,55 @@ class Controller(unittest.TestCase):
         self.job["expect"] = "9"
         with self.assertRaises(ValueError):
             self.enqueue()
+
+    def test_failover_after_restart_requires_continuous_loss_and_matching_device(self):
+        pool.enqueue(self.db, "trial", "project", ["a", "b"], self.job, failover_after=30)
+        other = Mock()
+        other.call.return_value = {"jobs": []}
+        self.device.call.return_value = {"jobs": []}
+        info = dict(blocked=[], ready=True, tier="large", parallel_jobs=1, backend="docker")
+        with patch.object(pool, "connect", side_effect=lambda key, pin: self.device if key=="a" else other), \
+                patch.object(submit, "onboard", return_value=info), \
+                patch.object(submit, "run", side_effect=[dict(self.report, status="running"), self.report]) as send, \
+                patch.object(pool.time, "time", return_value=10) as clock:
+            pool.tick(self.db)
+            self.device.call.side_effect = TimeoutError()
+            pool.tick(self.db)
+            self.db.close()
+            db = self.stack.enter_context(contextlib.closing(pool.database(self.root)))
+            clock.return_value = 39
+            pool.tick(db)
+            self.assertEqual(send.call_count, 1)
+            clock.return_value = 40
+            info["backend"] = "kata"
+            pool.tick(db)
+            self.assertEqual(send.call_count, 1)
+            info["backend"] = "docker"
+            pool.tick(db)
+            row = pool.snapshot(db)["jobs"][0]
+            self.assertEqual((row["owner"], row["state"], row["previous_owners"]), ("b", "completed", ["a"]))
+            self.assertEqual(send.call_count, 2)
+            self.assertIs(send.call_args.args[0], other)
+
+    def test_failover_excludes_unknown_writes_and_unverified_profiles(self):
+        self.assertTrue(pool.repeatable(dict(self.job, input="data", tests="test")))
+        self.assertTrue(pool.repeatable(dict(repo="local:demo", revision="a"*40, isolation="gvisor")))
+        self.assertTrue(pool.repeatable(dict(source={"archive_sha256":"b"*64}, task="check", expect="ok", isolation="microvm")))
+        for body in ({"python": "print(1)"}, {"goal": "fix", "expect": "1"},
+                     {"repo": "local:demo", "revision": "main"}, {"source": {}, "expect": "1"},
+                     {"python": "print(1)", "expect": "1", "deploy": True}):
+            with self.assertRaises(ValueError):
+                pool.enqueue(self.db, "trial", "project", ["a", "b"], dict(body, isolation="container"), failover_after=30)
+        with self.assertRaises(ValueError):
+            pool.enqueue(self.db, "trial", "project", ["a", "a"], self.job, failover_after=30)
+        pool.enqueue(self.db, "trial", "project", ["a", "b"], self.job, failover_after=30)
+        self.db.execute("UPDATE jobs SET owner='a', backend='docker',state='running'")
+        self.db.execute("UPDATE failover SET since=1")
+        self.device.call.return_value = dict(self.report, isolation="gateway")
+        pool.tick(self.db)
+        row = pool.snapshot(self.db)["jobs"][0]
+        self.assertEqual(row["owner"], "a")
+        self.assertIsNone(row["unavailable_since"])
 
     def test_withdraw_only_before_dispatch(self):
         self.enqueue()

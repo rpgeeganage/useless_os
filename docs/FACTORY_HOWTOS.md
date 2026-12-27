@@ -16,6 +16,7 @@ Commands run from a reviewed checkout. Local trials use temporary state and are 
 - [Run a stateful service](#run-a-stateful-service) or [monitor and recover a program](#monitor-and-recover-a-program).
 - [Run a factory program](#run-a-factory-program) or [check and advance a release](#check-and-advance-a-release).
 - [Verify your first job](#verify-your-first-job) or [generate a tested worker](#generate-a-tested-worker).
+- [Start from a template](#start-from-an-application-template), [verify a backup](#verify-a-service-backup) or [check a service target](#check-service-targets).
 - [Inspect a repository](#inspect-a-repository-before-building), [generate regression tests](#guard-a-change-with-regression-tests), [schedule jobs](#schedule-work-across-devices) or [promote a worker](#promote-and-roll-back-a-worker).
 - [Connect a runtime](#connect-a-runtime) or [add a reviewer](#add-a-reviewer-role).
 - Start with [sandbox code](#run-code-in-a-sandbox), [building a project](#build-a-project-offline) or [repairing a bug](#repair-a-refund-bug).
@@ -208,7 +209,7 @@ python3 -B -c 'import json,os; print(json.dumps(dict(repo=os.environ["REPO"],rev
   python3 -B -m examples.factory.project survey
 ```
 
-A resident agent sends `factory.prepare` with the same JSON text and reads `factory.status` using the same name. Multiple builders require an explicit `build` choice. Use `subdir` for a nested project from `preparation.projects`. A skill name is an untrusted hint. Check `preparation.onboarding.matches` for exact owner-approved programs. Recheck the returned program and isolation with `factory.negotiate`.
+A resident agent sends `factory.prepare` with the same JSON text and reads `factory.status` using the same name. Multiple builders require an explicit `build` choice. Pick a request from `preparation.prepare_options` for a nested project or builder. Review `adaptation` for missing worker files and possible entry points. A skill name is an untrusted hint. Check `preparation.onboarding.matches` for exact owner-approved programs. Recheck the returned program and isolation with `factory.negotiate`.
 
 ### Choose the next step
 
@@ -217,6 +218,42 @@ To run a known task, include `task` and `expect` in the request and use `--run` 
 > Check `preparation.ready`, `source_sha256`, the selected builder, missing tools, test command and clear cleanup. The example records `inspect-survey`.
 
 > Stop on `preparation_blocked`, missing dependencies or an unexpected source. Readiness alone cannot prove that a project builds.
+
+## Start from an application template
+
+Give an agent a working example for an API, an HTML page, a background worker or a scheduled job. Inspect the project before authorizing its first deployment.
+
+### Choose the contract
+
+Use `api` for a counter, `web` for an escaped HTML response, `worker` to remove duplicate values or `scheduled` to summarize a batch. These Python starters use the agent API. They open no public port. Choose a new directory.
+
+```sh
+python3 -B -m examples.factory.scaffold create api counter counter-kit
+```
+
+### Inspect the proposed project
+
+Have the authorized maintainer agent stage only `counter-kit/project` as an [approved archive](OPENSHELL.md#public-and-local-sources). Keep the proposal and private checks outside it. Use the approved `REPO`, `REVISION` and `ARCHIVE_SHA256` from the maintainer. Select a fresh inspection name.
+
+```sh
+python3 -B -m examples.factory.onboard templates --isolation container
+python3 -B -c 'import json,os; print(json.dumps(dict(repo=os.environ["REPO"],revision=os.environ["REVISION"],isolation="container")))' |
+  python3 -B -m examples.factory.project counter-intake > prepared.json
+python3 -B -m examples.factory.scaffold draft counter counter-review --kind api --sha256 "$ARCHIVE_SHA256" < prepared.json
+```
+
+### Deliver the reviewed change
+
+Have the maintainer check the [owner files](FACTORY_MATURITY.md#start-a-project), add independent cases and authorize the program. Check readiness for [program delivery](#run-a-factory-program). Use a fresh operation name. After a successful deployment, [start the service](#run-a-stateful-service) using the generated `start.json` and send `request.json` once.
+
+```sh
+python3 -B -m examples.factory.onboard program --program counter --isolation container
+python3 -B -m examples.factory.program submit counter-first --isolation container < counter-kit/proposal.json
+```
+
+> Check the archive digest, exact isolation, successful tests and accepted release. The first sample counter write should return a total of seven.
+
+> Stop on any mismatch, missing owner approval or uncertain result. Reconnect by the original operation name before continuing.
 
 ## Build a project offline
 
@@ -348,7 +385,7 @@ printf '%s' '{"program":"refunds","op":"invoke","pipeline":"refunds","input":"50
 
 ### Advance a healthy canary
 
-Ask for `check` first. Use `advance` only for an authorized, healthy candidate. When the owner enables periodic checks the running service can advance it automatically. Inspect `traffic.decision` for `collecting`, `soaking` or `ready`. A healthy probe alone cannot satisfy a configured minimum traffic sample. An explicit `rollback` checks the fallback before restoring it.
+Ask for `check` first. Use `advance` only for an authorized, healthy candidate. When the owner enables periodic checks the running service can advance it automatically. Inspect `traffic.decision` for `collecting`, `soaking` or `ready`. A healthy probe alone cannot satisfy a configured minimum traffic sample. At the approved deadline, too few samples can trigger a checked fallback or a pause that routes all calls to the stable release. An explicit `rollback` checks the fallback before restoring it.
 
 ```sh
 printf '%s' '{"program":"refunds","op":"check"}' | python3 -B -m examples.factory.program submit probe-refunds --isolation container
@@ -373,7 +410,7 @@ python3 -B -m examples.factory.program check counter
 
 ### Start after checking status
 
-Use `factory.rollout` with a fresh operation name and `service-status` first. Only an authorized start can apply pending additive migrations. The device tests the worker and the API before committing the change. Skip the second command when the service is already active.
+Use `factory.rollout` with a fresh operation name and `service-status` first. An authorized start applies pending additive migrations before enabling requests. The device tests the worker and the API before committing the change. Skip the second command when the service is already active.
 
 ```sh
 printf '%s' '{"program":"counter","op":"service-status"}' | python3 -B -m examples.factory.program submit inspect-counter --isolation container
@@ -391,6 +428,41 @@ printf '%s' '{"program":"counter","op":"request","api":{"method":"GET","path":"/
 > Check for completed status, an active service, the approved migration count and the expected output. A worker rollback leaves stored records intact.
 
 > Stop on an unknown route, a failed probe or changed approval. After an uncertain write, read `factory.progress` with the original operation name. Never submit the write under another name.
+
+## Verify a service backup
+
+Keep a signed copy of a program’s records on the same device and verify it before recovery. The agent can check the backup without reading private values.
+
+### Check access and slot
+
+Use the original enrollment and the approved isolation. Check `service_control_ready`, `service.backup_slots` and `service.operations`. The owner configures [backup limits and restore access](FACTORY_MATURITY.md#back-up-service-records). To check an existing slot, skip creation.
+
+```sh
+python3 -B -m examples.factory.onboard backup --program counter --isolation container
+python3 -B -m examples.factory.program check counter
+```
+
+### Capture only when authorized
+
+Use a fresh operation name and an empty slot. A replacement also requires the prior `backup.sha256`. Save the returned `service.backup.sha256` independently. This backup contains records only. Keep a separate protected device backup for disaster recovery.
+
+```sh
+printf '%s' '{"program":"counter","op":"service-backup","backup":{"slot":1}}' |
+  python3 -B -m examples.factory.program submit save-counter --isolation container
+```
+
+### Verify the recorded digest
+
+Set `BACKUP_SHA256` to the saved digest. Verify the signed scope, schema and slot. Verification leaves service records unchanged. Restore replaces all records and requires separate authority, a stopped service, the same slot and the exact digest. Restart and read a known key after authorized recovery.
+
+```sh
+python3 -B -c 'import json,os; print(json.dumps(dict(program="counter",op="service-verify",backup=dict(slot=1,sha256=os.environ["BACKUP_SHA256"]))))' |
+  python3 -B -m examples.factory.program submit verify-counter --isolation container
+```
+
+> Check for completed status and match the slot, digest, creation time and record count against the saved receipt.
+
+> Stop on a changed digest, invalid signature or changed schema. Never rotate an unknown slot or restore over an active service.
 
 ## Monitor and recover a program
 
@@ -413,6 +485,8 @@ Read `factory.progress` without a target. Inspect the current release, most rece
 python3 -B -m examples.factory.metrics
 python3 -B -m examples.factory.program check refunds
 ```
+
+For a scheduled worker, check `last_kind` and `last_status`. A [maintenance plan](FACTORY_MATURITY.md#schedule-maintenance) can also test exact dependency files, retain the active release on incompatibility and prune old snapshots.
 
 ### Resume only within the approved scope
 
@@ -510,6 +584,8 @@ printf '%s\n' '{"python":"print(6*7)","expect":"42","isolation":"container"}' |
   python3 -B -m examples.factory.pool enqueue calc-once --project totals --profiles edge server
 ```
 
+For a repeatable offline calculation only, the paired controller also accepts `--failover-after 120` at enqueue. Review the [duplicate execution rules](FACTORY_MATURITY.md#move-repeatable-work) first. The original device may still finish. After reassignment check `previous_owners` for outstanding cleanup.
+
 ### Collect the result
 
 Drain the queue or run `tick` periodically. The journal saves the owner before submission. Read the job on that profile using `factory.status`. Project history contains summaries and locally recorded decisions.
@@ -519,9 +595,9 @@ python3 -B -m examples.factory.pool drain --wait 120
 python3 -B -m examples.factory.pool history totals
 ```
 
-> Check that exactly one owner ran the job, the output is `42`, verification passed and cleanup is clear. Queue estimates assume serial execution.
+> Check that the default example kept one owner, the output is `42`, verification passed and cleanup is clear. Queue estimates assume serial execution.
 
-> Stop on `unknown` and poll the original owner. Never submit a second copy, relax isolation or authorize another device to clear the queue.
+> Stop on `unknown` and let the controller poll the original owner. Never submit a second copy, relax isolation or authorize another device to clear the queue.
 
 ## Promote and roll back a worker
 
@@ -769,6 +845,42 @@ python3 -B -m examples.factory.metrics --format prometheus --output useless_metr
 > Check the window sizes, queue and execution p95, verified jobs with clear cleanup and operations waiting for capacity. These values are gauges. Missing latency or cost means there was no measurement.
 
 > Stop if identity, permission or freshness is uncertain. A failed scrape must never be reported as zero failures. Keep credentials out of labels and logs.
+
+## Check service targets
+
+Ask an agent to measure a rolling window of factory gauges. Find persistent problems and tell when there is too little data to decide.
+
+### Choose thresholds
+
+Check the original profile through [metrics discovery](#export-factory-metrics). Save this example as `targets.json`. It requires no paused canaries in the last three sampled minutes and at least nine out of ten queue readings at or below two seconds.
+
+```json
+{
+  "releases_paused": {"max": 0, "minutes": 3, "passPercent": 100},
+  "queue_p95_ms": {"max": 2000, "minutes": 10, "passPercent": 90}
+}
+```
+
+### Collect one sample each minute
+
+Use the same verified `USELESS_OS_PROFILE` for each poll. Schedule the paired client once per minute. It records aggregate numbers locally, replaces repeated samples within a minute and retains up to one day. An idle queue can have no measurable latency.
+
+```sh
+python3 -B -m examples.factory.health sample --targets targets.json
+```
+
+### Read the trend
+
+Read the latest window without submitting work. Compare first, last, peak and change. Export fixed numeric series to a private Prometheus textfile. Include unknown status and the timestamp in alerts. See [window semantics](FACTORY_MATURITY.md#measure-service-targets).
+
+```sh
+python3 -B -m examples.factory.health show --targets targets.json
+python3 -B -m examples.factory.health show --targets targets.json --format prometheus --output targets.prom
+```
+
+> Check that every target has a complete fresh window. Exit 0 means met, 1 reports a breach, 2 means insufficient or stale data and 3 means collection or configuration failed.
+
+> Stop any automated promotion that requires a passing target if samples are missing, stale or over the limit. Investigate with the original caller before changing the threshold.
 
 ## Follow a job across stages
 

@@ -143,6 +143,38 @@ impl Inspection {
         let inventory = workspace.inventory(false)?;
         let mut plan = workspace.survey("survey", json!(self.build))?;
         plan["source_sha256"] = json!(hash);
+        let mut choices = Vec::new();
+        if plan["builder"].is_null() {
+            if let Some(builders) = plan["detected"].as_array() {
+                for builder in builders {
+                    choices.push(
+                        json!({"repo":self.repo,"revision":self.revision,"subdir":self.subdir,
+                        "build":builder,"isolation":self.isolation}),
+                    );
+                }
+            }
+        }
+        for sub in plan["projects"].as_array().into_iter().flatten() {
+            let Some(path) = sub["subdir"].as_str() else {
+                continue;
+            };
+            let path = if self.subdir.is_empty() {
+                path.to_owned()
+            } else {
+                format!("{}/{path}", self.subdir)
+            };
+            if path.len() > 240 || !path.split('/').all(valid_part) {
+                continue;
+            }
+            for builder in sub["builders"].as_array().into_iter().flatten() {
+                choices.push(
+                    json!({"repo":self.repo,"revision":self.revision,"subdir":path,
+                    "build":builder,"isolation":self.isolation}),
+                );
+            }
+        }
+        choices.truncate(12);
+        plan["prepare_options"] = json!(choices);
         project.archive_sha256 = Some(hash);
         if let Some(build) = plan["builder"].as_str() {
             project.build = serde_json::from_value(json!(build)).map_err(error)?;

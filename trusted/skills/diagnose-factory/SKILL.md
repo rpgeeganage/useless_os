@@ -20,3 +20,5 @@ For an objective use `factory.progress` with the original operation name. Inspec
 For export call `factory.metrics` without arguments. Preserve `observed_ms` and the sample sizes. These are rolling gauges. Omit absent measurements. Do not forward job reports, project identifiers, bearer credentials or worker output.
 
 For recent trends, inspect `analytics` on `factory.jobs` in the original scope or on `factory.monitor` as an authorized local operator. Include the sample size, verified and clear fraction, p95 timings, failure stages, retries and unpriced calls. Treat missing samples as unknown.
+
+For service targets check `factory.onboard` with `targets`. Read `factory.metrics` under the original identity once per minute. Inspect `releases_paused`, `schedules_blocked` and queue percentiles. Count each minute once. Treat missing or stale data as unknown. Report breaches separately. A paired client can run `python3 -B -m examples.factory.health sample --targets targets.json` for local history and alerts.

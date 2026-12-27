@@ -315,6 +315,7 @@ pub(in crate::factory) fn execute(
         std::cmp::Reverse((
             v["probe_blocked"] == true
                 || v["schedule_blocked"] == true
+                || v["decision"] == "paused"
                 || v["health"] == "failed"
                 || v["service"] == "blocked"
                 || matches!(

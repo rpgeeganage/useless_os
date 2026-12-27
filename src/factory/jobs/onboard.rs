@@ -40,7 +40,10 @@ pub(super) fn inspect(
     } else {
         serde_json::from_str(raw).map_err(|_| "invalid_onboarding_options")?
     };
-    let program_task = matches!(name, "program" | "rollout" | "service" | "maintenance");
+    let program_task = matches!(
+        name,
+        "program" | "rollout" | "service" | "backup" | "maintenance"
+    );
     if !program_task && opts.program.is_some() {
         return Err("inapplicable_onboarding_options".into());
     }
@@ -50,7 +53,7 @@ pub(super) fn inspect(
     );
     let execution = !matches!(
         name,
-        "roles" | "evidence" | "pool" | "metrics" | "observability" | "recovery"
+        "roles" | "evidence" | "pool" | "metrics" | "targets" | "observability" | "recovery"
     );
     if (!project && opts.pipeline.is_some())
         || (name != "incidents" && opts.event.is_some())
@@ -96,6 +99,16 @@ pub(super) fn inspect(
         if matches!(name, "rollout" | "service") && opts.program.is_some() {
             check["ready"] = check["rollout_ready"].clone();
             check["blocked"] = check["rollout_blocked"].clone();
+        }
+        if name == "backup" && opts.program.is_some() {
+            let available = check["service_control_ready"] == true
+                && check["service"]["backup_slots"].as_u64().unwrap_or(0) > 0;
+            check["ready"] = json!(available);
+            check["blocked"] = if available {
+                json!([])
+            } else {
+                json!(["backup_unavailable"])
+            };
         }
         if name == "maintenance"
             && opts.program.is_some()
@@ -147,7 +160,9 @@ pub(super) fn inspect(
             {
                 blocked.push("inline_python_disabled");
             }
-            if matches!(name, "build" | "prepare") && runtime["repositories_configured"] != true {
+            if matches!(name, "build" | "prepare" | "templates")
+                && runtime["repositories_configured"] != true
+            {
                 blocked.push("approved_source_required");
             }
             if name == "solve" {
@@ -163,7 +178,7 @@ pub(super) fn inspect(
             if project {
                 internal.push("factory.execute");
             }
-            if name == "prepare" {
+            if matches!(name, "prepare" | "templates") {
                 internal.push("factory.build");
             }
             if project || name == "build" {

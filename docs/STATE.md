@@ -82,6 +82,9 @@ All paths below are relative to the home. Some appear only after a specific feat
 | --- | --- | --- |
 | `features.json` | Maintainer | Optional [feature limits](FEATURES.md) in the state root. Re-read at admission and during execution. |
 | `factory/pipelines/<name>/factory.yaml` | Maintainer | [Workflow](FACTORY_WORKFLOWS.md) with private cases, file scope, agents, budgets and optional destination. |
+| `factory/programs/<name>.json` | Maintainer | Program membership, isolation, health, maintenance, service contracts, budgets and approved history. |
+| `factory/templates/` and `factory/pipelines/<name>/recipe.json` | Maintainer | Reviewed workflow controls, pinned source and private cases. The device writes `activation.json` beside a matching recipe. |
+| `factory/packs/` and `factory/build-cache/` | Maintainer and factory | Offline manifests bind approved dependency packs. Optional shared build outputs require independent verification. |
 | `factory/agents/<name>.json` and `factory/telemetry.json` | Maintainer | Approved remote specialist and OTLP endpoints. Adjacent `.token` files and `factory/github.token` contain service credentials. |
 | `factory/outbox/` | Factory | Up to 128 private OTLP delivery records. Each holds filtered signals, the local job path, policy and endpoint fingerprints and retry state. The web service processes due entries. |
 | `factory/provenance.key` | Factory | Dedicated private key for signing verified source changes. Back it up securely. |
@@ -93,9 +96,18 @@ All paths below are relative to the home. Some appear only after a specific feat
 | `factory/catalog/` and `factory/sources/` | Maintainer | Reviewed prebuilt artifacts and local Git archives. Keep these outside caller workspaces. |
 | `factory/installed/<scope>/` | Factory | Role and worker registrations, managed sandbox identity and build state. The scope is `operator` or `caller-<enrollment-id>`. |
 | `factory/installed/<scope>/jobs/` | Disposable jobs | Job fingerprints, stage reports, output and passing generated source. Opt-in resumable pipelines also store a private request and candidate during verification. Completion or cancellation removes the candidate. Expired candidates are discarded on inspection. Workflow `.artifact` files contain signed receipts, source patches and inventories. `.published` records the separate Git action. Lease files and cancellation markers support [recovery](SOFTWARE_FACTORY.md#accept-or-recover-the-result). |
+| `factory/installed/<scope>/{operations,pending,memory}/` | Controller | Private objective journals, active markers and per-pipeline decisions. Reconnect using the original caller and operation name. |
+| `factory/installed/<scope>/{releases,traffic,schedules,budgets}/` | Controller | Current, candidate and previous selections, deduplicated observations, due times, blocked actions and daily reservations. |
+| `factory/installed/<scope>/snapshots/<program>/` | Controller | Signed references bind saved workflow, archive and dependency bytes. Retention protects the selected releases. |
+| `factory/installed/<scope>/services/<program>.sqlite` | Service | Private records, migration history, active contract and operation receipts. Preserve SQLite sidecar files together. |
+| `factory/installed/<scope>/services/<program>.<slot>.backup` | Service | Signed record snapshot bound to caller, program, slot and migration schema. The slot contains private application data. |
 | `factory.lock`, `factory-worker-*.lock`, `factory-slot-*.lock` and per-scope `runner.lock` | Factory | File locks limit concurrent mutations and queue depth. A file’s presence alone does not indicate activity. |
 
 Sandbox cleanup leaves the job report on the device. The 32-entry caller list and 64-entry device monitor are display limits. Protect stored results, conversation history, protocol records and backups as potentially sensitive. A restored record does not restore the runtime or restart an interrupted job.
+
+For a full device backup stop new admissions, pause schedules, allow pending work to finish and stop the web service and other writers. Capture the private device state, signing key, approvals, artifact files and SQLite data as one protected set. Preserve owner-only permissions. Restore into an isolated stopped device and verify identity, runtime pins, policy and service state before resuming. Never run two controllers against a copied enrollment. A [service slot](FACTORY_MATURITY.md#back-up-service-records) replaces only records on the original device. Its 8 MiB limit and the SQLite page limit are separate from the snapshot budget.
+
+A paired controller keeps `pool.sqlite3` and per-enrollment `health-*.sqlite3` under `~/.config/useless-os/controller/` on the client. The first can contain queued requests. The second contains numeric measurements. Protect the directory along with its private profiles.
 
 ### Workspaces and memory
 

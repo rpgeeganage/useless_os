@@ -27,6 +27,8 @@ On current `main`, agents can [discover the target and its capabilities](docs/DE
 
 With [continuous delivery](docs/FACTORY_CONTINUITY.md) enabled, the next change starts from the active worker. An agent can [run a stateful service](https://useless-os.github.io/how-to/service/), measure invocations before advancing a canary and [inspect an automatic repair](https://useless-os.github.io/how-to/maintenance/). The device enforces configured budgets. These paths have [local Docker evidence](docs/validation/continuity.json).
 
+An agent can [start from a template](https://useless-os.github.io/how-to/templates/) for an API, HTML response, worker or scheduled batch. An approved program can [check dependency updates](docs/FACTORY_MATURITY.md#schedule-maintenance) and [verify a service backup](https://useless-os.github.io/how-to/backup/). A paired agent can [measure service targets](https://useless-os.github.io/how-to/targets/) from numeric gauges.
+
 For a single project use `factory.execute`. [Follow a refund bug](docs/FACTORY_WORKFLOWS.md) through a failed hidden check, a second attempt, signed evidence and an optional review branch. An alert can start diagnosis. Publication is a separate decision.
 
 For a single task, [generate a Python worker](docs/SOFTWARE_FACTORY.md#ask-for-an-implementation) with `factory.solve`, run supplied Python with `sandbox.run` or build and test an approved Python, Make, Rust, Go or Node.js project with `factory.submit`. Check `factory.status` or use the [reference client](examples/factory/submit.py). Direct Python and model generation each require opt-in.

@@ -11,7 +11,7 @@ pub(super) struct Limits {
     max_workspace_mib: Option<u64>,
     min_free_mib: Option<u64>,
     max_snapshot_mib: Option<u64>,
-    snapshot_retention_days: Option<u64>,
+    pub(super) snapshot_retention_days: Option<u64>,
     timeout_seconds: Option<u64>,
     daily_objectives: Option<u64>,
     daily_calls: Option<u64>,

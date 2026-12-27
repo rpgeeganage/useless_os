@@ -8,11 +8,15 @@
   "checks": [
     {
       "script": "scripts/continuity_smoke.py",
-      "passed": ["exact_program_match", "timer_drift_and_restart", "budget_refusal", "continuous_baseline", "serve_during_build", "stale_promotion_refused", "approved_cross_revision_rollback", "revoked_history_refused", "tamper_refused", "canary_held", "fault_rollback", "one_approved_repair", "promotion_after_samples"]
+      "passed": ["exact_program_match", "timer_drift_and_restart", "budget_refusal", "continuous_baseline", "serve_during_build", "stale_promotion_refused", "compatible_upstream_reconciliation", "approved_cross_revision_rollback", "revoked_history_refused", "tamper_refused", "canary_held", "fault_rollback", "one_approved_repair", "promotion_after_samples"]
     },
     {
       "script": "scripts/service_smoke.py",
-      "passed": ["offline_wheel_snapshot", "agent_service_start", "duplicate_write", "recover_committed_receipt", "stop_under_resource_pressure", "read_state", "unknown_route_refused", "failed_health_rollback", "additive_migration", "service_stop"]
+      "passed": ["offline_wheel_snapshot", "agent_service_start", "duplicate_write", "recover_committed_receipt", "stop_under_resource_pressure", "read_state", "unknown_route_refused", "failed_health_rollback", "additive_migration", "service_stop", "signed_record_restore", "tampered_backup_refused", "active_restore_refused", "canary_request_deduplication", "low_traffic_rollback", "low_traffic_pause", "paused_gauge", "schema_mismatch_refused", "signed_slot_rotation"]
+    },
+    {
+      "script": "scripts/maturity_smoke.py",
+      "passed": ["prepared_owner_draft", "api_starter", "escaped_html_starter", "batch_starter", "scheduled_starter", "scheduled_invoke", "scheduled_prune", "offline_dependency_update", "unchanged_target_reused", "unavailable_dependency_blocked"]
     }
   ]
 }

@@ -169,7 +169,7 @@ def skill_hint(root):
 
 
 def survey(root, requested, cache, packs=None, managed=()):
-    signals = {"python": ("worker.py", "pyproject.toml", "requirements.txt"),
+    signals = {"python": ("worker.py", "pyproject.toml", "requirements.txt", "main.py", "app.py", "setup.cfg"),
                "node": ("worker.js", "package.json"), "rust": ("Cargo.toml",),
                "go": ("go.mod",), "make": ("Makefile",)}
     found = [key for key, paths in signals.items() if any((root / p).is_file() for p in paths)]
@@ -179,14 +179,23 @@ def survey(root, requested, cache, packs=None, managed=()):
     # The extractor already bounds tree size and rejects links. Return only
     # selectable directories, never arbitrary repository text or commands.
     candidates = []
-    for sub in sorted(root.iterdir()):
+    queue = [root]
+    ignored = {"target", "node_modules", "vendor", "dist", "build", "venv"}
+    for folder in queue:
+        for sub in sorted(folder.iterdir()):
+            if (sub.name in ignored or sub.is_symlink() or not sub.is_dir()
+                    or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,62}", sub.name)):
+                continue
+            relative = sub.relative_to(root)
+            if len(relative.parts) < 3 and len(queue) < 128:
+                queue.append(sub)
+            stacks = [k for k, names in signals.items() if any((sub / f).is_file() for f in names)]
+            if stacks:
+                candidates.append({"subdir": relative.as_posix(), "builders": stacks})
+            if len(candidates) == 12:
+                break
         if len(candidates) == 12:
             break
-        if sub.is_symlink() or not sub.is_dir() or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,62}", sub.name):
-            continue
-        stacks = [k for k, names in signals.items() if any((sub / f).is_file() for f in names)]
-        if stacks:
-            candidates.append({"subdir": sub.name, "builders": stacks})
     result["projects"] = candidates
     if not builder:
         result["blocked"].append("choose_builder" if found else "unsupported_project")
@@ -202,6 +211,11 @@ def survey(root, requested, cache, packs=None, managed=()):
                   tools=tools, editable=[entry] if (root / entry).is_file() and builder != "make" else [])
     if builder == "make":
         result["editable"] = ["Makefile"] if (root / "Makefile").is_file() else []
+    aliases = {"python": ["main.py", "app.py", "src/main.py", "src/app.py"],
+               "node": ["index.js", "app.js", "src/index.js"], "rust": ["src/lib.rs"]}
+    hints = [f for f in aliases.get(builder, []) if (root / f).is_file()]
+    result["adaptation"] = {"entry": entry, "possible_inputs": hints, "required": missing,
+                            "test_command": tests, "template": builder+"-worker"}
     if missing:
         result["blocked"].append("worker_contract_missing")
     if required:
@@ -233,7 +247,7 @@ if __name__ == "__main__":
         tools = CONTRACTS[opts["builder"]][1]
         if any(not shutil.which(t) for t in tools):
             raise SystemExit("missing_toolchain")
-        if opts["cache"] and opts["builder"] == "python":
+        if opts["builder"] == "python":
             _, errors = resolve(Path.cwd(), opts["cache"], True)
             if errors:
                 raise SystemExit("dependency_unavailable")

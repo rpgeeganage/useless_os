@@ -51,7 +51,7 @@ In Talk, try “Write report.txt with the result.” For a recognized output nam
 
 ### Monitor the factory
 
-Start with **Delivery health** for programs needing attention. Review paused timers, the recommended next action, sample counts and slow calls, daily reservations, the last reported service status and its timestamp and incident recovery history. This operator panel shows up to 32 program and caller combinations. [Agents read their own records directly](FACTORY_CONTINUITY.md#measure-a-canary-and-recover). Reconfirm authority after settings change.
+Start with **Delivery health** for programs needing attention. A paused canary sends all requests to the stable release. Check the sample deadline before an authorized rollback. The last backup action and the last scheduled task are observations from recent records. Review timer blockers, recommended actions, sample counts, slow calls and daily reservations. Check when the service status was observed and how each incident ended. This operator panel shows up to 32 program and caller combinations. [Agents read their own records directly](FACTORY_CONTINUITY.md#measure-a-canary-and-recover). Reconfirm authority after settings change.
 
 Open **Program activity** to see [factory programs](FACTORY_AUTONOMY.md), current release health, the canary percentage, recent completion groups and the stage that took the most time. Select a stage to inspect a job still in the recent window. A job can show private case timing, integration counts, mutation detections and shared cache status without showing case data.
 

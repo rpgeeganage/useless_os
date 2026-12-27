@@ -1,6 +1,8 @@
 //! An authenticated program API. Useless OS owns routing and SQLite state.
 //! Application bytes run only in the normal verified worker sandbox.
+mod backup;
 use super::*;
+pub(super) use backup::Backup;
 use rusqlite::{params, Connection, OptionalExtension};
 
 #[derive(Deserialize, Serialize, Clone)]
@@ -32,8 +34,14 @@ struct Health {
     expect: Value,
 }
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub(super) struct Service {
+    #[serde(default)]
+    backup_slots: u8,
+    #[serde(default)]
+    allow_restore: bool,
+    #[serde(default)]
+    canary_traffic: bool,
     routes: Vec<Route>,
     migrations: Vec<Migration>,
     health: Health,
@@ -47,12 +55,23 @@ struct Reply {
 
 impl Service {
     pub(super) fn summary(&self) -> Value {
-        json!({"routes":self.routes,"migrations":self.migrations.len(),"transport":"agent","operations":["service-start","service-status","request","service-stop"]})
+        let mut ops = vec!["service-start", "service-status", "request", "service-stop"];
+        if self.backup_slots > 0 {
+            ops.extend(["service-backup", "service-verify"]);
+        }
+        if self.allow_restore {
+            ops.push("service-restore");
+        }
+        json!({"routes":self.routes,"migrations":self.migrations.len(),"transport":"agent","operations":ops,
+            "backup_slots":self.backup_slots,"canary_traffic":self.canary_traffic})
     }
     pub(super) fn valid(&self, p: &Program) -> bool {
         let mut fields = BTreeSet::new();
         let mut routes = BTreeSet::new();
         !p.health.is_empty()
+            && self.backup_slots <= 8
+            && (!self.allow_restore || self.backup_slots > 0)
+            && (!self.canary_traffic || p.canary.is_some())
             && (1..=12).contains(&self.routes.len())
             && self.routes.iter().all(|r| {
                 matches!(r.method.as_str(), "GET" | "POST")
@@ -211,7 +230,24 @@ impl Operation<'_> {
         {
             return Err("invalid_service_reply".into());
         }
+        if request.method == "POST" {
+            self.program
+                .service
+                .as_ref()
+                .ok_or("service_disabled")?
+                .check_state(reply.state.as_ref().ok_or("missing_service_state")?)?;
+        }
         Ok(reply)
+    }
+    fn sample_service(&self, r: &Value, outcome: &Result<String, String>) -> Result<(), String> {
+        let key = &self.request.program;
+        let release = file(self.dir, "releases", key)?;
+        let gate = self
+            .program
+            .canary
+            .as_ref()
+            .ok_or("canary_policy_changed")?;
+        canary::observe(&release, self.dir, key, gate, r, &self.state, outcome)
     }
     fn database(&self) -> Result<PathBuf, String> {
         let dir = paths::confined_join(self.dir, Path::new("services"))?;
@@ -253,6 +289,11 @@ impl Operation<'_> {
             .ok_or("invalid_operation")?
             .to_string();
         if self.restore_receipt(&conn)? {
+            if self.state["service"]["candidate"] == true
+                && self.sample_service(r, &Ok(String::new())).is_err()
+            {
+                self.state["service"]["sample_pending"] = json!(true);
+            }
             return Ok(());
         }
         // Receipts bridge an interruption between the SQLite commit and
@@ -289,7 +330,19 @@ impl Operation<'_> {
             .as_ref()
             .is_some_and(|(p, b)| p == &pin && b == &self.bundle.policy_hash);
         let healthy = r["health"] != "failed" && !r["current"].is_null();
+        let mut backup = None;
+        let mut selected = &r["current"];
         let phase = match op {
+            "service-backup" | "service-verify" | "service-restore" => {
+                backup = Some(self.archive(&tx, op, enabled.is_some())?);
+                if enabled.is_none() {
+                    "stopped"
+                } else if active && healthy {
+                    "active"
+                } else {
+                    "blocked"
+                }
+            }
             "service-stop" => {
                 tx.execute("DELETE FROM service WHERE id=1", [])
                     .map_err(db)?;
@@ -338,14 +391,20 @@ impl Operation<'_> {
                     None => spec.defaults(),
                 };
                 spec.check_state(&state)?;
-                let result = self.service_request(&r["current"], "service", &req, state)?;
+                // Route the entire record to one worker for this step. Never
+                // duplicate a POST as shadow traffic or retry it on a fallback.
+                if spec.canary_traffic {
+                    selected = route(r, &req.key);
+                }
+                let reply = self.service_request(selected, "service", &req, state);
+                if let Err(reason) = &reply {
+                    if selected == &r["candidate"] {
+                        self.sample_service(r, &Err(reason.clone()))?;
+                    }
+                }
+                let result = reply?;
                 if req.method == "POST" {
                     let next = result.state.ok_or("missing_service_state")?;
-                    self.program
-                        .service
-                        .as_ref()
-                        .ok_or("service_disabled")?
-                        .check_state(&next)?;
                     tx.execute(
                         "INSERT OR REPLACE INTO records(key,data) VALUES(?1,?2)",
                         params![req.key, next.to_string()],
@@ -366,8 +425,15 @@ impl Operation<'_> {
         let count: i64 = tx
             .query_row("SELECT count(*) FROM migrations", [], |row| row.get(0))
             .map_err(db)?;
-        let service = json!({"status":phase,"applied_migrations":count,"transport":"agent"});
-        let receipt = json!({"service":service,"output":output,"changes":r["current"]});
+        let mut service = json!({"status":phase,"applied_migrations":count,"transport":"agent"});
+        if let Some(info) = backup {
+            service["backup"] = info;
+            service["backup_action"] = json!(op);
+        }
+        if op == "request" {
+            service["candidate"] = json!(selected == &r["candidate"]);
+        }
+        let receipt = json!({"service":service,"output":output,"changes":selected});
         tx.execute(
             "INSERT INTO receipts(name,fingerprint,result) VALUES(?1,?2,?3)",
             params![
@@ -380,7 +446,15 @@ impl Operation<'_> {
         tx.commit().map_err(db)?;
         self.state["service"] = service;
         self.state["output"] = output;
-        self.state["changes"] = r["current"].clone();
+        self.state["changes"] = selected.clone();
+        drop(_publish);
+        if self.state["service"]["candidate"] == true {
+            // The write is already durable. A failed metrics write must never
+            // turn a successful POST into a request for resubmission.
+            if self.sample_service(r, &Ok(String::new())).is_err() {
+                self.state["service"]["sample_pending"] = json!(true);
+            }
+        }
         Ok(())
     }
 }
@@ -388,6 +462,103 @@ impl Operation<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn test_schema() -> Service {
+        serde_json::from_value(
+            json!({"routes":[],"migrations":[{"field":"total","default":0}],
+            "health":{"request":{"method":"GET","path":"/read","key":"check"},"expect":0}}),
+        )
+        .unwrap()
+    }
+    #[test]
+    fn interrupted_migration_reopens_without_partial_records() {
+        const ENV: &str = "USELESS_TEST_INTERRUPTED_MIGRATION_DIR";
+        if let Some(root) = std::env::var_os(ENV) {
+            let mut conn = Connection::open(Path::new(&root).join("state.sqlite")).unwrap();
+            conn.execute_batch("PRAGMA cache_size=1;").unwrap();
+            let tx = conn.transaction().unwrap();
+            test_schema().migrate(&tx).unwrap();
+            // Exit the child before SQLite commit, skipping Rust destructors.
+            std::process::exit(73);
+        }
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("state.sqlite");
+        let conn = Connection::open(&path).unwrap();
+        init(&conn).unwrap();
+        conn.execute_batch(
+            "WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<800)
+            INSERT INTO records SELECT 'order-'||i,'{}' FROM n;",
+        )
+        .unwrap();
+        drop(conn);
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .arg("interrupted_migration_reopens_without_partial_records")
+            .env(ENV, folder.path())
+            .status()
+            .unwrap();
+        assert_eq!(status.code(), Some(73));
+        let mut conn = Connection::open(&path).unwrap();
+        assert_eq!(
+            conn.query_row("SELECT count(*) FROM records WHERE data='{}'", [], |r| r
+                .get::<_, i64>(0))
+                .unwrap(),
+            800
+        );
+        assert_eq!(
+            conn.query_row("SELECT count(*) FROM migrations", [], |r| r
+                .get::<_, i64>(0))
+                .unwrap(),
+            0
+        );
+        let tx = conn.transaction().unwrap();
+        test_schema().migrate(&tx).unwrap();
+        tx.commit().unwrap();
+        assert_eq!(
+            conn.query_row(
+                "SELECT count(*) FROM records WHERE json_extract(data,'$.total')=0",
+                [],
+                |r| r.get::<_, i64>(0)
+            )
+            .unwrap(),
+            800
+        );
+    }
+    #[test]
+    fn sqlite_full_during_migration_rolls_back_and_allows_retry() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        init(&conn).unwrap();
+        conn.execute_batch(
+            "WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<800)
+            INSERT INTO records SELECT 'order-'||i,'{}' FROM n;",
+        )
+        .unwrap();
+        let pages: i64 = conn
+            .query_row("PRAGMA page_count", [], |r| r.get(0))
+            .unwrap();
+        conn.pragma_update(None, "max_page_count", pages).unwrap();
+        let mut spec = test_schema();
+        spec.migrations[0].default = json!("x".repeat(80));
+        assert_eq!(
+            spec.migrate(&conn.transaction().unwrap()).unwrap_err(),
+            "service_storage_error"
+        );
+        assert_eq!(
+            conn.query_row("SELECT count(*) FROM records WHERE data='{}'", [], |r| r
+                .get::<_, i64>(0))
+                .unwrap(),
+            800
+        );
+        assert_eq!(
+            conn.query_row("SELECT count(*) FROM migrations", [], |r| r
+                .get::<_, i64>(0))
+                .unwrap(),
+            0
+        );
+        init(&conn).unwrap();
+        let tx = conn.transaction().unwrap();
+        spec.migrate(&tx).unwrap();
+        tx.commit().unwrap();
+    }
+
     #[test]
     fn migrations_are_transactional_and_append_only() {
         let mut conn = Connection::open_in_memory().unwrap();
