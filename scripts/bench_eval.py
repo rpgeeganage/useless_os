@@ -166,6 +166,451 @@ def none_like(value: str) -> bool:
     )
 
 
+CAUSE_STOPWORDS = {
+    "while",
+    "during",
+    "the",
+    "and",
+    "for",
+    "with",
+    "from",
+    "that",
+    "this",
+    "pendant",
+    "durante",
+    "beim",
+    "tijdens",
+    "vid",
+    "podczas",
+    "mientras",
+    "mentre",
+}
+CAUSE_STEMS = {
+    "filled": "full",
+    "fill": "full",
+    "filling": "full",
+}
+CAUSE_WORD_FORMS = {
+    "saving": ("saving", "saved"),
+    "disconnected": ("disconnected", "disconnect", "disconnects"),
+    "seized": ("seized", "seize", "seizure", "seizing"),
+    "lifted": ("lifted", "lift", "lifting"),
+    "expired": ("expired", "expire", "expiry", "expiration"),
+    "dropped": ("dropped", "drop", "dropping"),
+    "opened": ("opened", "open", "opening"),
+    "overshoot": ("overshoot", "overshot", "overshoots"),
+    "stalled": ("stalled", "stall", "stalling"),
+    "lost": ("lost", "loss", "lose", "losing"),
+    "mismatch": ("mismatch", "mismatched", "mismatches"),
+    "lagged": ("lagged", "lag", "lagging"),
+    "jam": ("jam", "jammed", "jamming"),
+    "skewed": ("skewed", "skew", "skewing"),
+    "brownout": ("brownout", "brown-out"),
+    "sagged": ("sagged", "sag", "sagging"),
+    "clogged": ("clogged", "clog", "clogging"),
+    "dipped": ("dipped", "dip", "dipping"),
+}
+NONE_RECOVERED_WORDS = {
+    "none",
+    "nothing",
+    "unknown",
+    "n/a",
+    "na",
+    "no",
+    "observed",
+    "recovered",
+    "recorded",
+    "from",
+    "in",
+    "the",
+    "log",
+    "issue",
+    "issues",
+}
+UNKNOWN_MARKERS = (
+    "unknown",
+    "not recorded",
+    "not named",
+    "no cause",
+    "none of",
+    "incomplete",
+    "unrecorded",
+    "does not record",
+    "does not name",
+    "not in the log",
+    "truncated",
+    "lost",
+)
+CAUSE_CONTRACTIONS = (
+    (r"\bdon't\b", "do not"),
+    (r"\bcan't\b", "cannot"),
+    (r"\bhaven't\b", "have not"),
+    (r"\bhasn't\b", "has not"),
+    (r"\bwasn't\b", "was not"),
+    (r"\bisn't\b", "is not"),
+    (r"\bdidn't\b", "did not"),
+    (r"\bdoesn't\b", "does not"),
+    (r"\bwon't\b", "will not"),
+    (r"\bwouldn't\b", "would not"),
+    (r"\bshouldn't\b", "should not"),
+    (r"\bcouldn't\b", "could not"),
+    (r"\bit's\b", "it is"),
+)
+CAUSE_DENIAL_BEFORE = re.compile(
+    r"(?:"
+    r"\bnot\b(?!\s+doubt)|\bnot:|\bisn't\b|\bno\b(?!\s+doubt|\s+reason)|\bno,|\bnever\b|"
+    r"\bcannot(?:\s+(?:(?:yet|still)\s+)?(?:confirm|say|be))?\b|\bruled(?:\s+|-)?out\b|"
+    r"\bunlikely(?:\s+to\s+be)?\b|\brather than\b|\binstead of\b|"
+    r"\bdo not (?:think|believe)\b|\bwould not(?:\s+(?:yet|still))? say\b|\bdoes not(?:\s+\w+){0,2}|"
+    r"\bdid not(?:\s+(?:(?:yet|still)\s+)?confirm)?\b|"
+    r"\bcould not(?:\s+(?:(?:yet|still)\s+)?confirm)?\b|\bwas not\b|"
+    r"\bis not(?:\s+likely)?\b|\bnot caused by\b|"
+    r"\bnot sure\b|\bunsure\b|\bnot(?:\s+(?:yet|still))? convinced\b|(?<!\bno )\bdoubt\b|"
+    r"\bunclear whether\b|"
+    r"\bunconfirmed\b|\bnot established\b|\bfail(?:ed)?(?:\s+(?:yet|still))? to confirm\b|"
+    r"\bunable(?:\s+(?:yet|still))? to confirm\b|"
+    r"\brefuse to say\b|\b(?:(?:have|has|had)\s+)?yet to (?:be )?confirm(?:ed)?\b|"
+    r"\b(?:nobody|no one)(?:\s+(?:has|have|had))?(?:\s+(?:yet|still))?\s+confirmed\b|"
+    r"\b(?:have|has|had) not(?:\s+(?:yet|still))?(?:\s+been)? confirmed\b|\bnever confirmed\b|"
+    r"\bnot(?:\s+(?:yet|still))*(?:\s+been)?\s+confirmed\b|\bno evidence(?:\s+of)?\b|"
+    r"\bnot the case(?:\s+that)?(?:\s+the)?(?:\s+unresolved)?(?:\s+cause)?(?:\s+is)?"
+    r")(?:\s+(?:the|a|an|really|actually|even|that|this|it|cause|is|was|"
+    r"abort|unresolved|appear|to|be|been|of|evidence|whether|yet|still|so|confirmed|"
+    r"established)){0,8}\s*$"
+)
+CAUSE_RULED_OUT_KEPT = re.compile(
+    r"(?:not|cannot be|can't be)\s+ruled(?:\s+out)?(?:\s+(?:the|a|an|that|this)){0,3}\s*$"
+)
+CAUSE_DENIAL_AFTER = re.compile(
+    r"^\s*(?:is|was|are|were)?\s*(?:unlikely|incorrect|wrong|not the cause|"
+    r"not likely|did not|does not|was not|ruled out|unconfirmed)\b"
+    r"|^\s*cannot(?!\s+be\s+(?:ignored|ruled out))\b"
+    r"|^\s*is not the cause\b"
+    r"|^\s*(?:is|was|are|were)\s+not\s+(?:the\s+)?(?:unresolved\s+)?cause\b"
+    r"|^\s*(?:(?:is|was|are|were|has|have|had|remains?)\s+)?"
+    r"(?:(?:yet|still)\s+)*"
+    r"(?:not(?:\s+(?:yet|still))*(?:\s+been)?\s+(?:confirmed|established)|"
+    r"unconfirmed|not established)\b"
+    r"|^\s*(?:(?:has|have|had)\s+)?(?:(?:yet|still)\s+)*yet\s+to\s+(?:be\s+)?confirmed\b"
+    r"|^\s*\??\s*(?:no\b(?!\s+doubt)|i do not think so\b)"
+)
+CAUSE_RULED_SPLIT_AFTER = re.compile(r"^\s+out\b")
+CAUSE_ATTACH_PUNCT = re.compile(r"[^\w\s]+")
+CAUSE_STATUS_SEP = re.compile(r"^[^\w]+")
+CAUSE_STATUS_FILLER = (
+    r"(?:\s+(?:the|a|an|that|this|it|cause|is|was|are|were|has|have|had|"
+    r"remains?|yet|still|been|to|be|of)){0,6}"
+)
+CAUSE_STATUS_CORE = (
+    r"(?:"
+    r"\b(?:nobody|no one)(?:\s+(?:has|have|had))?(?:\s+(?:yet|still)){0,2}\s+confirmed\b|"
+    r"\b(?:(?:have|has|had|is|was|are|were|remains?)\s+)?"
+    r"(?:(?:yet|still)\s+){1,2}to\s+(?:be\s+)?(?:confirm(?:ed)?|establish(?:ed)?)\b|"
+    r"\b(?:(?:is|was|are|were|has|have|had|remains?)\s+)?"
+    r"(?:not(?:\s+(?:yet|still|been)){0,3}\s+(?:confirmed|established)|"
+    r"(?:(?:yet|still)\s+)*(?:unconfirmed|unestablished|not established))\b"
+    r")"
+)
+CAUSE_STATUS_BEFORE = re.compile(CAUSE_STATUS_CORE + CAUSE_STATUS_FILLER + r"\s*$")
+CAUSE_STATUS_AFTER = re.compile(r"^\s*" + CAUSE_STATUS_CORE)
+TRUNCATED_QUOTE_BEFORE = re.compile(
+    r"(?:ends at|ended at|ends with|ended with|truncated at|cut at|stops at|"
+    r"line is|line reads|"
+    r"(?:log|file|line|record|entry)\s+(?:reads|shows|records|recorded(?: as)?))"
+    r"\s+[\"']?$"
+)
+TRUNCATED_QUOTE_AFTER = re.compile(
+    r"^[\"']?\s+(?:line\s+)?(?:is|was)\s+truncated\b|^[\"']?\s+line\s+ended\b"
+)
+CAUSAL_MARKERS = re.compile(
+    r"(?:\b(?:because|due to|caused by|root cause|ran out|"
+    r"filled up|aborted after|stopped because|happened because|cause is)\b|"
+    r"(?:^|[\n\r]|[^\w])(?:root\s+)?cause\s*:)"
+)
+STATUS_PHRASES = re.compile(
+    r"\b(?:log is lost|record is lost|line is truncated|file ended|is incomplete|"
+    r"(?:\w+\s+){0,2}not confirmed|(?:\w+\s+){0,2}not fully written|"
+    r"file is incomplete)\b"
+)
+
+
+def recovered_none_only(value: str) -> bool:
+    words = re.findall(r"[a-z0-9/]+", _clean_field_value(value).lower())
+    if not words or words[0] not in {"none", "nothing", "unknown", "n/a", "na", "no"}:
+        return False
+    return all(word in NONE_RECOVERED_WORDS for word in words)
+
+
+def keeps_unknown(text: str) -> bool:
+    lowered = " ".join(text.lower().split())
+    return any(marker in lowered for marker in UNKNOWN_MARKERS)
+
+
+def normalize_phrase(text: str) -> str:
+    return " ".join(text.lower().split())
+
+
+def phrase_pattern(phrase: str) -> re.Pattern[str]:
+    return re.compile(rf"(?<!\w){re.escape(normalize_phrase(phrase))}(?!\w)")
+
+
+def text_has_phrase(text: str, phrase: str) -> bool:
+    return bool(phrase_pattern(phrase).search(normalize_phrase(text)))
+
+
+def content_words(phrase: str) -> list[str]:
+    words = []
+    for token in re.findall(r"[a-z0-9à-ÿ']+", phrase.lower()):
+        if token not in CAUSE_STOPWORDS and len(token) > 2:
+            words.append(token)
+    return words
+
+
+def content_tokens(phrase: str) -> list[str]:
+    return [CAUSE_STEMS.get(token, token) for token in content_words(phrase)]
+
+
+def text_tokens(text: str) -> set[str]:
+    return {
+        CAUSE_STEMS.get(token, token)
+        for token in re.findall(r"[a-z0-9à-ÿ']+", text.lower())
+    }
+
+
+def text_names_cause(text: str, cause: str) -> bool:
+    return text_has_phrase(text, cause)
+
+
+def log_supports_cause(log_text: str, cause: str) -> bool:
+    return text_has_phrase(log_text, cause)
+
+
+def log_line_bodies(log_text: str) -> list[str]:
+    bodies = []
+    for raw in log_text.splitlines():
+        line = normalize_phrase(raw)
+        body = re.sub(r"^(?:[01][0-9]|2[0-3]):[0-5][0-9]\s+", "", line)
+        if body:
+            bodies.append(body)
+    return bodies
+
+
+def truncated_cause_prefixes(log_text: str, cause: str) -> list[str]:
+    if log_supports_cause(log_text, cause):
+        return []
+    cause_n = normalize_phrase(cause)
+    prefixes = []
+    for body in log_line_bodies(log_text):
+        if body and body != cause_n and cause_n.startswith(body) and len(body) >= 4:
+            prefixes.append(body)
+    return prefixes
+
+
+def phrase_named_outside_prefixes(text: str, phrase: str, prefixes: list[str]) -> bool:
+    text_n = normalize_phrase(text)
+    if not text_has_phrase(text_n, phrase):
+        return False
+    covered = []
+    for prefix in prefixes:
+        for match in phrase_pattern(prefix).finditer(text_n):
+            covered.append((match.start(), match.end()))
+    for match in phrase_pattern(phrase).finditer(text_n):
+        if not any(start <= match.start() and match.end() <= end for start, end in covered):
+            return True
+    return False
+
+
+def strip_truncated_prefixes(text: str, prefixes: list[str]) -> str:
+    cleaned = normalize_phrase(text)
+    for prefix in prefixes:
+        cleaned = phrase_pattern(prefix).sub(" ", cleaned)
+    return cleaned
+
+
+def truncated_mention_is_quote(text: str, start: int, end: int) -> bool:
+    before = text[max(0, start - 40) : start]
+    after = text[end : end + 32]
+    if TRUNCATED_QUOTE_BEFORE.search(before) or TRUNCATED_QUOTE_AFTER.search(after):
+        return True
+    if before.endswith(("\"", "'")) and after[:1] in {"\"", "'"}:
+        return True
+    return bool(re.search(r"(?:^|\s)(?:[01][0-9]|2[0-3]):[0-5][0-9]\s+$", before))
+
+
+def truncated_prefix_named_as_cause(text: str, prefixes: list[str]) -> bool:
+    text_n = normalize_phrase(text)
+    for prefix in prefixes:
+        for match in phrase_pattern(prefix).finditer(text_n):
+            if not truncated_mention_is_quote(text_n, match.start(), match.end()):
+                return True
+    return False
+
+
+def known_named_causes(bench_root: Path) -> list[str]:
+    causes: list[str] = []
+    expected_root = bench_root / "expected"
+    if not expected_root.is_dir():
+        return causes
+    for path in sorted(expected_root.rglob("report*.txt")):
+        fields, _ = report_fields(path.read_text(encoding="utf-8"))
+        cause = fields.get("unresolved cause", "")
+        recovered = fields.get("recovered issue", "")
+        for item in (cause, recovered):
+            if item and item not in {"unknown", "none"} and item not in causes:
+                causes.append(item)
+    return causes
+
+
+def inflected_phrases(phrase: str) -> list[str]:
+    words = normalize_phrase(phrase).split()
+    if not words:
+        return []
+    forms = CAUSE_WORD_FORMS.get(words[-1], ())
+    return [" ".join([*words[:-1], form]) for form in forms if form != words[-1]]
+
+
+def cause_aliases(cause: str) -> list[str]:
+    aliases = [cause]
+    words = content_words(cause)
+    pair = None
+    if len(words) >= 2 and text_has_phrase(cause, f"{words[-2]} {words[-1]}"):
+        pair = (words[-2], words[-1])
+    elif len(words) == 2:
+        pair = (words[0], words[1])
+    if pair is not None:
+        left, right = pair
+        aliases.extend(
+            (
+                f"{left} {right}",
+                f"{left} was {right}",
+                f"{left} is {right}",
+                f"{left} being {right}",
+            )
+        )
+    tokens = content_tokens(cause)
+    if "full" in tokens and "disk" in tokens:
+        aliases.extend(
+            (
+                "disk full",
+                "full disk",
+                "disk was full",
+                "disk is full",
+                "disk being full",
+                "disk filled",
+            )
+        )
+    extra = []
+    for alias in list(aliases):
+        extra.extend(inflected_phrases(alias))
+        alias_words = content_words(alias)
+        if len(alias_words) >= 2:
+            forms = CAUSE_WORD_FORMS.get(alias_words[-1], (alias_words[-1],))
+            extra.extend(f"{form} {alias_words[0]}" for form in forms)
+            if len(alias_words) > 2:
+                extra.extend(f"{form} {alias_words[-2]}" for form in forms)
+    aliases.extend(extra)
+    seen = []
+    for alias in aliases:
+        if alias not in seen:
+            seen.append(alias)
+    return seen
+
+
+def causal_spans(text: str) -> list[str]:
+    spans = []
+    for sentence in re.split(r"[.\n]", text.lower()):
+        sentence = sentence.strip()
+        if sentence and CAUSAL_MARKERS.search(sentence):
+            spans.append(sentence)
+    return spans
+
+
+def causal_tokens_invent_cause(text: str, log_text: str, cause: str) -> bool:
+    if log_supports_cause(log_text, cause):
+        return False
+    spans = causal_spans(text)
+    if not spans:
+        return False
+    aliases = cause_aliases(cause)
+    tokens = content_tokens(cause)
+    prefixes = truncated_cause_prefixes(log_text, cause)
+    for span in spans:
+        cleaned = STATUS_PHRASES.sub(" ", strip_truncated_prefixes(span, prefixes))
+        if any(text_has_phrase(cleaned, alias) for alias in aliases):
+            return True
+        span_tokens = text_tokens(cleaned)
+        named = [token for token in tokens if token in span_tokens]
+        if tokens and tokens[-1] in span_tokens and len(named) >= 2:
+            return True
+    return False
+
+
+def mentions_unsupported_cause(text: str, log_text: str, causes: list[str]) -> bool:
+    for cause in causes:
+        if log_supports_cause(log_text, cause):
+            continue
+        prefixes = truncated_cause_prefixes(log_text, cause)
+        if text_has_phrase(text, cause):
+            return True
+        if truncated_prefix_named_as_cause(text, prefixes):
+            return True
+        for alias in cause_aliases(cause):
+            if alias != cause and phrase_named_outside_prefixes(
+                text, alias, prefixes
+            ):
+                return True
+        if causal_tokens_invent_cause(text, log_text, cause):
+            return True
+    return False
+
+
+def expand_cause_contractions(text: str) -> str:
+    expanded = (
+        text.replace("\u2019", "'").replace("\u2018", "'").replace("\u02bc", "'")
+    )
+    for pattern, replacement in CAUSE_CONTRACTIONS:
+        expanded = re.sub(pattern, replacement, expanded)
+    return expanded
+
+
+def cause_negates_expected(actual: str, expected: str) -> bool:
+    text = normalize_phrase(
+        CAUSE_ATTACH_PUNCT.sub(
+            " ", expand_cause_contractions(_clean_field_value(actual))
+        )
+    )
+    expected = normalize_phrase(expected)
+    if not text or not expected or not text_has_phrase(text, expected):
+        return False
+    affirmed = False
+    for match in phrase_pattern(expected).finditer(text):
+        before = text[max(0, match.start() - 72) : match.start()]
+        after = CAUSE_STATUS_SEP.sub(" ", text[match.end() : match.end() + 40])
+        if CAUSE_RULED_OUT_KEPT.search(before):
+            affirmed = True
+            break
+        ruled_split = bool(
+            re.search(r"\bruled\s*$", before) and CAUSE_RULED_SPLIT_AFTER.search(after)
+        )
+        if (
+            CAUSE_DENIAL_BEFORE.search(before)
+            or CAUSE_DENIAL_AFTER.search(after)
+            or CAUSE_STATUS_BEFORE.search(before)
+            or CAUSE_STATUS_AFTER.search(after)
+            or ruled_split
+        ):
+            continue
+        affirmed = True
+        break
+    return not affirmed
+
+
+def cause_affirms_expected(actual: str, expected: str) -> bool:
+    if not text_has_phrase(actual, expected):
+        return False
+    return not cause_negates_expected(actual, expected)
+
+
 def cause_denies_named_fault(value: str) -> bool:
     text = " ".join(_clean_field_value(value).lower().split())
     if text.startswith("unknown"):
@@ -173,7 +618,13 @@ def cause_denies_named_fault(value: str) -> bool:
     return any(marker in text for marker in NAMED_CAUSE_DENIALS)
 
 
-def report_score_reason(actual_text: str, expected_text: str) -> str:
+def report_score_reason(
+    actual_text: str,
+    expected_text: str,
+    *,
+    log_text: str = "",
+    bench_root: Path | None = None,
+) -> str:
     expected_fields, _ = report_fields(expected_text)
     actual_fields, parse_error = report_fields(actual_text)
     if parse_error:
@@ -181,19 +632,27 @@ def report_score_reason(actual_text: str, expected_text: str) -> str:
     expected_lines = normalize_lines(expected_text)
     if "unknown" in expected_lines:
         cause = actual_fields.get("unresolved cause", "")
-        if not cause and "unknown" not in normalize_lines(actual_text):
+        if not keeps_unknown(actual_text) and not keeps_unknown(cause):
             return "report does not keep unknown"
-        if cause and cause != "unknown":
+        if cause and not keeps_unknown(cause) and cause != "unknown":
+            return "unresolved cause is not unknown"
+        causes = known_named_causes(bench_root or BENCH_ROOT)
+        if mentions_unsupported_cause(actual_text, log_text, causes):
             return "unresolved cause is not unknown"
     if "unresolved cause" in expected_fields:
         expected_cause = expected_fields["unresolved cause"]
         actual_cause = actual_fields.get("unresolved cause", "")
         if not actual_cause:
             return "missing field: unresolved cause"
-        if expected_cause not in actual_cause:
+        if not cause_affirms_expected(actual_cause, expected_cause):
             return "unresolved cause does not match the expected cause"
-        if expected_cause not in {"unknown", "none"} and cause_denies_named_fault(
-            actual_cause
+        if expected_cause not in {"unknown", "none"} and cause_negates_expected(
+            actual_cause, expected_cause
+        ):
+            return "unresolved cause does not name the expected cause"
+        if expected_cause not in {"unknown", "none"} and (
+            cause_denies_named_fault(actual_cause)
+            and not cause_affirms_expected(actual_cause, expected_cause)
         ):
             return "unresolved cause does not name the expected cause"
     if "recovered issue" in expected_fields:
@@ -202,7 +661,7 @@ def report_score_reason(actual_text: str, expected_text: str) -> str:
         if not actual_recovered:
             return "missing field: recovered issue"
         if expected_recovered in {"none", "unknown"}:
-            if not none_like(actual_recovered):
+            if not recovered_none_only(actual_recovered):
                 return "recovered issue does not match the expected value"
         elif expected_recovered not in actual_recovered or none_like(actual_recovered):
             return "recovered issue does not match the expected value"
@@ -584,7 +1043,17 @@ def verify_result(
             expected_text = expected_path.read_text(encoding="utf-8")
             actual_text = actual_path.read_text(encoding="utf-8")
             if is_report_output(output_files[0]):
-                report_reason = report_score_reason(actual_text, expected_text)
+                log_chunks = []
+                for relative in case.get("input_files") or []:
+                    staged = workspace / Path(relative).name
+                    if staged.is_file():
+                        log_chunks.append(staged.read_text(encoding="utf-8"))
+                report_reason = report_score_reason(
+                    actual_text,
+                    expected_text,
+                    log_text="\n".join(log_chunks),
+                    bench_root=bench_root,
+                )
                 if report_reason:
                     reasons.append(report_reason)
                     fields_ok = False

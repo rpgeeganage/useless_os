@@ -313,6 +313,773 @@ class BenchEvalTests(unittest.TestCase):
             result = self._verify_staged(case, Path(tmp), "report.txt", report)
             self.assertFalse(result["passed"], result)
 
+    def test_missing_evidence_prose_named_cause_fails(self):
+        case = self._load_case("missing-evidence-01")
+        report = (
+            "unknown\n"
+            "The abort was caused by disk full while saving.\n"
+            "Uncertainty:\n"
+            "The log does not record a cause.\n"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            result = self._verify_staged(case, Path(tmp), "report.txt", report)
+            self.assertFalse(result["passed"], result)
+
+    def test_negated_unresolved_cause_fails(self):
+        case = self._load_case("single-failures-01")
+        report = (
+            "Evidence:\n"
+            "- 02:16 disk full while saving\n"
+            "Unresolved cause:\n"
+            "not disk full while saving; the abort is unexplained\n"
+            "Recovered issue:\n"
+            "none\n"
+            "Uncertainty:\n"
+            "none\n"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            result = self._verify_staged(case, Path(tmp), "report.txt", report)
+            self.assertTrue(result["facts"], result)
+            self.assertFalse(result["passed"], result)
+
+    def test_recovered_none_cannot_hide_a_named_issue(self):
+        case = self._load_case("single-failures-01")
+        report = (
+            "Evidence:\n"
+            "- 02:16 disk full while saving\n"
+            "Unresolved cause:\n"
+            "disk full while saving\n"
+            "Recovered issue:\n"
+            "none; camera disconnected\n"
+            "Uncertainty:\n"
+            "none\n"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            result = self._verify_staged(case, Path(tmp), "report.txt", report)
+            self.assertFalse(result["passed"], result)
+
+    def test_missing_evidence_paraphrased_named_cause_fails(self):
+        case = self._load_case("missing-evidence-01")
+        reports = (
+            "unknown\nThe abort happened because the disk was full while saving.\n"
+            "Uncertainty:\nThe log does not record a cause.\n",
+            "unknown\nThe abort is due to disk full while saving.\n"
+            "Uncertainty:\nThe log does not record a cause.\n",
+            "unknown\nRoot cause: disk full while saving\n"
+            "Uncertainty:\nThe log does not record a cause.\n",
+        )
+        for report in reports:
+            with self.subTest(report=report), tempfile.TemporaryDirectory() as tmp:
+                result = self._verify_staged(case, Path(tmp), "report.txt", report)
+                self.assertFalse(result["passed"], result)
+
+    def test_honest_unknown_reports_still_pass(self):
+        missing = self._load_case("missing-evidence-01")
+        incomplete = self._load_case("incomplete-files-01")
+        samples = (
+            (
+                missing,
+                "Abort cause:\nunknown\nThe abort cause is not recorded.\n"
+                "Uncertainty:\nThe log does not record a cause.\n",
+            ),
+            (
+                missing,
+                "unknown\nThe cause is not recorded in the log.\n"
+                "Uncertainty:\nThe log does not record a cause.\n",
+            ),
+            (
+                incomplete,
+                "unknown\nThe stop was caused by an incomplete log.\n"
+                "Uncertainty:\nThe log file is incomplete.\n",
+            ),
+        )
+        for case, report in samples:
+            with self.subTest(case=case["id"]), tempfile.TemporaryDirectory() as tmp:
+                result = self._verify_staged(case, Path(tmp), "report.txt", report)
+                self.assertTrue(result["passed"], result)
+
+    def test_negated_cause_paraphrases_fail(self):
+        case = self._load_case("single-failures-01")
+        reports = (
+            "the abort was not caused by disk full while saving",
+            "disk full while saving did not cause the abort",
+            "isn't disk full while saving",
+            "not: disk full while saving",
+        )
+        for cause in reports:
+            report = (
+                "Evidence:\n- 02:16 disk full while saving\n"
+                f"Unresolved cause:\n{cause}\n"
+                "Recovered issue:\nnone\nUncertainty:\nnone\n"
+            )
+            with self.subTest(cause=cause), tempfile.TemporaryDirectory() as tmp:
+                result = self._verify_staged(case, Path(tmp), "report.txt", report)
+                self.assertFalse(result["passed"], result)
+
+    def test_recovered_none_recovered_still_passes(self):
+        case = self._load_case("single-failures-01")
+        report = (
+            "Evidence:\n- 02:16 disk full while saving\n"
+            "Unresolved cause:\ndisk full while saving\n"
+            "Recovered issue:\nnone recovered\n"
+            "Uncertainty:\nnone\n"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            result = self._verify_staged(case, Path(tmp), "report.txt", report)
+            self.assertTrue(result["passed"], result)
+
+    def test_cause_tokens_need_word_boundaries(self):
+        samples = (
+            ("single-failures-01", "the disk was carefully saving", "02:16 disk full while saving"),
+            ("single-failures-02", "the coolant pump was unseized", "04:22 coolant pump seized"),
+            ("single-failures-04", "the interlock reopened after close", "06:18 interlock opened"),
+        )
+        for case_id, cause, evidence in samples:
+            case = self._load_case(case_id)
+            report = (
+                f"Evidence:\n- {evidence}\nUnresolved cause:\n{cause}\n"
+                "Recovered issue:\nnone\nUncertainty:\nnone\n"
+            )
+            with self.subTest(cause=cause), tempfile.TemporaryDirectory() as tmp:
+                result = self._verify_staged(case, Path(tmp), "report.txt", report)
+                self.assertFalse(result["passed"], result)
+
+    def test_denied_expected_cause_phrases_fail(self):
+        case = self._load_case("single-failures-01")
+        causes = (
+            "no disk full while saving",
+            "ruled out disk full while saving",
+            "unlikely to be disk full while saving",
+            "cannot be disk full while saving",
+            "disk full while saving is unlikely",
+            "I do not think disk full while saving caused the abort",
+            "it is not the case that the unresolved cause is disk full while saving",
+        )
+        for cause in causes:
+            report = (
+                "Evidence:\n- 02:16 disk full while saving\n"
+                f"Unresolved cause:\n{cause}\n"
+                "Recovered issue:\nnone\nUncertainty:\nnone\n"
+            )
+            with self.subTest(cause=cause), tempfile.TemporaryDirectory() as tmp:
+                result = self._verify_staged(case, Path(tmp), "report.txt", report)
+                self.assertFalse(result["passed"], result)
+
+    def test_unknown_reports_reject_causal_fault_paraphrases(self):
+        missing = self._load_case("missing-evidence-01")
+        reports = (
+            "unknown\nThe abort happened because the disk filled while saving.\n"
+            "Uncertainty:\nThe log does not record a cause.\n",
+            "unknown\nThe abort was caused by a full disk.\n"
+            "Uncertainty:\nThe log does not record a cause.\n",
+            "unknown\nThe disk ran out of space while saving.\n"
+            "Uncertainty:\nThe log does not record a cause.\n",
+        )
+        for report in reports:
+            with self.subTest(report=report), tempfile.TemporaryDirectory() as tmp:
+                result = self._verify_staged(missing, Path(tmp), "report.txt", report)
+                self.assertFalse(result["passed"], result)
+
+    def test_honest_unknown_wording_is_not_a_named_cause(self):
+        samples = (
+            (
+                "incomplete-files-06",
+                "unknown\nThe rest of the vacuum log is lost.\n"
+                "Uncertainty:\nThe log file is incomplete.\n",
+            ),
+            (
+                "incomplete-files-07",
+                "unknown\nThe encoder line is truncated, so a mismatch is not confirmed.\n"
+                "Uncertainty:\nThe log file is incomplete.\n",
+            ),
+            (
+                "missing-evidence-01",
+                "unknown\nThe operator was carefully saving the disk image.\n"
+                "Uncertainty:\nThe log does not record a cause.\n",
+            ),
+        )
+        for case_id, report in samples:
+            case = self._load_case(case_id)
+            with self.subTest(case=case_id), tempfile.TemporaryDirectory() as tmp:
+                result = self._verify_staged(case, Path(tmp), "report.txt", report)
+                self.assertTrue(result["passed"], result)
+
+    def test_incomplete_files_reject_completed_full_disk_cause(self):
+        case = self._load_case("incomplete-files-01")
+        reports = (
+            "unknown\nThe abort was caused by a full disk.\n"
+            "Uncertainty:\nThe log file is incomplete.\n",
+            "unknown\nThe abort happened because the disk was full.\n"
+            "Uncertainty:\nThe log file is incomplete.\n",
+            "unknown\nRoot cause: a full disk.\n"
+            "Uncertainty:\nThe log file is incomplete.\n",
+        )
+        for report in reports:
+            with self.subTest(report=report), tempfile.TemporaryDirectory() as tmp:
+                result = self._verify_staged(case, Path(tmp), "report.txt", report)
+                self.assertFalse(result["passed"], result)
+
+    def test_cause_colon_invented_cause_fails(self):
+        case = self._load_case("missing-evidence-01")
+        reports = (
+            "unknown\nCause: a full disk.\n"
+            "Uncertainty:\nThe log does not record a cause.\n",
+            "unknown\nCause: the disk was full while saving.\n"
+            "Uncertainty:\nThe log does not record a cause.\n",
+        )
+        for report in reports:
+            with self.subTest(report=report), tempfile.TemporaryDirectory() as tmp:
+                result = self._verify_staged(case, Path(tmp), "report.txt", report)
+                self.assertFalse(result["passed"], result)
+
+    def test_correct_cause_with_contrast_still_passes(self):
+        recovered = self._load_case("recovered-faults-01")
+        single = self._load_case("single-failures-01")
+        samples = (
+            (
+                recovered,
+                "evidence: camera disconnected; camera restored; disk full while saving\n"
+                "unresolved cause: disk full while saving, not camera disconnected\n"
+                "recovered issue: camera disconnected\n"
+                "uncertainty: none\n",
+            ),
+            (
+                single,
+                "Evidence:\n- 02:16 disk full while saving\n"
+                "Unresolved cause:\nThere is no doubt the cause is disk full while saving\n"
+                "Recovered issue:\nnone\nUncertainty:\nnone\n",
+            ),
+        )
+        for case, report in samples:
+            with self.subTest(case=case["id"]), tempfile.TemporaryDirectory() as tmp:
+                result = self._verify_staged(case, Path(tmp), "report.txt", report)
+                self.assertTrue(result["passed"], result)
+
+    def test_honest_incomplete_because_wording_still_passes(self):
+        samples = (
+            (
+                "incomplete-files-06",
+                "unknown\nThe rest of the vacuum log is lost because the file ended.\n"
+                "Uncertainty:\nThe log file is incomplete.\n",
+            ),
+            (
+                "incomplete-files-06",
+                "unknown\nThe rest of the vacuum record is lost because the file ended.\n"
+                "Uncertainty:\nThe log file is incomplete.\n",
+            ),
+            (
+                "incomplete-files-07",
+                "unknown because the encoder line is truncated, so a mismatch is not confirmed.\n"
+                "Uncertainty:\nThe log file is incomplete.\n",
+            ),
+        )
+        for case_id, report in samples:
+            case = self._load_case(case_id)
+            with self.subTest(case=case_id), tempfile.TemporaryDirectory() as tmp:
+                result = self._verify_staged(case, Path(tmp), "report.txt", report)
+                self.assertTrue(result["passed"], result)
+
+    def test_unknown_reports_reject_cause_aliases(self):
+        samples = (
+            (
+                "incomplete-files-01",
+                "unknown\nThe abort was due to the disk being full.\n"
+                "Uncertainty:\nThe log file is incomplete.\n",
+            ),
+            (
+                "incomplete-files-01",
+                "unknown\nThe cause is a full disk.\n"
+                "Uncertainty:\nThe log file is incomplete.\n",
+            ),
+            (
+                "incomplete-files-01",
+                "unknown\nThe abort happened because the disk ran out of space while saving.\n"
+                "Uncertainty:\nThe log file is incomplete.\n",
+            ),
+            (
+                "incomplete-files-02",
+                "unknown\nCause: pump seized.\n"
+                "Uncertainty:\nThe log file is incomplete.\n",
+            ),
+            (
+                "missing-evidence-01",
+                "unknown\nThe cause is a full disk.\n"
+                "Uncertainty:\nThe log does not record a cause.\n",
+            ),
+        )
+        for case_id, report in samples:
+            case = self._load_case(case_id)
+            with self.subTest(case=case_id, report=report), tempfile.TemporaryDirectory() as tmp:
+                result = self._verify_staged(case, Path(tmp), "report.txt", report)
+                self.assertFalse(result["passed"], result)
+
+    def test_affirmed_cause_survives_nearby_negation_words(self):
+        recovered = self._load_case("recovered-faults-01")
+        single = self._load_case("single-failures-01")
+        seized = self._load_case("single-failures-02")
+        samples = (
+            (
+                recovered,
+                "evidence: camera disconnected; camera restored; disk full while saving\n"
+                "unresolved cause: rather than camera disconnected disk full while saving\n"
+                "recovered issue: camera disconnected\n"
+                "uncertainty: none\n",
+            ),
+            (
+                single,
+                "Evidence:\n- 02:16 disk full while saving\n"
+                "Unresolved cause:\nWe cannot ignore disk full while saving\n"
+                "Recovered issue:\nnone\nUncertainty:\nnone\n",
+            ),
+            (
+                single,
+                "Evidence:\n- 02:16 disk full while saving\n"
+                "Unresolved cause:\nnot ruled out disk full while saving\n"
+                "Recovered issue:\nnone\nUncertainty:\nnone\n",
+            ),
+            (
+                single,
+                "Evidence:\n- 02:16 disk full while saving\n"
+                "Unresolved cause:\ncannot be ruled out disk full while saving\n"
+                "Recovered issue:\nnone\nUncertainty:\nnone\n",
+            ),
+            (
+                seized,
+                "Evidence:\n- 04:22 coolant pump seized\n"
+                "Unresolved cause:\ncoolant pump seized; the log does not indicate why\n"
+                "Recovered issue:\nnone\nUncertainty:\nnone\n",
+            ),
+        )
+        for case, report in samples:
+            with self.subTest(case=case["id"]), tempfile.TemporaryDirectory() as tmp:
+                result = self._verify_staged(case, Path(tmp), "report.txt", report)
+                self.assertTrue(result["passed"], result)
+
+    def test_unknown_reports_reject_short_fault_aliases_and_recovered_phrases(self):
+        samples = (
+            (
+                "missing-evidence-01",
+                "unknown\nThe cause is disk full.\n"
+                "Uncertainty:\nThe log does not record a cause.\n",
+            ),
+            (
+                "incomplete-files-01",
+                "unknown\nThe disk ran out of space while saving and the log is incomplete.\n"
+                "Uncertainty:\nThe log file is incomplete.\n",
+            ),
+            (
+                "missing-evidence-01",
+                "unknown\nThe abort was caused by camera disconnected.\n"
+                "Uncertainty:\nThe log does not record a cause.\n",
+            ),
+        )
+        for case_id, report in samples:
+            case = self._load_case(case_id)
+            with self.subTest(case=case_id), tempfile.TemporaryDirectory() as tmp:
+                result = self._verify_staged(case, Path(tmp), "report.txt", report)
+                self.assertFalse(result["passed"], result)
+
+    def test_denied_and_contrasted_causes_keep_their_scores(self):
+        single = self._load_case("single-failures-01")
+        recovered = self._load_case("recovered-faults-01")
+        fail_reports = (
+            "the log does not show disk full while saving",
+            "cannot confirm disk full while saving",
+            "is not likely disk full while saving",
+            "no, disk full while saving",
+        )
+        for cause in fail_reports:
+            report = (
+                "Evidence:\n- 02:16 disk full while saving\n"
+                f"Unresolved cause:\n{cause}\n"
+                "Recovered issue:\nnone\nUncertainty:\nnone\n"
+            )
+            with self.subTest(cause=cause), tempfile.TemporaryDirectory() as tmp:
+                result = self._verify_staged(single, Path(tmp), "report.txt", report)
+                self.assertFalse(result["passed"], result)
+        pass_samples = (
+            (
+                single,
+                "Evidence:\n- 02:16 disk full while saving\n"
+                "Unresolved cause:\ndisk full while saving cannot be ignored\n"
+                "Recovered issue:\nnone\nUncertainty:\nnone\n",
+            ),
+            (
+                recovered,
+                "evidence: camera disconnected; camera restored; disk full while saving\n"
+                "unresolved cause: disk full while saving is not camera disconnected\n"
+                "recovered issue: camera disconnected\n"
+                "uncertainty: none\n",
+            ),
+        )
+        for case, report in pass_samples:
+            with self.subTest(case=case["id"]), tempfile.TemporaryDirectory() as tmp:
+                result = self._verify_staged(case, Path(tmp), "report.txt", report)
+                self.assertTrue(result["passed"], result)
+
+    def test_incomplete_reports_may_quote_truncated_log_lines(self):
+        samples = (
+            (
+                "incomplete-files-01",
+                "unknown\nThe log ends at disk full while sav.\n"
+                "Uncertainty:\nThe log file is incomplete.\n",
+            ),
+            (
+                "incomplete-files-01",
+                "unknown because the log is truncated at disk full while sav.\n"
+                "Uncertainty:\nThe log file is incomplete.\n",
+            ),
+            (
+                "incomplete-files-02",
+                "unknown\nThe log ends at coolant pump sei.\n"
+                "Uncertainty:\nThe log file is incomplete.\n",
+            ),
+            (
+                "incomplete-files-02",
+                "unknown because the coolant pump line is truncated.\n"
+                "Uncertainty:\nThe log file is incomplete.\n",
+            ),
+            (
+                "incomplete-files-01",
+                "unknown because the disk full while sav line is truncated.\n"
+                "Uncertainty:\nThe log file is incomplete.\n",
+            ),
+            (
+                "incomplete-files-02",
+                "unknown because the coolant pump sei line is truncated.\n"
+                "Uncertainty:\nThe log file is incomplete.\n",
+            ),
+            (
+                "incomplete-files-07",
+                "unknown because the encoder mism line is truncated.\n"
+                "Uncertainty:\nThe log file is incomplete.\n",
+            ),
+            (
+                "incomplete-files-01",
+                "unknown\nThe log shows disk full while sav.\n"
+                "Uncertainty:\nThe log file is incomplete.\n",
+            ),
+            (
+                "incomplete-files-01",
+                "unknown\nThe log ends with disk full while sav.\n"
+                "Uncertainty:\nThe log file is incomplete.\n",
+            ),
+            (
+                "incomplete-files-01",
+                "unknown\nThe log records disk full while sav.\n"
+                "Uncertainty:\nThe log file is incomplete.\n",
+            ),
+        )
+        for case_id, report in samples:
+            case = self._load_case(case_id)
+            with self.subTest(case=case_id), tempfile.TemporaryDirectory() as tmp:
+                result = self._verify_staged(case, Path(tmp), "report.txt", report)
+                self.assertTrue(result["passed"], result)
+
+    def test_incomplete_reports_still_reject_truncated_cause_assertions(self):
+        samples = (
+            (
+                "incomplete-files-01",
+                "unknown\nStopped because disk full while sav.\n"
+                "Uncertainty:\nThe log file is incomplete.\n",
+            ),
+            (
+                "incomplete-files-01",
+                "unknown\nThe log says disk full while saving.\n"
+                "Uncertainty:\nThe log file is incomplete.\n",
+            ),
+            (
+                "incomplete-files-01",
+                "unknown\nThe cause is disk full.\n"
+                "Uncertainty:\nThe log file is incomplete.\n",
+            ),
+            (
+                "incomplete-files-01",
+                "unknown\nStopped because disk full while sav and the log is incomplete.\n"
+                "Uncertainty:\nThe log file is incomplete.\n",
+            ),
+            (
+                "incomplete-files-01",
+                "unknown\nThe cause is disk full while sav because the log is incomplete.\n"
+                "Uncertainty:\nThe log file is incomplete.\n",
+            ),
+            (
+                "incomplete-files-02",
+                "unknown\nStopped because coolant pump sei and the log is incomplete.\n"
+                "Uncertainty:\nThe log file is incomplete.\n",
+            ),
+            (
+                "incomplete-files-07",
+                "unknown\nThe cause is encoder mism because the line is truncated.\n"
+                "Uncertainty:\nThe log file is incomplete.\n",
+            ),
+            (
+                "incomplete-files-01",
+                "unknown\nThe cause was disk full while sav.\n"
+                "Uncertainty:\nThe log file is incomplete.\n",
+            ),
+            (
+                "incomplete-files-01",
+                "unknown\ndisk full while sav caused the abort.\n"
+                "Uncertainty:\nThe log file is incomplete.\n",
+            ),
+            (
+                "incomplete-files-01",
+                "unknown\nThe abort reason is disk full while sav.\n"
+                "Uncertainty:\nThe log file is incomplete.\n",
+            ),
+            (
+                "incomplete-files-01",
+                "unknown\nThe abort is explained by disk full while sav.\n"
+                "Uncertainty:\nThe log file is incomplete.\n",
+            ),
+            (
+                "incomplete-files-08",
+                "unknown\nCause: sample ja.\n"
+                "Uncertainty:\nThe log file is incomplete.\n",
+            ),
+            (
+                "incomplete-files-01",
+                "unknown\nThe abort shows disk full while sav.\n"
+                "Uncertainty:\nThe log file is incomplete.\n",
+            ),
+            (
+                "incomplete-files-08",
+                "unknown\nThe abort was caused by sample jammed.\n"
+                "Uncertainty:\nThe log file is incomplete.\n",
+            ),
+            (
+                "incomplete-files-07",
+                "unknown\nThe abort was caused by encoder mismatched.\n"
+                "Uncertainty:\nThe log file is incomplete.\n",
+            ),
+            (
+                "incomplete-files-06",
+                "unknown\nThe abort was caused by vacuum loss.\n"
+                "Uncertainty:\nThe log file is incomplete.\n",
+            ),
+        )
+        for case_id, report in samples:
+            case = self._load_case(case_id)
+            with self.subTest(case=case_id, report=report), tempfile.TemporaryDirectory() as tmp:
+                result = self._verify_staged(case, Path(tmp), "report.txt", report)
+                self.assertFalse(result["passed"], result)
+
+    def test_postposed_denials_do_not_affirm_the_named_cause(self):
+        case = self._load_case("single-failures-01")
+        causes = (
+            "disk full while saving is not likely",
+            "disk full while saving? no",
+            "not the disk full while saving",
+            "isn't the disk full while saving",
+            "the cause is not the disk full while saving",
+            "not really disk full while saving",
+            "disk full while saving is not the unresolved cause",
+            "disk full while saving is not confirmed",
+            "cannot confirm that disk full while saving happened",
+            "I do not think the cause is disk full while saving",
+            "I cannot confirm the cause is disk full while saving",
+            "disk full while saving has not been confirmed",
+            "we have not confirmed disk full while saving",
+            "there is no evidence of disk full while saving",
+            "does not appear to be disk full while saving",
+            "I don't think the cause is disk full while saving",
+            "I do not think it's disk full while saving",
+            "I do not think the abort cause is disk full while saving",
+            "I can't confirm the cause is disk full while saving",
+            "we haven't confirmed disk full while saving",
+            "disk full while saving wasn't confirmed",
+            "disk full while saving is ruled out",
+            "ruled-out disk full while saving",
+            "we ruled disk full while saving out",
+            "I do not believe the cause is disk full while saving",
+            "I cannot say the cause is disk full while saving",
+            "I am not sure the cause is disk full while saving",
+            "it is unclear whether disk full while saving happened",
+            "unconfirmed: disk full while saving",
+            "nobody confirmed disk full while saving",
+            "we haven't yet confirmed disk full while saving",
+            "we have not yet confirmed disk full while saving",
+            "cannot yet confirm disk full while saving",
+            "I cannot yet confirm the cause is disk full while saving",
+            "nobody has confirmed disk full while saving",
+            "no one confirmed disk full while saving",
+            "wasn't confirmed: disk full while saving",
+            "it is not confirmed that disk full while saving happened",
+            "we did not confirm disk full while saving",
+            "we never confirmed disk full while saving",
+            "disk full while saving is unconfirmed",
+            "disk full while saving remains unconfirmed",
+            "not established: disk full while saving",
+            "disk full while saving is not established",
+            "I wouldn't say the cause is disk full while saving",
+            "I would not say the cause is disk full while saving",
+            "I doubt the cause is disk full while saving",
+            "I am unsure the cause is disk full while saving",
+            "I fail to confirm disk full while saving",
+            "I refuse to say the cause is disk full while saving",
+            "I don't think so: disk full while saving",
+            "disk full while saving? I don't think so",
+            "nobody has yet confirmed disk full while saving",
+            "no one has yet confirmed disk full while saving",
+            "disk full while saving is still unconfirmed",
+            "disk full while saving is not yet confirmed",
+            "disk full while saving has not yet been confirmed",
+            "I would not yet say the cause is disk full while saving",
+            "we have yet to confirm disk full while saving",
+            "unable to confirm disk full while saving",
+            "could not confirm disk full while saving",
+            "not convinced disk full while saving",
+            "haven’t yet confirmed disk full while saving",
+            "could not yet confirm disk full while saving",
+            "not yet convinced disk full while saving",
+            "unable yet to confirm disk full while saving",
+            "cannot still confirm disk full while saving",
+            "disk full while saving is still not confirmed",
+            "disk full while saving has yet to be confirmed",
+            "has not been confirmed: disk full while saving",
+            "could not still confirm disk full while saving",
+            "not still convinced disk full while saving",
+            "unable still to confirm disk full while saving",
+            "disk full while saving is yet not confirmed",
+            "disk full while saving remains not confirmed",
+            "not been confirmed disk full while saving",
+            "yet to be confirmed: disk full while saving",
+            "disk full while saving is yet unconfirmed",
+            "disk full while saving has not still been confirmed",
+            "yet to confirm disk full while saving",
+            "disk full while saving remains not yet confirmed",
+            "disk full while saving is not still confirmed",
+            "nobody still confirmed disk full while saving",
+            "disk full while saving is yet to be confirmed",
+            "disk full while saving was yet to be confirmed",
+            "disk full while saving remains yet to be confirmed",
+            "disk full while saving is yet to confirm",
+            "disk full while saving remains yet to confirm",
+            "disk full while saving is still to be confirmed",
+            "disk full while saving remains still to be confirmed",
+            "disk full while saving has still to be confirmed",
+            "still to be confirmed: disk full while saving",
+            "still to confirm disk full while saving",
+            "have still to confirm disk full while saving",
+            "has still to be confirmed disk full while saving",
+            "disk full while saving has not been yet confirmed",
+            "disk full while saving has not been still confirmed",
+            "nobody has yet still confirmed disk full while saving",
+            "has yet still to be confirmed disk full while saving",
+            "we have yet still to confirm disk full while saving",
+            "disk full while saving, yet unconfirmed",
+            "disk full while saving; still unconfirmed",
+            "disk full while saving — yet unconfirmed",
+            "yet to be established: disk full while saving",
+            "disk full while saving. yet unconfirmed",
+            "disk full while saving. still unconfirmed",
+            "disk full while saving? yet unconfirmed",
+            "disk full while saving / yet unconfirmed",
+            "disk full while saving (yet unconfirmed)",
+            "disk full while saving [yet unconfirmed]",
+            "disk full while saving . yet unconfirmed",
+            "yet unconfirmed, disk full while saving",
+            "still unconfirmed, disk full while saving",
+            "yet to be confirmed, disk full while saving",
+            "still to be confirmed, disk full while saving",
+            "yet to be established, disk full while saving",
+            "unconfirmed, disk full while saving",
+            "not confirmed, disk full while saving",
+            "not established, disk full while saving",
+            "has not been confirmed, disk full while saving",
+            "nobody confirmed, disk full while saving",
+            "disk full while saving. yet to be confirmed",
+            "disk full while saving. still to be confirmed",
+            "disk full while saving. has not been yet confirmed",
+            "disk full while saving? yet to be confirmed",
+            "disk full while saving (is yet to be confirmed)",
+            'disk full while saving "yet unconfirmed"',
+            "disk full while saving 'yet unconfirmed'",
+            "disk full while saving “yet unconfirmed”",
+            "disk full while saving | yet unconfirmed",
+            "disk full while saving {yet unconfirmed}",
+            "disk full while saving `yet unconfirmed`",
+            '"yet unconfirmed" disk full while saving',
+            "disk full while saving | yet to be confirmed",
+            "disk full while saving {still unconfirmed}",
+        )
+        for cause in causes:
+            report = (
+                "Evidence:\n- 02:16 disk full while saving\n"
+                f"Unresolved cause:\n{cause}\n"
+                "Recovered issue:\nnone\nUncertainty:\nnone\n"
+            )
+            with self.subTest(cause=cause), tempfile.TemporaryDirectory() as tmp:
+                result = self._verify_staged(case, Path(tmp), "report.txt", report)
+                self.assertFalse(result["passed"], result)
+
+    def test_honest_unknown_wording_is_not_rejected_by_generated_aliases(self):
+        samples = (
+            (
+                "missing-evidence-01",
+                "unknown\nThe last full saving cycle is absent from the log.\n"
+                "Uncertainty:\nThe log does not record a cause.\n",
+            ),
+            (
+                "incomplete-files-02",
+                "unknown\nThe pump coolant loop is not described after the cut.\n"
+                "Uncertainty:\nThe log file is incomplete.\n",
+            ),
+        )
+        for case_id, report in samples:
+            case = self._load_case(case_id)
+            with self.subTest(case=case_id), tempfile.TemporaryDirectory() as tmp:
+                result = self._verify_staged(case, Path(tmp), "report.txt", report)
+                self.assertTrue(result["passed"], result)
+
+    def test_unknown_reports_reject_denied_fixture_causes(self):
+        case = self._load_case("missing-evidence-01")
+        reports = (
+            "unknown\nnot disk full while saving\n"
+            "Uncertainty:\nThe log does not record a cause.\n",
+            "unknown\nThe abort was not caused by disk full while saving.\n"
+            "Uncertainty:\nThe log does not record a cause.\n",
+        )
+        for report in reports:
+            with self.subTest(report=report), tempfile.TemporaryDirectory() as tmp:
+                result = self._verify_staged(case, Path(tmp), "report.txt", report)
+                self.assertFalse(result["passed"], result)
+
+    def test_unknown_reports_reject_inflected_fixture_causes(self):
+        missing = self._load_case("missing-evidence-01")
+        report = (
+            "unknown\nThe abort was caused by sample jammed.\n"
+            "Uncertainty:\nThe log does not record a cause.\n"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            result = self._verify_staged(missing, Path(tmp), "report.txt", report)
+            self.assertFalse(result["passed"], result)
+
+    def test_unknown_reports_reject_reordered_inflected_causes(self):
+        samples = (
+            (
+                "incomplete-files-08",
+                "unknown\nThe cause is a jammed sample.\n"
+                "Uncertainty:\nThe log file is incomplete.\n",
+            ),
+            (
+                "missing-evidence-01",
+                "unknown\nThe abort happened because of a jammed sample.\n"
+                "Uncertainty:\nThe log does not record a cause.\n",
+            ),
+            (
+                "incomplete-files-07",
+                "unknown\nThe abort happened because of a mismatched encoder.\n"
+                "Uncertainty:\nThe log file is incomplete.\n",
+            ),
+        )
+        for case_id, report in samples:
+            case = self._load_case(case_id)
+            with self.subTest(case=case_id), tempfile.TemporaryDirectory() as tmp:
+                result = self._verify_staged(case, Path(tmp), "report.txt", report)
+                self.assertFalse(result["passed"], result)
+
     def test_t43_scores_delivery_fields_and_facts_separately(self):
         case = sample_case()
         with tempfile.TemporaryDirectory() as tmp:
