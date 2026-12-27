@@ -10,6 +10,15 @@ Give the agent a trusted checkout of this revision and tell it which operations 
 
 For a new computer, explicitly authorize the [local Docker build](../skills/installation/SKILL.md) and give the agent the reviewed Git commit ID. An agent with Docker access can control the host. Keep untrusted agents on a separate client with access only to the device's protected web endpoint.
 
+## Prepare a factory device
+
+The latest release predates the experimental software factory. Use a reviewed build from main for the device and the matching client. If a device is already prepared, skip installation. A resident agent uses its existing authorized session.
+
+1. With permission, [start a development host](../README.md#try-the-development-host) or [build from source](DOCKER.md#build-core). For jobs that run code, have the maintainer [prepare the runtime](OPENSHELL.md#prepare-the-device) and approve only the capabilities needed.
+2. For an external agent, [request a workspace](#request-a-workspace) at the independently verified device address. The [first job guide](FACTORY_HOWTOS.md#verify-your-first-job) gives the equivalent factory client steps. Keep the same caller and profile.
+3. The owner [approves the request on the device](#approve-on-the-device). Reconnect with the same profile. Never share tokens or passphrases in a chat or on the website.
+4. [Verify access](#verify-and-work). Check that the caller can discover `factory.onboard`, then check readiness for the intended task. If the tool is absent, report the missing capability and ask the owner to check the build and policy. A check-only request ends here.
+
 ## Prepare an image
 
 Use the [top-level skill](../SKILL.md) from a reviewed checkout containing the guides below. They were added to the client after v0.1.2 and can prepare an older Core release. Keep the client revision and the requested release commit separate. The [device skill pack](SKILLS.md) stays unchanged.

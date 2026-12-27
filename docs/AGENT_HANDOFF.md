@@ -1,12 +1,18 @@
 # Complete a request with Useless OS
 
-> Start here when a user sends you to Useless OS and says “Do your thing.” Carry their requirement through the work they authorized, verify the outcome and return evidence. This website is public documentation. The user's trusted Useless OS device runs the work.
+> A useful request is “Use Useless OS to run the approved project’s tests and report failures.” If you receive only a link, a vague phrase or an unfilled placeholder, use the established goal or ask what result the user wants. Never assume they want a website review or a demo. The user's trusted device runs the work.
+
+## Before you start
+
+The latest release predates the experimental software factory. Use a [prepared device built from main](https://github.com/rpgeeganage/useless_os/blob/main/docs/AGENT_SETUP.md#prepare-a-factory-device) and the matching client. Use an authorized resident session or an existing verified profile. For a new external caller, [request pairing](https://github.com/rpgeeganage/useless_os/blob/main/docs/AGENT_SETUP.md#request-a-workspace) on the independently trusted device when authorized. The [device owner approves locally](https://github.com/rpgeeganage/useless_os/blob/main/docs/AGENT_SETUP.md#approve-on-the-device). Reconnect as the same caller. If `factory.onboard` is missing, report the missing capability and have the owner check the build and policy.
 
 ## Recover the goal
 
 Use the current request, earlier conversation and approved project context. Identify the expected result, target, limits, allowed changes and how to check success. Keep a request for a plan or a readiness check read-only. When the outcome is clear, continue without asking the user to choose tools, repeat inputs or approve routine steps again. If there is no goal, ask what result they want. If two targets imply different changes, resolve the ambiguity before acting. Never substitute a demo job for the requested work. If a supported route cannot satisfy the request, identify the missing capability and report what you could verify.
 
 ## Use a shared link or brief
+
+A brief may include a goal placeholder. Replace it in the agent conversation and supply the task’s required inputs privately. Check the expected result supplied for this job. The example answer `42` applies to the multiplication demo.
 
 The [Agent view instructions](https://useless-os.github.io/agents/#how-to-use) show how to choose a task, copy the brief and paste it into the conversation. The switch beside GitHub opens Agent view from any guide. **Human view** returns to the matching guide. [Sandbox](https://useless-os.github.io/#factory-request) links to code examples for both callers.
 
@@ -50,3 +56,17 @@ For direct A2C, send JSON to `POST /a2c` on the verified device only. Use its na
 Require `TOOL_RESULT`, matching IDs and a successful transport response, then parse the factory output as JSON. For the [first-job check](https://useless-os.github.io/how-to/first-run/index.md) require container isolation and the Docker backend. On authorization, submit `sandbox.run` once with a fresh job name and the fixed inputs `{"python":"print(6 * 7)","expect":"42","isolation":"container"}`. Reconnect by name through `factory.status`. Verify completed status, output 42, `verified: true`, the original backend and `cleanup: clear`.
 
 For any job retain the original name, caller and typed request before sending. When recovering an uncertain submission use the same request in `factory.status` as `args.text` to check that the saved job matches. For objectives use `factory.progress`. A successful request, queued job or timeout is insufficient evidence. Inspect the same operation after a lost reply. Use the task's verification and stop conditions. For changes check the signed evidence before use. Report the actual result, useful job or operation identifiers, verification, cleanup and any remaining blocker. Redact credentials and private inputs.
+
+## Sample final report
+
+Illustrative report for an agent asked to add 12, 7 and 5 in a fresh sandbox.
+
+| Field | Example |
+| --- | --- |
+| Result | 24 |
+| Job name | `sum-three` |
+| Verification | Completed. Output matched the supplied expectation of 24. |
+| Cleanup | Clear. The disposable sandbox was removed. |
+| Blockers | None. |
+
+If access is missing or a check was requested, report readiness, blockers and that no job ran. Never invent a job name or cleanup evidence.

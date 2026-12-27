@@ -7,6 +7,7 @@ A working adapter is only the first step. These checks track where an agent has 
 | Check | Status | Checked | What must pass | Evidence |
 | --- | --- | --- | --- | --- |
 | Fresh client on local Docker | Passed | 2026-12-26 | Request one approval, detect missing setup, run the fixed job, reconnect and read the saved result. | [Scripted first run](validation/docker.json) |
+| Agent view handoff | Passed | 2026-12-27 | Scripted checks preserve access-only mode, match device tasks and verify supplied code against its own expected output on local Docker. | [Agent view checks](validation/agent-view.md) |
 | Independent onboarding | Pending | — | Three independent agents start from the public guide on clean clients. Record time to verified output, approvals, retries and any coaching. | — |
 | Independent project | Pending | — | A new caller uses an approved project outside the examples, checks a repair and verifies signed evidence with a pinned key. | — |
 | Concurrent agents | Partial | 2026-12-27 | Exercise queue limits, denial across callers, cancellation, restart and cleanup under sustained mixed workloads. A six-job burst used two services on one host. | [Controller restart](validation/controller.json) |
@@ -85,7 +86,7 @@ python3 -B scripts/runtime_conformance.py --backend kata --image useless-tools:l
 python3 -B scripts/runtime_conformance.py --backend openshell --gateway "${GATEWAY:?Set GATEWAY}" --image useless-tools:local --suite full
 ```
 
-For independent onboarding use [the public first job](FACTORY_HOWTOS.md#verify-your-first-job) without fixture approval. For the [GitHub trial](FACTORY_HOWTOS.md#turn-an-issue-into-a-draft), stay with local fixtures unless the destination and live write are separately authorized. See [isolation limits](ISOLATION.md) before interpreting results.
+Follow the [independent onboarding protocol and recording template](validation/independent-onboarding.md) for three unfamiliar agents. Use [the public first job](FACTORY_HOWTOS.md#verify-your-first-job) without fixture approval. For the [GitHub trial](FACTORY_HOWTOS.md#turn-an-issue-into-a-draft), stay with local fixtures unless the destination and live write are separately authorized. See [isolation limits](ISOLATION.md) before interpreting results.
 
 For the program and metrics trial, run `python3 -B scripts/controller_smoke.py --backend docker --image useless-factory-check:toolchains --report target/programs.json`. Review the resulting record before replacing [the local report](validation/programs.json). Only the complete local Docker suite writes that report.
 

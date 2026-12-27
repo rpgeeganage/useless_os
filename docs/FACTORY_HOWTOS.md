@@ -34,6 +34,8 @@ Give a new agent the address of a prepared device. Check its permissions, run on
 
 ### Request a profile
 
+Use a device and client built from reviewed main sources. The latest release predates the experimental software factory. If you need a device, start with [factory setup](AGENT_SETUP.md#prepare-a-factory-device).
+
 Start in a reviewed checkout with a fresh client profile. Set `USELESS_OS_URL` to the trusted HTTPS or loopback device address. Use this profile throughout and leave any separate token file unset.
 
 ```sh
@@ -45,7 +47,7 @@ If the response says `needs_approval`, share only the pairing details with the [
 
 ### Check before execution
 
-Require `ready: true` and the intended backend. A resident agent can ask the same question in its own session. This checks the caller, runtime and inline permission without starting a job.
+After pairing, confirm that the intended caller can discover `factory.onboard`. Require `ready: true` and the intended backend. A resident agent can ask the same question in its own session. This checks the caller, runtime and inline permission without starting a job.
 
 ```text
 do factory.onboard first-run
@@ -117,7 +119,9 @@ For a resident request, ask for the report in a new turn using the original job 
 do factory.status answer-demo
 ```
 
-> Check for `completed`, output `42`, `verified: true` and `cleanup: clear`.
+The multiplication examples expect `42`. For your own code, set `expect` to the output you need before submitting. A retained session is still open.
+
+> Check for `completed`, output that matches the expected output you supplied, `verified: true` and `cleanup: clear` after the final run.
 
 > Stop if the runtime is unavailable or inline code is disabled. Ask for an approved project build or check [runtime settings](OPENSHELL.md#enable-jobs-and-monitoring).
 
