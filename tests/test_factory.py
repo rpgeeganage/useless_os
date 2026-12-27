@@ -54,6 +54,18 @@ class FactoryClientTests(unittest.TestCase):
             self.assertTrue(task["inputs"] and task["instruction"] and task["actions"])
             self.assertFalse(set(task["actions"]) - actions)
 
+    def test_onboard_scopes_match_the_supported_task_inputs(self):
+        catalog = submit.tasks()
+        expected = {
+            "program": "program rollout service backup maintenance application planning storage transfer",
+            "pipeline": "repair quality model github",
+            "incident": "incidents",
+            "caller": "roles evidence pool metrics targets observability recovery",
+            "runtime": "first-run sandbox solve runtime prepare templates build delivery isolation",
+        }
+        self.assertEqual({name: scope for scope, names in expected.items() for name in names.split()},
+                         {name: task["onboard_scope"] for name, task in catalog.items()})
+
     def test_issue_selection_and_github_errors(self):
         for value in ("team/tools#42", "https://github.com/team/tools/issues/42/"):
             self.assertEqual(issue.parse_issue(value), ("team/tools", 42))

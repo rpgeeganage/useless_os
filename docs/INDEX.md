@@ -6,6 +6,8 @@
 
 [Home](../README.md) · [Quickstart](../README.md#quickstart) · [Current status](CURRENT_STATUS.md) · [Debian agent API](DEBIAN_AGENT_API.md) · [Agent deployment](AGENT_DEPLOYMENT.md) · [OpenClaw example](OPENCLAW.md) · [Evaluation guide](EVALUATION.md) · [Recorded results](RELEASE_READINESS.md)
 
+[For agents](https://useless-os.github.io/agents/) · [JSON directory](https://useless-os.github.io/agents/index.json) · [Markdown guide list](https://useless-os.github.io/llms.txt)
+
 ## What is Useless OS?
 
 Useless OS gives a resident AI agent a Debian computer. It keeps files and memory on the device, works with a local or remote model, and serves other agents. You set the policy that limits what each request can do.

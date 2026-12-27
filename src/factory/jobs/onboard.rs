@@ -40,31 +40,23 @@ pub(super) fn inspect(
     } else {
         serde_json::from_str(raw).map_err(|_| "invalid_onboarding_options")?
     };
-    let program_task = matches!(
-        name,
-        "program"
-            | "rollout"
-            | "service"
-            | "backup"
-            | "maintenance"
-            | "application"
-            | "planning"
-            | "storage"
-            | "transfer"
-    );
+    // The website and offline clients read the same option groups. This is
+    // the device's compiled catalog, never a scope supplied by the caller.
+    let scope = task["onboard_scope"]
+        .as_str()
+        .ok_or("invalid_factory_tasks")?;
+    let (program_task, project, execution) = match scope {
+        "program" => (true, false, true),
+        "pipeline" | "incident" => (false, true, true),
+        "runtime" => (false, false, true),
+        "caller" => (false, false, false),
+        _ => return Err("invalid_factory_tasks".into()),
+    };
     if !program_task && opts.program.is_some() {
         return Err("inapplicable_onboarding_options".into());
     }
-    let project = matches!(
-        name,
-        "repair" | "quality" | "model" | "github" | "incidents"
-    );
-    let execution = !matches!(
-        name,
-        "roles" | "evidence" | "pool" | "metrics" | "targets" | "observability" | "recovery"
-    );
     if (!project && opts.pipeline.is_some())
-        || (name != "incidents" && opts.event.is_some())
+        || (scope != "incident" && opts.event.is_some())
         || (!execution && opts.isolation != Isolation::Managed)
     {
         return Err("inapplicable_onboarding_options".into());
