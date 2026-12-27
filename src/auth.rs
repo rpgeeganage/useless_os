@@ -161,8 +161,18 @@ pub fn listen_is_public(listen: &str) -> bool {
     !(host == "127.0.0.1" || host == "localhost" || host == "::1")
 }
 
+pub fn verifier_profile(home: &Home) -> bool {
+    if std::env::var("USELESS_VERIFIER")
+        .ok()
+        .is_some_and(|value| matches!(value.trim(), "1" | "true" | "yes"))
+    {
+        return true;
+    }
+    home.root.join("verifier.profile").exists()
+}
+
 pub fn required(home: &Home, listen: &str) -> bool {
-    enabled(home) || listen_is_public(listen)
+    enabled(home) || listen_is_public(listen) || verifier_profile(home)
 }
 
 pub fn token_path(home: &Home) -> std::path::PathBuf {

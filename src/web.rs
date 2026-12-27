@@ -33,7 +33,17 @@ pub fn listen_addr(flag: Option<&str>) -> String {
     std::env::var("USELESS_WEB_LISTEN").unwrap_or_else(|_| "127.0.0.1:8787".into())
 }
 
+fn refuse_unenrolled_verifier(runtime: &Runtime) -> Result<(), RuntimeError> {
+    if crate::auth::verifier_profile(&runtime.home) && !crate::auth::enabled(&runtime.home) {
+        return Err(RuntimeError::Message(
+            "verifier profile requires enrolled authentication before listening".into(),
+        ));
+    }
+    Ok(())
+}
+
 pub fn run(runtime: Runtime, listen: &str) -> Result<String, RuntimeError> {
+    refuse_unenrolled_verifier(&runtime)?;
     let listener = std::net::TcpListener::bind(listen)
         .map_err(|err| RuntimeError::Message(err.to_string()))?;
     run_bound(runtime, listener)
@@ -48,6 +58,7 @@ pub fn run_bound(
         .local_addr()
         .map_err(|err| RuntimeError::Message(err.to_string()))?
         .to_string();
+    refuse_unenrolled_verifier(&runtime)?;
     runtime.current_bundle()?;
     crate::owner::ensure(&runtime)?;
     let server = Server::from_listener(listener, None)
@@ -132,10 +143,10 @@ fn handle(session: Arc<Session>, mut request: Request) {
         let _ = request.respond(response);
         return;
     }
-    let protected = !matches!(
+    let verifier = crate::auth::verifier_profile(&session.runtime.home);
+    let public_asset = matches!(
         (method.clone(), path.as_str()),
-        (Method::Get, "/")
-            | (Method::Get, "/app.css")
+        (Method::Get, "/app.css")
             | (Method::Get, "/app.js")
             | (Method::Get, "/logo.svg")
             | (Method::Get, "/vendor/wterm.js")
@@ -144,6 +155,12 @@ fn handle(session: Arc<Session>, mut request: Request) {
             | (Method::Post, "/api/login")
             | (Method::Get, "/.well-known/agent-card.json")
     );
+    let protected = if verifier {
+        !public_asset
+    } else {
+        !matches!((method.clone(), path.as_str()), (Method::Get, "/")) && !public_asset
+    };
+    // Caller-supplied forwarding headers never change the listener identity.
     let token = request_token(&request);
     let identity = crate::identity::resolve(
         &session.runtime.home,

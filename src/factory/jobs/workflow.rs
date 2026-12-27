@@ -498,6 +498,16 @@ impl Work {
         job.report["workflow_sha256"] = json!(hash);
         job.report["max_attempts"] = json!(spec.attempts());
         job.report["verification"] = json!("pending");
+        let computed = super::now() + spec.seconds() * 1000;
+        let deadline = self
+            .deadline_ms
+            .map(|value| value.min(computed))
+            .unwrap_or(computed);
+        let deadline = job.report["deadline_ms"]
+            .as_u64()
+            .map(|existing| existing.min(deadline))
+            .unwrap_or(deadline);
+        job.report["deadline_ms"] = json!(deadline);
         Ok(())
     }
 

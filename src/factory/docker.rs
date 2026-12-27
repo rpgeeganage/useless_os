@@ -180,6 +180,44 @@ impl Docker<'_> {
 
 // The operator must register a real Kata shim with the trusted engine.
 // Never accept a runtime alias pointing at the default OCI runtime.
+pub(super) fn parse_rootless_info(info: &Value, expected_daemon: &str) -> Result<(), String> {
+    let options = info["SecurityOptions"]
+        .as_array()
+        .ok_or("rootless_evidence_missing")?;
+    let markers: Vec<_> = options
+        .iter()
+        .filter_map(|value| value.as_str())
+        .filter(|value| *value == "name=rootless")
+        .collect();
+    if markers.len() != 1 {
+        return Err("rootless_evidence_missing".into());
+    }
+    if info["MemoryLimit"] != true || info["PidsLimit"] != true || info["CPUCfs"] != true {
+        return Err("rootless_limits_unavailable".into());
+    }
+    let daemon = info["ID"].as_str().unwrap_or("");
+    if expected_daemon.is_empty() || daemon.is_empty() || daemon != expected_daemon {
+        return Err("daemon_identity_changed".into());
+    }
+    Ok(())
+}
+
+pub(super) fn require_rootless(socket: &str, expected_daemon: &str) -> Result<(), String> {
+    if socket == "/var/run/docker.sock" || socket.is_empty() {
+        return Err("rootless_socket_required".into());
+    }
+    let docker = Docker {
+        backend: Backend::Docker,
+        socket,
+        id: None,
+    };
+    let raw = docker
+        .invoke(&["info", "--format", "{{json .}}"], 10)
+        .map_err(|_| "docker_unavailable")?;
+    let info: Value = serde_json::from_str(&raw).map_err(|_| "rootless_evidence_missing")?;
+    parse_rootless_info(&info, expected_daemon)
+}
+
 fn kata_registered(cfg: &Value) -> bool {
     cfg["runtimeType"] == "io.containerd.kata.v2"
         || cfg["path"].as_str().is_some_and(|p| {
@@ -363,6 +401,59 @@ mod tests {
         ));
         assert!(!kata_registered(&json!({"path":"/usr/bin/runc"})));
         assert!(!kata_registered(&json!(null)));
+    }
+
+    #[test]
+    fn uos_h06_rootless_fixture_requires_marker_and_limits() {
+        let complete = json!({
+            "ID": "daemon-aaa",
+            "SecurityOptions": ["name=seccomp,profile=builtin", "name=rootless"],
+            "MemoryLimit": true,
+            "PidsLimit": true,
+            "CPUCfs": true
+        });
+        assert!(parse_rootless_info(&complete, "daemon-aaa").is_ok());
+        let mut missing = complete.clone();
+        missing["SecurityOptions"] = json!(["name=seccomp,profile=builtin"]);
+        assert_eq!(
+            parse_rootless_info(&missing, "daemon-aaa").unwrap_err(),
+            "rootless_evidence_missing"
+        );
+        let mut misleading = complete.clone();
+        misleading["SecurityOptions"] = json!(["name=seccomp,profile=builtin", "name=rootlesskit"]);
+        assert_eq!(
+            parse_rootless_info(&misleading, "daemon-aaa").unwrap_err(),
+            "rootless_evidence_missing"
+        );
+        let mut limits = complete.clone();
+        limits["MemoryLimit"] = json!(false);
+        assert_eq!(
+            parse_rootless_info(&limits, "daemon-aaa").unwrap_err(),
+            "rootless_limits_unavailable"
+        );
+        let mut ambiguous = complete.clone();
+        ambiguous["SecurityOptions"] = json!(["name=rootless", "name=rootless"]);
+        assert_eq!(
+            parse_rootless_info(&ambiguous, "daemon-aaa").unwrap_err(),
+            "rootless_evidence_missing"
+        );
+        assert_eq!(
+            parse_rootless_info(&complete, "daemon-bbb").unwrap_err(),
+            "daemon_identity_changed"
+        );
+        assert_eq!(
+            require_rootless("/var/run/docker.sock", "daemon-aaa").unwrap_err(),
+            "rootless_socket_required"
+        );
+        assert!(verify(&json!({
+            "user": "1000:1000", "mounts": [],
+            "host": {
+                "Privileged": false, "NetworkMode":"none", "ReadonlyRootfs":true,
+                "PidsLimit":96,"Memory": MEMORY,"MemorySwap": MEMORY,"NanoCpus":1_000_000_000,
+                "CapDrop":["ALL"], "SecurityOpt":["no-new-privileges:true"],
+                "Tmpfs":{"/workspace":WORK.split_once(':').unwrap().1,"/tmp":TEMP.split_once(':').unwrap().1}
+            }
+        })).is_ok());
     }
 
     #[test]

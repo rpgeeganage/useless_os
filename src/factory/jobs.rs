@@ -29,6 +29,32 @@ use std::{
 
 const QUEUE_TIMEOUT: Duration = Duration::from_secs(600);
 
+fn queue_decision(
+    elapsed: Duration,
+    limit: Duration,
+    cancelled: bool,
+    authorized: bool,
+    runtime_ok: bool,
+    deadline_passed: bool,
+) -> Option<&'static str> {
+    if cancelled {
+        return Some("cancelled");
+    }
+    if !authorized {
+        return Some("feature_disabled");
+    }
+    if !runtime_ok {
+        return Some("runtime_changed");
+    }
+    if deadline_passed {
+        return Some("job_deadline");
+    }
+    if elapsed > limit {
+        return Some("queue_timeout");
+    }
+    None
+}
+
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Submission {
@@ -354,7 +380,9 @@ impl Job {
         }
         self.checkpoint(home, bundle)?;
         saved.work.check_recovery(self, home)?;
-        let req = Request::Workflow(Box::new(saved.work.clone()));
+        let work = saved.work.clone();
+        work.bind(self, home)?;
+        let req = Request::Workflow(Box::new(work));
         if req.fingerprint()? != self.fingerprint {
             return Err("job_name_conflict".into());
         }
@@ -839,24 +867,27 @@ impl Job {
         req: Request,
     ) -> Result<Value, String> {
         let start = Instant::now();
+        let wait = managed::queue_wait(home).unwrap_or(QUEUE_TIMEOUT);
         let _lock = loop {
-            if self.cancelled() || start.elapsed() > QUEUE_TIMEOUT {
-                let reason = if self.cancelled() {
-                    "cancelled"
-                } else {
-                    "queue_timeout"
-                };
-                self.finish(Err(reason.into()), None);
-                self.save()?;
-                return Ok(self.report.clone());
-            }
             let capacity = crate::capacity::current(home);
-            if capacity.parallel_jobs == 0
-                || capacity
+            let authorized = capacity.parallel_jobs > 0
+                && capacity
                     .allows(self.report["tool"].as_str().unwrap_or_default())
-                    .is_err()
-            {
-                self.finish(Err("feature_disabled".into()), None);
+                    .is_ok();
+            let checkpoint = self.checkpoint(home, bundle);
+            if let Some(reason) = queue_decision(
+                start.elapsed(),
+                wait,
+                self.cancelled(),
+                authorized && checkpoint.is_ok(),
+                checkpoint.as_ref().err().map(String::as_str) != Some("runtime_changed")
+                    && managed::backend(home).is_ok(),
+                self.report["deadline_ms"]
+                    .as_u64()
+                    .is_some_and(|deadline| now() > deadline),
+            ) {
+                let reason = checkpoint.err().unwrap_or_else(|| reason.into());
+                self.finish(Err(reason), None);
                 self.save()?;
                 return Ok(self.report.clone());
             }
@@ -866,6 +897,19 @@ impl Job {
                 capacity.parallel_jobs,
                 matches!(req, Request::Replay(_)),
             )? {
+                if let Err(reason) = self.checkpoint(home, bundle) {
+                    self.finish(Err(reason), None);
+                    self.save()?;
+                    return Ok(self.report.clone());
+                }
+                if self.report["deadline_ms"]
+                    .as_u64()
+                    .is_some_and(|deadline| now() > deadline)
+                {
+                    self.finish(Err("job_deadline".into()), None);
+                    self.save()?;
+                    return Ok(self.report.clone());
+                }
                 break lock;
             }
             thread::sleep(Duration::from_millis(100));
@@ -1194,6 +1238,173 @@ mod tests {
             json!([{"cpu_usec":0,"memory_peak_bytes":42}])
         );
     }
+    #[test]
+    fn uos_h07_queue_wait_expires_default_and_honors_approved_limit() {
+        assert_eq!(QUEUE_TIMEOUT, Duration::from_secs(600));
+        assert_eq!(
+            queue_decision(
+                Duration::from_secs(601),
+                QUEUE_TIMEOUT,
+                false,
+                true,
+                true,
+                false
+            ),
+            Some("queue_timeout")
+        );
+        assert_eq!(
+            queue_decision(
+                Duration::from_secs(601),
+                Duration::from_secs(900),
+                false,
+                true,
+                true,
+                false
+            ),
+            None
+        );
+        assert_eq!(
+            queue_decision(
+                Duration::from_secs(600),
+                QUEUE_TIMEOUT,
+                false,
+                true,
+                true,
+                false
+            ),
+            None
+        );
+        assert_eq!(
+            queue_decision(
+                Duration::from_secs(10),
+                QUEUE_TIMEOUT,
+                true,
+                true,
+                true,
+                false
+            ),
+            Some("cancelled")
+        );
+        assert_eq!(
+            queue_decision(
+                Duration::from_secs(10),
+                QUEUE_TIMEOUT,
+                false,
+                false,
+                true,
+                false
+            ),
+            Some("feature_disabled")
+        );
+        assert_eq!(
+            queue_decision(
+                Duration::from_secs(10),
+                QUEUE_TIMEOUT,
+                false,
+                true,
+                false,
+                false
+            ),
+            Some("runtime_changed")
+        );
+        assert_eq!(
+            queue_decision(
+                Duration::from_secs(10),
+                QUEUE_TIMEOUT,
+                false,
+                true,
+                true,
+                true
+            ),
+            Some("job_deadline")
+        );
+    }
+
+    fn copy_tree(from: &Path, to: &Path) {
+        fs::create_dir_all(to).unwrap();
+        for entry in fs::read_dir(from).unwrap() {
+            let entry = entry.unwrap();
+            let dest = to.join(entry.file_name());
+            if entry.path().is_dir() {
+                copy_tree(&entry.path(), &dest);
+            } else {
+                fs::copy(entry.path(), dest).unwrap();
+            }
+        }
+    }
+
+    fn queue_fixture() -> (tempfile::TempDir, Home, Bundle, PathBuf) {
+        let root = tempfile::tempdir().unwrap();
+        let home = Home::new(root.path());
+        home.ensure_layout().unwrap();
+        copy_tree(
+            &PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("trusted"),
+            &home.vault_dir(),
+        );
+        fs::create_dir_all(root.path().join("factory")).unwrap();
+        fs::write(
+            root.path().join("factory/runtime.json"),
+            r#"{"backend":"docker","image":"builder","inline_python":true}"#,
+        )
+        .unwrap();
+        let bundle = crate::bundle::load_unsigned(&home.vault_dir()).unwrap();
+        let dir = root.path().join("factory");
+        (root, home, bundle, dir)
+    }
+
+    #[test]
+    fn uos_h07_job_path_honors_deadline_and_runtime_before_allocation() {
+        let (_root, home, bundle, dir) = queue_fixture();
+        let held = worker(&home, &dir, 1).unwrap().unwrap();
+        let (_backend, profile) = managed::profile(&home).unwrap();
+        let mut job = record(dir.join("jobs/deadline.json"));
+        fs::create_dir_all(dir.join("jobs")).unwrap();
+        job.profile = profile.clone();
+        job.report["tool"] = json!("sandbox.run");
+        job.report["policy_sha256"] = json!(bundle.policy_hash);
+        job.report["deadline_ms"] = json!(1);
+        job.report["backend"] = json!("docker");
+        let req = Request::parse("sandbox.run", r#"{"python":"print(1)"}"#).unwrap();
+        let report = job.run(&home, &bundle, &dir, req).unwrap();
+        assert_eq!(report["error"], "job_deadline");
+        assert!(job.sandbox.is_empty());
+        drop(held);
+        assert!(worker(&home, &dir, 1).unwrap().is_some());
+
+        let held = worker(&home, &dir, 1).unwrap().unwrap();
+        let mut job = record(dir.join("jobs/wait-deadline.json"));
+        job.profile = managed::profile(&home).unwrap().1;
+        job.report["tool"] = json!("sandbox.run");
+        job.report["policy_sha256"] = json!(bundle.policy_hash);
+        job.report["deadline_ms"] = json!(now() + 250);
+        job.report["backend"] = json!("docker");
+        let req = Request::parse("sandbox.run", r#"{"python":"print(1)"}"#).unwrap();
+        let report = job.run(&home, &bundle, &dir, req).unwrap();
+        assert_eq!(report["error"], "job_deadline");
+        assert!(job.sandbox.is_empty());
+        drop(held);
+        assert!(worker(&home, &dir, 1).unwrap().is_some());
+
+        let held = worker(&home, &dir, 1).unwrap().unwrap();
+        let mut job = record(dir.join("jobs/runtime.json"));
+        job.profile = profile;
+        job.report["tool"] = json!("sandbox.run");
+        job.report["policy_sha256"] = json!(bundle.policy_hash);
+        job.report["deadline_ms"] = json!(now() + 60_000);
+        job.report["backend"] = json!("docker");
+        fs::write(
+            home.root.join("factory/runtime.json"),
+            r#"{"backend":"docker","image":"other","inline_python":true}"#,
+        )
+        .unwrap();
+        let req = Request::parse("sandbox.run", r#"{"python":"print(1)"}"#).unwrap();
+        let report = job.run(&home, &bundle, &dir, req).unwrap();
+        assert_eq!(report["error"], "runtime_changed");
+        assert!(job.sandbox.is_empty());
+        drop(held);
+        assert!(worker(&home, &dir, 1).unwrap().is_some());
+    }
+
     #[test]
     fn export_attention_never_changes_the_job_result() {
         let mut job = record(PathBuf::new());
