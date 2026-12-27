@@ -15,7 +15,7 @@ import time
 
 from language_smoke import ROOT, arguments, setup, web_service
 
-ROUTES = {"docker": "container", "kata": "microvm", "openshell": "gateway"}
+ROUTES = {"docker": "container", "gvisor": "gvisor", "kata": "microvm", "openshell": "gateway"}
 
 
 def first_run(options):
@@ -101,6 +101,7 @@ def stages(options):
 def main():
     parser = arguments()
     parser.description = __doc__
+    parser.add_argument("--trials", type=int, choices=range(1, 21), default=1, help="fresh scripted enrollments")
     parser.add_argument("--suite", choices=("first-run", "standard", "full"), default="standard")
     parser.add_argument("--verifier", type=Path, default=ROOT / "target/debug/examples/verify_factory")
     parser.add_argument("--verbose", action="store_true", help="show private diagnostic output on stderr")
@@ -127,7 +128,10 @@ def main():
                 if result.returncode:
                     raise RuntimeError("stage_failed")
             else:
-                row.update(first_run(options))
+                runs = [first_run(options) for _ in range(options.trials)]
+                row.update(runs[0])
+                row.update(pairings=len(runs), scripted=True, independent=False,
+                           trial_ms=[r["fixture_to_result_ms"] for r in runs])
             row["passed"] = True
         except (OSError, subprocess.SubprocessError, ValueError, KeyError, RuntimeError, AssertionError) as exc:
             if options.verbose:

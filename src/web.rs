@@ -691,6 +691,7 @@ fn factory_view(session: &Session, probe: Option<&str>) -> Response<std::io::Cur
             let isolation = match url.split_once('?').map(|(_, q)| q) {
                 Some("isolation=container") => "container",
                 Some("isolation=gateway") => "gateway",
+                Some("isolation=gvisor") => "gvisor",
                 Some("isolation=microvm") => "microvm",
                 _ => return json_err(400, "Unknown isolation requirement."),
             };

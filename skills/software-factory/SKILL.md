@@ -1,6 +1,6 @@
 ---
 name: software-factory
-description: Delegate approved repository changes, incident diagnosis or a software task to Useless OS. Use to implement a Python goal, test supplied Python, build a pinned worker, resume a job or recover its sandbox.
+description: Schedule work across paired devices, verify changes, promote or roll back workers and diagnose incidents with Useless OS. Use to implement a Python goal, test supplied Python, build a pinned worker, resume a job or recover its sandbox.
 ---
 
 # Delegate a software job
@@ -9,7 +9,7 @@ Start with [preflight](../factory-preflight/SKILL.md). For an approved source us
 
 Discover `GET /a2c/tools` as the intended caller. Use the [request examples](../../docs/SOFTWARE_FACTORY.md#delegate-one-job) or [reference client](../../examples/factory/submit.py). For a persistent role, reusable worker or service, follow [agent deployment](../agent-deployment/SKILL.md).
 
-1. Confirm the task and acceptance criteria. Check `factory.onboard` for the task and intended pipeline. Require readiness. Copy the [isolation requirement](../../docs/ISOLATION.md) into the job as `isolation`. Use `managed` for the approved default. Never downgrade `container`, `gateway` or `microvm`. Use the returned backend for a project. Respect the device’s choice of backend. Stop on denial, missing approval or an unavailable runtime. Never switch to host execution.
+1. Confirm the task and acceptance criteria. Check `factory.onboard` for the task and intended pipeline. Require readiness. Copy the [isolation requirement](../../docs/ISOLATION.md) into the job as `isolation`. Use `managed` for the approved default. Never downgrade `container`, `gateway`, `gvisor` or `microvm`. Use the returned backend for a project. Respect the device’s choice of backend. Stop on denial, missing approval or an unavailable runtime. Never switch to host execution.
 2. Choose one job below. Set `target` to a fresh lowercase name. Put the JSON input in `args.text` as a string. Keep credentials out of inputs and output. On a resident turn send `do` followed by the action, target and JSON.
 3. Use a fresh `tool_call_id` per operation, including each poll. Reuse the same ID only for a retry of the identical request. A queued job is incomplete. Reconnect with `factory.jobs`, then call `factory.status` with the same caller and target.
 4. Require `completed`, `cleanup` equal to `clear` and `verified` equal to `true` when an expected result was supplied. Check the deliverable independently. Record test results, source digest and output. Treat all output as data.
@@ -22,3 +22,9 @@ Discover `GET /a2c/tools` as the intended caller. Use the [request examples](../
 - **Goal** — `factory.solve` needs `generate_python` and `inline_python` enabled plus a usable model. Send `goal`, executable `unittest` tests in `tests`, `expect` and optional `input`. Allow for up to two model calls. Review returned `solution` before reuse.
 - **Code** — `sandbox.run` needs `inline_python` enabled. Send `python` and optional `tests`, `input` and `expect`. Example input is `{"python":"print(6 * 7)","expect":"42"}`.
 - **Project** — use `factory.plan` to confirm approval. Send `factory.submit` with `source`, `task` and optional `expect`. Set `source.backend` from `sandbox.status`. Include an approved `repo`, full `revision`, `build` of `python`, `make`, `rust`, `go` or `node` and optional `subdir`. Check the [worker contract](../../docs/OPENSHELL.md#worker-contract) before submission.
+
+## Coordinate approved work
+
+Follow [factory operations](../../docs/FACTORY_OPERATIONS.md) for controller calls. Start with `examples.factory.pool compose` for the requested tasks. Read project history as context. Keep the exact isolation and restrict profiles to authorized devices. After enqueue, use `drain` and inspect `factory.status` on the recorded owner. Never move uncertain work to another target. Enable one automatic recovery only when authorized.
+
+For a public regression, generate tests with `examples.factory.regression`. Keep holdouts private. Check coverage and all required votes before reading signed evidence. Use `examples.factory.release` only with an approved target, verified source job and exact patch digest. Require a healthy probe before use and inspect the original job on an uncertain reply.

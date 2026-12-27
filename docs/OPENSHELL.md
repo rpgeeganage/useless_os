@@ -2,13 +2,13 @@
 
 [Software factory](SOFTWARE_FACTORY.md) · [Agent instructions](../skills/agent-deployment/SKILL.md) · [Policy](POLICY.md) · [Test worker](../examples/factory/worker/worker.py)
 
-**Experimental on main.** The resident agent and paired agents can request a disposable job. Use [`factory.execute`](FACTORY_WORKFLOWS.md) for verified changes, `factory.solve` for a small Python goal with tests, `factory.submit` for a Python, Make, Rust, Go or Node.js project and `sandbox.run` for direct Python when the device enables it. Useless OS manages the environment on **Docker, OpenShell or an optional Kata runtime**. They share the job API. A device selects one runtime at a time. The agent receives no gateway credentials, Docker access or host shell.
+**Experimental on main.** The resident agent and paired agents can request a disposable job. Use [`factory.execute`](FACTORY_WORKFLOWS.md) for verified changes, `factory.solve` for a small Python goal with tests, `factory.submit` for a Python, Make, Rust, Go or Node.js project and `sandbox.run` for direct Python when the device enables it. Useless OS manages the environment on **Docker, OpenShell, gVisor or Kata**. They share the job API. Each request selects one approved runtime. The agent receives no gateway credentials, Docker access or host shell.
 
 Use the project path for a repository containing a Python worker or a Makefile with the [worker contract](#worker-contract). For a role defined by instructions, use [a skill file](SOFTWARE_FACTORY.md#define-a-role). For a small device without a sandbox runtime, consider a [reviewed native worker](SOFTWARE_FACTORY.md#prepare-a-device-catalog). Switching to native execution requires a separate, explicit selection.
 
 ## Agent workflow
 
-Discover `agent.sandbox` and `agent.factory` with `GET /a2c/tools`. Confirm the required actions for this enrollment. Call `sandbox.status` without a target. Look for `connected`, which checks the CLI and the local Linux engine or authenticated OpenShell gateway. Copy the reported `backend` into project requests. For Docker and Kata this probe also inspects the local image. A successful create proves the engine can actually provision the image.
+Discover `agent.sandbox` and `agent.factory` with `GET /a2c/tools`. Confirm the required actions for this enrollment. Call `sandbox.status` without a target. Look for `connected`, which checks the CLI and the local Linux engine or authenticated OpenShell gateway. Copy the reported `backend` into project requests. For Docker, gVisor and Kata this probe also inspects the local image. A successful create proves the engine can actually provision the image.
 
 For one task, follow [Delegate one job](SOFTWARE_FACTORY.md#delegate-one-job). Use a fresh target, wait for `factory.status` and check output and cleanup. The device handles the full lifecycle. For Python snippets, require `inline_python` in the status response. Inline execution is disabled by default. In the resident agent, these separate turns request a calculation and then inspect the job.
 
@@ -25,7 +25,7 @@ For explicit control over installation and teardown, use A2C or the direct CLI. 
 {"type":"ACTION","session_id":"review","tool_call_id":"check-device","tool":"sandbox.status","args":{}}
 ```
 
-The source object for the example below points to this repository. Copy `backend` from `sandbox.status` verbatim (`docker`, `openshell` or `kata`). Replace the revision placeholder with the full lowercase Git object ID from a checkout containing the example. Send the serialized object in `args.text` where the table says **source**.
+The source object for the example below points to this repository. Copy `backend` from `sandbox.status` verbatim (`docker`, `openshell`, `gvisor` or `kata`). Replace the revision placeholder with the full lowercase Git object ID from a checkout containing the example. Send the serialized object in `args.text` where the table says **source**.
 
 ```json
 {
@@ -82,6 +82,7 @@ Select the runtime in `factory/runtime.json` under the device state directory. K
 | Choose | Prerequisite | What runs on the device |
 | --- | --- | --- |
 | Local Docker | Trusted Linux engine, local Unix socket and preloaded image | The service calls Docker directly. Builds use the local machine’s resources. |
+| [gVisor](#gvisor) | A Linux Docker engine with runsc registered | The device checks the registration and selected runtime. Live validation is pending. |
 | [Kata](#kata-microvms) | Large host with an operator-configured Kata runtime in Docker | The device requires the named runtime and checks the created sandbox. Live validation is pending. |
 | OpenShell | Authenticated gateway and compatible compute driver | The service calls the OpenShell CLI. The gateway can run elsewhere. |
 
@@ -109,6 +110,16 @@ docker --host unix:///var/run/docker.sock image inspect useless-worker:local
 The adapter resolves the image locally and starts it by image ID. It rejects declared image volumes and never pulls during a job. Include `/bin/sleep`, GNU `dd`, `tar`, the requested toolchain and dependencies in the image. Use a reviewed immutable image reference for repeatable runs.
 
 The fixed [container profile](../src/factory/docker.rs) requests UID/GID 1000, no network, a read-only root, dropped capabilities, no privilege escalation, 96 processes, one CPU and 512 MiB of memory. Private writable memory filesystems provide 128 MiB at `/workspace` and 64 MiB at `/tmp`. There are no host bind mounts. A container that fails the profile or identity check cannot run a task. Check the engine’s resource controls on the target machine.
+
+### gVisor
+
+The experimental gVisor adapter selects `runsc` through a local Linux Docker engine. A maintainer reviews the [gVisor Docker setup](https://gvisor.dev/docs/user_guide/quick_start/docker/) separately and preloads a compatible image. Put a profile like this in `factory/runtimes/gvisor.json`. Use an approved local image and source.
+
+```json
+{"backend":"gvisor","image":"useless-worker:local","repositories":["local:refunds"],"inline_python":true}
+```
+
+Keep inline Python off unless it is authorized. Ask `factory.onboard` for `runtime` with `{"isolation":"gvisor"}` and pass the same requirement on the job. The device checks that the registered runtime path ends in `runsc`, requests `--runtime=runsc` and checks the selected runtime in the container metadata. Failure returns `gvisor_runtime_unavailable` or `gvisor_runtime_required`. There is no fallback. Registration does not authenticate the runtime binary or prove isolation. [Live conformance](VALIDATION.md#runtime-coverage) is pending.
 
 ### Kata microVMs
 

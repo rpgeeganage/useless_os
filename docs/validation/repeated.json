@@ -1,0 +1,52 @@
+{
+    "backend": "docker",
+    "suite": "full",
+    "checks": [
+        {
+            "name": "onboarding",
+            "passed": true,
+            "answer": "42",
+            "isolation": "container",
+            "cleanup": "clear",
+            "pairings": 3,
+            "reconnected": true,
+            "fixture_to_result_ms": 3501,
+            "scripted": true,
+            "independent": false,
+            "trial_ms": [
+                3501,
+                3386,
+                3509
+            ],
+            "duration_ms": 13487
+        },
+        {
+            "name": "isolation",
+            "passed": true,
+            "duration_ms": 2807
+        },
+        {
+            "name": "failure-gate",
+            "passed": true,
+            "duration_ms": 5900
+        },
+        {
+            "name": "lifecycle",
+            "passed": true,
+            "duration_ms": 20052
+        },
+        {
+            "name": "repair-recovery-evidence",
+            "passed": true,
+            "duration_ms": 51076
+        },
+        {
+            "name": "five-builders",
+            "passed": true,
+            "duration_ms": 74237
+        }
+    ],
+    "started_utc": "2026-12-27T00:51:15+00:00",
+    "vm_attestation": false,
+    "passed": true
+}

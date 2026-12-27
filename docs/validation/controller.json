@@ -1,0 +1,51 @@
+{
+    "backend": "docker",
+    "scripted": true,
+    "independent": false,
+    "physical_devices": 0,
+    "pool": {
+        "requests": 6,
+        "profiles": 2,
+        "journal_reopened": true,
+        "cleanup": "clear"
+    },
+    "projects": [
+        {
+            "scenario": "bug",
+            "verified": true,
+            "coverage_percent": 100,
+            "cleanup": "clear",
+            "duration_ms": 21580
+        },
+        {
+            "scenario": "feature",
+            "verified": true,
+            "coverage_percent": 100,
+            "cleanup": "clear",
+            "duration_ms": 9971
+        },
+        {
+            "scenario": "migration",
+            "verified": true,
+            "coverage_percent": 100,
+            "cleanup": "clear",
+            "duration_ms": 9900
+        },
+        {
+            "scenario": "regression",
+            "verified": true,
+            "coverage_percent": 100,
+            "cleanup": "clear",
+            "duration_ms": 8861
+        }
+    ],
+    "delivery": {
+        "promotions": 2,
+        "invoked": true,
+        "rollback": true,
+        "health": "passed"
+    },
+    "coverage_gate_rejected": true,
+    "finished_utc": "2026-12-27T00:50:45Z",
+    "original_regression_blocked": true
+}

@@ -19,7 +19,7 @@ The work can stay next to the equipment and data. A client can disconnect and la
 | Goal | Try it | What you can check |
 | --- | --- | --- |
 | Verify the first factory job | [First run](FACTORY_HOWTOS.md#verify-your-first-job) | Check the caller, run one calculation and reconnect to the result. |
-| Require a sandbox boundary | [Isolation architecture](ISOLATION.md) | Request a container, gateway or Kata microVM and verify the actual route. |
+| Require a sandbox boundary | [Isolation architecture](ISOLATION.md) | Request a container, gateway, gVisor or Kata microVM and verify the actual route. |
 | Track live and hardware checks | [Validation tracker](VALIDATION.md) | See recorded evidence, pending checks and how to report a result. |
 | Inspect the operator console | [Web console](GUIDE.md#web-console) | Check profile, inference, A2C permissions and the operator’s files. |
 | Inspect the device | [First boot](../README.md#try-the-development-host) | Read free space and find a note after another boot. |
@@ -28,10 +28,11 @@ The work can stay next to the equipment and data. A client can disconnect and la
 | Repair an approved project | [Factory workflows](FACTORY_WORKFLOWS.md) | Follow an incident through a multi-file change, private checks, signed evidence and optional review branch. |
 | Set device limits | [Hardware and feature flags](FEATURES.md) | Inspect eligibility, container quotas, queue limits and feature overrides. |
 | Choose a factory task | [Task index](../src/factory/tasks.json) · [Preflight](../skills/factory-preflight/SKILL.md) | Find the agent skills, required inputs and callable actions. Check the paired device. |
+| Coordinate factory work | [Factory operations](FACTORY_OPERATIONS.md) | Inspect source, restore approved wheels, measure coverage, schedule jobs and roll back workers. |
 | Follow a complete task | [Factory how-tos](FACTORY_HOWTOS.md) | Run code, build offline, repair a project, check evidence, publish for review, recover or trace a job. |
 | Delegate one software job | [Resident and external requests](SOFTWARE_FACTORY.md#delegate-one-job) | Submit a goal with tests, Python code or an approved project. Check the result, cancel or reconnect. |
 | Monitor software jobs | [Factory console](GUIDE.md#monitor-the-factory) | Check the runtime, inspect timing and results, open dashboards or retry cleanup. |
-| Build a project from source | [Docker, OpenShell or Kata](OPENSHELL.md) | Create a sandbox, build and test a pinned repository, run the worker and verify cleanup. |
+| Build a project from source | [Docker, OpenShell, gVisor or Kata](OPENSHELL.md) | Create a sandbox, build and test a pinned repository, run the worker and verify cleanup. |
 | Hand off a local agent or service | [Deployment API](AGENT_DEPLOYMENT.md) · [Deployment skill](../skills/agent-deployment/SKILL.md) | Prepare a manifest. An authorized local operator stages the executable, starts it and checks status and logs. |
 | Ask an agent for an image | [Image requests](AGENT_SETUP.md#prepare-an-image) · [Build details](IMAGE.md) | Choose a verified release download, GHCR pull, Docker build or bootable disk build. |
 | Review a security alert | [Fictional sign-in log](LIMITS.md#review-a-security-alert) | Check that the report distinguishes denied attempts from unknown outcomes. |

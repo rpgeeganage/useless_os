@@ -9,6 +9,7 @@ The agent declares what a job needs. Useless OS checks the caller, hardware limi
 | managed | Device default | A job that can use any approved default. | Check the returned backend. The default can change between jobs. |
 | container | Docker | Offline builds on a machine with a local engine. | Containers share the engine host’s kernel. Verify resource and network restrictions. |
 | gateway | OpenShell | Sending work to an approved gateway, including from a small device. | Check the destination, compute driver, data policy and egress rules there. |
+| gvisor | gVisor | Offline work on a Linux Docker engine with runsc registered. | Confirm the approved runsc installation and inspect a real job. Live validation is pending. |
 | microvm | Kata | Work requiring a separately booted guest on an eligible host. | Verify the VM independently. Runtime registration alone cannot prove a guest booted. |
 
 ## Ask before running
@@ -34,14 +35,14 @@ Use a fresh name for each new job. After a disconnect, poll the same name. Requi
 
 For a runtime-only check, send `do factory.onboard runtime {"isolation":"container"}`. It returns eligibility, parallel and queue limits, Python opt-ins and model mode. The [console probe](GUIDE.md#monitor-the-factory) uses this check for an explicit route under the operator’s permissions. A paired or resident agent still checks its own task before submission.
 
-- The top-level `isolation` field applies to `sandbox.run`, `factory.submit`, `factory.solve`, `factory.execute` and `factory.event`. Omitting it selects `managed`. Project sources and workflow pipelines must agree with the selected backend. Existing manual environment operations use the device default. The issue, incident and isolation clients accept `--isolation`. Select it before intake. Changing the requirement on redelivery cannot create a second job for the same incident.
-- An authorized maintainer prepares [runtime profiles](OPENSHELL.md#prepare-the-device) outside caller workspaces. The default lives in `factory/runtime.json`. Explicit requirements use that profile if it matches, otherwise the device looks for `factory/runtimes/docker.json`, `factory/runtimes/openshell.json` or `factory/runtimes/kata.json`. Each file uses the same schema with its own image, source approvals and opt-ins.
+- The top-level `isolation` field applies to `sandbox.run`, `factory.prepare`, `factory.submit`, `factory.solve`, `factory.execute` and `factory.event`. Omitting it selects `managed`. Project sources and workflow pipelines must agree with the selected backend. Existing manual environment operations use the device default. The issue, incident and isolation clients accept `--isolation`. Select it before intake. Changing the requirement on redelivery cannot create a second job for the same incident.
+- An authorized maintainer prepares [runtime profiles](OPENSHELL.md#prepare-the-device) outside caller workspaces. The default lives in `factory/runtime.json`. Explicit requirements use that profile if it matches, otherwise the device looks for `factory/runtimes/docker.json`, `factory/runtimes/openshell.json`, `factory/runtimes/gvisor.json` or `factory/runtimes/kata.json`. Each file uses the same schema with its own image, source approvals and opt-ins.
 - A missing, malformed, ineligible or mismatched route cannot select a weaker alternative or run on the host. A malformed default blocks routing until repaired. Device policy and [capacity limits](FEATURES.md) still apply. Readiness cannot reserve a slot, test every toolchain or establish trust in a provider.
 - Each new job records the route. Reusing a name with a different requirement is a conflict. A saved repair resumes with its original requirement. Check status and cleanup before changing profiles.
 
 ## What isolation means here
 
-Useless OS runs on Linux. It has no microkernel. Docker, an OpenShell gateway and a Kata guest have different trust boundaries. The device owner controls runtime access and policy. Workspaces scope caller data. There is no guarantee of hostile tenant isolation.
+Useless OS runs on Linux. It has no microkernel. Docker, gVisor, an OpenShell gateway and a Kata guest have different trust boundaries. The device owner controls runtime access and policy. Workspaces scope caller data. There is no guarantee of hostile tenant isolation.
 
 Run the [two-job isolation check](FACTORY_HOWTOS.md#check-sandbox-isolation) with the selected route. A clean marker, non-root identity and absent daemon socket measure specific properties. Inspect actual gateway policy or VM lifecycle separately. Follow the [validation tracker](VALIDATION.md) for evidence and remaining tests.
 

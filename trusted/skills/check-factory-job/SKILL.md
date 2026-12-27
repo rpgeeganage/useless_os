@@ -14,3 +14,5 @@ Read `diagnose-factory` to explain a delay or failure. For signed changes read `
 For an interrupted pipeline reporting `resumable: true`, request `factory.resume` with the original target only when recovery is wanted. It rechecks the saved candidate in fresh sandboxes within the same budget. Cleanup discards the saved candidate.
 
 On failure, report the stage and failed check. On a cancellation request use `factory.cancel` with the same target. Cancellation occurs between stages. For pending or unknown cleanup use the same action to retry removal. Recheck status. Never report success from an acknowledgment or replay interrupted work automatically.
+
+For a scheduled request, preserve the job name, selected device and original registration. Report an uncertain response to the controller. Never redispatch to another device. The controller may retry verification once when authorized and marked resumable.

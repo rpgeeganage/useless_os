@@ -3090,6 +3090,7 @@ fn software_factory_accepts_roles_and_only_reviewed_workers() {
         "factory.artifacts",
         "factory.publish",
         "factory.solve",
+        "factory.prepare",
         "factory.submit",
         "factory.status",
         "factory.jobs",

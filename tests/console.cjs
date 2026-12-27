@@ -93,6 +93,13 @@ async function test() {
     await tab("factory");
     await el("#factory-jobs li").filter({hasText:"demo-job"}).waitFor();
     assert.equal(await el("#factory-jobs li").count(),4);
+    await el("#job-window summary").click();
+    assert.equal(await el("#job-measures strong").count(),6);
+    assert.match(await el("#job-breakdown").textContent(),/Latest 4 jobs/);
+    await el("#job-window summary").click();
+    await el("#engine-route").selectOption("gvisor");
+    assert.match(await el("#engine-help").textContent(),/runsc/);
+    await el("#engine-route").selectOption("");
     assert.match(await el("#factory-budget").innerText(),/2 parallel jobs/);
     assert.equal(await el("#engine-links a").getAttribute("href"),"https://dashboard.example.org/");
     assert.equal(await el("#engine-links a").getAttribute("rel"),"noopener noreferrer");

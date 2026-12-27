@@ -27,7 +27,9 @@ On current `main`, agents can [discover the target and its capabilities](docs/DE
 
 For a single task, [generate a Python worker](docs/SOFTWARE_FACTORY.md#ask-for-an-implementation) with `factory.solve`, run supplied Python with `sandbox.run` or build and test an approved Python, Make, Rust, Go or Node.js project with `factory.submit`. Check `factory.status` or use the [reference client](examples/factory/submit.py). Direct Python and model generation each require opt-in.
 
-**One runtime, different hardware.** [Feature flags and capacity](docs/FEATURES.md) adapt work to a device or container. Small boards can delegate sandbox work to a gateway. Larger hosts can run up to four jobs across enrollments. Choose [Docker, OpenShell or the experimental Kata adapter](docs/OPENSHELL.md#prepare-the-device). Live Kata and physical Pi validation remain pending. The [non-commercial license](LICENSE) applies to every configuration.
+An agent can [inspect a repository](docs/FACTORY_HOWTOS.md#inspect-a-repository-before-building) before building, [generate regression tests](docs/FACTORY_HOWTOS.md#guard-a-change-with-regression-tests) and require two approving reviews. A paired controller can [schedule jobs across devices](docs/FACTORY_HOWTOS.md#schedule-work-across-devices) and [promote or roll back a signed Python worker](docs/FACTORY_HOWTOS.md#promote-and-roll-back-a-worker). The [validation tracker](docs/VALIDATION.md) separates scripted trials from live systems and hardware.
+
+**One runtime, different hardware.** [Feature flags and capacity](docs/FEATURES.md) adapt work to a device or container. Small boards can delegate sandbox work to a gateway. Larger hosts can run up to four jobs across enrollments. Choose [Docker, OpenShell or the experimental gVisor and Kata adapters](docs/OPENSHELL.md#prepare-the-device). Live gVisor, Kata and physical Pi validation remain pending. The [non-commercial license](LICENSE) applies to every configuration.
 
 **[Verify a first job](https://useless-os.github.io/how-to/first-run/) · [Choose isolation](docs/ISOLATION.md) · [Live and physical validation](docs/VALIDATION.md)**
 

@@ -89,6 +89,9 @@ fn reason(report: &Value) -> Option<&str> {
         | "agent_budget_exhausted"
         | "time_budget_exhausted"
         | "holdout_failed"
+        | "preparation_blocked"
+        | "toolchain_or_dependency_check_failed"
+        | "coverage_too_low"
         | "review_failed"
         | "regression_not_reproduced"
         | "verification_failed"
@@ -269,7 +272,7 @@ pub(in crate::factory) fn execute(
         .iter()
         .all(|t| permission(home, bundle, t));
     Ok(json!({
-        "jobs": jobs, "telemetry_pending":super::telemetry::pending(home),
+        "analytics": super::analytics::summarize(&jobs), "jobs": jobs, "telemetry_pending":super::telemetry::pending(home),
         "tier":capacity.tier, "parallel_jobs":capacity.parallel_jobs,"queue_capacity":capacity.queue_capacity,
         "environments": environments,
         "observed_ms": now(),

@@ -75,6 +75,10 @@ spec:
 
 The public sample illustrates the mechanism. Use independent, unpublished cases on your device. This example accepts proposed files without a model. For unattended retries, add a builder. The [signed policy](POLICY.md) must permit the selected action, `factory.execute`, `factory.artifacts`, `factory.status`, `factory.build`, `factory.test`, `factory.run`, `sandbox.create` and `sandbox.remove`. Also enable discovery, runtime checks and cancellation for the caller. The [feature settings](FEATURES.md) can further restrict the available tools.
 
+## Prepare source and add quality rules
+
+Use [project preparation](FACTORY_OPERATIONS.md#prepare-a-project) to detect the builder and get a draft with a pinned archive. Supply independent acceptance cases before approving it. An optional [offline cache](FACTORY_OPERATIONS.md#restore-offline-dependencies) supplies reviewed Python wheels. Optional `minCoveragePercent` and `agents.secondReviewer` add a [line coverage threshold and a second required vote](FACTORY_OPERATIONS.md#require-quality-checks). Each consumes the original job budget. Verified standalone workers can be [activated on another approved device](FACTORY_OPERATIONS.md#bind-a-delivery-target).
+
 ## What runs and what gets checked
 
 1. The supervisor snapshots the approved source once, records its SHA-256 and opens a clean sandbox to inspect the declared inputs. `reproduce: true` requires a successful baseline build and at least one wrong answer. A crash or build failure is reported separately. The supervisor removes this sandbox before requesting changes.

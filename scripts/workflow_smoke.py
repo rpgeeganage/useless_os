@@ -173,8 +173,8 @@ def check(root, opts):
                 calls.append(self.path)
                 if self.path == "/planner":
                     answer = {"plan": "Negative sales are ignored. Preserve the negative amounts."}
-                elif self.path == "/reviewer":
-                    answer = {"approve": True}
+                elif self.path in ("/reviewer", "/audit"):
+                    answer = {"approve": self.path == "/reviewer"}
                 else:
                     candidate = dict(FILES)
                     if calls.count("/builder") == 1:
@@ -190,7 +190,7 @@ def check(root, opts):
         Thread(target=receiver.serve_forever, daemon=True).start()
         addr = f"http://127.0.0.1:{receiver.server_port}"
         (factory / "agents").mkdir()
-        for agent in ("planner", "builder", "reviewer"):
+        for agent in ("planner", "builder", "reviewer", "audit"):
             (factory / "agents" / (agent + ".json")).write_text(json.dumps({"url": f"{addr}/{agent}", "authenticated": True}))
             (factory / "agents" / (agent + ".token")).write_text("synthetic")
         (factory / "telemetry.json").write_text(json.dumps({"url": addr + "/v1/logs", "extended": True}))
@@ -222,6 +222,12 @@ def check(root, opts):
         assert limited["error"] == "agent_budget_exhausted" and limited["cleanup"] == "clear", limited
         assert calls[4:] == ["/planner"]
         call("factory.artifacts", "budget", denied=True)
+        pipe.write_text(yaml.replace("reviewer: reviewer", "reviewer: reviewer, secondReviewer: audit")
+                         .replace("maxAttempts: 2", "maxAttempts: 1"))
+        disputed = call("factory.execute", "conflict", workflow)
+        assert disputed["error"] == "review_failed" and disputed["review_votes"] == [True, False], disputed
+        assert disputed["cleanup"] == "clear"
+        call("factory.artifacts", "conflict", denied=True)
         receiver.shutdown()
     assert not call("factory.monitor")["environments"]
     print("verified incident intake, A2A roles, hidden failure, repair, OTLP export and cleanup")
@@ -243,7 +249,7 @@ def check(root, opts):
         route = info["pipelines"]["refunds"]
         assert not route["change_blockers"] and not route["draft_eligible"], info
         assert "github_source_required" in route["issue_blockers"]
-        route = {"docker": "container", "kata": "microvm", "openshell": "gateway"}[opts.backend]
+        route = {"docker": "container", "gvisor": "gvisor", "kata": "microvm", "openshell": "gateway"}[opts.backend]
         probe = isolation.check(builder, route)
         assert len(probe["jobs"]) == 2 and probe["backend"] == opts.backend
         check = builder.call("factory.onboard", target="repair",
@@ -283,7 +289,7 @@ def check(root, opts):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", type=Path, default=ROOT / "target/debug/useless")
-    parser.add_argument("--backend", choices=("docker", "openshell", "kata"), default="docker")
+    parser.add_argument("--backend", choices=("docker", "openshell", "kata", "gvisor"), default="docker")
     parser.add_argument("--image", required=True)
     parser.add_argument("--gateway")
     parser.add_argument("--verifier", type=Path, help="also check paired evidence using the built verify_factory example")

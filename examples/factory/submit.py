@@ -116,7 +116,7 @@ def preflight(device, catalog=None):
             "tools": sorted(t for t in tools if t.startswith(("factory.", "sandbox."))), "pipelines": routes}
 
 
-ISOLATION = {"managed": None, "container": "docker", "gateway": "openshell", "microvm": "kata"}
+ISOLATION = {"managed": None, "container": "docker", "gateway": "openshell", "gvisor": "gvisor", "microvm": "kata"}
 
 
 def onboard(device, task, isolation="managed", pipeline=None, event=None):
@@ -136,23 +136,27 @@ def onboard(device, task, isolation="managed", pipeline=None, event=None):
     return result
 
 
+def route(job):
+    if not isinstance(job, dict):
+        raise ValueError("expected a JSON object on stdin")
+    if "pipeline" in job:
+        if "event" in job:
+            return "factory.event", "incidents"
+        return "factory.execute", "repair" if job.get("files") or job.get("renames") else "model"
+    if "repo" in job:
+        return "factory.prepare", "prepare"
+    if "goal" in job:
+        return "factory.solve", "solve"
+    return ("sandbox.run", "sandbox") if "python" in job else ("factory.submit", "build")
+
+
 def run(device, name, job, timeout):
     if job is not None:
-        if not isinstance(job, dict):
-            raise ValueError("expected a JSON object on stdin")
-        if "pipeline" in job:
-            tool = "factory.event" if "event" in job else "factory.execute"
-        elif "goal" in job:
-            tool = "factory.solve"
-        else:
-            tool = "sandbox.run" if "python" in job else "factory.submit"
+        tool, task = route(job)
         available = {item["name"] for item in device.request("/a2c/tools")["tools"]}
         if {"sandbox.status", tool, "factory.status"} - available:
             raise RuntimeError("missing factory permissions")
         if "isolation" in job:
-            task = {"factory.submit": "build", "factory.solve": "solve", "sandbox.run": "sandbox",
-                    "factory.execute": "model" if not (job.get("files") or job.get("renames")) else "repair",
-                    "factory.event": "incidents"}[tool]
             gateway = onboard(device, task, job["isolation"], job.get("pipeline"), job.get("event"))
             if gateway.get("ready") is not True:
                 raise RuntimeError("task blocked: " + ", ".join(gateway["blocked"]))
@@ -162,7 +166,7 @@ def run(device, name, job, timeout):
             raise RuntimeError("sandbox runtime unavailable")
         if tool == "factory.submit" and isinstance(job.get("source"), dict):
             backend = gateway.get("backend")
-            if backend not in ("docker", "openshell", "kata"):
+            if backend not in ("docker", "openshell", "kata", "gvisor"):
                 raise RuntimeError("unknown sandbox backend")
             if job["source"].get("backend", backend) != backend:
                 raise RuntimeError("requested backend does not match the device")
@@ -206,7 +210,7 @@ def summary(report):
     """Only export device lifecycle fields. Exclude inputs, names, errors and worker output."""
     fields = ("backend", "isolation", "tool", "stage", "status", "submitted_ms", "started_ms", "stage_started_ms",
               "finished_ms", "interrupted_ms", "attempt", "max_attempts", "agent_calls", "estimated_cost_micros",
-              "verification", "verified", "cleanup", "telemetry", "resumable", "resume_count")
+              "coverage_percent", "review_votes", "verification", "verified", "cleanup", "telemetry", "resumable", "resume_count")
     result = {key: report[key] for key in fields if key in report}
     result["steps"] = [{k: step[k] for k in ("action", "status", "at_ms", "duration_ms", "attempt") if k in step}
                        for step in report.get("steps", [])]

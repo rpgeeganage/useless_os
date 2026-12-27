@@ -258,7 +258,7 @@ fn build(home: &Home, ram_kb: u64, cpu_count: usize, disk_free_bytes: u64) -> Ca
         {
             Some("free storage is under 256 MiB")
         } else if id == "factory-jobs"
-            && matches!(runtime.as_deref(), Some("docker" | "kata"))
+            && matches!(runtime.as_deref(), Some("docker" | "kata" | "gvisor"))
             && tier == Tier::Survival
         {
             Some("local containers require 2 GiB RAM, consider a remote OpenShell gateway")
@@ -267,6 +267,11 @@ fn build(home: &Home, ram_kb: u64, cpu_count: usize, disk_free_bytes: u64) -> Ca
             && (!large || flags.disabled.iter().any(|s| s == "factory-kata"))
         {
             Some("Kata requires an eligible large host and the factory-kata flag")
+        } else if id == "factory-jobs"
+            && runtime.as_deref() == Some("gvisor")
+            && flags.disabled.iter().any(|s| s == "factory-gvisor")
+        {
+            Some("gVisor requires the factory-gvisor flag")
         } else if id == "factory-jobs" && ram_kb < 512 * 1024 {
             Some("requires 512 MiB RAM")
         } else {
@@ -347,6 +352,7 @@ const FEATURE_CATALOG: &[(&str, &str)] = &[
     ("factory-telemetry", "optional"),
     ("factory-parallel", "scaled"),
     ("factory-kata", "scaled"),
+    ("factory-gvisor", "optional"),
     ("deployments", "optional"),
     ("browse", "good"),
     ("download", "good"),
@@ -377,6 +383,7 @@ fn feature_actions(feature: &str) -> &'static [&'static str] {
             "sandbox.create",
             "factory.build",
             "factory.test",
+            "factory.prepare",
             "factory.submit",
             "factory.solve",
             "sandbox.run",
@@ -503,6 +510,15 @@ mod tests {
         set("docker");
         assert_eq!(limit(GIB_KB), 0);
         assert_eq!(limit(2 * GIB_KB), 1);
+        set("gvisor");
+        assert_eq!(limit(GIB_KB), 0);
+        assert_eq!(limit(2 * GIB_KB), 1);
+        fs::write(
+            home.root.join("features.json"),
+            r#"{"disabled":["factory-gvisor"]}"#,
+        )
+        .unwrap();
+        assert_eq!(limit(8 * GIB_KB), 0);
         set("kata");
         assert_eq!(limit(7 * GIB_KB), 0);
         assert_eq!(limit(8 * GIB_KB), 2);

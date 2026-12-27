@@ -14,6 +14,7 @@ For a task-specific check, run `python3 -B -m examples.factory.onboard repair --
 Commands run from a reviewed checkout. Local trials use temporary state and are optional on a prepared device. A direct `useless do` runs in the operator’s scope. Keep the original enrollment and job name for status, recovery and artifacts.
 
 - [Verify your first job](#verify-your-first-job) or [generate a tested worker](#generate-a-tested-worker).
+- [Inspect a repository](#inspect-a-repository-before-building), [generate regression tests](#guard-a-change-with-regression-tests), [schedule jobs](#schedule-work-across-devices) or [promote a worker](#promote-and-roll-back-a-worker).
 - [Connect a runtime](#connect-a-runtime) or [add a reviewer](#add-a-reviewer-role).
 - Start with [sandbox code](#run-code-in-a-sandbox), [building a project](#build-a-project-offline) or [repairing a bug](#repair-a-refund-bug).
 - Try [a local model](#delegate-a-fix-to-a-local-model), [GitHub review](#turn-an-issue-into-a-draft) or [incident intake](#turn-an-alert-into-a-proposal).
@@ -158,7 +159,7 @@ useless do factory.discover
 
 ### Configure one engine
 
-If setup is required, an authorized maintainer agent chooses [local Docker](OPENSHELL.md#local-docker), an [OpenShell gateway](OPENSHELL.md#openshell-gateway) or [Kata](OPENSHELL.md#kata-microvms). For OpenShell, install the CLI, authenticate the gateway, confirm a compute driver and prepare the worker image on its engine. Retire active environments before changing an existing profile.
+If setup is required, an authorized maintainer agent chooses [local Docker](OPENSHELL.md#local-docker), an [OpenShell gateway](OPENSHELL.md#openshell-gateway), [gVisor](OPENSHELL.md#gvisor) or [Kata](OPENSHELL.md#kata-microvms). For OpenShell, install the CLI, authenticate the gateway, confirm a compute driver and prepare the worker image on its engine. Retire active environments before changing an existing profile.
 
 Put this example in `factory/runtime.json` under the device state directory. Replace the gateway, preloaded image and approved source with your own. This profile keeps inline Python off. The device handles gateway operations for the caller.
 
@@ -183,6 +184,37 @@ python3 -B -m examples.factory.onboard runtime --isolation gateway
 > Check the selected backend, `status: connected` and `jobs_eligible: true`. Run the [sandbox checks](#check-sandbox-isolation) before relying on a new machine.
 
 > Stop on a missing engine, unavailable compute driver or disabled feature. The device never switches to a host shell. Physical Pi validation remains pending.
+
+## Inspect a repository before building
+
+Find out whether the selected sandbox can build a repository. Get a proposed pipeline without running project code.
+
+### Choose the source and boundary
+
+Use the verified profile for a device with an approved repository. Set `REPO` and `REVISION` to its approved name and full lowercase Git revision. A resident agent checks `do factory.onboard prepare {"isolation":"container"}`.
+
+```sh
+python3 -B -m examples.factory.onboard prepare --isolation container
+```
+
+### Inspect once
+
+Use a fresh name. This example encodes the environment values as JSON. It checks the pinned archive in a disposable sandbox, looks for build files and tools and reports offline dependencies.
+
+```sh
+python3 -B -c 'import json,os; print(json.dumps(dict(repo=os.environ["REPO"],revision=os.environ["REVISION"],isolation="container")))' |
+  python3 -B -m examples.factory.project survey
+```
+
+A resident agent sends `factory.prepare` with the same JSON text and reads `factory.status` using the same name. Multiple builders require an explicit `build` choice. Use `subdir` for a nested project.
+
+### Choose the next step
+
+To run a known task, include `task` and `expect` in the request and use `--run` with a fresh name. The client passes the inspected archive digest into the [offline build](#build-a-project-offline). For changes, send the draft to an authorized maintainer agent for [independent cases and approval](FACTORY_OPERATIONS.md#prepare-a-project).
+
+> Check `preparation.ready`, `source_sha256`, the selected builder, missing tools, test command and clear cleanup. The example records `inspect-survey`.
+
+> Stop on `preparation_blocked`, missing dependencies or an unexpected source. Readiness alone cannot prove that a project builds.
 
 ## Build a project offline
 
@@ -291,6 +323,105 @@ do factory.execute model-refunds {"pipeline":"refunds","goal":"Include negative 
 > Check the plan, implementation, private checks, review and signature in the job history. The local trial reports attempts, agent calls and cleanup.
 
 > Stop on `invalid_agent_response` or `agent_budget_exhausted`. Inspect role settings and response formats. A model’s answer still needs independent checks.
+
+## Guard a change with regression tests
+
+Turn public examples into Python tests, measure worker coverage and keep the acceptance cases private.
+
+### Check the quality policy
+
+An authorized maintainer agent sets [the coverage and review rules](FACTORY_OPERATIONS.md#require-quality-checks) in a Python pipeline. Set `PIPELINE` to its name. Check the editable paths before submitting a test file.
+
+```sh
+python3 -B -m examples.factory.onboard quality --pipeline "${PIPELINE:?Set PIPELINE}" --isolation container
+```
+
+### Generate a regression
+
+For a worker that sums signed amounts, send public input and output pairs to the generator. It returns a file map with `test_generated.py`. The generator reads data only.
+
+```sh
+printf '%s\n' '[{"input":"20 -5","expect":"15"},{"input":"4 6","expect":"10"}]' |
+  python3 -B -m examples.factory.regression
+```
+
+### Verify the change
+
+Combine this map and your proposed `worker.py` in the `files` object of [the repair request](#repair-a-refund-bug). Only include authorized paths. Use `factory.execute` once and read `factory.status`. Each configured reviewer must approve. A disagreement can trigger a correction within the original budget.
+
+> Check `coverage_percent` against the device minimum. Require the expected `review_votes`, `verification` equal to `passed`, a [signed patch](#inspect-the-signed-patch) and clear cleanup.
+
+> Stop on a missing gate, rejected review or failing example. Coverage measures lines reached in the test process. It cannot establish correctness.
+
+## Schedule work across devices
+
+Give a paired controller a job and a list of eligible computers. Keep one enrollment responsible for the result even if the controller restarts.
+
+### Plan the work
+
+Use the [controller setup](FACTORY_OPERATIONS.md#schedule-across-devices) and verified profiles. This example uses `edge` and `server`. Run the simulation offline, then check the steps using the selected profile.
+
+```sh
+python3 -B -m examples.factory.pool simulate
+USELESS_OS_PROFILE=edge python3 -B -m examples.factory.pool compose sandbox observability --isolation container
+```
+
+### Enqueue once
+
+Use fresh job and project names. The agent requests a container and gives the scheduler two choices. Each device still checks its own permissions and available resources.
+
+```sh
+printf '%s\n' '{"python":"print(6*7)","expect":"42","isolation":"container"}' |
+  python3 -B -m examples.factory.pool enqueue calc-once --project totals --profiles edge server
+```
+
+### Collect the result
+
+Drain the queue or run `tick` periodically. The journal saves the owner before submission. Read the job on that profile using `factory.status`. Project history contains summaries and locally recorded decisions.
+
+```sh
+python3 -B -m examples.factory.pool drain --wait 120
+python3 -B -m examples.factory.pool history totals
+```
+
+> Check that exactly one owner ran the job, the output is `42`, verification passed and cleanup is clear. Queue estimates assume serial execution.
+
+> Stop on `unknown` and poll the original owner. Never submit a second copy, relax isolation or authorize another device to clear the queue.
+
+## Promote and roll back a worker
+
+Put a verified Python worker into service for on-demand sandbox calls. Keep the previously healthy worker available for rollback.
+
+### Check the target
+
+Use a [preapproved delivery target](FACTORY_OPERATIONS.md#bind-a-delivery-target) and a [signed change](#inspect-the-signed-patch) containing only `worker.py`. Confirm the destination supports the exact route. The example assumes a target called `totals` on the `server` profile.
+
+```sh
+USELESS_OS_PROFILE=server python3 -B -m examples.factory.onboard delivery --isolation container
+python3 -B -m examples.factory.release totals status
+```
+
+### Promote the checked bytes
+
+Set `JOB` and `DIGEST` from the verified source job. The controller checks the signature and target policy. It starts a fresh sandbox at the destination for the health input. Only a match and clear cleanup can change the active selection.
+
+```sh
+python3 -B -m examples.factory.release totals promote --job "${JOB:?Set JOB}" --digest "${DIGEST:?Set DIGEST}"
+```
+
+### Call and monitor the worker
+
+Give the agent an example that matches this worker. Use `check` for a health probe. A confirmed failure triggers a check of the previous worker. Use `rollback` to explicitly restore a previously healthy selection after rechecking it.
+
+```sh
+printf '%s\n' '{"input":"50 -8","expect":"42"}' |
+  python3 -B -m examples.factory.release totals invoke
+python3 -B -m examples.factory.release totals check
+```
+
+> Check the active digest, the returned job names, `healthy` and the actual output. Each invocation uses a fresh sandbox.
+
+> Stop on missing evidence, unexpected identity or uncertain cleanup. Inspect the named job before deciding what to do next. No persistent daemon is installed.
 
 ## Add a reviewer role
 
@@ -484,6 +615,8 @@ The submitting agent can find a job with `factory.jobs`. Use its name to read a 
 python3 -B examples/factory/submit.py "${JOB:?Set JOB}" --summary
 ```
 
+For a nonempty window, `analytics` reports verified jobs with clear cleanup, p95 queue and execution times, failures by stage, recoveries and known costs. Read [the metric definitions](FACTORY_OPERATIONS.md#observe-and-validate) before comparing devices.
+
 Each `factory.jobs` summary includes `attention`. Read `inspect_job` with the original caller, confirm `check_cleanup` and consider `review_recovery` before discarding a saved change. For `export_queued`, allow the telemetry retry. For `check_export`, inspect the collector and configuration. Never replay a verified job to repair an export.
 
 An authorized local agent can inspect the whole queue with `useless do factory.monitor`. The [operator console](GUIDE.md#monitor-the-factory) shows this view. A maintainer can set `costPerCallMicros` under `spec` for a flat USD estimate per agent call. The collector trial below is optional.
@@ -532,13 +665,13 @@ python3 -B scripts/isolation_smoke.py --backend docker --image useless-worker:lo
 
 ### Test another backend when available
 
-Check the route before submitting any job. An agent can request `container`, `gateway` or `microvm` and must keep that requirement in the job. Record results in the [validation tracker](VALIDATION.md).
+Check the route before submitting any job. An agent can request `container`, `gateway`, `gvisor` or `microvm` and must keep that requirement in the job. Record results in the [validation tracker](VALIDATION.md).
 
 ```sh
 python3 -B -m examples.factory.onboard isolation --isolation microvm
 ```
 
-For [Kata](OPENSHELL.md#kata-microvms), use an eligible host with the runtime registered. For [OpenShell](OPENSHELL.md#prepare-the-device), supply your authenticated gateway name and an image available there. Run only the command for your configured backend.
+For [gVisor](OPENSHELL.md#gvisor), select `gvisor` on a device with runsc registered. For [Kata](OPENSHELL.md#kata-microvms), use an eligible host with the runtime registered. For [OpenShell](OPENSHELL.md#prepare-the-device), supply your authenticated gateway name and an image available there. Run only the command for your configured backend.
 
 ```sh
 python3 -B scripts/isolation_smoke.py --backend kata --image useless-worker:local
@@ -551,7 +684,7 @@ python3 -B scripts/isolation_smoke.py --backend openshell \
 
 ### Interpret the results
 
-Docker and Kata runs also check for active non-loopback interfaces and IPv4 routes. The OpenShell adapter uses the configured gateway policy. Validate that policy separately. The Docker check has run locally. Live Kata and OpenShell checks remain pending.
+Docker, gVisor and Kata runs also check for active non-loopback interfaces and IPv4 routes. The OpenShell adapter uses the configured gateway policy. Validate that policy separately. The Docker check has run locally. Live Kata and OpenShell checks remain pending.
 
 > Check for two clean non-root runs, no visible Docker socket and clear cleanup. The maintainer trial also checks an environment sentinel.
 

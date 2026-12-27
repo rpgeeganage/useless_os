@@ -933,6 +933,11 @@ body[data-tab="factory"] .talk-pane { display: none; }
 #engine-links:empty { display:none; }
 #engine-links a { color:var(--uos-info); display:flex; align-items:center; min-height:44px; text-decoration:none; }
 #factory-budget {margin-top:10px}
+#job-window { border-bottom:1px solid var(--uos-line); }
+#job-window-note, #job-breakdown {font-weight:400; font-size:.89rem; overflow-wrap:anywhere;}
+#job-measures {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(140px,100%),1fr));gap:12px;padding:12px 0;}
+#job-measures div {border-left:2px solid var(--uos-cream);padding-left:10px;overflow-wrap:anywhere;}
+#job-measures strong {display:block;font-variant-numeric:tabular-nums;}
 #engine-inspector { border-bottom:1px solid var(--uos-line); margin:0 0 20px; }
 #engine-inspector p { margin:10px 0 16px; }
 .factory-grid { display:grid; grid-template-columns:minmax(0,1.1fr) minmax(0,1fr); align-items:start; gap:clamp(20px,3vw,44px); }

@@ -234,7 +234,7 @@ def verify(root, options):
             raise RuntimeError("listener failed")
         addr = banner.removeprefix("web http://")
         tools = {item["name"] for item in request("/a2c/tools")["tools"]}
-        needed = {"factory.solve", "factory.submit", "factory.status", "factory.jobs", "factory.cancel", "sandbox.run",
+        needed = {"factory.solve", "factory.prepare", "factory.submit", "factory.status", "factory.jobs", "factory.cancel", "sandbox.run",
                   "sandbox.status", "sandbox.create", "factory.build", "factory.test", "factory.install",
                   "factory.plan", "factory.run", "factory.remove", "sandbox.remove"}
         if needed - tools:
@@ -287,7 +287,7 @@ def verify(root, options):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--backend", choices=("openshell","docker","kata"), default="openshell")
+    parser.add_argument("--backend", choices=("openshell","docker","kata", "gvisor"), default="openshell")
     parser.add_argument("--gateway", help="Registered OpenShell gateway name or local Docker socket path.")
     parser.add_argument("--image", required=True)
     parser.add_argument("--binary", type=Path, default=ROOT / "target/debug/useless")

@@ -1,6 +1,6 @@
 ---
 name: factory-preflight
-description: Check which jobs, builders, sandbox runtime and GitHub pipelines a paired agent can use before submitting work.
+description: Inspect an approved repository, its tools and offline dependencies. Check which jobs, builders, sandbox runtime and GitHub pipelines a paired agent can use before submitting work.
 ---
 
 # Check factory access
@@ -16,3 +16,7 @@ For one task call `factory.onboard` with its slug. For example, use `python3 -B 
 For an overview of the default runtime run `python3 -B examples/factory/submit.py --preflight`. This reads the caller’s tools, `sandbox.status` and `factory.discover`. For execution require a connected runtime, no shared blockers and the requested actions. Check `missing_actions` for the selected task. It describes tool access only. Inspect the specific pipeline’s `change_blockers`, `issue_blockers` and `draft_eligible`. A caller can inspect an existing job while execution is unavailable.
 
 For a new change, use `--discover` to check editable files, events and budgets. A listed builder still needs working inference and a compatible image. Do not silently switch pipelines, backends or credentials. Return the missing capability and the narrowest next step. Only an authorized maintainer prepares a [runtime](../../docs/OPENSHELL.md#prepare-the-device) or [pipeline](../../docs/FACTORY_WORKFLOWS.md#prepare-a-pipeline).
+
+## Inspect pinned source
+
+Check `factory.onboard` for `prepare` under the requested route. For approved projects, ask `factory.prepare` with the repository and full revision. Read the same job through `factory.status`. Report missing files, tools, unsupported pins and ambiguous builders. Require readiness and clear cleanup. Keep `archive_sha256` on the returned source. Only use the optional [inspect and run client](../../examples/factory/project.py) with a known task and expected answer. A pipeline proposal still needs private acceptance cases and separate approval.

@@ -1,0 +1,198 @@
+"""Controller, readiness and recovery checks without a runtime or network."""
+import contextlib
+import hashlib
+import importlib.util
+import io
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import Mock, patch
+import zipfile
+
+from examples.factory import pool, release, regression, submit
+from scripts import agent_setup
+
+
+path = Path(__file__).resolve().parents[1] / "src/factory/managed/survey.py"
+spec = importlib.util.spec_from_file_location("survey", path)
+survey = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(survey)
+
+
+class Preparation(unittest.TestCase):
+    def test_read_only_and_missing_builder(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.assertEqual(survey.survey(root, None, {})["blocked"], ["unsupported_project"])
+            (root / "worker.py").write_text("raise RuntimeError('must not import')")
+            (root / "test.py").write_text("raise RuntimeError('must not import')")
+            (root / "package.json").touch()
+            self.assertEqual(survey.survey(root, None, {})["blocked"], ["choose_builder"])
+            self.assertTrue(survey.survey(root, "python", {})["ready"])
+            cargo = survey.survey(root, "rust", {})
+            self.assertFalse(cargo["ready"])
+            self.assertIn("Cargo.lock", cargo["missing_files"])
+            with patch.object(survey.shutil, "which", return_value=None):
+                self.assertIn("missing_toolchain", survey.survey(root, "python", {})["blocked"])
+
+    def test_unavailable_or_ambiguous_requirements_block_preparation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for body, reason in [("a==2\na==3", "conflicting_versions"), ("-e .", "unsupported_requirement"),
+                                 ("missing_fixture==0", "missing_dependency")]:
+                (root / "requirements.txt").write_text(body)
+                self.assertIn(reason, survey.resolve(root, {}, False)[1])
+
+    def test_wheels_cannot_escape_or_replace_project_files(self):
+        for name in ("../bad", "worker.py", "inject.pth", "x.data/file", "/tmp/bad"):
+            raw = io.BytesIO()
+            with zipfile.ZipFile(raw, "w") as wheel:
+                wheel.writestr("dep.dist-info/METADATA", "Name: dep\nVersion: 1\n")
+                wheel.writestr("dep.dist-info/WHEEL", "Tag: py3-none-any\nRoot-Is-Purelib: true\n")
+                wheel.writestr(name, "no")
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                (root / "worker.py").write_text("ok")
+                with self.assertRaises((FileExistsError, ValueError)):
+                    survey.unpack(root, raw.getvalue(), "dep==1")
+                self.assertEqual((root / "worker.py").read_text(), "ok")
+
+    def test_public_examples_are_data(self):
+        code = regression.generate([{"input": 'x")\nraise Exception()', "expect": "λ"}])
+        compile(code["test_generated.py"], "test_generated.py", "exec")
+        for examples in ([], [{"input": "", "expect": "", "shell": True}], [{"input": 3}]):
+            with self.assertRaises(ValueError):
+                regression.generate(examples)
+
+    def test_route_contract(self):
+        self.assertEqual(submit.route({"repo": "local:app"}), ("factory.prepare", "prepare"))
+        self.assertEqual(submit.ISOLATION["gvisor"], "gvisor")
+        device = Mock()
+        device.call.return_value = dict(task="sandbox", isolation="gvisor", backend="docker", ready=True)
+        with self.assertRaises(RuntimeError):
+            submit.onboard(device, "sandbox", "gvisor")
+
+
+class Controller(unittest.TestCase):
+    def setUp(self):
+        self.stack = contextlib.ExitStack()
+        self.addCleanup(self.stack.close)
+        self.root = Path(self.stack.enter_context(tempfile.TemporaryDirectory()))
+        self.db = self.stack.enter_context(contextlib.closing(pool.database(self.root)))
+        self.stack.enter_context(patch.object(pool, "pairing", side_effect=lambda key: (key, "pin")))
+        self.device = Mock()
+        self.stack.enter_context(patch.object(pool, "connect", return_value=self.device))
+        self.job = {"isolation": "container", "python": "print(8)", "expect": "8"}
+        self.report = dict(name="trial", tool="sandbox.run", backend="docker", isolation="container",
+                           status="completed", cleanup="clear", verified=True, output="secret")
+
+    def enqueue(self):
+        return pool.enqueue(self.db, "trial", "project", ["a", "b"], self.job, recover=True)
+
+    def test_priority_aging_and_fairness(self):
+        def job(name, project, priority=1, created=900):
+            return dict(name=name, project=project, priority=priority, created=created)
+        rows = [job("a", "alpha"), job("b", "alpha"), job("c", "cat"), job("d", "delta", 0, 0)]
+        self.assertEqual([r["name"] for r in pool.ranked(rows, {}, 900)], list("dacb"))
+        self.assertEqual(pool.simulate()["placements"], dict(small="edge", reserved=None,
+                         urgent="server", missing_microvm=None, outage=None, reconnected="server"))
+
+    def test_uncertain_send_polls_only_the_original_and_prunes_payload(self):
+        self.enqueue()
+        self.device.call.return_value = {"jobs": []}
+        with patch.object(submit, "onboard", return_value=dict(
+                blocked=[], ready=True, tier="large", parallel_jobs=1, backend="docker")), \
+                patch.object(submit, "run", side_effect=OSError()) as send:
+            pool.tick(self.db)
+            self.assertEqual(self.enqueue()["state"], "unknown")
+            self.device.call.return_value = self.report
+            pool.tick(self.db)
+            self.assertEqual(self.enqueue()["state"], "unknown")
+            self.device.call.return_value = {**self.report, "request_matches": True}
+            pool.tick(self.db)
+            self.assertEqual(send.call_count, 1)
+            request = self.device.call.call_args
+            self.assertEqual(request.args, ("factory.status",))
+            self.assertEqual(json.loads(request.kwargs["text"]), self.job)
+        self.assertEqual(self.enqueue()["state"], "completed")
+        self.assertNotIn("secret", json.dumps(pool.snapshot(self.db)))
+        self.assertIsNone(self.db.execute("SELECT request FROM jobs").fetchone()[0])
+        self.db.execute("UPDATE jobs SET updated=1")
+        self.assertEqual(pool.maintenance(self.db, self.root)["stale_results"], 1)
+        self.assertEqual(pool.maintenance(self.db, self.root, True)["pruned"], 1)
+        self.assertEqual(self.enqueue()["state"], "completed")
+        self.job["expect"] = "9"
+        with self.assertRaises(ValueError):
+            self.enqueue()
+
+    def test_withdraw_only_before_dispatch(self):
+        self.enqueue()
+        self.assertEqual(pool.withdraw(self.db, "trial")["state"], "withdrawn")
+        self.assertEqual(self.enqueue()["state"], "withdrawn")
+        with self.assertRaises(ValueError):
+            pool.withdraw(self.db, "trial")
+
+    def test_only_one_recovery_attempt(self):
+        self.enqueue()
+        self.db.execute("UPDATE jobs SET owner='a', backend='docker',state='running'")
+        self.report.update(request_matches=True, status="interrupted", resumable=True, cleanup="unknown",
+                           tool="factory.execute", verified=None)
+        self.db.execute("UPDATE jobs SET request=?", (json.dumps({"pipeline": "repair", "isolation": "container"}),))
+        self.device.call.return_value = self.report
+        for _ in range(3):
+            pool.tick(self.db)
+        self.assertEqual([c.args[0] for c in self.device.call.call_args_list],
+                         ["factory.status", "factory.resume", "factory.status"])
+        self.assertEqual(pool.snapshot(self.db)["jobs"][0]["state"], "interrupted")
+
+    def test_composition_is_read_only(self):
+        with patch.object(submit, "onboard", return_value={"ready": True, "blocked": []}):
+            plan = pool.compose(self.device, ["repair", "build", "evidence"], "container", "demo")
+        self.assertFalse(plan["submitted"])
+        self.assertEqual([s["task"] for s in plan["steps"]], ["prepare", "repair", "build", "evidence"])
+        self.device.call.assert_not_called()
+
+    def test_health_rollback_requires_a_confirmed_failure_and_healthy_previous(self):
+        path = self.root / "service.active.json"
+        state = {"current": {"digest": "new"}, "previous": {"digest": "old"}}
+        agent_setup.save(path, state)
+        fail, ok = {"healthy": False, "job": "bad"}, {"healthy": True, "job": "ok"}
+        with patch.object(release, "config", return_value={"health": {}}), \
+                patch.object(release, "run", side_effect=[OSError(), fail, fail, fail, ok]):
+            with self.assertRaises(OSError):
+                release.operate(self.root, "service", "check")
+            self.assertEqual(json.loads(path.read_bytes()), state)
+            self.assertFalse(release.operate(self.root, "service", "check")["healthy"])
+            self.assertEqual(json.loads(path.read_bytes()), state)
+            result = release.operate(self.root, "service", "check")
+            self.assertEqual(result["current"], "old")
+            self.assertEqual(result["operation"], "rollback")
+
+    def test_bind_pins_profiles_and_rejects_overrides(self):
+        cfg = dict(source="a", destination="b", public_key="1"*64, source_isolation="container",
+                   isolation="gvisor", pipeline="app", scope_sha256="2"*64, workflow_sha256="3"*64,
+                   health={"input": "3", "expect": "3"})
+        with self.assertRaises(ValueError):
+            release.bind(self.root, "demo", {**cfg, "health": {**cfg["health"], "python": "print(3)"}})
+        release.bind(self.root, "demo", cfg)
+        self.assertEqual(release.config(self.root, "demo")["destination_pin"], ["b", "pin"])
+        with self.assertRaises(ValueError):
+            release.bind(self.root, "demo", cfg)
+        with patch.object(pool, "pairing", return_value=("a", "changed")), self.assertRaises(ValueError):
+            release.config(self.root, "demo")
+
+    def test_target_rejects_wrong_scope_or_worker_even_with_valid_signature(self):
+        cfg = dict(public_key="key", source_isolation="container", pipeline="p",
+                   scope_sha256="a", workflow_sha256="b")
+        receipt = {**cfg, "signature_verified": True, "artifact_sha256": "digest",
+                   "isolation": "container", "worker_sha256": hashlib.sha256(b"source").hexdigest()}
+        package = {"job": "job", "digest": "digest", "packet": {"files": {"worker.py": "source"},
+                   "sbom": {"metadata": {"component": {"name": "worker.py"}}}}}
+        with patch.object(release.subprocess, "run", return_value=Mock(returncode=0, stdout=json.dumps(receipt))):
+            self.assertEqual(release.verify(cfg, package), "source")
+            with self.assertRaises(ValueError):
+                release.verify({**cfg, "scope_sha256": "other"}, package)
+            package["packet"]["files"]["helper.py"] = "other"
+            with self.assertRaises(ValueError):
+                release.verify(cfg, package)

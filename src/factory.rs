@@ -14,6 +14,7 @@ pub(crate) enum Isolation {
     Container,
     Gateway,
     Microvm,
+    Gvisor,
 }
 
 impl Isolation {
@@ -44,6 +45,7 @@ pub(crate) fn runtime_kind(home: &Home) -> Option<&'static str> {
         managed::Backend::Openshell => "openshell",
         managed::Backend::Docker => "docker",
         managed::Backend::Kata => "kata",
+        managed::Backend::Gvisor => "gvisor",
     })
 }
 
@@ -59,6 +61,7 @@ pub const ACTIONS: &[&str] = &[
     "factory.publish",
     "factory.plan",
     "factory.solve",
+    "factory.prepare",
     "factory.submit",
     "factory.status",
     "factory.jobs",
@@ -88,6 +91,7 @@ pub(crate) const DELEGATED: &[&str] = &[
     "factory.event",
     "factory.artifacts",
     "factory.solve",
+    "factory.prepare",
     "factory.submit",
     "factory.status",
     "factory.jobs",
@@ -104,6 +108,7 @@ pub(crate) fn mutates(action: &str) -> bool {
             | "factory.event"
             | "factory.publish"
             | "factory.solve"
+            | "factory.prepare"
             | "factory.submit"
             | "factory.cancel"
             | "factory.intervene"
@@ -438,13 +443,14 @@ fn step(
             "next":"Call factory.plan with target set to the agent name and text set to one JSON string.",
             "sources":[{"skill":"full SKILL.md including name and description"},{"repo":"https://host/team/project","revision":"reviewed-ref","backend":"native"}],
             "architecture":architecture(),"model":crate::provider::active_mode(home,bundle),
-            "backends":["native","openshell","docker","kata"],"managed_backend":managed::backend(home).ok(),"lookup":"Supply only repo to find a reviewed revision and backend.",
+            "backends":["native","openshell","docker","kata","gvisor"],"managed_backend":managed::backend(home).ok(),"lookup":"Supply only repo to find a reviewed revision and backend.",
             "openshell_cli_present":openshell().is_some(),"docker_cli_present":executable("docker").is_some(),"native_sandbox":false,
             "requires_catalog_approval":"prebuilt workers","sandbox":"Call sandbox.status to check the device runtime and use its backend. Managed builds require a device-approved repository.",
             "project":{"repo":"https://github.com/owner/project","revision":"full commit ID","backend":managed::backend(home).ok(),"build":"python"},
             "workflows":"Use factory.discover for approved pipelines. Ask factory.execute for a verified change or factory.event for diagnosis. Collect signed evidence with factory.artifacts.",
-            "autonomous":{"factory.onboard":"Target a task to check readiness. Request isolation in JSON text and repeat it unchanged on the job. Options are managed, container, gateway and microvm.",
+            "autonomous":{"factory.onboard":"Target a task to check readiness. Request isolation in JSON text and repeat it unchanged on the job. Options are managed, container, gateway, gvisor and microvm.",
             "factory.solve":"When generate_python is enabled, supply goal, unittest tests, expect and optional input. Returns checked Python source after up to two attempts.",
+            "factory.prepare":"Inspect an approved repo and revision in the selected runtime. Read preparation on factory.status.",
             "factory.submit":"Supply a unique job target and JSON text with source (the project above), task, and optional expect. The device builds, tests, runs, and cleans up.",
             "sandbox.run":"With inline Python enabled, supply a unique target and JSON text with python, optional input, tests, and expect.",
             "example":{"tool":"sandbox.run","args":{"target":"answer-demo","text":json!({"python":"print(6 * 7)","expect":"42"}).to_string()}},

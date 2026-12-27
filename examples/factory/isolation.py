@@ -19,7 +19,7 @@ p.write_text('temporary')
 
 def probe(backend):
     code = CHECK
-    if backend in ("docker", "kata"):
+    if backend in ("docker", "kata", "gvisor"):
         # Docker Desktop may expose dormant kernel tunnel devices in every namespace.
         code += """for _, name in socket.if_nameindex():
     if name != 'lo':
@@ -33,7 +33,7 @@ assert not pathlib.Path('/proc/net/route').read_text().splitlines()[1:]
 def check(device, isolation=None):
     status = onboard(device, "isolation", isolation) if isolation else preflight(device)
     backend = status["backend"]
-    if backend not in ("docker", "kata", "openshell") or not status.get("ready" if isolation else "inline_python"):
+    if backend not in ("docker", "kata", "gvisor", "openshell") or not status.get("ready" if isolation else "inline_python"):
         raise RuntimeError("require a connected, approved inline Python runtime")
     prefix = "probe-" + uuid.uuid4().hex[:16]
     jobs = []
@@ -51,7 +51,7 @@ def check(device, isolation=None):
         except (OSError, http.client.HTTPException, ValueError, KeyError, RuntimeError) as exc:
             raise RuntimeError(f"Inspect factory.status for {', '.join(jobs)} before retrying. {exc}") from None
     checks = ["non_root", "no_docker_socket", "fresh_marker", "cleanup"]
-    if backend in ("docker", "kata"):
+    if backend in ("docker", "kata", "gvisor"):
         checks += ["no_active_non_loopback_interface", "no_ipv4_routes"]
     return {"backend": backend, "jobs": jobs, "passed": checks}
 

@@ -1022,7 +1022,7 @@ function uiNode(tag, text, cls = "") {
   return item;
 }
 function engineName(value) {
-  return {docker:"Docker", openshell:"OpenShell", kata:"Kata via Docker"}[value] || "Not configured";
+  return {docker:"Docker", openshell:"OpenShell", gvisor:"gVisor via Docker", kata:"Kata via Docker"}[value] || "Not configured";
 }
 function readable(value) {
   return value ? value.replaceAll("_", " ") : "Unknown";
@@ -1072,7 +1072,9 @@ function renderJob(job) {
     job.verification ? ["Independent checks",readable(job.verification)] : ["Output check",job.verified === true ? "Matched" : job.verified === false ? "Mismatch" : "Unverified"],
     ["Cleanup",readable(job.cleanup)]
   ];
-  if (job.isolation) facts.push(["Requested isolation",({managed:"Device default",container:"Container",gateway:"Gateway",microvm:"MicroVM"})[job.isolation] || "Unknown"]);
+  if (job.isolation) facts.push(["Requested isolation",({managed:"Device default",container:"Container",gateway:"Gateway",gvisor:"gVisor",microvm:"MicroVM"})[job.isolation] || "Unknown"]);
+  if (job.coverage_percent != null) facts.push(["Worker line coverage",job.coverage_percent+"%"]);
+  if (job.review_votes?.length) facts.push(["Reviewer votes",job.review_votes.map(v=>v?"Approve":"Reject").join(" · ")]);
   if (job.attempt) facts.push(["Attempt",job.attempt + " of " + (job.max_attempts || 2)]);
   if (job.agent_calls != null) facts.push(["Agent calls",String(job.agent_calls)]);
   if (job.estimated_cost_micros != null) facts.push(["Estimated cost","USD " + (job.estimated_cost_micros / 1e6).toFixed(6)]);
@@ -1110,6 +1112,29 @@ function renderJob(job) {
   control.hidden = !job.operation || !!pendingAction;
   control.disabled = factoryStale || jobWriting || updatesPaused;
   control.textContent = job.operation === "cancel" ? "Request cancellation" : "Retry cleanup";
+}
+function renderAnalytics(a) {
+  get("job-window").hidden = !a?.window;
+  if (!a?.window) return;
+  const timing = metric => metric ? duration(metric.p95_ms) : "—";
+  label("job-window-note",a.terminal ? " · "+a.verified_clear+" of "+a.terminal+" finished jobs verified with clear cleanup" : " · No finished jobs");
+  const stats = [
+    ["Queue wait · p95",timing(a.queue)],
+    ["Execution · p95",timing(a.execution)],
+    ["Recovered after retry",a.recovered+" of "+a.retried],
+    ["Cleanup pending",a.cleanup_pending],
+    ["Check export",a.export_attention],
+    ["Estimated cost",a.estimated_cost_micros == null ? "Unpriced" : "USD "+(a.estimated_cost_micros/1e6).toFixed(6)]
+  ];
+  get("job-measures").replaceChildren(...stats.map(([name,value])=>{
+    const stat=uiNode("div","");
+    stat.append(uiNode("small",name),uiNode("strong",String(value)));
+    return stat;
+  }));
+  const failures=Object.entries(a.failure_stages).sort((a,b)=>b[1]-a[1]).map(([stage,n])=>stage+" ("+n+")");
+  label("job-breakdown","Latest "+a.window+" jobs before filtering. "+
+    (failures.length ? "Failures and interruptions by stage include "+failures.join(", ")+". " : "No failures or interruptions. ")+
+    (a.unpriced_agent_jobs ? a.unpriced_agent_jobs+" jobs with agent calls lack a cost estimate." : ""));
 }
 function renderJobs() {
   if (!factoryData) return;
@@ -1182,9 +1207,10 @@ function renderEngine(data) {
   }
   label("engine-help",{
     openshell:"OpenShell · Use this view for managed jobs and registrations. For the terminal dashboard, run openshell term on a configured client.",
+    gvisor:"gVisor · Requires runsc on the selected Docker engine. A registration check cannot establish isolation.",
     kata:"Kata · Requires a registered runtime on a local Linux engine. A connection check cannot prove a microVM booted.",
     docker:"Docker · Check runtime verifies the local Linux engine and inspects the worker image. Keep daemon access out of worker containers."
-  }[({container:"docker",gateway:"openshell",microvm:"kata"})[picker.value] || data.runtime] ||
+  }[({container:"docker",gateway:"openshell",gvisor:"gvisor",microvm:"kata"})[picker.value] || data.runtime] ||
       "Set up a managed sandbox runtime in factory/runtime.json on the device.");
   label("engine-guide",data.interfaces_invalid ? "Dashboard configuration invalid. Check factory/interfaces.json." :
     "Registrations reflect device records. " + (data.interfaces.length ? "Dashboards open separately with their own sign-in." :
@@ -1198,6 +1224,7 @@ async function refreshFactory(force = false) {
     const data = await request("/api/factory");
     if (!unlocked) return;
     renderEngine(data);
+    renderAnalytics(data.analytics);
     factoryData=data;
     factoryStale=false;
     const alert=get("factory-alert");
@@ -1308,6 +1335,7 @@ get("engine-check").addEventListener("click",async()=>{
       isolation_unavailable:"No approved profile for this route. The device will refuse the job.",
       isolation_backend_mismatch:"The approved profile specifies a different backend. Check the profile before retrying.",
       invalid_runtime_config:"Check the device runtime configuration before retrying.",
+      gvisor_runtime_unavailable:"Register runsc on the selected Docker engine and verify the gVisor profile.",
       kata_runtime_unavailable:"Register Kata as kata on the selected Docker engine. Check virtualization support.",
       docker_cli_missing:"Install the Docker CLI for the service account.",
       openshell_cli_missing:"Install the OpenShell CLI for the service account.",

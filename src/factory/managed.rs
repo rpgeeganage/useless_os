@@ -58,6 +58,7 @@ pub(super) enum Backend {
     Openshell,
     Docker,
     Kata,
+    Gvisor,
 }
 impl Backend {
     fn is_openshell(&self) -> bool {
@@ -66,8 +67,8 @@ impl Backend {
     fn client<'a>(self, gateway: &'a str, id: Option<&'a str>) -> Box<dyn Engine + 'a> {
         match self {
             Self::Openshell => Box::new(Gateway(gateway)),
-            Self::Docker | Self::Kata => Box::new(super::docker::Docker {
-                kata: self == Self::Kata,
+            Self::Docker | Self::Kata | Self::Gvisor => Box::new(super::docker::Docker {
+                backend: self,
                 socket: gateway,
                 id,
             }),
@@ -76,7 +77,7 @@ impl Backend {
     fn cli(self) -> Result<(), String> {
         let name = match self {
             Self::Openshell => "openshell",
-            Self::Docker | Self::Kata => "docker",
+            Self::Docker | Self::Kata | Self::Gvisor => "docker",
         };
         super::executable(name)
             .map(|_| ())
@@ -96,6 +97,60 @@ pub(super) struct Project {
     build: Builder,
     #[serde(default)]
     pub(super) subdir: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    archive_sha256: Option<String>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Inspection {
+    #[serde(default)]
+    pub(super) isolation: super::Isolation,
+    repo: String,
+    revision: String,
+    #[serde(default)]
+    subdir: String,
+    build: Option<Builder>,
+}
+
+impl Inspection {
+    pub(super) fn project(&self, home: &Home) -> Result<Project, String> {
+        Ok(Project {
+            archive_sha256: None,
+            repo: self.repo.clone(),
+            revision: self.revision.clone(),
+            subdir: self.subdir.clone(),
+            backend: backend(home)?,
+            build: self.build.clone().unwrap_or(Builder::Python),
+        })
+    }
+    pub(super) fn inspect(
+        &self,
+        home: &Home,
+        bundle: &Bundle,
+        dir: &Path,
+        name: &str,
+    ) -> Result<Value, String> {
+        let mut project = self.project(home)?;
+        let temp = tempfile::tempdir().map_err(error)?;
+        let archive = temp.path().join("source.tar.gz");
+        let hash = project.snapshot(home, bundle, &archive)?;
+        let workspace = workspace::Workspace::open(home, dir, name, &project)?;
+        workspace.prepare(&archive, &[], &Default::default(), &[])?;
+        let inventory = workspace.inventory(false)?;
+        let mut plan = workspace.survey("survey", json!(self.build))?;
+        plan["source_sha256"] = json!(hash);
+        project.archive_sha256 = Some(hash);
+        if let Some(build) = plan["builder"].as_str() {
+            project.build = serde_json::from_value(json!(build)).map_err(error)?;
+            plan["source"] = json!(project);
+            plan["commands"] = json!({"build":project.command("factory.build"),"test":project.command("factory.test"),"run":project.command("factory.run")});
+            plan["pipeline"] = json!({"apiVersion":"useless.os/v1alpha1","kind":"SoftwareFactory",
+                "spec":{"source":project,"editable":plan["editable"],"pinnedFiles":inventory["sources"],"holdouts":[]}});
+        }
+        plan["inventory"] = inventory;
+        Ok(plan)
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -112,6 +167,8 @@ struct Config {
     inline_python: bool,
     #[serde(default, skip_serializing_if = "is_false")]
     generate_python: bool,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    wheels: std::collections::BTreeMap<String, String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -150,6 +207,7 @@ fn config(home: &Home) -> Result<Config, String> {
         Isolation::Managed => return default_config(home),
         Isolation::Container => (Backend::Docker, "factory/runtimes/docker.json"),
         Isolation::Gateway => (Backend::Openshell, "factory/runtimes/openshell.json"),
+        Isolation::Gvisor => (Backend::Gvisor, "factory/runtimes/gvisor.json"),
         Isolation::Microvm => (Backend::Kata, "factory/runtimes/kata.json"),
     };
     // Explicit requirements never substitute another engine or inherit its permissions.
@@ -218,6 +276,15 @@ fn parse_config(file: fs::File, current: bool) -> Result<Config, String> {
         || cfg.image.contains(char::is_whitespace)
         || (cfg.repositories.is_empty() && !cfg.inline_python)
         || (cfg.generate_python && !cfg.inline_python)
+        || cfg.wheels.len() > 12
+        || cfg.wheels.iter().any(|(pin, hash)| {
+            pin.len() > 168
+                || !pin.contains("==")
+                || hash.len() != 64
+                || !hash
+                    .bytes()
+                    .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+        })
     {
         return Err(invalid.into());
     }
@@ -230,7 +297,7 @@ impl Config {
         hash.update(serde_json::to_vec(self).map_err(error)?);
         match self.backend {
             Backend::Openshell => hash.update(POLICY.as_bytes()),
-            Backend::Docker | Backend::Kata => {
+            Backend::Docker | Backend::Kata | Backend::Gvisor => {
                 hash.update(super::docker::PROFILE.join(" ").as_bytes())
             }
         }
@@ -281,6 +348,14 @@ impl Project {
         cfg: &Config,
         bundle: &Bundle,
     ) -> Result<Option<PathBuf>, String> {
+        if self.archive_sha256.as_ref().is_some_and(|h| {
+            h.len() != 64
+                || !h
+                    .bytes()
+                    .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
+        }) {
+            return Err("invalid_archive_digest".into());
+        }
         if self.backend != cfg.backend {
             return Err("backend_mismatch".into());
         }
@@ -352,7 +427,11 @@ impl Project {
         if !(1..=MAX_SOURCE).contains(&fs::metadata(dest).map_err(error)?.len()) {
             return Err("archive_size_invalid".into());
         }
-        digest(dest)
+        let actual = digest(dest)?;
+        if self.archive_sha256.as_ref().is_some_and(|h| h != &actual) {
+            return Err("source_changed".into());
+        }
+        Ok(actual)
     }
 
     fn cwd(&self) -> String {
@@ -469,6 +548,9 @@ impl Environment {
         if self.backend != Backend::Openshell {
             if self.backend == Backend::Kata && info["host"]["Runtime"] != "kata" {
                 return Err("kata_runtime_required".into());
+            }
+            if self.backend == Backend::Gvisor && info["host"]["Runtime"] != "runsc" {
+                return Err("gvisor_runtime_required".into());
             }
             return super::docker::verify(info);
         }
@@ -738,8 +820,8 @@ pub(super) fn execute(
                 .and_then(|_| cfg.backend.client(&cfg.gateway, None).check())
                 .and_then(|_| match cfg.backend {
                     Backend::Openshell => Ok(()),
-                    Backend::Docker | Backend::Kata => super::docker::Docker {
-                        kata: cfg.backend == Backend::Kata,
+                    Backend::Docker | Backend::Kata | Backend::Gvisor => super::docker::Docker {
+                        backend: cfg.backend,
                         socket: &cfg.gateway,
                         id: None,
                     }
@@ -794,26 +876,14 @@ pub(super) fn execute(
             let local = project.validate(home, &cfg, bundle)?;
             let temp = tempfile::tempdir().map_err(error)?;
             let archive = temp.path().join("source.tar.gz");
+            let workspace = workspace::Workspace::open(home, dir, name, &project)?;
             env.source_sha256 = Some(project.stage(local, &archive)?);
             env.project = Some(project.clone());
             env.phase = Phase::Building;
             env.save(&path)?;
-            gw.upload(&env.sandbox, &archive, "/workspace/source.tar.gz")
-                .and_then(|_| {
-                    gw.exec(
-                        &env.sandbox,
-                        ROOT,
-                        &[
-                            "tar",
-                            "--no-same-owner",
-                            "--no-same-permissions",
-                            "--strip-components=1",
-                            "-xzf",
-                            "/workspace/source.tar.gz",
-                        ],
-                        None,
-                    )
-                })
+            workspace
+                .prepare(&archive, &[], &Default::default(), &[])
+                .and_then(|_| workspace.survey("build", project.build_name()))
                 .and_then(|_| gw.exec(&env.sandbox, &project.cwd(), project.command(action), None))
         }
         "factory.test" if env.phase == Phase::Built => {
@@ -953,6 +1023,16 @@ mod tests {
         fs::create_dir_all(&routes).unwrap();
         let docker = r#"{"backend":"docker","image":"builder","inline_python":true}"#;
         fs::write(dir.join("runtime.json"), docker).unwrap();
+        let gvisor = Isolation::Gvisor.scope(&home);
+        assert!(matches!(config(&gvisor),Err(r) if r=="isolation_unavailable"));
+        fs::write(routes.join("gvisor.json"), docker).unwrap();
+        assert!(matches!(config(&gvisor),Err(r) if r=="isolation_backend_mismatch"));
+        fs::write(
+            routes.join("gvisor.json"),
+            docker.replace("docker", "gvisor"),
+        )
+        .unwrap();
+        assert!(backend(&gvisor).unwrap() == Backend::Gvisor);
         let vm = Isolation::Microvm.scope(&home);
         let gateway = Isolation::Gateway.scope(&home);
         assert!(matches!(config(&vm),Err(r) if r=="isolation_unavailable"));
@@ -1015,6 +1095,21 @@ mod tests {
     }
 
     #[test]
+    fn draft_pin_rejects_a_replaced_archive() {
+        let temp = tempfile::tempdir().unwrap();
+        let file = temp.path().join("original");
+        fs::write(&file, b"one").unwrap();
+        let project:Project=serde_json::from_value(json!({"repo":"local:example","revision":"a".repeat(40),"build":"go","backend":"docker","archive_sha256":digest(&file).unwrap()})).unwrap();
+        let dest = temp.path().join("stage");
+        assert!(project.stage(Some(file.clone()), &dest).is_ok());
+        fs::write(&file, b"two").unwrap();
+        assert_eq!(
+            project.stage(Some(file), &dest).unwrap_err(),
+            "source_changed"
+        );
+    }
+
+    #[test]
     fn only_explicit_sources_and_safe_subdirectories() {
         let mut cfg = Config {
             backend: Backend::Openshell,
@@ -1023,6 +1118,7 @@ mod tests {
             repositories: vec!["local:example".into()],
             inline_python: false,
             generate_python: false,
+            wheels: Default::default(),
         };
         assert!(cfg.approves("local:example"));
         assert!(!cfg.approves("https://github.com/owner/project"));

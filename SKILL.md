@@ -38,6 +38,8 @@ Read [factory-preflight](skills/factory-preflight/SKILL.md) before a new job. Us
 
 | Goal | Client skill |
 | --- | --- |
+| Check a pinned source, tools and offline dependencies | [factory-preflight](skills/factory-preflight/SKILL.md) |
+| Enforce quality gates, queue across devices or activate a signed worker | [software-factory](skills/software-factory/SKILL.md#coordinate-approved-work) |
 | Verify an open issue or request an authorized draft | [github-issue](skills/github-issue/SKILL.md) |
 | Forward an authenticated alert once | [incident-intake](skills/incident-intake/SKILL.md) |
 | Independently check a signed change | [verify-change](skills/verify-change/SKILL.md) |

@@ -2,7 +2,7 @@
 
 [Home](../README.md) · [Step-by-step how-tos](FACTORY_HOWTOS.md) · [Discovery](DEBIAN_AGENT_API.md) · [Agent skill](../skills/software-factory/SKILL.md) · [Limits](LIMITS.md#isolation-between-agents)
 
-**Experimental on main.** A resident or paired agent can hand off one job and leave. Useless OS starts a fresh sandbox on the configured runtime, runs the work, checks the result and removes the temporary environment. The caller can reconnect for the report. A maintainer prepares the [Docker, OpenShell or Kata runtime and policy](OPENSHELL.md#prepare-the-device) once. There is no approval prompt on each permitted run.
+**Experimental on main.** A resident or paired agent can hand off one job and leave. Useless OS starts a fresh sandbox on the configured runtime, runs the work, checks the result and removes the temporary environment. The caller can reconnect for the report. A maintainer prepares the [Docker, OpenShell, gVisor or Kata runtime and policy](OPENSHELL.md#prepare-the-device) once. There is no approval prompt on each permitted run.
 
 | You have | What Useless OS does | What you need |
 | --- | --- | --- |
@@ -13,6 +13,10 @@
 | Source to build | [Create a sandbox, build, test and install](OPENSHELL.md) a Python, Make, Rust, Go or Node.js worker. Run the task inside the same sandbox. | An approved public GitHub repository or local archive, a pinned revision and a configured sandbox runtime. |
 | A prebuilt worker | Finds a reviewed worker in this device’s catalog. Runs the selected native executable or invokes the configured OpenShell worker. | One matching device approval. Direct workers can run on Core without a resident model. |
 | A long-running service | Supports a separate [local deployment lifecycle](AGENT_DEPLOYMENT.md) for status, restart, stop and logs. | An authorized local operator. A2C excludes `agent.deploy`. |
+
+## Coordinate more than one job
+
+Start with [factory operations](FACTORY_OPERATIONS.md). Ask `factory.prepare` to inspect a pinned archive before building it. A paired controller can compose tasks, schedule across enrolled profiles and recover saved candidates when authorized. A Python workflow can require coverage and two approving reviewers. A signed standalone worker can be promoted and rolled back for on-demand calls. Check the [scope of the local evidence](VALIDATION.md#onboarding-and-reliability).
 
 ## Let an agent choose a task
 
@@ -105,7 +109,7 @@ Generation requires [device opt-in](OPENSHELL.md#prepare-the-device) and Local i
 
 ### Run a project
 
-Use `factory.submit` in place of `sandbox.run`. Supply the object below on standard input to the reference client, as the serialized `args.text` of an A2C request, or after `do factory.submit log-review` in a single resident turn. Replace the revision with the full lowercase Git object ID from a checkout containing the [example worker](../examples/factory/worker/worker.py). Copy `sandbox.status.backend` into `source.backend` (`docker`, `kata` or `openshell`). The reference client fills it in when omitted and rejects an explicit mismatch.
+Use `factory.submit` in place of `sandbox.run`. Supply the object below on standard input to the reference client, as the serialized `args.text` of an A2C request, or after `do factory.submit log-review` in a single resident turn. Replace the revision with the full lowercase Git object ID from a checkout containing the [example worker](../examples/factory/worker/worker.py). Copy `sandbox.status.backend` into `source.backend` (`docker`, `gvisor`, `kata` or `openshell`). The reference client fills it in when omitted and rejects an explicit mismatch.
 
 ```json
 {

@@ -1,6 +1,6 @@
 ---
 name: check-isolation
-description: Probe a prepared Docker, Kata or OpenShell sandbox with two disposable jobs. Use when checking non-root identity, temporary files and cleanup.
+description: Probe a prepared Docker, gVisor, Kata or OpenShell sandbox with two disposable jobs. Use when checking non-root identity, temporary files and cleanup.
 ---
 
 # Probe the selected runtime
@@ -12,6 +12,6 @@ python3 -B -m examples.factory.onboard isolation
 python3 -B -m examples.factory.isolation
 ```
 
-The probe chooses fresh job names, checks a non-root identity, a missing daemon socket and an initially absent temporary marker. Both jobs write the same marker path in separate sandboxes. Docker and Kata additionally check active network interfaces and IPv4 routes. Require both verified results and clear cleanup. Keep the returned job names for follow-up. On failure inspect those jobs and stop. Do not switch runtimes or run the code natively.
+The probe chooses fresh job names, checks a non-root identity, a missing daemon socket and an initially absent temporary marker. Both jobs write the same marker path in separate sandboxes. Docker, gVisor and Kata additionally check active network interfaces and IPv4 routes. Require both verified results and clear cleanup. Keep the returned job names for follow-up. On failure inspect those jobs and stop. Do not switch runtimes or run the code natively.
 
 Report only the properties actually checked. Inspect gateway policy and VM isolation separately where applicable. The [maintainer test](../../scripts/isolation_smoke.py) uses a disposable device and also checks an inherited environment sentinel.

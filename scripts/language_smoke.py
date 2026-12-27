@@ -65,7 +65,7 @@ def setup(root, options, alias):
 def arguments():
     parser = argparse.ArgumentParser()
     parser.add_argument("--binary", type=Path, default=ROOT / "target/debug/useless")
-    parser.add_argument("--backend", choices=("docker", "kata", "openshell"), default="docker")
+    parser.add_argument("--backend", choices=("docker", "kata", "gvisor", "openshell"), default="docker")
     parser.add_argument("--image", required=True)
     parser.add_argument("--gateway")
     return parser
@@ -87,11 +87,19 @@ def validate(root, options):
         task = {"source": {"repo": "local:projects", "backend": options.backend, "build": language,
                            "subdir": "worker" if log else language, "revision": revision},
                 "task": "FAIL: test_total\n" if log else "50 -8\n", "expect": json.dumps({"tests_run": None, "failures": ["test_total"]}) if log else "42"}
+        query = {key: value for key, value in task["source"].items() if key != "backend"}
+        prepared = json.loads(subprocess.check_output(
+            [*binary, "do", "factory.prepare", "inspect-" + language, "--text", json.dumps(query)], timeout=240))
+        plan = prepared.get("preparation", {})
+        if (prepared.get("verified") is not True or prepared["cleanup"] != "clear"
+                or plan.get("builder") != language or plan["source"]["archive_sha256"] != prepared["source_sha256"]):
+            raise RuntimeError(prepared)
+        task["source"] = plan["source"]
         report = json.loads(subprocess.check_output(
             [*binary, "do", "factory.submit", "check-" + language, "--text", json.dumps(task)], timeout=420))
         if report["status"] != "completed" or report["verified"] is not True or report["cleanup"] != "clear":
             raise RuntimeError(report)
-        print(language, "passed and removed", flush=True)
+        print(language, "inspected, passed and removed", flush=True)
         if options.evidence:
             # Rebuild independently and fingerprint each language's actual entry point.
             path = factory / f"pipelines/{language}/factory.yaml"

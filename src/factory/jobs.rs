@@ -1,6 +1,7 @@
 //! Each execution attempt owns a fresh managed sandbox. Job records live
 //! under the caller's registration directory, outside the writable workspace.
 //! Only opt-in workflow candidates survive interruption for explicit re-verification.
+mod analytics;
 mod delivery;
 mod evidence;
 mod integrations;
@@ -46,6 +47,7 @@ pub(super) struct Python {
 enum Request {
     Workflow(Box<workflow::Work>),
     Solve(Goal),
+    Prepare(managed::Inspection),
     Project(Submission),
     Python(Python),
 }
@@ -56,6 +58,9 @@ impl Request {
                 .map(Box::new)
                 .map(Self::Workflow),
             "factory.solve" => Goal::parse(text).map(Self::Solve),
+            "factory.prepare" => serde_json::from_str(text).map(Self::Prepare).map_err(|_| {
+                "provide repo, revision and optional build, subdir and isolation".into()
+            }),
             "factory.submit" => {
                 let req: Submission = serde_json::from_str(text)
                     .map_err(|_| "provide source, task and optional expect")?;
@@ -82,6 +87,7 @@ impl Request {
             Self::Workflow(work) => work.isolation,
             Self::Solve(goal) => goal.isolation,
             Self::Python(code) => code.isolation,
+            Self::Prepare(req) => req.isolation,
             Self::Project(project) => project.isolation,
         }
     }
@@ -91,7 +97,12 @@ impl Request {
         )))
     }
     fn validate(&self, home: &Home, bundle: &Bundle) -> Result<(), String> {
+        let project;
         let (action, source) = match self {
+            Self::Prepare(req) => {
+                project = req.project(home)?;
+                ("factory.prepare", Some(&project))
+            }
             Self::Workflow(work) => return work.validate(home, bundle),
             Self::Solve(_) => ("factory.solve", None),
             Self::Project(job) => ("factory.submit", Some(&job.source)),
@@ -101,7 +112,9 @@ impl Request {
         if matches!(self, Self::Solve(_)) {
             required.extend(["sandbox.run", "mind.ask"]);
         }
-        if source.is_some() {
+        if matches!(self, Self::Prepare(_)) {
+            required.push("factory.build");
+        } else if source.is_some() {
             required.extend([
                 "factory.build",
                 "factory.test",
@@ -123,6 +136,7 @@ impl Request {
     }
     fn expected(&self) -> Option<&str> {
         match self {
+            Self::Prepare(_) => Some("ready"),
             Self::Workflow(_) => Some("verified"),
             Self::Solve(g) => Some(&g.expect),
             Self::Project(p) => p.expect.as_deref(),
@@ -303,6 +317,8 @@ impl Job {
             "estimated_cost_micros",
             "inventory_partial",
             "dependency_count",
+            "coverage_percent",
+            "review_votes",
             "attempt",
             "max_attempts",
             "verification",
@@ -496,6 +512,19 @@ impl Job {
         }
         match req {
             Request::Workflow(_) | Request::Solve(_) => Err("generated_worker_required".into()),
+            Request::Prepare(req) => {
+                self.stage(home, bundle, "factory.prepare")?;
+                let plan = req.inspect(home, bundle, dir, &self.sandbox)?;
+                self.report["source_sha256"] = plan["source_sha256"].clone();
+                let ready = plan["ready"] == true;
+                self.report["preparation"] = plan;
+                self.note("factory.prepare", if ready { "ready" } else { "blocked" });
+                if ready {
+                    Ok("ready".into())
+                } else {
+                    Err("preparation_blocked".into())
+                }
+            }
             Request::Project(p) => {
                 let source = serde_json::to_string(&p.source).map_err(error)?;
                 for (action, text, expected) in [
@@ -714,7 +743,12 @@ fn list(root: &Path) -> Result<Value, String> {
         let job = Job::inspect(&path)?;
         entries.push(job.summary(&name));
     }
-    Ok(json!({"jobs":entries}))
+    let mut response = json!({});
+    if !entries.is_empty() {
+        response["analytics"] = analytics::summarize(&entries);
+    }
+    response["jobs"] = Value::Array(entries);
+    Ok(response)
 }
 
 pub(super) fn execute(
@@ -752,7 +786,17 @@ pub(super) fn execute(
         return artifact.read(text);
     }
     if action == "factory.status" {
-        return Ok(Job::inspect(&path)?.report);
+        let mut job = Job::inspect(&path)?;
+        // After an uncertain send, verify the entire original typed request
+        // before adopting a job whose name may already have been taken.
+        if !text.is_empty() {
+            let tool = job.report["tool"].as_str().ok_or("unknown_job_action")?;
+            if Request::parse(tool, text)?.fingerprint()? != job.fingerprint {
+                return Err("job_name_conflict".into());
+            }
+            job.report["request_matches"] = json!(true);
+        }
+        return Ok(job.report);
     }
     if action == "factory.cancel" {
         let mut job = Job::inspect(&path)?;

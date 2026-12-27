@@ -178,6 +178,7 @@
                   <option value="">Device default</option>
                   <option value="container">Container · Docker</option>
                   <option value="gateway">Gateway · OpenShell</option>
+                  <option value="gvisor">gVisor · runsc</option>
                   <option value="microvm">MicroVM · Kata</option>
                 </select>
               </label>
@@ -186,6 +187,11 @@
               <div id="engine-links"></div>
             </div>
             <p id="factory-budget"></p>
+            <details id="job-window" hidden>
+              <summary>Factory health <span id="job-window-note"></span></summary>
+              <div id="job-measures"></div>
+              <p id="job-breakdown"></p>
+            </details>
             <details id="engine-inspector">
               <summary>Runtime details <span id="engine-count"></span></summary>
               <p id="engine-config">Check the runtime to see its capabilities.</p>

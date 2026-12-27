@@ -44,3 +44,17 @@ class ValidationTracker(unittest.TestCase):
         first = report["checks"][0]
         self.assertEqual((first["answer"], first["cleanup"], first["pairings"]), ("42", "clear", 1))
         self.assertIs(first["reconnected"], True)
+
+    def test_fixtures_do_not_claim_independent_trials(self):
+        runs = json.loads((DOCS / "validation/controller.json").read_text())
+        self.assertEqual([row["scenario"] for row in runs["projects"]],
+                         ["bug", "feature", "migration", "regression"])
+        self.assertTrue(all(row["verified"] and row["cleanup"]=="clear" for row in runs["projects"]))
+        self.assertTrue(runs["original_regression_blocked"] and runs["coverage_gate_rejected"])
+        self.assertTrue(runs["delivery"]["rollback"])
+        self.assertFalse(runs["independent"])
+        self.assertEqual(runs["physical_devices"], 0)
+        repeated = json.loads((DOCS / "validation/repeated.json").read_text())
+        self.assertTrue(repeated["passed"] and repeated["checks"][0]["scripted"])
+        self.assertFalse(repeated["checks"][0]["independent"])
+        self.assertEqual(len(repeated["checks"][0]["trial_ms"]), 3)

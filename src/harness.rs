@@ -455,10 +455,11 @@ pub fn tool_schema(action: &str) -> serde_json::Value {
         }
         "agent.list" | "factory.list" | "factory.jobs" | "factory.monitor" => schema_none(),
         "factory.intervene" => schema_target_text(true, true, "Operator job ID from factory.monitor", "Offered operation, cancel or cleanup"),
-        "factory.status" | "factory.cancel" | "factory.resume" => {
-            schema_target(true, "Job name from factory.execute, factory.event, factory.solve, factory.submit or sandbox.run")
+        "factory.status" => schema_target_text(true,false,"Original job name","Optional original submission JSON. Require request_matches before adopting a job after an uncertain submission."),
+        "factory.cancel" | "factory.resume" => {
+            schema_target(true, "Job name from factory.execute, factory.event, factory.solve, factory.prepare, factory.submit or sandbox.run")
         }
-        "factory.onboard" => schema_target_text(false, false, "Factory task name, default first-run", "Optional JSON with pipeline, event and isolation (managed, container, gateway or microvm). Returns missing prerequisites without submitting."),
+        "factory.onboard" => schema_target_text(false, false, "Factory task name, default first-run", "Optional JSON with pipeline, event and isolation (managed, container, gateway, gvisor or microvm). Returns missing prerequisites without submitting."),
         "factory.discover" => schema_none(),
         "factory.execute" => schema_target_text(true,true,"Fresh job name","JSON with pipeline and goal. Optional files maps editable paths to replacement text or null for deletion. Optional renames maps old paths to new paths. Use factory.status and factory.artifacts. Optional top-level isolation from factory.onboard."),
         "factory.event" => schema_target_text(true,true,"Stable event job name","JSON with pipeline, signal and event (alert, test_failure or github_issue). The agent diagnoses and proposes a verified change. Optional top-level isolation from factory.onboard."),
@@ -468,11 +469,12 @@ pub fn tool_schema(action: &str) -> serde_json::Value {
             true,true,"Unique job name in lowercase kebab case",
             "JSON string with goal, tests (unittest source importing worker), expect (exact stdout) and optional input. Requires generate_python and a configured model. Poll factory.status. Optional top-level isolation from factory.onboard."
         ),
+        "factory.prepare" => schema_target_text(true,true,"Fresh job name","JSON with approved repo and full revision, optional build, subdir and isolation. Poll factory.status for preparation, blockers and pipeline proposal."),
         "factory.submit" => schema_target_text(
             true,
             true,
             "Unique job name in lowercase kebab case",
-            r#"JSON string with source (repo, full revision, backend from factory.onboard (openshell, docker or kata), build python, make, rust, go or node, optional subdir), task string and optional expect for exact output. Poll factory.status. Optional top-level isolation from factory.onboard."#,
+            r#"JSON string with source (repo, full revision, backend from factory.onboard (openshell, docker, gvisor or kata), build python, make, rust, go or node, optional subdir), task string and optional expect for exact output. Poll factory.status. Optional top-level isolation from factory.onboard."#,
         ),
         "sandbox.run" => schema_target_text(
             true,

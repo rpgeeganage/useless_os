@@ -23,7 +23,7 @@ For a new reviewed role use [the paired role client](../../examples/factory/role
 
 Use [a managed sandbox](../../docs/OPENSHELL.md#agent-workflow) on current main. Discover `agent.sandbox` and `agent.factory`. Require `sandbox.status` to report `connected`.
 
-- Plan with `repo`, full `revision`, `backend` copied from status (`openshell`, `docker` or `kata`) and `build` set to `python`, `make`, `rust`, `go` or `node`. Include `subdir` for a monorepo. Choose the builder that matches the [worker contract](../../docs/OPENSHELL.md#worker-contract).
+- Plan with `repo`, full `revision`, `backend` copied from status (`openshell`, `docker`, `gvisor` or `kata`) and `build` set to `python`, `make`, `rust`, `go` or `node`. Include `subdir` for a monorepo. Choose the builder that matches the [worker contract](../../docs/OPENSHELL.md#worker-contract).
 - On `sandbox_required` use `sandbox.create` with the name alone. Wait for `created`, then `factory.build` with the full source. Keep the source digest. Verify `built` before calling `factory.test`.
 - Install only after `passed`. Report failures and stop execution. On timeout, inspect `sandbox.status` before taking further action. Use `factory.remove` for an installed worker, followed by `sandbox.remove`. Confirm `removed`.
 

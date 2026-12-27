@@ -81,7 +81,7 @@ impl<'a> Workspace<'a> {
                     include_str!("inventory.py"),
                     arg,
                 ],
-                None,
+                Some(""),
             )
             .map_err(|_| "inventory_failed")?;
         let value: Value = serde_json::from_str(&out).map_err(|_| "invalid_inventory")?;
@@ -96,10 +96,71 @@ impl<'a> Workspace<'a> {
         Ok(value)
     }
 
+    pub(super) fn survey(&self, mode: &str, builder: Value) -> Result<Value, String> {
+        let cfg = config(self.home)?;
+        self.env.verify(&cfg)?;
+        let client = self.env.client();
+        let mut total = 0u64;
+        if builder.is_null() || builder == "python" {
+            for hash in cfg.wheels.values() {
+                let path = paths::confined_join(
+                    &self.home.root,
+                    Path::new(&format!("factory/wheels/{hash}.whl")),
+                )?;
+                if !path.is_file() {
+                    return Err("approved_wheel_missing".into());
+                }
+                total = total.saturating_add(fs::metadata(&path).map_err(error)?.len());
+                if total > 16 * 1024 * 1024 || digest(&path)? != *hash {
+                    return Err("invalid_approved_wheel".into());
+                }
+                client.upload(&self.env.sandbox, &path, &format!("/tmp/uos-{hash}.whl"))?;
+            }
+        }
+        let input = json!({"mode":mode,"builder":builder,"cache":cfg.wheels}).to_string();
+        let raw = client
+            .exec(
+                &self.env.sandbox,
+                &self.project.cwd(),
+                &["python3", "-I", "-c", include_str!("survey.py")],
+                Some(&input),
+            )
+            .map_err(|_| "toolchain_or_dependency_check_failed")?;
+        if mode == "build" {
+            Ok(Value::Null)
+        } else {
+            serde_json::from_str(&raw).map_err(|_| "invalid_preparation".into())
+        }
+    }
+
+    pub(in crate::factory) fn coverage(&self) -> Result<u64, String> {
+        self.env.verify(&config(self.home)?)?;
+        let result = self
+            .env
+            .client()
+            .exec(
+                &self.env.sandbox,
+                &self.project.cwd(),
+                &["python3", "-E", "-s", "-c", include_str!("coverage.py")],
+                Some(""),
+            )
+            .map_err(|_| "verification_failed")?;
+        result
+            .lines()
+            .last()
+            .and_then(|line| line.strip_prefix("uos-lines="))
+            .and_then(|v| v.parse().ok())
+            .filter(|v| *v <= 100)
+            .ok_or_else(|| "coverage_unavailable".into())
+    }
+
     pub(in crate::factory) fn check(&self, step: &str) -> Result<(), String> {
         self.env.verify(&config(self.home)?)?;
         let command: &[&str] = match step {
-            "build" => self.project.command("factory.build"),
+            "build" => {
+                self.survey("build", self.project.build_name())?;
+                self.project.command("factory.build")
+            }
             "test" => self.project.command("factory.test"),
             "ruff" => &["ruff", "check", "--isolated", "."],
             "mypy" => &["mypy", "--config-file=/dev/null", "."],

@@ -53,6 +53,8 @@ struct Agents {
     planner: Option<String>,
     builder: Option<String>,
     reviewer: Option<String>,
+    #[serde(rename = "secondReviewer")]
+    second_reviewer: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -74,6 +76,7 @@ pub(super) struct Spec {
     #[serde(default)]
     pinned_files: BTreeMap<String, String>,
     holdouts: Vec<Case>,
+    min_coverage_percent: Option<u64>,
     #[serde(default)]
     reproduce: bool,
     #[serde(default)]
@@ -134,6 +137,16 @@ impl Spec {
                     || hash.bytes().any(|c| c.is_ascii_uppercase())
                     || !hash.bytes().all(|c| c.is_ascii_hexdigit())
             })
+            || self
+                .min_coverage_percent
+                .is_some_and(|n| !(1..=100).contains(&n) || self.source.build_name() != "python")
+            || self.agents.second_reviewer.as_ref().is_some_and(|second| {
+                self.agents
+                    .reviewer
+                    .as_ref()
+                    .is_none_or(|first| first == second)
+                    || self.calls() < 2
+            })
             || self.holdouts.is_empty()
             || self.holdouts.len() > 12
             || self
@@ -160,6 +173,7 @@ impl Spec {
             &self.agents.planner,
             &self.agents.builder,
             &self.agents.reviewer,
+            &self.agents.second_reviewer,
         ]
         .into_iter()
         .flatten()
@@ -279,8 +293,10 @@ pub(super) fn discover(home: &Home, bundle: &Bundle) -> Result<Value, String> {
                     "requirements":validation.err(),"builder":agents && spec.agents.builder.is_some(),
                     "planner":agents && spec.agents.planner.is_some(),
                     "reviewer":agents && spec.agents.reviewer.is_some(),
+                    "second_reviewer":agents && spec.agents.second_reviewer.is_some(),
+                    "min_coverage_percent":spec.min_coverage_percent,
                     "resident_builder":spec.agents.builder.as_deref()==Some("resident"),
-                    "resident_checks":spec.agents.planner.as_deref()==Some("resident") || spec.agents.reviewer.as_deref()==Some("resident"),
+                    "resident_checks":spec.agents.planner.as_deref()==Some("resident") || spec.agents.reviewer.as_deref()==Some("resident") || spec.agents.second_reviewer.as_deref()==Some("resident"),
                     "events":if agents && allowed("factory.event"){spec.events.clone()}else{vec![]},
                     "publish":allowed("factory.publish") && spec.publish.as_ref().is_some_and(delivery::authorized)})
                 }
@@ -538,7 +554,15 @@ impl Run<'_> {
         self.job.note("prepare", "completed");
         for check in ["build", "test"] {
             self.stage(check)?;
-            env.check(check)?;
+            if let ("test", Some(min)) = (check, self.spec.min_coverage_percent) {
+                let percent = env.coverage()?;
+                self.job.report["coverage_percent"] = json!(percent);
+                if percent < min {
+                    return Err("coverage_too_low".into());
+                }
+            } else {
+                env.check(check)?;
+            }
             self.job.note(check, "passed");
         }
         self.retire()?;
@@ -599,6 +623,8 @@ impl Run<'_> {
         let first = self.job.report["attempt"].as_u64().unwrap_or(1);
         for attempt in first..=self.spec.attempts() {
             self.job.report["attempt"] = json!(attempt);
+            self.job.report["review_votes"] = Value::Null;
+            self.job.report["coverage_percent"] = Value::Null;
             self.executable = original_modes.clone();
             if let Some(candidate) = &self.job.candidate {
                 files = candidate.files.clone();
@@ -660,15 +686,28 @@ impl Run<'_> {
                 self.job.save()?;
             }
             let outcome = verified.and_then(|inventory| {
-                if let Some(agent) = &self.spec.agents.reviewer {
+                let mut votes = Vec::new();
+                for agent in [
+                    &self.spec.agents.reviewer,
+                    &self.spec.agents.second_reviewer,
+                ]
+                .into_iter()
+                .flatten()
+                {
                     let answer = self.ask(
                         agent,
                         "review",
                         &json!({"task":task,"proposed":files,"plan":plan}),
                     )?;
-                    if answer["approve"] != true {
-                        return Err("review_failed".into());
+                    let approved = answer["approve"] == true;
+                    votes.push(approved);
+                    if !approved {
+                        self.job.note("review", "rejected");
                     }
+                    self.job.report["review_votes"] = json!(votes);
+                }
+                if votes.contains(&false) {
+                    return Err("review_failed".into());
                 }
                 Ok(inventory)
             });
@@ -690,6 +729,7 @@ impl Run<'_> {
                     if matches!(
                         reason.as_str(),
                         "verification_failed"
+                            | "coverage_too_low"
                             | "holdout_failed"
                             | "review_failed"
                             | "worker_execution_failed"
@@ -728,9 +768,17 @@ mod tests {
             load(&home, "refunds").is_ok()
         };
         assert!(valid(&sample));
+        assert!(valid(&format!("{sample}  minCoveragePercent: 90\n  agents: {{reviewer: reviewer, secondReviewer: audit}}\n")));
+        assert!(!valid(&format!(
+            "{}  minCoveragePercent: 90\n",
+            sample.replace("build: python", "build: rust")
+        )));
         for field in [
             "  run: python\n",
             "  checks: [shell]\n",
+            "  minCoveragePercent: 101\n",
+            "  agents: {secondReviewer: audit}\n",
+            "  agents: {reviewer: audit, secondReviewer: audit}\n",
             "  events: [alert]\n",
             "  pinnedFiles: {worker.py: invalid}\n",
         ] {

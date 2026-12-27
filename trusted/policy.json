@@ -111,6 +111,7 @@
     "factory.publish",
     "factory.plan",
     "factory.solve",
+    "factory.prepare",
     "factory.submit",
     "factory.status",
     "factory.jobs",

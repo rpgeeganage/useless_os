@@ -14,3 +14,5 @@ Find the original target with `factory.jobs` if needed. Read `factory.status` un
 For queued work check `factory.discover` and `sandbox.status` for capacity and runtime readiness. For a failed build or test distinguish missing tools from a rejected change. A failed holdout means the independent example did not pass. A budget stop or a changed policy requires reconciliation. A failed export does not invalidate a completed job.
 
 For interrupted work read `check-factory-job` before any recovery. Keep the same target. Never replay an uncertain publication, discard a saved candidate or switch to a host command while diagnosing.
+
+For recent trends, inspect `analytics` on `factory.jobs` in the original scope or on `factory.monitor` as an authorized local operator. Include the sample size, verified and clear fraction, p95 timings, failure stages, retries and unpriced calls. Treat missing samples as unknown.

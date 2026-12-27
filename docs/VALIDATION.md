@@ -9,19 +9,24 @@ A working adapter is only the first step. These checks track where an agent has 
 | Fresh client on local Docker | Passed | 2026-12-26 | Request one approval, detect missing setup, run the fixed job, reconnect and read the saved result. | [Scripted first run](validation/docker.json) |
 | Independent onboarding | Pending | — | Three independent agents start from the public guide on clean clients. Record time to verified output, approvals, retries and any coaching. | — |
 | Independent project | Pending | — | A new caller uses an approved project outside the examples, checks a repair and verifies signed evidence with a pinned key. | — |
-| Concurrent agents | Pending | — | Exercise queue limits, denial across callers, cancellation, restart and cleanup under sustained mixed workloads. | — |
+| Concurrent agents | Partial | 2026-12-27 | Exercise queue limits, denial across callers, cancellation, restart and cleanup under sustained mixed workloads. A six-job burst used two services on one host. | [Controller restart](validation/controller.json) |
+| Scripted onboarding repeats | Passed | 2026-12-27 | Pair three fresh local clients separately, verify each answer and reconnect. The fixture supplies approval. | [Three scripted runs](validation/repeated.json) |
+| Software change fixtures | Passed | 2026-12-27 | Inspect four temporary Python repositories. Block the original regression and low coverage. Verify a bug fix, feature, migration and regression against separate cases. | [Local changes](validation/controller.json) |
+| On-demand worker delivery | Passed | 2026-12-27 | On one local engine, activate two signed workers through separate paired services, invoke, roll back and check health. | [Local delivery](validation/controller.json) |
+| Independent device pool | Pending | — | Schedule across different hosts. Verify reservations, identity rotation, outage handling, recovery and delivery with a separate destination engine. | — |
 | Recovery after interruption | Partial | 2026-12-26 | Interrupt verification, restart the device and resume once within the original budget. Check for orphan environments after reboot. | [Local process recovery](validation/docker.json) |
 
 ## Runtime coverage
 
 | Check | Status | Checked | What must pass | Evidence |
 | --- | --- | --- | --- | --- |
-| Local Docker on Apple silicon | Passed | 2026-12-26 | Complete all six stages, including five builders, signed repair, failure handling and cleanup in Linux containers. | [Full suite](validation/docker.json) |
+| Local Docker on Apple silicon | Passed | 2026-12-27 | Complete all six stages. Inspect and verify five builders, signed repair, failure handling and cleanup in Linux containers. | [Full suite](validation/repeated.json) |
 | Debian on x86-64 | Pending | — | Run the full suite on a clean Linux engine. Check offline builds, image availability, resource limits and removal. | — |
 | Debian on ARM64 | Pending | — | Run native workers on a second Linux host. Record architecture, peak memory, cold start and cleanup. | — |
 | Development container | Pending | — | Test under CPU, memory and storage quotas. Confirm the feature tier, queue limits and refusal when the engine is unavailable. | — |
 | Cloud VM | Pending | — | Provision a test VM, check remote access, rotate identity, reboot and verify durable jobs and teardown. | — |
 | OpenShell gateway | Partial | — | Run the full suite on a live gateway. Inspect compute placement, data access, egress policy, disconnection and remote removal. | [Earlier Python and Make trial](CURRENT_STATUS.md) |
+| gVisor runtime | Pending | — | Verify runsc on Linux, run all builders and isolation probes, check cleanup and test refusal after runtime removal. | — |
 | Kata microVM | Pending | — | Complete the full suite on an eligible host. Independently observe guest creation and teardown, distinguish kernel boundaries and verify refusal without Kata. | — |
 
 ## Live integrations
@@ -54,11 +59,18 @@ docker build --target toolchains -t useless-tools:local examples/factory
 python3 -B scripts/runtime_conformance.py --backend docker --image useless-tools:local --suite full
 ```
 
-Use `--suite first-run` for pairing and reconnect, `--suite standard` to add isolation, failure, lifecycle, repair, recovery and evidence, or `--suite full` for Rust, Go, Node.js, Make and Python too. Require exit zero and all stages passed. The runner stops at the first failure. A successful run never attests a VM. Keep verbose diagnostics private.
+Use `--suite first-run` for pairing and reconnect, `--suite standard` to add isolation, failure, lifecycle, repair, recovery and evidence, or `--suite full` to inspect, build and verify Rust, Go, Node.js, Make and Python too. Require exit zero and all stages passed. The runner stops at the first failure. A successful run never attests a VM. Keep verbose diagnostics private.
 
-For an approved future trial, first prepare [Kata or OpenShell](OPENSHELL.md#prepare-the-device) and make the full toolchain image available on that engine. Select only the intended backend.
+Use `--trials 3` for fresh scripted enrollments. The [local benchmark](../scripts/factory_benchmark.py) also starts two temporary services and exercises distinct repositories, a rejected change, coverage, a reviewed fixture wheel, queue restart and signed delivery. The applications and proposals are synthetic. Run with assertions enabled.
 
 ```sh
+python3 -B scripts/factory_benchmark.py --backend docker --image useless-tools:local --burst 6
+```
+
+For an approved future trial, first prepare [gVisor, Kata or OpenShell](OPENSHELL.md#prepare-the-device) and make the full toolchain image available on that engine. Select only the intended backend.
+
+```sh
+python3 -B scripts/runtime_conformance.py --backend gvisor --image useless-tools:local --suite full
 python3 -B scripts/runtime_conformance.py --backend kata --image useless-tools:local --suite full
 python3 -B scripts/runtime_conformance.py --backend openshell --gateway "${GATEWAY:?Set GATEWAY}" --image useless-tools:local --suite full
 ```
@@ -69,6 +81,6 @@ For independent onboarding use [the public first job](FACTORY_HOWTOS.md#verify-y
 
 Edit this file in the main repository. Use Pending for an unrun check, In progress for active work, Blocked for missing prerequisites, Failed for a failed check, Partial for narrower evidence and Passed only when every stated criterion holds. Use the UTC day in YYYY-MM-DD format. A dash means no date was recorded for a previous partial trial or no test has run.
 
-For a result, link a reviewed local Markdown or JSON report in Evidence. Record the environment, steps, observed outcome, limitations and cleanup. Redact identifiers, secrets, private source, raw payloads and sensitive logs. Preserve prior evidence when repeating a check. The [Docker report](validation/docker.json) contains only stage outcomes and timings. The local first run uses scripted approval. A Python-only image lacked Cargo, so the full run used the toolchain image.
+For a result, link a reviewed local Markdown or JSON report in Evidence. Record the environment, steps, observed outcome, limitations and cleanup. Redact identifiers, secrets, private source, raw payloads and sensitive logs. Preserve prior evidence when repeating a check. The [Docker report](validation/docker.json) contains only stage outcomes and timings. The local first run uses scripted approval. The [repeat run](validation/repeated.json) inspected all five builders using the toolchain image. In a separate negative check a Python-only image reported missing Cargo, rustc and cc before any project build. Cleanup was clear.
 
 Run `python3 -B scripts/check_docs.py` and `python3 -B -m unittest discover -s tests -p test_validation.py`. Publish the product change first. Follow the website’s [refresh procedure](https://github.com/useless-os/useless-os.github.io/blob/main/README.md#refresh-validation-results-and-isolation-guidance), then rebuild, test and publish the site. The [public tracker](https://useless-os.github.io/validation/) and [agent-readable checks](https://useless-os.github.io/validation/checks.json) are generated from these tables. They are snapshots, with no public write access.

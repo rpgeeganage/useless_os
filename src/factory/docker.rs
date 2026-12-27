@@ -1,6 +1,10 @@
 //! Optional local Linux container engine. Only device configuration selects
 //! the daemon and preloaded image. No client-supplied CLI flags or host mounts.
-use super::{error, executable, managed::Engine, openshell::ROOT};
+use super::{
+    error, executable,
+    managed::{Backend, Engine},
+    openshell::ROOT,
+};
 use serde_json::{json, Value};
 use std::{
     fs::File,
@@ -38,7 +42,7 @@ pub(super) const PROFILE: &[&str] = &[
     "--entrypoint=/bin/sleep",
 ];
 pub(super) struct Docker<'a> {
-    pub kata: bool,
+    pub backend: Backend,
     pub socket: &'a str,
     pub id: Option<&'a str>,
 }
@@ -154,6 +158,12 @@ fn kata_registered(cfg: &Value) -> bool {
         })
 }
 
+fn runsc_registered(cfg: &Value) -> bool {
+    cfg["path"]
+        .as_str()
+        .is_some_and(|p| Path::new(p).file_name().and_then(|v| v.to_str()) == Some("runsc"))
+}
+
 impl Engine for Docker<'_> {
     fn check(&self) -> Result<(), String> {
         if self
@@ -164,7 +174,7 @@ impl Engine for Docker<'_> {
         {
             return Err("linux_containers_required".into());
         }
-        if self.kata {
+        if self.backend == Backend::Kata {
             let raw = self
                 .invoke(
                     &["info", "--format", r#"{{json (index .Runtimes "kata")}}"#],
@@ -176,14 +186,29 @@ impl Engine for Docker<'_> {
                 return Err("kata_runtime_unavailable".into());
             }
         }
+        if self.backend == Backend::Gvisor {
+            let cfg = self
+                .invoke(
+                    &["info", "--format", r#"{{json (index .Runtimes "runsc")}}"#],
+                    10,
+                )
+                .ok()
+                .and_then(|s| serde_json::from_str(&s).ok())
+                .ok_or("gvisor_runtime_unavailable")?;
+            if !runsc_registered(&cfg) {
+                return Err("gvisor_runtime_unavailable".into());
+            }
+        }
         Ok(())
     }
     fn create(&self, name: &str, image: &str) -> Result<Value, String> {
         let id = self.image_id(image)?;
         let tag = format!("useless.os.sandbox={name}");
         let mut args = vec!["run", "--name", name, "--label", &tag];
-        if self.kata {
+        if self.backend == Backend::Kata {
             args.push("--runtime=kata");
+        } else if self.backend == Backend::Gvisor {
+            args.push("--runtime=runsc");
         }
         args.extend_from_slice(PROFILE);
         args.extend([id.as_str(), "3600"]);
@@ -260,6 +285,14 @@ impl Engine for Docker<'_> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn rejects_default_runtime_aliases_for_gvisor() {
+        assert!(runsc_registered(&json!({"path":"/usr/bin/runsc"})));
+        assert!(!runsc_registered(&json!({"path":"/usr/bin/runc"})));
+        assert!(!runsc_registered(
+            &json!({"runtimeType":"io.containerd.runc.v2"})
+        ));
+    }
     #[test]
     fn kata_does_not_accept_an_oci_fallback() {
         assert!(kata_registered(

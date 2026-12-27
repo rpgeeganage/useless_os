@@ -27,6 +27,13 @@
     "actions": ["factory.discover", "sandbox.status"],
     "instruction": "Check capacity, backend, jobs_eligible and permitted pipelines. Report unmet requirements. If setup is needed, hand off to an authorized maintainer agent. Never auto-install an engine or change policy."
   },
+  "prepare": {
+    "title": "Inspect a repository before building",
+    "client": "factory-preflight", "device": "build-worker",
+    "inputs": "An approved repository, full revision and requested isolation.",
+    "actions": ["factory.onboard", "sandbox.status", "factory.prepare", "factory.status"],
+    "instruction": "Check prepare readiness, then inspect the pinned source once. Report missing tools, files and dependencies. Require clear cleanup. Keep independent acceptance cases separate from the draft pipeline and obtain device approval before execution."
+  },
   "build": {
     "title": "Build a project offline",
     "client": "software-factory", "device": "build-worker",
@@ -47,6 +54,27 @@
     "inputs": "A goal and an approved pipeline configured with the intended model and specialist roles.",
     "actions": ["factory.discover", "sandbox.status", "factory.execute", "factory.status", "factory.artifacts"],
     "instruction": "Confirm builder availability and the approved inference configuration. Submit a goal without files. Report attempts, agent calls, independent checks, review and cleanup. Stop on unavailable inference."
+  },
+  "quality": {
+    "title": "Guard a change with regression tests",
+    "client": "software-factory", "device": "repair-project",
+    "inputs": "An approved Python pipeline, public behavior examples and a proposed change.",
+    "actions": ["factory.onboard", "sandbox.status", "factory.discover", "factory.execute", "factory.status", "factory.artifacts"],
+    "instruction": "Generate tests only from public examples. Check editable paths, coverage and reviewer requirements, then submit the change once. Require passing holdouts, all required votes, signed evidence and clear cleanup."
+  },
+  "pool": {
+    "title": "Schedule work across devices",
+    "client": "software-factory", "device": "check-factory-job",
+    "inputs": "Enrolled profiles, a project, a unique job, exact isolation and placement limits.",
+    "actions": ["factory.onboard", "sandbox.status", "factory.jobs", "factory.status"],
+    "instruction": "Compose task prerequisites, queue the job on eligible profiles and poll the recorded owner. Never move an uncertain request to another device. Check verification and cleanup before consuming the result."
+  },
+  "delivery": {
+    "title": "Promote and roll back a worker",
+    "client": "software-factory", "device": "run-sandbox",
+    "inputs": "A verified standalone Python change, a pinned target and its health example.",
+    "actions": ["factory.onboard", "sandbox.status", "sandbox.run", "factory.status"],
+    "instruction": "Check evidence on the source device and sandbox readiness at the destination. Verify the signed bytes and policy before every use. Change the active worker only after a clean health check. Inspect the original job on any uncertain result."
   },
   "roles": {
     "title": "Add a reviewer role",

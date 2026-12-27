@@ -39,8 +39,14 @@ pub(super) fn inspect(
     } else {
         serde_json::from_str(raw).map_err(|_| "invalid_onboarding_options")?
     };
-    let project = matches!(name, "repair" | "model" | "github" | "incidents");
-    let execution = !matches!(name, "roles" | "evidence" | "observability" | "recovery");
+    let project = matches!(
+        name,
+        "repair" | "quality" | "model" | "github" | "incidents"
+    );
+    let execution = !matches!(
+        name,
+        "roles" | "evidence" | "pool" | "observability" | "recovery"
+    );
     if (!project && opts.pipeline.is_some())
         || (name != "incidents" && opts.event.is_some())
         || (!execution && opts.isolation != Isolation::Managed)
@@ -85,12 +91,14 @@ pub(super) fn inspect(
             blocked.push("jobs_unavailable");
         }
         if runtime["status"] == "connected" {
-            if matches!(name, "first-run" | "sandbox" | "isolation" | "solve")
-                && runtime["inline_python"] != true
+            if matches!(
+                name,
+                "first-run" | "sandbox" | "delivery" | "isolation" | "solve"
+            ) && runtime["inline_python"] != true
             {
                 blocked.push("inline_python_disabled");
             }
-            if name == "build" && runtime["repositories_configured"] != true {
+            if matches!(name, "build" | "prepare") && runtime["repositories_configured"] != true {
                 blocked.push("approved_source_required");
             }
             if name == "solve" {
@@ -105,6 +113,9 @@ pub(super) fn inspect(
             let mut internal = vec!["sandbox.create", "sandbox.remove"];
             if project {
                 internal.push("factory.execute");
+            }
+            if name == "prepare" {
+                internal.push("factory.build");
             }
             if project || name == "build" {
                 internal.extend(["factory.build", "factory.test", "factory.run"]);
@@ -137,6 +148,11 @@ pub(super) fn inspect(
                 pipeline = entry.clone();
                 if entry["requirements"].is_string() {
                     blocked.push("pipeline_unavailable");
+                }
+                if name == "quality"
+                    && (entry["build"] != "python" || !entry["min_coverage_percent"].is_number())
+                {
+                    blocked.push("python_coverage_required");
                 }
                 let generate = matches!(name, "model" | "github" | "incidents");
                 if generate && entry["builder"] != true {
@@ -192,6 +208,11 @@ pub(super) fn inspect(
         "isolation":opts.isolation,"backend":runtime["backend"],"status":runtime["status"],"build":runtime["build"],
         "pipeline":pipeline,"pipelines":candidates,"client":task["client"],"device":task["device"],
         "inputs":task["inputs"],"actions":task["actions"],"next":next,"native_fallback":false});
+    if execution && has("sandbox.status") {
+        result["tier"] = json!(crate::capacity::current(home).tier);
+        result["parallel_jobs"] = runtime["parallel_jobs"].clone();
+        result["queue_capacity"] = runtime["queue_capacity"].clone();
+    }
     if name == "runtime" && has("sandbox.status") {
         for key in [
             "jobs_eligible",

@@ -145,14 +145,15 @@ These tables describe the development policy's action names. The [bench list](PO
 | `factory.artifacts` | job name | `manifest` (default), `files`, `patch` or `sbom` | Read a signed, verified result for this enrollment |
 | `factory.publish` | job name | Exact `artifact_sha256` | Request a scoped Git branch or draft pull request for a verified `factory.execute` job |
 | `factory.solve` | job name | JSON with `goal`, `tests`, `expect` and optional `input` | [Generate and check Python](SOFTWARE_FACTORY.md#ask-for-an-implementation) with at most one repair |
+| `factory.prepare` | job name | JSON with `repo`, `revision`, optional `build`, `subdir` and `isolation` | [Check the runtime and draft a pinned workflow](FACTORY_OPERATIONS.md#prepare-a-project) |
 | `factory.submit` | job name | JSON with `source`, `task` and optional `expect` | [Build, test, run and clean up](SOFTWARE_FACTORY.md#delegate-one-job) in the configured sandbox |
 | `sandbox.run` | job name | JSON with `python` and optional `input`, `tests` and `expect` | Run Python in a fresh sandbox when enabled |
-| `factory.status` | job name | — | Read progress, results and cleanup |
+| `factory.status` | job name | Optional original request JSON | Read progress, results and cleanup. With original input require `request_matches` equal to true. |
 | `factory.jobs` | — | — | List up to 32 recently updated jobs for this caller |
 | `factory.monitor` | — | — | Direct operator only. [Inspect activity](GUIDE.md#monitor-the-factory) across enrollments |
 | `factory.intervene` | ID from monitor | `cancel` or `cleanup` | Direct operator only. Request the operation offered for this job |
 | `factory.cancel` | job name | — | Request cancellation between stages or retry cleanup |
-| `sandbox.status` | optional name | — | Check the selected Docker, Kata or OpenShell runtime or a [managed build](SOFTWARE_FACTORY.md) |
+| `sandbox.status` | optional name | — | Check the selected Docker, gVisor, Kata or OpenShell runtime or a [managed build](SOFTWARE_FACTORY.md) |
 | `sandbox.create` | project name | — | Allocate a fresh sandbox under the device policy |
 | `factory.build` | project name | source JSON | Stage a pinned repository and build inside its sandbox |
 | `factory.test` | project name | — | Test the built project before installation |
@@ -376,10 +377,11 @@ Inspect the preview ID. The preview stores a plan and leaves the report unwritte
 | `factory.artifacts` | Signed payload and public key, changed files, unified diff or CycloneDX file inventory |
 | `factory.publish` | Publication receipt with branch and commit or pull request details |
 | `factory.solve` | Job report with attempt count and `solution` source on success |
+| `factory.prepare` | Job report with `preparation`, builder, blockers, source digest and draft pipeline when detected. Read it with `factory.status`. |
 | `factory.submit` | JSON job report. Direct CLI waits for the result. Service calls normally return `queued`. |
 | `sandbox.run` | Same job report as `factory.submit` |
 | `factory.status` | JSON with `status`, `stage`, `steps`, `verified`, `cleanup` and any output or error |
-| `factory.jobs` | JSON with a `jobs` array of recent summaries including backend, isolation and [attention codes](FACTORY_HOWTOS.md#follow-a-job-across-stages) |
+| `factory.jobs` | JSON with windowed [analytics](FACTORY_OPERATIONS.md#observe-and-validate) when nonempty and a `jobs` array of recent summaries including backend, isolation and [attention codes](FACTORY_HOWTOS.md#follow-a-job-across-stages) |
 | `factory.monitor` | Up to 64 recent job summaries, registrations, default runtime, `can_check_routes`, dashboard links and available interventions |
 | `factory.intervene` | Job ID and `cancellation_requested` or `cleanup_confirmed` |
 | `factory.cancel` | `cancellation_requested` or a terminal job report |
