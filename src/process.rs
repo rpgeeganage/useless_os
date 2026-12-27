@@ -1,8 +1,25 @@
+use std::ffi::OsString;
 use std::io::Read;
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
+
+#[cfg(test)]
+static TEST_CURL: Mutex<Option<OsString>> = Mutex::new(None);
+
+pub(crate) fn curl_program() -> OsString {
+    #[cfg(test)]
+    if let Some(path) = TEST_CURL.lock().unwrap().clone() {
+        return path;
+    }
+    OsString::from("curl")
+}
+
+#[cfg(test)]
+pub(crate) fn set_test_curl(path: Option<OsString>) {
+    *TEST_CURL.lock().unwrap() = path;
+}
 
 pub fn run_capped(
     command: Command,
