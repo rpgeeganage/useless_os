@@ -11,7 +11,7 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     fs,
     io::Read,
     path::{Path, PathBuf},
@@ -135,6 +135,127 @@ pub(super) fn decide_suite(cases: &[(Kind, CaseDecision)], review_flag: bool) ->
     } else {
         SuiteDecision::Pass
     }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct ProjectCompare {
+    pub existing: Vec<String>,
+    pub regressions: Vec<String>,
+    pub newly_failing: Vec<String>,
+    pub removed: Vec<String>,
+    pub newly_skipped: Vec<String>,
+    pub recovered_skips: Vec<String>,
+    pub repaired: Vec<String>,
+    pub review_flag: bool,
+    pub incomplete: bool,
+}
+
+fn suite_map(rows: &[(&str, &str)]) -> Result<BTreeMap<String, String>, String> {
+    let mut map = BTreeMap::new();
+    for (id, result) in rows {
+        if id.is_empty()
+            || !matches!(*result, "pass" | "fail" | "error" | "skip")
+            || map
+                .insert((*id).to_string(), (*result).to_string())
+                .is_some()
+        {
+            return Err("invalid_verification".into());
+        }
+    }
+    Ok(map)
+}
+
+fn failed_result(result: &str) -> bool {
+    matches!(result, "fail" | "error")
+}
+
+pub(super) fn digest_watched(
+    files: &BTreeMap<String, Vec<u8>>,
+    watched: &[String],
+) -> Result<String, String> {
+    if watched.is_empty() || watched.len() > MAX_WATCHED {
+        return Err("invalid_verification".into());
+    }
+    let mut hash = Sha256::new();
+    for path in watched {
+        let bytes = files.get(path).ok_or("invalid_verification")?;
+        hash.update(path.as_bytes());
+        hash.update([0]);
+        hash.update(bytes);
+        hash.update([0]);
+    }
+    Ok(hex::encode(hash.finalize()))
+}
+
+pub(super) fn compare_project_suites(
+    base: &[(&str, &str)],
+    head: &[(&str, &str)],
+    base_complete: bool,
+    head_complete: bool,
+    watched_base: &str,
+    watched_head: &str,
+) -> Result<ProjectCompare, String> {
+    let base = suite_map(base)?;
+    let head = suite_map(head)?;
+    let mut compare = ProjectCompare {
+        existing: Vec::new(),
+        regressions: Vec::new(),
+        newly_failing: Vec::new(),
+        removed: Vec::new(),
+        newly_skipped: Vec::new(),
+        recovered_skips: Vec::new(),
+        repaired: Vec::new(),
+        review_flag: watched_base != watched_head,
+        incomplete: !base_complete || !head_complete,
+    };
+    if compare.incomplete {
+        compare.review_flag = true;
+        return Ok(compare);
+    }
+    for (id, base_result) in &base {
+        match head.get(id) {
+            None => compare.removed.push(id.clone()),
+            Some(head_result) if head_result == "skip" && base_result != "skip" => {
+                compare.newly_skipped.push(id.clone());
+            }
+            Some(head_result) if failed_result(base_result) && failed_result(head_result) => {
+                compare.existing.push(id.clone());
+            }
+            Some(head_result) if !failed_result(base_result) && failed_result(head_result) => {
+                compare.regressions.push(id.clone());
+            }
+            Some(head_result) if failed_result(base_result) && head_result == "pass" => {
+                compare.repaired.push(id.clone());
+            }
+            Some(head_result) if base_result == "skip" && head_result == "pass" => {
+                compare.recovered_skips.push(id.clone());
+            }
+            Some(_) => {}
+        }
+    }
+    for (id, head_result) in &head {
+        if !base.contains_key(id) && failed_result(head_result) {
+            compare.newly_failing.push(id.clone());
+        }
+    }
+    if !compare.removed.is_empty() || !compare.newly_skipped.is_empty() {
+        compare.review_flag = true;
+    }
+    Ok(compare)
+}
+
+pub(super) fn decide_change(
+    project: &ProjectCompare,
+    cases: &[(Kind, CaseDecision)],
+) -> SuiteDecision {
+    if !project.regressions.is_empty() || !project.newly_failing.is_empty() {
+        return SuiteDecision::Fail;
+    }
+    let mut rows = cases.to_vec();
+    if project.incomplete {
+        rows.push((Kind::Regression, CaseDecision::Inconclusive));
+    }
+    decide_suite(&rows, project.review_flag)
 }
 
 #[derive(Clone, Deserialize, Serialize, PartialEq, Eq)]
@@ -1250,6 +1371,145 @@ mod tests {
         assert!(caller::with_caller(Some("alice".into()), || {
             reserve(&home, &spec, &attempt, "job-other")
         })
+        .is_err());
+    }
+
+    fn watched_files(body: &[u8]) -> BTreeMap<String, Vec<u8>> {
+        BTreeMap::from([("tests/test_app.py".into(), body.to_vec())])
+    }
+
+    #[test]
+    fn uos_v09_existing_failure_new_failure_and_recovered_skip_are_visible() {
+        let digest =
+            digest_watched(&watched_files(b"same"), &["tests/test_app.py".into()]).unwrap();
+        let compared = compare_project_suites(
+            &[
+                ("mod.Case.test_old", "fail"),
+                ("mod.Case.test_fix", "fail"),
+                ("mod.Case.test_skip", "skip"),
+            ],
+            &[
+                ("mod.Case.test_old", "fail"),
+                ("mod.Case.test_fix", "pass"),
+                ("mod.Case.test_skip", "pass"),
+                ("mod.Case.test_new", "fail"),
+            ],
+            true,
+            true,
+            &digest,
+            &digest,
+        )
+        .unwrap();
+        assert_eq!(compared.existing, ["mod.Case.test_old"]);
+        assert_eq!(compared.repaired, ["mod.Case.test_fix"]);
+        assert_eq!(compared.recovered_skips, ["mod.Case.test_skip"]);
+        assert_eq!(compared.newly_failing, ["mod.Case.test_new"]);
+        assert_eq!(
+            decide_change(
+                &compared,
+                &[(
+                    Kind::Fix,
+                    decide_case(Kind::Fix, &out("50"), &out("42"), "42")
+                )]
+            ),
+            SuiteDecision::Fail
+        );
+        let passing = compare_project_suites(
+            &[("mod.Case.test_a", "pass")],
+            &[("mod.Case.test_a", "pass")],
+            true,
+            true,
+            &digest,
+            &digest,
+        )
+        .unwrap();
+        assert_eq!(
+            decide_change(
+                &passing,
+                &[(
+                    Kind::Fix,
+                    decide_case(Kind::Fix, &out("50"), &out("58"), "42")
+                )]
+            ),
+            SuiteDecision::Fail
+        );
+        assert_eq!(
+            decide_change(
+                &passing,
+                &[(
+                    Kind::Fix,
+                    decide_case(Kind::Fix, &out("50"), &out("42"), "42")
+                )]
+            ),
+            SuiteDecision::Pass
+        );
+    }
+
+    #[test]
+    fn uos_v09_missing_skip_changed_ci_and_incomplete_cannot_pass() {
+        let watched = ["tests/test_app.py".into()];
+        let base = digest_watched(&watched_files(b"ci-a"), &watched).unwrap();
+        let head = digest_watched(&watched_files(b"ci-b"), &watched).unwrap();
+        let same = digest_watched(&watched_files(b"ci-a"), &watched).unwrap();
+        let fix = [(
+            Kind::Fix,
+            decide_case(Kind::Fix, &out("50"), &out("42"), "42"),
+        )];
+        let missing = compare_project_suites(
+            &[("mod.Case.test_a", "pass"), ("mod.Case.test_b", "pass")],
+            &[("mod.Case.test_a", "pass")],
+            true,
+            true,
+            &same,
+            &same,
+        )
+        .unwrap();
+        assert_eq!(missing.removed, ["mod.Case.test_b"]);
+        assert_eq!(decide_change(&missing, &fix), SuiteDecision::Inconclusive);
+        let skipped = compare_project_suites(
+            &[("mod.Case.test_a", "pass")],
+            &[("mod.Case.test_a", "skip")],
+            true,
+            true,
+            &same,
+            &same,
+        )
+        .unwrap();
+        assert_eq!(skipped.newly_skipped, ["mod.Case.test_a"]);
+        assert_eq!(decide_change(&skipped, &fix), SuiteDecision::Inconclusive);
+        let changed = compare_project_suites(
+            &[("mod.Case.test_a", "pass")],
+            &[("mod.Case.test_a", "pass")],
+            true,
+            true,
+            &base,
+            &head,
+        )
+        .unwrap();
+        assert!(changed.review_flag);
+        assert_eq!(decide_change(&changed, &fix), SuiteDecision::Inconclusive);
+        let incomplete = compare_project_suites(
+            &[("mod.Case.test_a", "pass")],
+            &[("mod.Case.test_a", "pass")],
+            true,
+            false,
+            &same,
+            &same,
+        )
+        .unwrap();
+        assert!(incomplete.incomplete);
+        assert_eq!(
+            decide_change(&incomplete, &fix),
+            SuiteDecision::Inconclusive
+        );
+        assert!(compare_project_suites(
+            &[("mod.Case.test_a", "pass"), ("mod.Case.test_a", "fail")],
+            &[("mod.Case.test_a", "pass")],
+            true,
+            true,
+            &same,
+            &same,
+        )
         .is_err());
     }
 }
