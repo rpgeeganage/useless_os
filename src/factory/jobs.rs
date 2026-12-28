@@ -628,7 +628,19 @@ impl Job {
             let previous = retry
                 .as_ref()
                 .map(|(code, reason)| (code.as_str(), *reason));
-            let worker = goal.generate(home, bundle, previous)?;
+            let wait = crate::gate::ModelWait {
+                deadline_ms: self.report["deadline_ms"]
+                    .as_u64()
+                    .unwrap_or_else(|| now().saturating_add(30_000)),
+                pin: bundle.model_hash.clone(),
+                budget: std::sync::Arc::new(std::sync::atomic::AtomicU32::new(2)),
+                cancelled: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(
+                    self.cancelled(),
+                )),
+                home: home.clone(),
+            };
+            let worker =
+                crate::gate::with_model_wait(wait, || goal.generate(home, bundle, previous))?;
             self.note("factory.solve", "generated");
             let source = worker.python.clone();
             let result = self.perform(
@@ -1135,6 +1147,9 @@ pub(super) fn execute(
         }
         if text == "review" {
             return verification::read_review(home, name);
+        }
+        if text == "feedback" {
+            return verification::read_feedback(home, &job);
         }
         if !text.is_empty() {
             let tool = job.report["tool"].as_str().ok_or("unknown_job_action")?;
@@ -1682,5 +1697,88 @@ mod tests {
         let summary = list(dir.path()).unwrap();
         assert_eq!(summary["jobs"].as_array().unwrap().len(), 32);
         assert!(!summary.to_string().contains("private"));
+    }
+
+    fn model_home() -> (tempfile::TempDir, Home) {
+        let dir = tempfile::tempdir().unwrap();
+        let home = Home::new(dir.path());
+        home.ensure_layout().unwrap();
+        fs::write(
+            home.llm_state_path(),
+            r#"{"driver":"stub","model":"useless-stub","model_hash":"pin-a","manifest_hash":"m"}"#,
+        )
+        .unwrap();
+        (dir, home)
+    }
+
+    fn wait(home: &Home, deadline_ms: u64, budget: u32, cancelled: bool) -> crate::gate::ModelWait {
+        crate::gate::ModelWait {
+            deadline_ms,
+            pin: "pin-a".into(),
+            budget: std::sync::Arc::new(std::sync::atomic::AtomicU32::new(budget)),
+            cancelled: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(cancelled)),
+            home: home.clone(),
+        }
+    }
+
+    #[test]
+    fn uos_a04_wait_past_ten_seconds_succeeds_inside_the_deadline() {
+        let (_dir, home) = model_home();
+        crate::gate::set_test_clock(Some(1_000));
+        let held = crate::gate::hold_model(&home).unwrap();
+        let home2 = home.clone();
+        let waiter = std::thread::spawn(move || {
+            crate::gate::set_test_clock(Some(12_000));
+            crate::gate::with_model_wait(wait(&home2, 20_000, 1, false), || {
+                crate::gate::hold_model(&home2)
+            })
+        });
+        std::thread::sleep(std::time::Duration::from_millis(80));
+        crate::gate::set_test_clock(Some(12_000));
+        drop(held);
+        let acquired = waiter.join().unwrap();
+        assert!(acquired.is_ok());
+        crate::gate::set_test_clock(None);
+    }
+
+    #[test]
+    fn uos_a04_cancel_expiry_pin_and_failed_release_stop_or_free_the_call() {
+        let (_dir, home) = model_home();
+        crate::gate::set_test_clock(Some(1_000));
+        let held = crate::gate::hold_model(&home).unwrap();
+        let cancelled = crate::gate::with_model_wait(wait(&home, 20_000, 1, true), || {
+            crate::gate::hold_model(&home)
+        });
+        assert!(cancelled.is_err());
+        let expired = crate::gate::with_model_wait(wait(&home, 500, 1, false), || {
+            crate::gate::hold_model(&home)
+        });
+        assert!(expired.unwrap_err().to_string().contains("expired"));
+        fs::write(
+            home.llm_state_path(),
+            r#"{"driver":"stub","model":"other","model_hash":"pin-b","manifest_hash":"m"}"#,
+        )
+        .unwrap();
+        let changed = crate::gate::with_model_wait(wait(&home, 20_000, 1, false), || {
+            crate::gate::hold_model(&home)
+        });
+        assert!(changed.unwrap_err().to_string().contains("pin"));
+        drop(held);
+        let budget = wait(&home, 20_000, 1, false);
+        let counter = budget.budget.clone();
+        fs::write(
+            home.llm_state_path(),
+            r#"{"driver":"stub","model":"useless-stub","model_hash":"pin-a","manifest_hash":"m"}"#,
+        )
+        .unwrap();
+        let first = crate::gate::with_model_wait(budget.clone(), || crate::gate::hold_model(&home));
+        assert!(first.is_ok());
+        drop(first);
+        assert_eq!(counter.load(std::sync::atomic::Ordering::SeqCst), 0);
+        let second = crate::gate::with_model_wait(budget, || crate::gate::hold_model(&home));
+        assert!(second.unwrap_err().to_string().contains("budget"));
+        let released = crate::gate::hold_model(&home);
+        assert!(released.is_ok());
+        crate::gate::set_test_clock(None);
     }
 }

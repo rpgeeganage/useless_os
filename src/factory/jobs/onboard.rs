@@ -5,7 +5,7 @@ use crate::{
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::path::Path;
+use std::{fs, path::Path};
 
 #[derive(Default, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -27,6 +27,104 @@ struct Options {
     min_free_mib: u64,
 }
 
+fn actor_name() -> String {
+    caller::current_caller().unwrap_or_else(|| "operator".into())
+}
+
+fn verification_preflight(
+    original: &Home,
+    bundle: &Bundle,
+    dir: &Path,
+    value: &Value,
+) -> Result<Value, String> {
+    let verification = value
+        .get("verification")
+        .and_then(Value::as_str)
+        .ok_or("verification_unavailable")?;
+    let version = value
+        .get("version")
+        .and_then(Value::as_str)
+        .ok_or("verification_unavailable")?;
+    let isolation = value.get("isolation").and_then(Value::as_str).unwrap_or("");
+    if verification.is_empty()
+        || version.is_empty()
+        || verification.len() > 48
+        || version.len() > 48
+        || !verification
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        || !version
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+    {
+        return Err("verification_unavailable".into());
+    }
+    let caller = actor_name();
+    if caller != "operator" && caller::current_caller().is_none() {
+        return Err("verification_unavailable".into());
+    }
+    let origin = caller::current_origin().unwrap_or(Origin::Direct);
+    let actor = rights::actor_for(
+        original,
+        origin == Origin::A2c,
+        matches!(origin, Origin::A2A | Origin::Acp),
+    );
+    let allowed = rights::advertised(original, &bundle.policy, actor, origin);
+    let has = |action: &str| allowed.iter().any(|name| name == action);
+    if !has("factory.submit") || !has("factory.status") || !has("factory.onboard") {
+        return Err("verification_unavailable".into());
+    }
+    let relative = format!("factory/verification/{verification}.json");
+    let path = crate::paths::confined_join(&original.root, Path::new(&relative))
+        .map_err(|_| "verification_unavailable".to_string())?;
+    let meta = fs::symlink_metadata(&path).map_err(|_| "verification_unavailable".to_string())?;
+    if !meta.file_type().is_file() {
+        return Err("verification_unavailable".into());
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if meta.permissions().mode() & 0o077 != 0 {
+            return Err("verification_unavailable".into());
+        }
+    }
+    let raw = fs::read(&path).map_err(|_| "verification_unavailable".to_string())?;
+    let spec: Value =
+        serde_json::from_slice(&raw).map_err(|_| "verification_unavailable".to_string())?;
+    let permitted = spec["allowed_callers"].as_array().is_some_and(|items| {
+        items
+            .iter()
+            .any(|item| item.as_str() == Some(caller.as_str()))
+    });
+    if spec["id"] != verification || spec["version"] != version || !permitted {
+        return Err("verification_unavailable".into());
+    }
+    let mut blocked = Vec::new();
+    if isolation != "container" || spec["isolation"] != "container" {
+        blocked.push("missing_isolation");
+    }
+    let home = &Isolation::Container.scope(original);
+    let runtime =
+        managed::execute(home, bundle, dir, "sandbox.status", None, "").unwrap_or(Value::Null);
+    if runtime["status"] != "connected" {
+        blocked.push("runtime_unavailable");
+    }
+    if runtime["jobs_eligible"] != true {
+        blocked.push("jobs_unavailable");
+    }
+    let ready = blocked.is_empty();
+    Ok(json!({
+        "task": "verification",
+        "ready": ready,
+        "blocked": blocked,
+        "missing_actions": [],
+        "isolation": if isolation.is_empty() { Value::Null } else { json!(isolation) },
+        "request": {"verification": verification, "version": version, "isolation": "container"},
+        "next": if ready { "factory.submit" } else { "factory.onboard" },
+        "native_fallback": false,
+    }))
+}
+
 fn inference_ready(home: &Home, bundle: &Bundle) -> bool {
     match provider::active_mode(home, bundle).as_str() {
         "local" => true,
@@ -42,6 +140,13 @@ pub(super) fn inspect(
     target: Option<&str>,
     raw: &str,
 ) -> Result<Value, String> {
+    if !raw.is_empty() {
+        if let Ok(value) = serde_json::from_str::<Value>(raw) {
+            if value.get("verification").is_some() {
+                return verification_preflight(original, bundle, dir, &value);
+            }
+        }
+    }
     let name = target.unwrap_or("first-run");
     let tasks: Value = serde_json::from_str(include_str!("../tasks.json")).map_err(super::error)?;
     let task = tasks.get(name).ok_or("unknown_factory_task")?;

@@ -168,9 +168,16 @@ def onboard(device, task, isolation="managed", pipeline=None, event=None, progra
     return result
 
 
+def verification_job(job):
+    return (isinstance(job, dict) and set(job) == {"verification", "version", "isolation"}
+            and job.get("isolation") == "container" and job.get("verification") and job.get("version"))
+
+
 def route(job):
     if not isinstance(job, dict):
         raise ValueError("expected a JSON object on stdin")
+    if verification_job(job):
+        return "factory.submit", "verification"
     if "pipeline" in job:
         if "event" in job:
             return "factory.event", "incidents"
@@ -186,8 +193,32 @@ def run(device, name, job, timeout):
     if job is not None:
         tool, task = route(job)
         available = {item["name"] for item in device.request("/a2c/tools")["tools"]}
-        if {"sandbox.status", tool, "factory.status"} - available:
+        needed = {"sandbox.status", tool, "factory.status"}
+        if task == "verification":
+            needed.update({"factory.onboard", "factory.discover"})
+        if needed - available:
             raise RuntimeError("missing factory permissions")
+        if task == "verification":
+            catalog = device.call("factory.discover")
+            if not isinstance(catalog, dict) or "verification" not in catalog:
+                raise RuntimeError("verification unavailable")
+            ready = device.call("factory.onboard", target="build", text=json.dumps(job, separators=(",", ":")))
+            if (not isinstance(ready, dict) or ready.get("ready") is not True or ready.get("blocked")
+                    or ready.get("isolation") != "container" or "cases" in ready or "expect" in str(ready)):
+                raise RuntimeError("verification preflight blocked")
+            text = json.dumps(job, separators=(",", ":"), ensure_ascii=False)
+            try:
+                report = device.call(tool, target=name, text=text)
+            except (OSError, http.client.HTTPException, RuntimeError):
+                report = device.call("factory.status", target=name, text=text)
+            deadline = time.monotonic() + timeout
+            while True:
+                if not isinstance(report, dict) or report.get("name", name) != name or report.get("verification") is not True:
+                    raise RuntimeError("unexpected job or runtime")
+                if report.get("status") not in ("queued", "running") or time.monotonic() >= deadline:
+                    return report
+                time.sleep(1)
+                report = device.call("factory.status", target=name)
         if "candidates" in job and ("isolation" in job or not job["candidates"]):
             raise ValueError("supply either candidates or an exact isolation")
         if job.keys() & {"isolation", "code", "test_only", "session", "candidates", "min_free_mib", "min_ram_mib"}:

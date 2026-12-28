@@ -5228,3 +5228,230 @@ fn uos_v16_fixture_harness_and_protocol_reject_private_markers() {
         "{missing_text}"
     );
 }
+
+struct A03Engine(std::process::Child);
+
+impl Drop for A03Engine {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+fn a03_engine(sock: &Path) -> A03Engine {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let script = "import importlib.util,sys\nspec=importlib.util.spec_from_file_location('smoke', sys.argv[1])\nmod=importlib.util.module_from_spec(spec)\nspec.loader.exec_module(mod)\nmod.ensure_fixture_docker()\nengine=mod.Engine(__import__('pathlib').Path(sys.argv[2]))\nopen(sys.argv[3],'w').write('ready')\nimport time\ntime.sleep(120)\n";
+    let ready = sock.with_extension("ready");
+    let child = Command::new("python3")
+        .args([
+            "-c",
+            script,
+            root.join("scripts/verification_smoke.py").to_str().unwrap(),
+            sock.to_str().unwrap(),
+            ready.to_str().unwrap(),
+        ])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    for _ in 0..100 {
+        if sock.exists() && ready.exists() {
+            return A03Engine(child);
+        }
+        thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let mut child = child;
+    let _ = child.kill();
+    let _ = child.wait();
+    panic!("fixture engine did not start");
+}
+
+fn a03_write(path: &Path, bytes: &[u8]) {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).unwrap();
+    }
+    fs::write(path, bytes).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(path, fs::Permissions::from_mode(0o600)).unwrap();
+    }
+}
+
+#[test]
+fn uos_a03_enrolled_caller_discovers_submits_and_reconnects() {
+    let root = temp_root();
+    let policy = fs::read_to_string(root.join("trusted/policy.json")).unwrap();
+    fs::write(
+        root.join("trusted/policy.json"),
+        policy.replace(
+            "\"receipt.read\"",
+            "\"receipt.read\", \"factory.onboard\", \"factory.discover\", \"factory.submit\", \"factory.status\", \"sandbox.status\", \"sandbox.create\", \"sandbox.remove\"",
+        ),
+    )
+    .unwrap();
+    let runtime = boot(&root);
+    fs::create_dir_all(root.join("var/secrets")).unwrap();
+    fs::write(root.join("var/secrets/auth.pass"), "fixture-pass\n").unwrap();
+    let issued =
+        useless_os::auth::enroll_local(&runtime.home, &["alice".into(), "bob".into()]).unwrap();
+    let alice = issued
+        .lines()
+        .find(|line| line.starts_with("alice:"))
+        .unwrap()
+        .split(':')
+        .nth(1)
+        .unwrap()
+        .trim()
+        .to_string();
+    let alice_id = useless_os::auth::enrollment_id(&runtime.home, &alice).unwrap();
+    let bob = issued
+        .lines()
+        .find(|line| line.starts_with("bob:"))
+        .unwrap()
+        .split(':')
+        .nth(1)
+        .unwrap()
+        .trim()
+        .to_string();
+    let bob_id = useless_os::auth::enrollment_id(&runtime.home, &bob).unwrap();
+    let sock = std::env::temp_dir().join(format!("uos-a03-{}.sock", std::process::id()));
+    let engine = a03_engine(&sock);
+    let smoke = Command::new("python3")
+        .args([
+            "-c",
+            "import importlib.util,sys,json,hashlib\nspec=importlib.util.spec_from_file_location('smoke', sys.argv[1])\nmod=importlib.util.module_from_spec(spec)\nspec.loader.exec_module(mod)\nbase=mod.archive('BASE')\nhead=mod.archive('GOOD')\nopen(sys.argv[2],'wb').write(base)\nopen(sys.argv[3],'wb').write(head)\nprint(hashlib.sha256(base).hexdigest())\nprint(hashlib.sha256(head).hexdigest())\n",
+            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("scripts/verification_smoke.py")
+                .to_str()
+                .unwrap(),
+            root.join("base.tar.gz").to_str().unwrap(),
+            root.join("head.tar.gz").to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        smoke.status.success(),
+        "{}",
+        String::from_utf8_lossy(&smoke.stderr)
+    );
+    let hashes = String::from_utf8(smoke.stdout).unwrap();
+    let mut lines = hashes.lines();
+    let base_hash = lines.next().unwrap();
+    let head_hash = lines.next().unwrap();
+    let base = fs::read(root.join("base.tar.gz")).unwrap();
+    let head = fs::read(root.join("head.tar.gz")).unwrap();
+    a03_write(
+        &root.join("var/factory/sources/local-app/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.tar.gz"),
+        &base,
+    );
+    a03_write(
+        &root.join("var/factory/sources/local-app/cccccccccccccccccccccccccccccccccccccccc.tar.gz"),
+        &head,
+    );
+    fs::create_dir_all(root.join("var/factory")).unwrap();
+    fs::write(
+        root.join("var/factory/runtime.json"),
+        format!(
+            r#"{{"backend":"docker","gateway":"{}","image":"builder","repositories":["local:local-app"]}}"#,
+            sock.display()
+        ),
+    )
+    .unwrap();
+    let spec = format!(
+        r#"{{"schema":1,"id":"change-17","version":"v3","repo_id":17,"change":4,"allowed_callers":["operator","{alice_id}"],"isolation":"container","max_attempts":3,"base":{{"repo":"local-app","revision":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","archive_sha256":"{base_hash}"}},"head":{{"repo":"local-app","revision":"cccccccccccccccccccccccccccccccccccccccc","archive_sha256":"{head_hash}"}},"runner":"python_unittest","entry":"app.py","watched":["tests/test_app.py"],"dependency_sha256":"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee","suite":"sales-fix","cases":[{{"id":"fix-total","kind":"fix","input":"2 3","expect":"42"}}]}}"#
+    );
+    a03_write(
+        &root.join("var/factory/verification/change-17.json"),
+        spec.as_bytes(),
+    );
+    let request = r#"{"verification":"change-17","version":"v3","isolation":"container"}"#;
+    let paired = runtime.for_request(useless_os::context::RequestContext::new(
+        useless_os::context::Origin::A2c,
+        useless_os::context::Actor::Named(alice_id.clone()),
+    ));
+    let discovered = useless_os::caller::with_caller(Some(alice_id.clone()), || {
+        paired.execute("factory.discover", None, None)
+    })
+    .unwrap();
+    assert!(discovered.contains("verification"), "{discovered}");
+    assert!(!discovered.contains("fix-total"), "{discovered}");
+    assert!(!discovered.contains("2 3"), "{discovered}");
+    let before = root.join("var/factory/installed");
+    let ready = useless_os::caller::with_caller(Some(alice_id.clone()), || {
+        paired.execute("factory.onboard", Some("build"), Some(request))
+    })
+    .unwrap();
+    assert!(
+        ready.contains("\"ready\":true") || ready.contains("\"ready\": true"),
+        "{ready}"
+    );
+    assert!(!ready.contains("fix-total"), "{ready}");
+    assert!(!before
+        .join(format!("caller-{alice_id}/jobs/check-17.json"))
+        .exists());
+    let submitted = useless_os::caller::with_caller(Some(alice_id.clone()), || {
+        paired.execute("factory.submit", Some("check-17"), Some(request))
+    })
+    .unwrap();
+    let submitted: serde_json::Value = serde_json::from_str(&submitted).unwrap();
+    assert_eq!(submitted["verification"], true);
+    assert!(!submitted.to_string().contains("fix-total"));
+    let resumed = useless_os::caller::with_caller(Some(alice_id.clone()), || {
+        paired.execute("factory.status", Some("check-17"), Some(request))
+    })
+    .unwrap();
+    let resumed: serde_json::Value = serde_json::from_str(&resumed).unwrap();
+    assert_eq!(resumed["name"], "check-17");
+    assert!(matches!(
+        resumed["status"].as_str(),
+        Some("completed" | "failed" | "queued" | "running")
+    ));
+    let mut terminal = resumed.clone();
+    for _ in 0..50 {
+        if matches!(terminal["status"].as_str(), Some("completed" | "failed")) {
+            break;
+        }
+        thread::sleep(std::time::Duration::from_millis(100));
+        terminal = serde_json::from_str(
+            &useless_os::caller::with_caller(Some(alice_id.clone()), || {
+                paired.execute("factory.status", Some("check-17"), None)
+            })
+            .unwrap(),
+        )
+        .unwrap();
+    }
+    assert_eq!(terminal["status"], "completed", "{terminal}");
+    assert_eq!(terminal["verified"], true);
+    let denied = runtime.for_request(useless_os::context::RequestContext::new(
+        useless_os::context::Origin::A2c,
+        useless_os::context::Actor::Named(bob_id.clone()),
+    ));
+    let hidden = useless_os::caller::with_caller(Some(bob_id.clone()), || {
+        denied.execute("factory.discover", None, None)
+    })
+    .unwrap();
+    assert!(!hidden.contains("\"verification\""), "{hidden}");
+    let refused = useless_os::caller::with_caller(Some(bob_id), || {
+        denied.execute("factory.onboard", Some("build"), Some(request))
+    })
+    .unwrap_err()
+    .to_string();
+    assert!(!refused.contains("fix-total"), "{refused}");
+    let missing = useless_os::caller::with_caller(Some(alice_id.clone()), || {
+        paired.execute(
+            "factory.onboard",
+            Some("build"),
+            Some(r#"{"verification":"change-17","version":"v3","isolation":"managed"}"#),
+        )
+    })
+    .unwrap();
+    assert!(missing.contains("missing_isolation"), "{missing}");
+    assert!(
+        !missing.contains("\"ready\":true") && !missing.contains("\"ready\": true"),
+        "{missing}"
+    );
+    drop(engine);
+    let _ = fs::remove_file(&sock);
+    stop_owner(&root);
+}

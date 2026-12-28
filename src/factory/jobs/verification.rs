@@ -878,6 +878,7 @@ pub(super) struct IsolatedOutcome {
     pub removed: Vec<String>,
     pub checkpoints: Vec<String>,
     pub cleanup_clear: bool,
+    pub feedback: &'static str,
 }
 
 fn kind_of(kind: &CaseKind) -> Kind {
@@ -945,6 +946,7 @@ pub(super) fn run_isolated(
         removed: log.removed,
         checkpoints,
         cleanup_clear: log.cleanup_clear,
+        feedback: "unavailable_infrastructure",
     };
     let step = |driver: &mut dyn IsolatedRun,
                 checkpoints: &mut Vec<String>,
@@ -1047,12 +1049,23 @@ pub(super) fn run_isolated(
     if driver.cancelled() || !log.cleanup_clear || log.created != log.removed {
         return failed(log, checkpoints);
     }
+    let verdict = decide_change(&project, &decisions);
+    let feedback = if !project.regressions.is_empty() || !project.newly_failing.is_empty() {
+        "public_project_failure"
+    } else if verdict == SuiteDecision::Fail {
+        "unmet_acceptance"
+    } else if verdict == SuiteDecision::Pass {
+        "none"
+    } else {
+        "unavailable_infrastructure"
+    };
     IsolatedOutcome {
-        verdict: decide_change(&project, &decisions),
+        verdict,
         created: log.created,
         removed: log.removed,
         checkpoints,
         cleanup_clear: log.cleanup_clear,
+        feedback,
     }
 }
 
@@ -1481,7 +1494,14 @@ pub(super) fn execute_check(
     };
     let attempt = attempt_identity(&spec, &digest, &binding)?;
     let name = job.report["name"].as_str().unwrap_or("check").to_string();
-    reserve(home, &spec, &attempt, &name)?;
+    if let Err(reason) = reserve(home, &spec, &attempt, &name) {
+        job.report["verification_feedback"] = json!(if attempts_exhausted(home, &spec) {
+            "exhausted_attempts"
+        } else {
+            "unavailable_infrastructure"
+        });
+        return Err(reason);
+    }
     let profile = job.profile.clone();
     let mut driver = ManagedDriver::new(home, bundle, dir.to_path_buf(), &spec, profile);
     driver.cancel_path = Some(job.path.with_extension("cancel"));
@@ -1492,6 +1512,7 @@ pub(super) fn execute_check(
     job.report["verification_attempt"] = json!(attempt);
     job.report["verification_cleanup"] = json!(outcome.cleanup_clear);
     job.report["verification_cases"] = json!(spec.cases.len());
+    job.report["verification_feedback"] = json!(outcome.feedback);
     if driver.cancelled() {
         return Err("cancelled".into());
     }
@@ -1638,6 +1659,73 @@ pub(super) fn recheck_existing(
         return Err("verification_unavailable".into());
     }
     Ok(())
+}
+
+fn attempts_exhausted(home: &Home, spec: &CheckSpec) -> bool {
+    let Ok((_, _, ledger_rel, _)) = budget_paths(home, spec) else {
+        return false;
+    };
+    read_ledger(home, &ledger_rel)
+        .map(|ledger| ledger.attempts.len() >= spec.max_attempts as usize)
+        .unwrap_or(false)
+}
+
+fn feedback_consented(home: &Home) -> bool {
+    let caller = caller_id();
+    if !crate::caller::safe_id(&caller) {
+        return false;
+    }
+    let relative = format!("factory/verification/feedback/{caller}.json");
+    let Ok(raw) = read_confined(home, &relative, 256) else {
+        return false;
+    };
+    serde_json::from_slice::<Value>(&raw)
+        .ok()
+        .and_then(|value| value.get("consented").and_then(Value::as_bool))
+        == Some(true)
+}
+
+pub(super) fn read_feedback(home: &Home, job: &super::Job) -> Result<Value, String> {
+    owned_by_caller(job)?;
+    if !is_check(&job.report) || !feedback_consented(home) {
+        return Err("verification_unavailable".into());
+    }
+    if job.report["status"] != "failed" {
+        return Err("verification_unavailable".into());
+    }
+    let request = RequestRef {
+        verification: job.report["verification_id"]
+            .as_str()
+            .ok_or("verification_unavailable")?
+            .into(),
+        version: job.report["verification_version"]
+            .as_str()
+            .ok_or("verification_unavailable")?
+            .into(),
+        isolation: Isolation::Container,
+    };
+    let (spec, _) = load(home, &request, job.report["verification_digest"].as_str())?;
+    let exhausted = attempts_exhausted(home, &spec);
+    let category = if exhausted {
+        "exhausted_attempts"
+    } else {
+        job.report["verification_feedback"]
+            .as_str()
+            .unwrap_or("unavailable_infrastructure")
+    };
+    if !matches!(
+        category,
+        "public_project_failure"
+            | "unmet_acceptance"
+            | "unavailable_infrastructure"
+            | "exhausted_attempts"
+    ) {
+        return Err("verification_unavailable".into());
+    }
+    Ok(json!({
+        "category": category,
+        "next": if exhausted { Value::Null } else { json!("propose") },
+    }))
 }
 
 pub(super) fn owned_by_caller(job: &super::Job) -> Result<(), String> {
@@ -3130,7 +3218,10 @@ def handle(conn):
                 code = 0 if ok else 1
             elif cmd[-1:] == ["app.py"] or (len(cmd) >= 1 and cmd[-1] == "app.py"):
                 head = rec and rec.get("head")
-                out = b"42\n" if head else b"50\n"
+                if mode == "miss" and head:
+                    out = b"58\n"
+                else:
+                    out = b"42\n" if head else b"50\n"
             elif "pathlib" in joined:
                 out = b""
             else:
@@ -3978,5 +4069,145 @@ while True:
         )
         .unwrap();
         assert!(record_review(&home, &dirty_job, &review).is_err());
+    }
+
+    fn consent(root: &Path, caller: &str, allowed: bool) {
+        let dir = root.join("factory/verification/feedback");
+        fs::create_dir_all(&dir).unwrap();
+        write_private(
+            &dir.join(format!("{caller}.json")),
+            format!(r#"{{"consented":{allowed}}}"#).as_bytes(),
+        );
+    }
+
+    fn feedback(home: &Home, bundle: &Bundle, dir: &Path, name: &str) -> Result<Value, String> {
+        super::super::execute(home, bundle, dir, "factory.status", Some(name), "feedback")
+    }
+
+    #[test]
+    fn uos_a02_opted_in_agent_gets_one_coarse_category() {
+        let engine = start_engine("miss", None);
+        let (root, home, bundle, dir, _) = job_fixture(&engine.sock);
+        let spec_path = root.path().join("factory/verification/change-17.json");
+        let mut spec: serde_json::Value =
+            serde_json::from_slice(&fs::read(&spec_path).unwrap()).unwrap();
+        spec["cases"] = json!([
+            {"id": "fix-total", "kind": "fix", "input": "2 3", "expect": "PRIVATE-MARKER-42"},
+            {"id": "fix-other", "kind": "fix", "input": "4 5", "expect": "PRIVATE-MARKER-42"}
+        ]);
+        spec["cases"][0]["expect"] = json!("42");
+        spec["cases"][1]["expect"] = json!("42");
+        write_private(&spec_path, spec.to_string().as_bytes());
+        let failed = submit(
+            &home,
+            &bundle,
+            &dir,
+            "check-miss",
+            r#"{"verification":"change-17","version":"v3","isolation":"container"}"#,
+        )
+        .unwrap();
+        assert_public_check(&failed, "failed", json!(false));
+        assert!(feedback(&home, &bundle, &dir, "check-miss").is_err());
+        consent(root.path(), "operator", true);
+        let first = feedback(&home, &bundle, &dir, "check-miss").unwrap();
+        assert_eq!(
+            first,
+            json!({"category": "unmet_acceptance", "next": "propose"})
+        );
+        let text = first.to_string();
+        for marker in [
+            "PRIVATE",
+            "42",
+            "58",
+            "fix-total",
+            "fix-other",
+            "2 3",
+            "expect",
+        ] {
+            assert!(!text.contains(marker), "{marker}");
+        }
+        let creates = fs::read_to_string(&engine.log).unwrap();
+        let again = feedback(&home, &bundle, &dir, "check-miss").unwrap();
+        assert_eq!(again, first);
+        assert_eq!(fs::read_to_string(&engine.log).unwrap(), creates);
+
+        let suite = start_engine("fail", None);
+        fs::write(
+            root.path().join("factory/runtime.json"),
+            format!(
+                r#"{{"backend":"docker","gateway":"{}","image":"builder","repositories":["local:local-app"]}}"#,
+                suite.sock.display()
+            ),
+        )
+        .unwrap();
+        let public_fail = submit(
+            &home,
+            &bundle,
+            &dir,
+            "check-suite",
+            r#"{"verification":"change-17","version":"v3","isolation":"container"}"#,
+        )
+        .unwrap();
+        assert_public_check(&public_fail, "failed", json!(false));
+        assert_eq!(
+            feedback(&home, &bundle, &dir, "check-suite").unwrap()["category"],
+            "public_project_failure"
+        );
+    }
+
+    #[test]
+    fn uos_a02_revocation_exhaustion_and_public_view_stay_closed() {
+        let engine = start_engine("fail", None);
+        let (root, home, bundle, dir, _) = job_fixture(&engine.sock);
+        let spec_path = root.path().join("factory/verification/change-17.json");
+        let mut spec: serde_json::Value =
+            serde_json::from_slice(&fs::read(&spec_path).unwrap()).unwrap();
+        spec["max_attempts"] = json!(1);
+        write_private(&spec_path, spec.to_string().as_bytes());
+        consent(root.path(), "operator", true);
+        let failed = submit(
+            &home,
+            &bundle,
+            &dir,
+            "check-one",
+            r#"{"verification":"change-17","version":"v3","isolation":"container"}"#,
+        )
+        .unwrap();
+        assert_public_check(&failed, "failed", json!(false));
+        let view = feedback(&home, &bundle, &dir, "check-one").unwrap();
+        assert_eq!(view["category"], "exhausted_attempts");
+        assert_eq!(view["next"], Value::Null);
+        let creates = fs::read_to_string(&engine.log).unwrap();
+        let blocked = submit(
+            &home,
+            &bundle,
+            &dir,
+            "check-two",
+            r#"{"verification":"change-17","version":"v3","isolation":"container"}"#,
+        )
+        .unwrap();
+        assert_ne!(blocked["verified"], true);
+        assert_eq!(fs::read_to_string(&engine.log).unwrap(), creates);
+        assert_eq!(
+            feedback(&home, &bundle, &dir, "check-two").unwrap()["category"],
+            "exhausted_attempts"
+        );
+        consent(root.path(), "operator", false);
+        assert_eq!(
+            feedback(&home, &bundle, &dir, "check-one").unwrap_err(),
+            "verification_unavailable"
+        );
+        let status = super::super::execute(
+            &home,
+            &bundle,
+            &dir,
+            "factory.status",
+            Some("check-one"),
+            "",
+        )
+        .unwrap();
+        assert_public_check(&status, "failed", json!(false));
+        assert!(!status.to_string().contains("exhausted"));
+        assert!(!status.to_string().contains("category"));
     }
 }

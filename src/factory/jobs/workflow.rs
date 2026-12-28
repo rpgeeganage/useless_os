@@ -390,10 +390,66 @@ pub(super) fn discover(home: &Home, bundle: &Bundle) -> Result<Value, String> {
             pipelines.insert(name, overview);
         }
     }
-    Ok(
-        json!({"tier":c.tier,"backend":c.runtime,"parallel_jobs":c.parallel_jobs,"queue_capacity":c.queue_capacity,
-        "limited":c.limited,"task_skills":task_skills,"provenance_public_key":evidence::public_key(home),"pipelines":pipelines,"next":"sandbox.status","native_fallback":false}),
-    )
+    let mut catalog = json!({"tier":c.tier,"backend":c.runtime,"parallel_jobs":c.parallel_jobs,"queue_capacity":c.queue_capacity,
+        "limited":c.limited,"task_skills":task_skills,"provenance_public_key":evidence::public_key(home),"pipelines":pipelines,"next":"sandbox.status","native_fallback":false});
+    if verification_visible(home, bundle) {
+        catalog["verification"] = json!({
+            "preflight": "factory.onboard",
+            "submit": "factory.submit",
+            "status": "factory.status",
+            "request": {"verification": "id", "version": "version", "isolation": "container"},
+        });
+    }
+    Ok(catalog)
+}
+
+fn verification_visible(home: &Home, bundle: &Bundle) -> bool {
+    if !bundle.policy.allows("factory.submit")
+        || !bundle.policy.allows("factory.status")
+        || !bundle.policy.allows("factory.onboard")
+    {
+        return false;
+    }
+    let caller = crate::caller::current_caller().unwrap_or_else(|| "operator".into());
+    let dir = home.root.join("factory/verification");
+    let Ok(entries) = fs::read_dir(dir) else {
+        return false;
+    };
+    for entry in entries.flatten().take(32) {
+        let path = entry.path();
+        if path.extension().and_then(|ext| ext.to_str()) != Some("json") {
+            continue;
+        }
+        let Ok(meta) = fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if !meta.file_type().is_file() {
+            continue;
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            if meta.permissions().mode() & 0o077 != 0 {
+                continue;
+            }
+        }
+        let Ok(raw) = fs::read(&path) else {
+            continue;
+        };
+        let Ok(spec) = serde_json::from_slice::<Value>(&raw) else {
+            continue;
+        };
+        if spec["isolation"] == "container"
+            && spec["allowed_callers"].as_array().is_some_and(|items| {
+                items
+                    .iter()
+                    .any(|item| item.as_str() == Some(caller.as_str()))
+            })
+        {
+            return true;
+        }
+    }
+    false
 }
 
 impl Work {
@@ -618,7 +674,26 @@ impl Run<'_> {
             self.job.report["estimated_cost_micros"] = json!(self.calls * u64::from(rate));
         }
         self.job.save()?;
-        let out = integrations::ask(self.home, self.bundle, agent, role, input)?;
+        let remaining = self
+            .spec
+            .calls()
+            .saturating_sub(self.calls.saturating_sub(1));
+        let wait = crate::gate::ModelWait {
+            deadline_ms: self.job.report["deadline_ms"]
+                .as_u64()
+                .unwrap_or_else(|| super::now().saturating_add(30_000)),
+            pin: self.bundle.model_hash.clone(),
+            budget: std::sync::Arc::new(std::sync::atomic::AtomicU32::new(
+                remaining.min(u32::MAX as u64) as u32,
+            )),
+            cancelled: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(
+                self.job.cancelled(),
+            )),
+            home: self.home.clone(),
+        };
+        let out = crate::gate::with_model_wait(wait, || {
+            integrations::ask(self.home, self.bundle, agent, role, input)
+        })?;
         if role != "review" || out["approve"] == true {
             self.job.note(role, "completed");
         }
