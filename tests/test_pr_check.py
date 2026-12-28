@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -396,3 +397,238 @@ class PrQueueTests(unittest.TestCase):
             self.assertEqual(old.submits[0][0], pr_check.job_name(newer))
             self.assertNotEqual(pr_check.job_name(newer), name)
             self.assertEqual(len(old.submits), 1)
+
+
+class CheckTransport:
+    def __init__(self, lose=False, matches=None):
+        self.lose = lose
+        self.matches = matches
+        self.created = []
+        self.lookups = []
+        self.writes = []
+        self.merges = []
+        self.saved = {}
+
+    def lookup(self, identity):
+        self.lookups.append(identity)
+        if self.matches is not None:
+            return list(self.matches)
+        item = self.saved.get(identity)
+        return [] if item is None else [item]
+
+    def create(self, body):
+        self.created.append(body)
+        self.saved[body["external_id"]] = dict(body)
+        if self.lose:
+            self.lose = False
+            raise TimeoutError("lost " + MARKER)
+        return dict(body)
+
+
+class PrAdvisoryTests(unittest.TestCase):
+    def setUp(self):
+        self.approved = {**APPROVED, "app_id": 9}
+        self.binding = pr_check.normalize(self.approved, 55, pull())
+        self.app = {"id": 9}
+
+    def publish(self, transport, decision, home, reread=None):
+        return pr_check.publish_check(
+            transport, self.approved, 55, self.app, self.binding, decision,
+            reread or (lambda: pull()), home,
+        )
+
+    def test_uos_g04_green_and_red_checks_stay_advisory_and_duplicate_events_write_once(self):
+        transport = CheckTransport()
+        with tempfile.TemporaryDirectory() as home:
+            green = self.publish(transport, {
+                "authenticated": True, "verified": True, "verdict": "pass", "cleanup": "clear",
+            }, home)
+            again = self.publish(transport, {
+                "authenticated": True, "verified": True, "verdict": "pass", "cleanup": "clear",
+            }, home)
+            self.assertEqual(green, again)
+            self.assertEqual(green["conclusion"], "success")
+            self.assertEqual(set(green), set(pr_check.PUBLIC_CHECK))
+            self.assertEqual(len(transport.created), 1)
+            self.assertEqual(transport.writes, [])
+            self.assertEqual(transport.merges, [])
+        for decision, field, expected in (
+            ({"authenticated": True, "verified": False, "verdict": "fail", "cleanup": "clear"}, "conclusion", "failure"),
+            ({"authenticated": True, "verified": False, "verdict": "pending", "cleanup": "unknown"}, "status", "pending"),
+            ({"authenticated": True, "verified": False, "verdict": "inconclusive", "cleanup": "clear"}, "conclusion", "inconclusive"),
+        ):
+            with tempfile.TemporaryDirectory() as home:
+                result = self.publish(CheckTransport(), decision, home)
+                self.assertEqual(result[field], expected)
+
+    def test_uos_g04_reconciles_lost_create_and_refuses_ambiguous_or_moved_head(self):
+        with tempfile.TemporaryDirectory() as home:
+            lost = CheckTransport(lose=True)
+            saved = self.publish(lost, {
+                "authenticated": True, "verified": True, "verdict": "pass", "cleanup": "clear",
+            }, home)
+            self.assertEqual(saved["conclusion"], "success")
+            self.assertEqual(len(lost.created), 1)
+
+            ambiguous = CheckTransport(matches=[
+                {"external_id": "a", "head": HEAD, "status": "completed", "conclusion": "success"},
+                {"external_id": "b", "head": HEAD, "status": "completed", "conclusion": "success"},
+            ])
+            with self.assertRaises(pr_check.Rejected):
+                self.publish(ambiguous, {
+                    "authenticated": True, "verified": True, "verdict": "pass", "cleanup": "clear",
+                }, home)
+            self.assertEqual(ambiguous.created, [])
+
+            moved = pull()
+            moved["head"] = {**moved["head"], "sha": "c" * 40}
+            forced = CheckTransport()
+            with self.assertRaises(pr_check.Rejected) as raised:
+                self.publish(forced, {
+                    "authenticated": True, "verified": True, "verdict": "pass", "cleanup": "clear",
+                }, home, reread=lambda: moved)
+            self.assertEqual(forced.created, [])
+            self.assertNotIn(MARKER, str(raised.exception))
+
+            claimed = CheckTransport()
+            with self.assertRaises(pr_check.Rejected):
+                self.publish(claimed, {
+                    "authenticated": False, "verified": True, "verdict": "pass", "cleanup": "clear",
+                }, home)
+            self.assertEqual(claimed.created, [])
+            self.assertEqual(claimed.writes, [])
+            self.assertEqual(claimed.merges, [])
+
+
+class FixtureHttp:
+    def __init__(self, responses):
+        self.responses = list(responses)
+        self.calls = []
+
+    def request(self, method, host, path, body=None, deadline=None, authorization=None):
+        self.calls.append({
+            "method": method, "host": host, "path": path, "deadline": deadline,
+            "authorization": authorization, "body": body,
+        })
+        return self.responses.pop(0)
+
+
+class PrAdapterTests(unittest.TestCase):
+    def config(self, reporting=False):
+        return {
+            "host": pr_check.API_HOST,
+            "repo_id": 101,
+            "number": 7,
+            "head": HEAD,
+            "reporting": reporting,
+            "contract": "reviewed",
+        }
+
+    def credential(self, folder, mode=0o600):
+        path = Path(folder) / "token"
+        path.write_text("install-token")
+        os.chmod(path, mode)
+        return path
+
+    def test_uos_g05_adapter_reads_only_pinned_pull_and_check_paths(self):
+        client = FixtureHttp([
+            {"status": 200, "body": {
+                "number": 7, "state": "open", "base": {"sha": BASE}, "head": {"sha": HEAD},
+                "body": MARKER, "html_url": "https://example.invalid/" + MARKER,
+            }},
+            {"status": 200, "body": {"check_runs": [{"id": 1, "head_sha": HEAD}]}},
+        ])
+        with tempfile.TemporaryDirectory() as home:
+            adapter = pr_check.HttpAdapter(client, self.config(), self.credential(home))
+            viewed = adapter.request("GET", "/repos/101/pulls/7")
+            checks = adapter.request("GET", "/repos/101/commits/" + HEAD + "/check-runs")
+            self.assertEqual(set(viewed), set(pr_check.PR_FIELDS))
+            self.assertNotIn(MARKER, str(viewed))
+            self.assertEqual(len(checks["check_runs"]), 1)
+            self.assertEqual([call["path"] for call in client.calls], [
+                "/repos/101/pulls/7",
+                "/repos/101/commits/" + HEAD + "/check-runs",
+            ])
+            self.assertTrue(all(call["host"] == pr_check.API_HOST for call in client.calls))
+            self.assertTrue(all(call["deadline"] == pr_check.API_DEADLINE for call in client.calls))
+            self.assertTrue(all(call["authorization"] == "install-token" for call in client.calls))
+            dry = pr_check.dry_run(self.config())
+            self.assertEqual(dry["calls"], 0)
+            self.assertFalse(dry["reporting"])
+
+    def test_uos_g05_refuses_expiry_rate_limit_ambiguity_redirect_and_query_token(self):
+        with tempfile.TemporaryDirectory() as home:
+            cred = self.credential(home)
+            cases = [
+                ({"status": 401, "body": {}}, "GET", "/repos/101/pulls/7"),
+                ({"status": 429, "body": {}}, "GET", "/repos/101/pulls/7"),
+                ({"status": 200, "body": {"check_runs": [{"id": 1}, {"id": 2}]}}, "GET", "/repos/101/commits/" + HEAD + "/check-runs"),
+                ({"status": 302, "redirect": "https://evil.example/" + MARKER, "body": {}}, "GET", "/repos/101/pulls/7"),
+            ]
+            for response, method, path in cases:
+                client = FixtureHttp([response])
+                adapter = pr_check.HttpAdapter(client, self.config(), cred)
+                with self.assertRaises(pr_check.Rejected) as raised:
+                    adapter.request(method, path)
+                self.assertNotIn("install-token", str(raised.exception))
+                self.assertNotIn(MARKER, str(raised.exception))
+                self.assertEqual(len(client.calls), 1)
+            client = FixtureHttp([])
+            adapter = pr_check.HttpAdapter(client, self.config(), cred)
+            with self.assertRaises(pr_check.Rejected):
+                adapter.request("GET", "/repos/101/pulls/7?access_token=install-token")
+            self.assertEqual(client.calls, [])
+            blocked = pr_check.HttpAdapter(FixtureHttp([]), self.config(reporting=False), cred)
+            with self.assertRaises(pr_check.Rejected):
+                blocked.request("POST", "/repos/101/check-runs", {"name": "check"})
+            journal = Path(home) / "journal.json"
+            journal.write_text(json.dumps(adapter.calls))
+            self.assertNotIn("install-token", journal.read_text())
+
+
+class PrPilotTests(unittest.TestCase):
+    def test_uos_g06_dry_run_needs_no_credential_and_sends_nothing(self):
+        with tempfile.TemporaryDirectory() as home:
+            config = Path(home) / "operator.json"
+            config.write_text(json.dumps({
+                "host": pr_check.API_HOST, "repo_id": 101, "number": 7, "head": HEAD,
+            }))
+            proc = subprocess.run(
+                [sys.executable, "-B", str(Path(pr_check.__file__)), "--config", str(config)],
+                cwd=Path(__file__).resolve().parents[1],
+                capture_output=True,
+                text=True,
+                env={"PATH": os.environ.get("PATH", "")},
+            )
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            result = json.loads(proc.stdout)
+            self.assertEqual(result["mode"], "dry-run")
+            self.assertEqual(result["calls"], 0)
+            self.assertFalse(result["reporting"])
+            self.assertNotIn("token", proc.stdout.lower())
+
+    def test_uos_g06_rehearsal_keeps_distinct_receipts_across_restart_and_repair(self):
+        with tempfile.TemporaryDirectory() as home:
+            first = pr_check.rehearse(home)
+            second = pr_check.rehearse(home)
+            self.assertEqual(first["failed"]["verdict"], "fail")
+            self.assertEqual(first["passed"]["verdict"], "pass")
+            self.assertNotEqual(first["failed"]["id"], first["passed"]["id"])
+            self.assertNotEqual(first["failed"]["head"], first["passed"]["head"])
+            self.assertTrue(first["delayed"])
+            self.assertTrue(first["restart_reused"])
+            self.assertTrue(first["stale_base_rejected"])
+            self.assertEqual(first["calls"], 0)
+            self.assertGreaterEqual(first["interventions"], 1)
+            self.assertEqual(second["passed"]["id"], first["passed"]["id"])
+            docs = (Path(__file__).resolve().parents[1] / "docs/PR_VERIFICATION.md").read_text()
+            for phrase in (
+                "advisory",
+                "not a required merge check",
+                "private",
+                "authoring time",
+                "Unsupported dependencies",
+                "escalation owner",
+                "Disable reporting",
+            ):
+                self.assertIn(phrase, docs)
