@@ -60,3 +60,11 @@ Start from the local refund rehearsal, then point the same operator home at one 
 A failed revision and a later passing revision keep distinct receipts. A delayed result stays pending until the original job is read again. Restart reuses the saved journal. A changed base invalidates the old decision and needs a fresh run. Retry only the original job name. Private diagnosis stays in the operator home.
 
 This path accepts one private same-repository branch. Record authoring time separately. Unsupported dependencies stay blocked. Recovery is to disable reporting and inspect the saved receipt. The escalation owner is the repository operator.
+
+## Pilot usage and cost
+
+Summarize de-identified local pilot records with `python3 -B scripts/pilot_summary.py records.json`. The input holds `schema` set to 1, one entry per check in `checks`, and optional weekly effort in `weeks`. Fields outside the closed record format are refused.
+
+The summary groups observed records by team and week and replaces team names with numbers. A repeated check counts once, and its latest adjudication wins, so a later customer rejection replaces an earlier confirmed catch. Simulated records are left out of every count.
+
+Precision is developer-confirmed catches over adjudicated warnings. False alerts are measured against adjudicated clean checks. Cost per accepted change includes failed attempts. Missing pricing, unverified acceptance or no accepted change leaves that figure unknown. This summary does not validate a pilot on its own. Validation needs the separately reviewed pilot evidence: two teams over two weeks, at least 30 supported checks, and owner review of retention and actual costs.

@@ -1,0 +1,45 @@
+FROM rust:1-trixie AS body
+WORKDIR /src
+COPY Cargo.toml Cargo.lock ./
+RUN mkdir -p src \
+    && printf 'fn main() {}\n' > src/main.rs \
+    && cargo build --locked --release --bin useless \
+    && rm -rf src target/release/useless target/release/deps/useless* target/release/deps/libuseless*
+COPY web ./web
+COPY trusted/policy.json ./trusted/policy.json
+COPY examples/verify_check.rs ./examples/verify_check.rs
+COPY src ./src
+RUN cargo build --locked --release --bin useless --example verify_check
+
+FROM debian:trixie
+ARG TARGETARCH
+ARG USELESS_REVISION=unknown
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl docker-cli python3-minimal \
+    && rm -rf /var/lib/apt/lists/* \
+    && useradd --system --uid 10001 --home-dir /var/lib/useless --shell /usr/sbin/nologin --no-create-home verifier \
+    && mkdir -p /var/lib/useless /usr/lib/useless/trusted \
+    && chown verifier:verifier /var/lib/useless \
+    && chmod 0700 /var/lib/useless
+
+COPY --from=body /src/target/release/useless /usr/local/bin/useless
+COPY --from=body /src/target/release/examples/verify_check /usr/local/bin/verify_check
+COPY trusted/prompt.md /usr/lib/useless/trusted/prompt.md
+COPY trusted/skills /usr/lib/useless/trusted/skills
+COPY image/policy.json /usr/lib/useless/trusted/policy.json
+COPY image/llm.core.json /usr/lib/useless/trusted/llm.json
+
+LABEL org.opencontainers.image.title="Useless OS Verifier" \
+    org.opencontainers.image.revision="$USELESS_REVISION" \
+    useless.profile="verifier" \
+    useless.architecture="$TARGETARCH" \
+    useless.model="none" \
+    useless.provisioning="external-operator"
+
+ENV USELESS_HOME=/var/lib/useless
+ENV USELESS_VERIFIER=1
+ENV USELESS_WEB_LISTEN=0.0.0.0:8787
+EXPOSE 8787
+VOLUME /var/lib/useless
+USER 10001:10001
+WORKDIR /var/lib/useless
+ENTRYPOINT ["/bin/sh", "-c", "test -f /var/lib/useless/config.json || { echo 'verifier home requires operator provisioning' >&2; exit 78; }; /usr/local/bin/useless --home /var/lib/useless --trusted /usr/lib/useless/trusted boot && exec /usr/local/bin/useless --home /var/lib/useless --trusted /usr/lib/useless/trusted web"]
