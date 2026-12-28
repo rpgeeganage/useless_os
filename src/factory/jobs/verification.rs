@@ -5010,6 +5010,11 @@ while True:
     fn uos_a08_strict_verification_never_falls_back_to_another_engine() {
         let engine = start_engine("pass", None);
         let (root, home, bundle, dir, _) = job_fixture(&engine.sock);
+        // Kata admission needs a large host; pin one so the route checks run everywhere.
+        write_private(
+            &crate::capacity::stub_path(&home),
+            b"ram_kb 16777216\ncpu_count 8\n",
+        );
         for (isolation, backend) in [("gvisor", "gvisor"), ("microvm", "kata")] {
             edit_spec(root.path(), |spec| {
                 spec["isolation"] = json!(isolation);
