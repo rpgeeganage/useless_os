@@ -199,6 +199,57 @@ pub fn board(home: &Home) -> serde_json::Value {
     })
 }
 
+/// Measured local headroom. Absent measurements stay unknown.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(crate) struct Headroom {
+    pub arch: Option<String>,
+    pub memory_mib: Option<u64>,
+    pub cpus: Option<u64>,
+    pub free_disk_mib: Option<u64>,
+    pub simulated: bool,
+}
+
+fn sample(raw: &str, key: &str) -> Option<u64> {
+    raw.lines().find_map(|line| {
+        let mut parts = line.split_whitespace();
+        (parts.next() == Some(key)).then(|| parts.next()?.parse().ok())?
+    })
+}
+
+pub(crate) fn headroom(home: &Home) -> Headroom {
+    if let Ok(raw) = fs::read_to_string(stub_path(home)) {
+        let arch = raw.lines().find_map(|line| {
+            let mut parts = line.split_whitespace();
+            (parts.next() == Some("arch")).then(|| parts.next())?
+        });
+        return Headroom {
+            arch: arch
+                .filter(|a| matches!(*a, "aarch64" | "x86_64"))
+                .map(str::to_owned),
+            memory_mib: sample(&raw, "ram_kb").map(|total| {
+                sample(&raw, "available_kb").map_or(total, |free| free.min(total)) / 1024
+            }),
+            cpus: sample(&raw, "cpu_count"),
+            free_disk_mib: sample(&raw, "disk_free_bytes").map(|b| b / (1024 * 1024)),
+            simulated: true,
+        };
+    }
+    let (total, available) = crate::observe::memory_kb();
+    let cpus = crate::observe::cpu_count();
+    let measured = measure(home);
+    Headroom {
+        arch: Some(std::env::consts::ARCH.to_owned()),
+        memory_mib: total
+            .filter(|t| *t > 0)
+            .map(|_| available.map_or(measured.ram_kb, |free| free.min(measured.ram_kb)) / 1024),
+        cpus: cpus.map(|_| measured.cpu_count as u64),
+        free_disk_mib: crate::observe::filesystem_bytes(&home.root)
+            .ok()
+            .map(|v| v.1 / (1024 * 1024)),
+        simulated: false,
+    }
+}
+
 fn from_stub(home: &Home, raw: &str) -> Capacity {
     let mut ram_kb = 8 * GIB_KB;
     let mut cpu_count = 2;

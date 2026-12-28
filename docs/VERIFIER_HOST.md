@@ -49,3 +49,35 @@ python3 -B -m examples.factory.maintenance audit --home "$OTHER_HOME"
 ```
 
 Wheel imports copy only blobs whose digests the target host already approves. The toolchain image also needs a digest that was pinned independently of the kit.
+
+## Edge preflight and recovery exercise
+
+To check whether this device has room for one approved verification, send the usual verification preflight to `factory.onboard` with `"headroom": true`. The operator first writes a private profile to `factory/verification-profiles/<id>.json` with `id`, `version`, `spec_sha256` of the exact verification file, `engine` set to `container`, `architectures` (`aarch64` or `x86_64`), `memory_mib`, `cpus` and `disk_mib`.
+
+The reply shows each measurement against its requirement, or `unknown` when the device cannot measure it. A blocked reply names the memory, CPU, disk or runtime reason. The preflight allocates nothing and leaves resubmission to the agent that owns the work. A passing reply only permits the next submission request.
+
+Run the optional simulated edge exercise:
+
+```sh
+python3 -B scripts/runtime_conformance.py --edge --simulate
+```
+
+The result is marked `simulated` and records target identity, capacity, a refusal of oversized work, a verified job interrupted by a simulated reboot, and readback after reconnecting. Unmeasured fields are `null`. The existing conformance suites are unchanged.
+
+### Physical device drill
+
+A physical drill needs its own authorization from the device operator. This tool only checks the recorded evidence.
+
+1. Back up the device home privately before the drill and keep that backup off the device.
+2. Pin the device identity and runtime digest independently of the record.
+3. Run one disposable verified job, restart the device under operator supervision, and read the same job back without resubmitting it.
+4. Save a JSON record with `schema` set to 1, `source` set to `recorded`, and the `identity`, `capacity`, `refusal`, `job`, `restart` and `readback` sections shown by the simulation.
+5. Check the record with the pinned values.
+
+```sh
+python3 -B scripts/runtime_conformance.py --edge --record edge.json --device "$PINNED_DEVICE" --runtime-sha256 "$PINNED_RUNTIME_SHA256"
+```
+
+A nonzero exit lists the `blocked` reasons. Fix or recollect that evidence and rerun the same command. A consistent recorded result still needs independent review and does not qualify or claim support for any hardware.
+
+To roll back, stop the drill instance and restore the pre-drill backup. To tear down, remove the disposable job and its sandbox, revoke the drill enrollment, delete temporary credentials, and confirm that no sandbox environments remain.
