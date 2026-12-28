@@ -99,13 +99,33 @@ fn verification_preflight(
     if spec["id"] != verification || spec["version"] != version || !permitted {
         return Err("verification_unavailable".into());
     }
+    let extended = match value.get("headroom") {
+        None => false,
+        Some(Value::Bool(true)) => true,
+        Some(_) => return Err("verification_unavailable".into()),
+    };
     let mut blocked = Vec::new();
     if isolation != "container" || spec["isolation"] != "container" {
         blocked.push("missing_isolation");
     }
     let home = &Isolation::Container.scope(original);
-    let runtime =
-        managed::execute(home, bundle, dir, "sandbox.status", None, "").unwrap_or(Value::Null);
+    let headroom = if extended {
+        let (view, reasons) = assess(home, bundle, &raw, verification, version, &has);
+        blocked.extend(reasons);
+        view
+    } else {
+        Value::Null
+    };
+    // Decline undersized work before contacting any engine.
+    if extended && !blocked.is_empty() {
+        return Ok(json!({
+            "task": "verification", "ready": false, "blocked": blocked, "missing_actions": [],
+            "isolation": if isolation.is_empty() { Value::Null } else { json!(isolation) },
+            "request": {"verification": verification, "version": version, "isolation": "container"},
+            "next": "factory.onboard", "native_fallback": false, "headroom": headroom,
+        }));
+    }
+    let runtime = status(home, bundle, dir);
     if runtime["status"] != "connected" {
         blocked.push("runtime_unavailable");
     }
@@ -113,7 +133,7 @@ fn verification_preflight(
         blocked.push("jobs_unavailable");
     }
     let ready = blocked.is_empty();
-    Ok(json!({
+    let mut report = json!({
         "task": "verification",
         "ready": ready,
         "blocked": blocked,
@@ -122,7 +142,157 @@ fn verification_preflight(
         "request": {"verification": verification, "version": version, "isolation": "container"},
         "next": if ready { "factory.submit" } else { "factory.onboard" },
         "native_fallback": false,
-    }))
+    });
+    if extended {
+        report["headroom"] = headroom;
+        report["headroom"]["runtime"]["status"] = json!(if runtime["status"] == "connected" {
+            "connected"
+        } else {
+            "unavailable"
+        });
+    }
+    Ok(report)
+}
+
+fn status(home: &Home, bundle: &Bundle, dir: &Path) -> Value {
+    #[cfg(test)]
+    if let Some(view) = tests::status() {
+        return view;
+    }
+    managed::execute(home, bundle, dir, "sandbox.status", None, "").unwrap_or(Value::Null)
+}
+
+/// Operator-approved resource floor for one exact verification definition.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Profile {
+    id: String,
+    version: String,
+    spec_sha256: String,
+    engine: Isolation,
+    architectures: Vec<String>,
+    memory_mib: u64,
+    cpus: u64,
+    disk_mib: u64,
+}
+
+fn profile(home: &Home, id: &str) -> Result<Profile, String> {
+    let relative = format!("factory/verification-profiles/{id}.json");
+    let path = crate::paths::confined_join(&home.root, Path::new(&relative))?;
+    let meta = fs::symlink_metadata(path).map_err(|_| "profile_missing")?;
+    if !meta.is_file() {
+        return Err("invalid_profile".into());
+    }
+    #[cfg(unix)]
+    if std::os::unix::fs::PermissionsExt::mode(&meta.permissions()) & 0o077 != 0 {
+        return Err("invalid_profile".into());
+    }
+    let raw = workflow::device_file(home, &relative, 4096)?;
+    let profile: Profile = serde_json::from_slice(&raw).map_err(|_| "invalid_profile")?;
+    if profile.architectures.is_empty()
+        || profile
+            .architectures
+            .iter()
+            .any(|a| !matches!(a.as_str(), "aarch64" | "x86_64"))
+    {
+        return Err("invalid_profile".into());
+    }
+    Ok(profile)
+}
+
+fn compare(measured: Option<u64>, required: u64) -> Value {
+    let state = match measured {
+        None => "unknown",
+        Some(n) if n < required => "insufficient",
+        Some(_) => "sufficient",
+    };
+    json!({"measured":measured,"required":required,"state":state})
+}
+
+fn assess(
+    home: &Home,
+    bundle: &Bundle,
+    spec: &[u8],
+    id: &str,
+    version: &str,
+    has: &dyn Fn(&str) -> bool,
+) -> (Value, Vec<&'static str>) {
+    let measured = crate::capacity::headroom(home);
+    let mut view = json!({"measured":measured,"runtime":{"engine":"container","status":"unchecked"},
+        "allocations":0,"resubmission":"owning_agent","off_device_transfer":false,
+        "hardware_qualified":false});
+    let mut reasons = Vec::new();
+    let Ok(floor) = profile(home, id) else {
+        return (view, vec!["verification_profile_missing"]);
+    };
+    if floor.id != id
+        || floor.version != version
+        || floor.engine != Isolation::Container
+        || floor.spec_sha256 != super::evidence::hash(spec)
+    {
+        return (view, vec!["verification_profile_changed"]);
+    }
+    let summary = managed::engine_summary(home);
+    #[cfg(test)]
+    let summary = tests::summary(summary);
+    let engine = summary.unwrap_or(Value::Null);
+    if engine["backend"] != "docker" {
+        view["runtime"]["status"] = json!("unavailable");
+        reasons.push("engine_unavailable");
+    } else {
+        view["runtime"]["runtime_sha256"] = engine["runtime_sha256"].clone();
+        if engine["cli_present"] != true {
+            view["runtime"]["status"] = json!("unavailable");
+            reasons.push("engine_cli_missing");
+        }
+    }
+    match &measured.arch {
+        None => reasons.push("architecture_unknown"),
+        Some(arch) if !floor.architectures.contains(arch) => {
+            reasons.push("architecture_unsupported")
+        }
+        Some(_) => (),
+    }
+    let at_least = |own: u64, key: &str| own.max(engine[key].as_u64().unwrap_or(0));
+    for (key, value, needed, low, unknown) in [
+        (
+            "memory",
+            measured.memory_mib,
+            at_least(floor.memory_mib, "memory_mib"),
+            "memory_insufficient",
+            "memory_unknown",
+        ),
+        (
+            "cpu",
+            measured.cpus,
+            at_least(floor.cpus, "cpus"),
+            "cpu_insufficient",
+            "cpu_unknown",
+        ),
+        (
+            "disk",
+            measured.free_disk_mib,
+            at_least(floor.disk_mib, "workspace_mib"),
+            "disk_insufficient",
+            "disk_unknown",
+        ),
+    ] {
+        let item = compare(value, needed);
+        match item["state"].as_str() {
+            Some("unknown") => reasons.push(unknown),
+            Some("insufficient") => reasons.push(low),
+            _ => (),
+        }
+        view[key] = item;
+    }
+    let capacity = crate::capacity::current(home);
+    let scoped = ["factory.submit", "sandbox.create", "sandbox.remove"]
+        .iter()
+        .all(|a| bundle.policy.allows(a) && capacity.allows(a).is_ok());
+    if !scoped || !has("sandbox.status") || !capacity.active("factory-jobs") {
+        reasons.push("capacity_or_policy_limit");
+    }
+    (view, reasons)
 }
 
 fn inference_ready(home: &Home, bundle: &Bundle) -> bool {
@@ -508,4 +678,211 @@ fn check(
             json!({"python":"print(6 * 7)","expect":"42","isolation":opts.isolation});
     }
     Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::state::write_private;
+    use std::cell::Cell;
+
+    thread_local! {
+        static ENGINE: Cell<bool> = const { Cell::new(false) };
+        static PROBES: Cell<usize> = const { Cell::new(0) };
+    }
+
+    pub(super) fn status() -> Option<Value> {
+        ENGINE.with(Cell::get).then(|| {
+            PROBES.with(|p| p.set(p.get() + 1));
+            json!({"status":"connected","jobs_eligible":true,"backend":"docker"})
+        })
+    }
+
+    pub(super) fn summary(found: Result<Value, String>) -> Result<Value, String> {
+        found.map(|mut view| {
+            if ENGINE.with(Cell::get) {
+                view["cli_present"] = json!(true);
+            }
+            view
+        })
+    }
+
+    const ARM: &str = "arch aarch64\nram_kb 2097152\navailable_kb 524288\ncpu_count 2\ndisk_free_bytes 536870912\n";
+    const X86: &str = "arch x86_64\nram_kb 16777216\navailable_kb 8388608\ncpu_count 8\ndisk_free_bytes 17179869184\n";
+
+    fn copy(from: &Path, to: &Path) {
+        fs::create_dir_all(to).unwrap();
+        for entry in fs::read_dir(from).unwrap() {
+            let entry = entry.unwrap();
+            let dest = to.join(entry.file_name());
+            if entry.path().is_dir() {
+                copy(&entry.path(), &dest);
+            } else {
+                fs::copy(entry.path(), dest).unwrap();
+            }
+        }
+    }
+
+    struct Device {
+        _root: tempfile::TempDir,
+        home: Home,
+        bundle: Bundle,
+    }
+
+    impl Device {
+        fn new(sample: &str) -> Self {
+            let root = tempfile::tempdir().unwrap();
+            let home = Home::new(root.path());
+            home.ensure_layout().unwrap();
+            copy(
+                &Path::new(env!("CARGO_MANIFEST_DIR")).join("trusted"),
+                &home.vault_dir(),
+            );
+            let factory = home.root.join("factory");
+            for folder in [
+                "verification",
+                "verification-profiles",
+                "installed/operator",
+            ] {
+                fs::create_dir_all(factory.join(folder)).unwrap();
+            }
+            fs::write(
+                factory.join("runtime.json"),
+                json!({"backend":"docker","image":"builder","repositories":["local:app"]})
+                    .to_string(),
+            )
+            .unwrap();
+            fs::write(factory.join("peer.token"), "PEER-SECRET").unwrap();
+            fs::write(crate::capacity::stub_path(&home), sample).unwrap();
+            let spec = json!({"id":"check","version":"v1","allowed_callers":["operator"],"isolation":"container",
+                "cases":[{"input":"PRIVATE"}]}).to_string();
+            write_private(&factory.join("verification/check.json"), &spec).unwrap();
+            let floor = json!({"id":"check","version":"v1","spec_sha256":super::super::evidence::hash(spec.as_bytes()),
+                "engine":"container","architectures":["aarch64","x86_64"],"memory_mib":2048,"cpus":2,"disk_mib":1024});
+            write_private(
+                &factory.join("verification-profiles/check.json"),
+                &floor.to_string(),
+            )
+            .unwrap();
+            let bundle = crate::gate::load_vault_bundle(&home).unwrap();
+            ENGINE.with(|e| e.set(true));
+            PROBES.with(|p| p.set(0));
+            Device {
+                _root: root,
+                home,
+                bundle,
+            }
+        }
+
+        fn dir(&self) -> std::path::PathBuf {
+            self.home.root.join("factory/installed/operator")
+        }
+
+        fn ask(&self, body: Value) -> Result<Value, String> {
+            super::super::execute(
+                &self.home,
+                &self.bundle,
+                &self.dir(),
+                "factory.onboard",
+                Some("build"),
+                &body.to_string(),
+            )
+        }
+
+        fn preflight(&self) -> Value {
+            let view = self.ask(json!({"verification":"check","version":"v1","isolation":"container","headroom":true})).unwrap();
+            let text = view.to_string();
+            assert!(!text.contains("PEER-SECRET") && !text.contains("PRIVATE"));
+            assert_eq!(fs::read_dir(self.dir()).unwrap().count(), 0);
+            assert_eq!(view["native_fallback"], false);
+            assert_eq!(view["headroom"]["allocations"], 0);
+            assert_eq!(view["headroom"]["off_device_transfer"], false);
+            assert_eq!(view["headroom"]["hardware_qualified"], false);
+            assert_eq!(view["headroom"]["resubmission"], "owning_agent");
+            view
+        }
+    }
+
+    #[test]
+    fn uos_c03_small_arm_declines_and_x86_reference_passes_preflight() {
+        let small = Device::new(ARM);
+        let view = small.preflight();
+        assert_eq!(view["ready"], false);
+        assert_eq!(
+            view["blocked"],
+            json!(["memory_insufficient", "disk_insufficient"])
+        );
+        assert_eq!(
+            view["headroom"]["memory"],
+            json!({"measured":512,"required":2048,"state":"insufficient"})
+        );
+        assert_eq!(view["headroom"]["runtime"]["status"], "unchecked");
+        assert_eq!(view["next"], "factory.onboard");
+        assert_eq!(PROBES.with(Cell::get), 0);
+
+        let large = Device::new(X86);
+        let view = large.preflight();
+        assert_eq!(view["ready"], true, "{view}");
+        assert_eq!(view["headroom"]["measured"]["arch"], "x86_64");
+        assert_eq!(view["headroom"]["measured"]["simulated"], true);
+        assert_eq!(view["headroom"]["runtime"]["status"], "connected");
+        assert_eq!(view["next"], "factory.submit");
+        let plain = large
+            .ask(json!({"verification":"check","version":"v1","isolation":"container"}))
+            .unwrap();
+        assert!(plain.get("headroom").is_none());
+    }
+
+    #[test]
+    fn uos_c03_missing_measurements_engine_and_authority_stay_blocked() {
+        let device = Device::new("");
+        let view = device.preflight();
+        assert_eq!(view["ready"], false);
+        for key in ["memory", "cpu", "disk"] {
+            assert!(view["headroom"][key]["measured"].is_null());
+            assert_eq!(view["headroom"][key]["state"], "unknown");
+        }
+        assert!(view["headroom"]["measured"]["arch"].is_null());
+
+        fs::write(crate::capacity::stub_path(&device.home), X86).unwrap();
+        let other = device.ask(json!({"verification":"check","version":"v1","isolation":"microvm","headroom":true})).unwrap();
+        assert_eq!(other["blocked"], json!(["missing_isolation"]));
+        assert_eq!(PROBES.with(Cell::get), 0);
+
+        let hidden = caller::with_caller(Some("stranger".into()), || {
+            device.ask(json!({"verification":"check","version":"v1","isolation":"container","headroom":true}))
+        });
+        assert_eq!(hidden.unwrap_err(), "verification_unavailable");
+
+        let runtime = device.home.root.join("factory/runtime.json");
+        fs::write(
+            &runtime,
+            json!({"gateway":"https://peer.example","image":"verifier"}).to_string(),
+        )
+        .unwrap();
+        let view = device.preflight();
+        assert_eq!(view["headroom"]["runtime"]["status"], "unavailable");
+        assert!(view["blocked"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("engine_unavailable")));
+        assert!(!view.to_string().contains("peer.example"));
+
+        let floor = device
+            .home
+            .root
+            .join("factory/verification-profiles/check.json");
+        let mut changed: Value = serde_json::from_slice(&fs::read(&floor).unwrap()).unwrap();
+        changed["spec_sha256"] = json!("0".repeat(64));
+        write_private(&floor, &changed.to_string()).unwrap();
+        assert_eq!(
+            device.preflight()["blocked"],
+            json!(["verification_profile_changed"])
+        );
+        fs::remove_file(floor).unwrap();
+        assert_eq!(
+            device.preflight()["blocked"],
+            json!(["verification_profile_missing"])
+        );
+    }
 }

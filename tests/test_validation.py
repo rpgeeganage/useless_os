@@ -83,3 +83,76 @@ class ValidationTracker(unittest.TestCase):
         self.assertTrue(repeated["passed"] and repeated["checks"][0]["scripted"])
         self.assertFalse(repeated["checks"][0]["independent"])
         self.assertEqual(len(repeated["checks"][0]["trial_ms"]), 3)
+
+
+class EdgeExercise(unittest.TestCase):
+    def setUp(self):
+        import importlib.util
+        import sys
+        import tempfile
+        from unittest.mock import patch
+        scripts = DOCS.parent / "scripts"
+        with patch.object(sys, "path", [str(scripts), *sys.path]):
+            spec = importlib.util.spec_from_file_location("runtime_conformance", scripts / "runtime_conformance.py")
+            self.edge = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(self.edge)
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+        self.record = self.edge.simulated_edge(self.root)
+
+    def check(self, record, device="simulated-arm"):
+        return self.edge.edge_validate(json.dumps(record), device, "a" * 64)
+
+    def test_uos_c04_simulated_arm_reboot_stays_simulated(self):
+        import subprocess
+        import sys
+        report = self.check(self.record)
+        self.assertTrue(report["consistent"])
+        self.assertEqual((report["source"], report["simulated"], report["qualification"]),
+                         ("simulated", True, "simulated"))
+        self.assertFalse(report["qualified"] or report["physical_support"])
+        capacity = report["record"]["capacity"]
+        self.assertIsNone(capacity["temperature_c"])
+        self.assertIsNone(capacity["power_w"])
+        self.assertEqual(report["record"]["restart"], {"before": "boot-1", "after": "boot-2"})
+        self.assertEqual(report["record"]["readback"]["resubmissions"], 0)
+        run = subprocess.run([sys.executable, "-B", str(DOCS.parent / "scripts/runtime_conformance.py"),
+                              "--edge", "--simulate"], capture_output=True, text=True, timeout=30)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertTrue(json.loads(run.stdout)["simulated"])
+        recorded = self.check({**self.record, "source": "recorded"})
+        self.assertEqual(recorded["qualification"], "independent_review_required")
+        self.assertFalse(recorded["qualified"])
+
+    def test_uos_c04_incomplete_or_mismatched_records_are_blocked(self):
+        import copy
+        self.assertIn("device_mismatch", self.check(self.record, "other-arm")["blocked"])
+        missing = self.check(self.edge.simulated_edge(self.root, drop_restart=True))
+        self.assertEqual(missing["blocked"], ["restart_missing"])
+        self.assertEqual(missing["qualification"], "blocked")
+        for section, field, value, reason in [
+            ("readback", "cleanup", None, "cleanup_missing"),
+            ("readback", "device", "other-arm", "readback_device_mismatch"),
+            ("readback", "digest", "c" * 64, "readback_mismatch"),
+            ("readback", "resubmissions", 1, "resubmitted"),
+            ("capacity", "memory_mib", None, "capacity_unmeasured"),
+            ("refusal", "allocations", 1, "refusal_missing"),
+            ("job", "verified", False, "verified_job_missing"),
+        ]:
+            record = copy.deepcopy(self.record)
+            record[section][field] = value
+            report = self.check(record)
+            self.assertIn(reason, report["blocked"])
+            self.assertEqual(report["qualification"], "blocked")
+        for raw in ("{", json.dumps({**self.record, "token": "PRIVATE"}),
+                    json.dumps({**self.record, "identity": {"device": "Bad Name"}})):
+            with self.assertRaisesRegex(ValueError, "invalid_edge_record"):
+                self.edge.edge_parse(raw)
+
+    def test_uos_c04_existing_conformance_modes_remain(self):
+        from types import SimpleNamespace
+        options = SimpleNamespace(binary=self.root / "useless", backend="docker", image="img", gateway=None,
+                                  suite="standard", verifier=self.root / "verify")
+        self.assertEqual([name for name, _ in self.edge.stages(options)],
+                         ["onboarding", "isolation", "failure-gate", "lifecycle", "repair-recovery-evidence"])

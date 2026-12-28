@@ -3,6 +3,7 @@
 All privileges in this script belong to the temporary fixture. Never pair a real client here.
 """
 import datetime
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -98,7 +99,189 @@ def stages(options):
         yield "five-builders", ["language_smoke", *common, "--evidence"]
 
 
+EDGE_ID = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}")
+EDGE_DIGEST = re.compile(r"[0-9a-f]{64}")
+EDGE_FIELDS = {
+    "identity": ("device", "arch", "runtime_sha256"),
+    "capacity": ("memory_mib", "cpus", "free_disk_mib", "temperature_c", "power_w"),
+    "refusal": ("reason", "allocations"),
+    "job": ("name", "digest", "verified", "boot"),
+    "restart": ("before", "after"),
+    "readback": ("device", "runtime_sha256", "name", "digest", "verified", "cleanup", "resubmissions"),
+}
+
+
+def edge_parse(raw):
+    """Accept only the closed edge record. Unrecorded fields become null."""
+    try:
+        record = json.loads(raw) if isinstance(raw, (bytes, str)) else raw
+    except (ValueError, RecursionError):
+        raise ValueError("invalid_edge_record") from None
+    allowed = {"schema", "source", *EDGE_FIELDS}
+    if not isinstance(record, dict) or set(record) - allowed or record.get("schema") != 1 \
+            or record.get("source") not in ("simulated", "recorded"):
+        raise ValueError("invalid_edge_record")
+    out = {"schema": 1, "source": record["source"]}
+    for section, fields in EDGE_FIELDS.items():
+        value = record.get(section)
+        if value is None:
+            out[section] = None
+            continue
+        if not isinstance(value, dict) or set(value) - set(fields):
+            raise ValueError("invalid_edge_record")
+        parsed = {}
+        for field in fields:
+            item = value.get(field)
+            if item is not None and not _edge_value(field, item):
+                raise ValueError("invalid_edge_record")
+            parsed[field] = item
+        out[section] = parsed
+    return out
+
+
+def _edge_value(field, item):
+    if field in ("runtime_sha256", "digest"):
+        return isinstance(item, str) and EDGE_DIGEST.fullmatch(item) is not None
+    if field == "verified":
+        return type(item) is bool
+    if field in ("memory_mib", "cpus", "free_disk_mib", "allocations", "resubmissions"):
+        return type(item) is int and 0 <= item <= 10 ** 12
+    if field in ("temperature_c", "power_w"):
+        return type(item) in (int, float) and -1000 <= item <= 100000
+    if field == "cleanup":
+        return item in ("clear", "pending", "unknown")
+    return isinstance(item, str) and EDGE_ID.fullmatch(item) is not None
+
+
+def edge_validate(raw, device, runtime_sha256):
+    record = edge_parse(raw)
+    blocked = []
+    identity = record["identity"] or {}
+    capacity = record["capacity"] or {}
+    refusal = record["refusal"] or {}
+    job = record["job"] or {}
+    restart = record["restart"] or {}
+    readback = record["readback"] or {}
+    if identity.get("device") != device or identity.get("runtime_sha256") != runtime_sha256:
+        blocked.append("device_mismatch")
+    if readback and (readback.get("device") != device or readback.get("runtime_sha256") != runtime_sha256):
+        blocked.append("readback_device_mismatch")
+    if identity.get("arch") is None or any(capacity.get(k) is None for k in ("memory_mib", "cpus", "free_disk_mib")):
+        blocked.append("capacity_unmeasured")
+    if refusal.get("reason") not in ("memory_insufficient", "disk_insufficient", "cpu_insufficient") \
+            or refusal.get("allocations") != 0:
+        blocked.append("refusal_missing")
+    if job.get("verified") is not True or not job.get("digest") or not job.get("name"):
+        blocked.append("verified_job_missing")
+    if not restart.get("before") or not restart.get("after") or restart["before"] == restart["after"] \
+            or job.get("boot") != restart.get("before"):
+        blocked.append("restart_missing")
+    if not readback or any(readback.get(k) != job.get(k) for k in ("name", "digest", "verified")):
+        blocked.append("readback_mismatch")
+    if readback.get("cleanup") != "clear":
+        blocked.append("cleanup_missing")
+    if readback.get("resubmissions") != 0:
+        blocked.append("resubmitted" if readback.get("resubmissions") else "resubmissions_unknown")
+    simulated = record["source"] == "simulated"
+    return {"mode": "edge", "source": record["source"], "simulated": simulated, "consistent": not blocked,
+            "blocked": blocked, "qualified": False, "physical_support": False,
+            "qualification": "blocked" if blocked else "simulated" if simulated else "independent_review_required",
+            "record": record}
+
+
+class SimulatedEdge:
+    """Keep durable state in a temporary folder while dropping in-memory sessions."""
+
+    def __init__(self, root, attach=False):
+        self.path = Path(root) / "edge.json"
+        self.device, self.runtime = "simulated-arm", "a" * 64
+        self.capacity = {"memory_mib": 1024, "cpus": 4, "free_disk_mib": 4096}
+        if not attach:
+            self.path.write_text(json.dumps({"boot": 1, "jobs": {}, "submissions": 0}))
+
+    def load(self):
+        return json.loads(self.path.read_text())
+
+    def save(self, state):
+        self.path.write_text(json.dumps(state))
+
+    def submit(self, name, memory_mib):
+        state = self.load()
+        if memory_mib > self.capacity["memory_mib"]:
+            return {"reason": "memory_insufficient", "allocations": len(state["jobs"])}
+        job = {"name": name, "digest": hashlib.sha256(name.encode()).hexdigest(), "verified": True, "cleanup": "pending",
+               "boot": f"boot-{state['boot']}"}
+        state["jobs"][name] = job
+        state["submissions"] += 1
+        self.save(state)
+        return dict(job)
+
+    def reboot(self):
+        state = self.load()
+        before = f"boot-{state['boot']}"
+        state["boot"] += 1
+        for job in state["jobs"].values():
+            job["cleanup"] = "clear"
+        self.save(state)
+        return {"before": before, "after": f"boot-{state['boot']}"}
+
+    def read(self, name):
+        return self.load()["jobs"][name]
+
+
+def simulated_edge(root, drop_restart=False):
+    edge = SimulatedEdge(root)
+    refusal = edge.submit("oversized", 4096)
+    observed = edge.submit("edge-check", 512)
+    job = {k: observed[k] for k in EDGE_FIELDS["job"]}
+    submissions = edge.load()["submissions"]
+    restart = edge.reboot()
+    if drop_restart:
+        restart = None
+    del edge
+    edge = SimulatedEdge(root, attach=True)
+    record = {"schema": 1, "source": "simulated",
+              "identity": {"device": edge.device, "arch": "aarch64", "runtime_sha256": edge.runtime},
+              "capacity": dict(edge.capacity), "refusal": refusal, "job": job, "restart": restart}
+    again = edge.read("edge-check")
+    record["readback"] = {"device": edge.device, "runtime_sha256": edge.runtime,
+                          **{k: again[k] for k in ("name", "digest", "verified", "cleanup")},
+                          "resubmissions": edge.load()["submissions"] - submissions}
+    return record
+
+
+def edge_main(argv):
+    import argparse
+    parser = argparse.ArgumentParser(prog="runtime_conformance.py --edge",
+                                     description="Exercise or check one edge recovery record offline.")
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--simulate", action="store_true")
+    mode.add_argument("--record", type=Path)
+    parser.add_argument("--device")
+    parser.add_argument("--runtime-sha256")
+    options = parser.parse_args(argv)
+    try:
+        if options.simulate:
+            with tempfile.TemporaryDirectory(prefix="factory-edge-") as tmp:
+                report = edge_validate(simulated_edge(tmp), "simulated-arm", "a" * 64)
+        else:
+            if not options.device or not options.runtime_sha256:
+                parser.error("--record requires --device and --runtime-sha256")
+            with options.record.open("rb") as handle:
+                raw = handle.read(65537)
+            if len(raw) > 65536:
+                raise ValueError("invalid_edge_record")
+            report = edge_validate(raw, options.device, options.runtime_sha256)
+    except (OSError, ValueError):
+        report = {"mode": "edge", "consistent": False, "qualified": False, "blocked": ["invalid_edge_record"],
+                  "next": "Correct the edge record format and rerun with the independently pinned identity."}
+    print(json.dumps(report))
+    return 0 if report["consistent"] else 1
+
+
 def main():
+    if sys.argv[1:2] == ["--edge"]:
+        return edge_main(sys.argv[2:])
     parser = arguments()
     parser.description = __doc__
     parser.add_argument("--trials", type=int, choices=range(1, 21), default=1, help="fresh scripted enrollments")

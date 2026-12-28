@@ -1143,6 +1143,16 @@ fn check_route(
     Ok(image)
 }
 
+/// Configured engine and per-sandbox resources. Never includes gateway or credentials.
+pub(super) fn engine_summary(home: &Home) -> Result<Value, String> {
+    let cfg = config(home)?;
+    Ok(
+        json!({"backend":cfg.backend,"runtime_sha256":cfg.fingerprint()?,
+        "cli_present":cfg.backend.cli().is_ok(),"cpus":cfg.resources.cpus,
+        "memory_mib":cfg.resources.memory_mib,"workspace_mib":cfg.resources.workspace_mib}),
+    )
+}
+
 pub(super) fn profile(home: &Home) -> Result<(Backend, String), String> {
     let cfg = config(home)?;
     Ok((cfg.backend, cfg.fingerprint()?))
