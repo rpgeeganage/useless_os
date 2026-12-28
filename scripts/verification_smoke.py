@@ -11,6 +11,7 @@ from pathlib import Path
 import shutil
 import signal
 import socket
+import stat
 import subprocess
 import tarfile
 import tempfile
@@ -254,6 +255,17 @@ def run(cmd, **kwargs):
     return subprocess.check_output(cmd, cwd=ROOT, text=True, **kwargs)
 
 
+def ensure_fixture_docker() -> None:
+    if shutil.which("docker"):
+        return
+    folder = Path(tempfile.mkdtemp(prefix="uos-v16-docker-"))
+    wrapper = folder / "docker"
+    script = ROOT / "scripts/fixture_docker.py"
+    wrapper.write_text(f"#!/bin/sh\nexec /usr/bin/python3 '{script}' \"$@\"\n")
+    wrapper.chmod(wrapper.stat().st_mode | stat.S_IEXEC)
+    os.environ["PATH"] = str(folder) + os.pathsep + os.environ.get("PATH", "")
+
+
 def stop_owner(home: Path) -> None:
     pid_path = home / "owner.pid"
     if not pid_path.is_file():
@@ -362,6 +374,7 @@ def exercise(mode: str) -> dict:
         run([str(bin_path), "--home", str(home), "--trusted", str(trusted), "init"])
         run([str(bin_path), "--home", str(home), "--trusted", str(trusted), "boot"])
         if mode == "fixture":
+            ensure_fixture_docker()
             engine = Engine(Path(f"/tmp/uos-v16-{os.getpid()}.sock"))
             gateway = str(engine.sock)
         else:

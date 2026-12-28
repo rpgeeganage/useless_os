@@ -3216,7 +3216,45 @@ while True:
         }
     }
 
+    fn ensure_fixture_docker() {
+        static READY: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+        READY.get_or_init(|| {
+            let found = std::env::var_os("PATH").is_some_and(|paths| {
+                std::env::split_paths(&paths).any(|dir| dir.join("docker").is_file())
+            });
+            if found {
+                return;
+            }
+            let dir = std::env::temp_dir().join(format!("uos-v13-docker-{}", std::process::id()));
+            fs::create_dir_all(&dir).unwrap();
+            let script =
+                PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("scripts/fixture_docker.py");
+            let wrapper = dir.join("docker");
+            fs::write(
+                &wrapper,
+                format!(
+                    "#!/bin/sh\nexec /usr/bin/python3 '{}' \"$@\"\n",
+                    script.display()
+                ),
+            )
+            .unwrap();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o700)).unwrap();
+            }
+            let mut path = dir.into_os_string();
+            path.push(":");
+            if let Some(current) = std::env::var_os("PATH") {
+                path.push(current);
+            }
+            // The fixture CLI is process-local and only installed when docker is absent.
+            unsafe { std::env::set_var("PATH", path) };
+        });
+    }
+
     fn start_engine(mode: &str, cancel: Option<&Path>) -> EngineGuard {
+        ensure_fixture_docker();
         static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let sock = PathBuf::from(format!(
