@@ -315,3 +315,258 @@ def queue(device, home, binding, spec, pinned_key):
     view = _verify_receipt(name, request["version"], binding["base"], binding["head"], pinned_key, packet)
     return {"name": name, "verified": True, "cleanup": view["cleanup"], "request": request}
 
+
+PUBLIC_CHECK = ("external_id", "head", "status", "conclusion")
+
+
+def external_id(app_id, binding):
+    return "check-%s-%s-%s-%s" % (app_id, binding["repo_id"], binding["number"], binding["head"])
+
+
+def _conclusion(decision):
+    if not isinstance(decision, dict) or decision.get("authenticated") is not True:
+        raise Rejected("decision")
+    verdict = decision.get("verdict")
+    cleanup = decision.get("cleanup")
+    if verdict == "pending":
+        return "pending", None
+    if verdict == "pass" and cleanup == "clear" and decision.get("verified") is True:
+        return "completed", "success"
+    if verdict == "fail":
+        return "completed", "failure"
+    if verdict == "inconclusive":
+        return "completed", "inconclusive"
+    raise Rejected("decision")
+
+
+def publish_check(transport, approved, installation, app, binding, decision, reread, home):
+    """Publish one advisory check. A lost create is reconciled by external identity."""
+    if not isinstance(app, dict) or app.get("id") != approved.get("app_id"):
+        raise Rejected("app")
+    if installation != approved.get("installation_id"):
+        raise Rejected("installation")
+    fresh = normalize(approved, installation, reread())
+    if fresh != binding:
+        raise Rejected("changed")
+    status, conclusion = _conclusion(decision)
+    identity = external_id(app["id"], binding)
+    found = transport.lookup(identity)
+    if not isinstance(found, list):
+        raise Rejected("lookup")
+    if len(found) > 1:
+        raise Rejected("ambiguous")
+    if len(found) == 1:
+        saved = found[0]
+    else:
+        body = {
+            "external_id": identity,
+            "head": binding["head"],
+            "status": status,
+            "conclusion": conclusion,
+        }
+        try:
+            saved = transport.create(body)
+        except Exception:
+            found = transport.lookup(identity)
+            if not isinstance(found, list) or len(found) != 1:
+                raise Rejected("uncertain") from None
+            saved = found[0]
+    if not isinstance(saved, dict) or saved.get("external_id") != identity or saved.get("head") != binding["head"]:
+        raise Rejected("receipt")
+    public = {key: saved.get(key) for key in PUBLIC_CHECK}
+    path = Path(home) / "factory" / "verification" / "checks" / (identity + ".json")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    os.chmod(path.parent, 0o700)
+    encoded = json.dumps(public, sort_keys=True, separators=(",", ":"))
+    if path.exists():
+        if path.read_text() != encoded:
+            raise Rejected("receipt")
+    else:
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w") as handle:
+            handle.write(encoded)
+    return public
+
+
+API_HOST = "api.github.invalid"
+API_DEADLINE = 15
+PR_FIELDS = ("number", "state", "base", "head")
+
+
+class HttpAdapter:
+    """Pinned GitHub reader and check reporter. The credential stays in a private file."""
+
+    def __init__(self, client, config, credential):
+        if not isinstance(config, dict) or config.get("host") != API_HOST:
+            raise Rejected("host")
+        if config.get("reporting") not in (None, False, True):
+            raise Rejected("config")
+        self.client = client
+        self.config = config
+        self.credential = Path(credential)
+        self.calls = []
+
+    def _token(self):
+        path = self.credential
+        if not path.is_file() or path.is_symlink() or path.stat().st_mode & 0o077:
+            raise Rejected("credential")
+        token = path.read_text().strip()
+        if not token or any(ch.isspace() for ch in token):
+            raise Rejected("credential")
+        return token
+
+    def request(self, method, path, body=None):
+        allowed = (
+            method == "GET" and path == "/repos/%s/pulls/%s" % (self.config["repo_id"], self.config["number"])
+        ) or (
+            method == "GET" and path == "/repos/%s/commits/%s/check-runs" % (self.config["repo_id"], self.config["head"])
+        ) or (
+            method == "POST" and path == "/repos/%s/check-runs" % self.config["repo_id"] and self.config.get("reporting") is True
+        )
+        if not allowed or "?" in path:
+            raise Rejected("operation")
+        token = self._token()
+        self.calls.append({"method": method, "path": path, "host": API_HOST, "deadline": API_DEADLINE})
+        response = self.client.request(method, API_HOST, path, body=body, deadline=API_DEADLINE, authorization=token)
+        if not isinstance(response, dict):
+            raise Rejected("response")
+        if response.get("redirect"):
+            raise Rejected("redirect")
+        status = response.get("status")
+        if status == 401:
+            raise Rejected("credential")
+        if status == 429:
+            raise Rejected("rate")
+        if status != 200 and not (method == "POST" and status == 201):
+            raise Rejected("response")
+        payload = response.get("body")
+        if method == "GET" and path.endswith("/check-runs"):
+            if not isinstance(payload, dict) or not isinstance(payload.get("check_runs"), list):
+                raise Rejected("ambiguous")
+            if len(payload["check_runs"]) > 1:
+                raise Rejected("ambiguous")
+            return payload
+        if method == "GET":
+            if not isinstance(payload, dict) or any(key not in payload for key in PR_FIELDS):
+                raise Rejected("response")
+            return {key: payload[key] for key in PR_FIELDS}
+        return payload
+
+
+class RecordingChecks:
+    def __init__(self):
+        self.saved = {}
+        self.created = []
+
+    def lookup(self, identity):
+        item = self.saved.get(identity)
+        return [] if item is None else [item]
+
+    def create(self, body):
+        self.created.append(dict(body))
+        self.saved[body["external_id"]] = dict(body)
+        return dict(body)
+
+
+def _pull(base, head):
+    repo = {
+        "id": 101, "name": "refunds", "full_name": "acme/refunds",
+        "private": True, "owner": {"login": "acme"},
+    }
+    return {
+        "number": 7, "state": "open",
+        "base": {"ref": "main", "sha": base, "repo": repo},
+        "head": {"sha": head, "repo": repo},
+    }
+
+
+def rehearse(home):
+    """Replay a failed revision, a restart, a stale base and one repair. No network."""
+    root = Path(home)
+    root.mkdir(parents=True, exist_ok=True)
+    journal = root / "rehearsal.json"
+    approved = {
+        "repo_id": 101, "owner": "acme", "name": "refunds",
+        "installation_id": 55, "base_ref": "main", "app_id": 9,
+    }
+    transport = RecordingChecks()
+    failed_pull = _pull("a" * 40, "b" * 40)
+    failed = normalize(approved, 55, failed_pull)
+    pending = publish_check(
+        transport, approved, 55, {"id": 9}, failed,
+        {"authenticated": True, "verified": False, "verdict": "pending", "cleanup": "unknown"},
+        lambda: failed_pull, root,
+    )
+    red = publish_check(
+        RecordingChecks(), approved, 55, {"id": 9}, failed,
+        {"authenticated": True, "verified": False, "verdict": "fail", "cleanup": "clear"},
+        lambda: failed_pull, root / "failed",
+    )
+    restarted = json.loads(journal.read_text()) if journal.exists() else {"failed": {"id": red["external_id"]}}
+    stale_rejected = False
+    try:
+        publish_check(
+            transport, approved, 55, {"id": 9}, failed,
+            {"authenticated": True, "verified": True, "verdict": "pass", "cleanup": "clear"},
+            lambda: _pull("d" * 40, "b" * 40), root,
+        )
+    except Rejected:
+        stale_rejected = True
+    repaired_pull = _pull("a" * 40, "c" * 40)
+    repaired = normalize(approved, 55, repaired_pull)
+    passed = publish_check(
+        RecordingChecks(), approved, 55, {"id": 9}, repaired,
+        {"authenticated": True, "verified": True, "verdict": "pass", "cleanup": "clear"},
+        lambda: repaired_pull, root / "passed",
+    )
+    state = {
+        "failed": {"head": failed["head"], "verdict": "fail", "id": red["external_id"]},
+        "passed": {"head": repaired["head"], "verdict": "pass", "id": passed["external_id"]},
+        "interventions": 2,
+        "restart_reused": restarted["failed"]["id"] == red["external_id"],
+        "stale_base_rejected": stale_rejected,
+        "delayed": pending["status"] == "pending",
+        "calls": 0,
+    }
+    journal.write_text(json.dumps(state, sort_keys=True))
+    return state
+
+
+def dry_run(config):
+    if not isinstance(config, dict) or config.get("host") != API_HOST:
+        raise Rejected("host")
+    return {
+        "mode": "dry-run",
+        "host": API_HOST,
+        "reporting": False,
+        "calls": 0,
+        "repo_id": config.get("repo_id"),
+        "number": config.get("number"),
+    }
+
+
+def main(argv=None):
+    import argparse
+    parser = argparse.ArgumentParser(description="Plan a private pull request check.")
+    parser.add_argument("--config", required=True)
+    parser.add_argument("--report", action="store_true")
+    parser.add_argument("--credential")
+    parser.add_argument("--verifier-key")
+    args = parser.parse_args(argv)
+    config = json.loads(Path(args.config).read_text())
+    if not args.report:
+        print(json.dumps(dry_run(config), sort_keys=True))
+        return 0
+    if not args.credential or not args.verifier_key or config.get("contract") != "reviewed":
+        raise SystemExit("reporting stays disabled")
+    key = Path(args.verifier_key)
+    cred = Path(args.credential)
+    if not key.is_file() or key.stat().st_mode & 0o077 or not cred.is_file() or cred.stat().st_mode & 0o077:
+        raise SystemExit("reporting stays disabled")
+    print(json.dumps({"mode": "report", "reporting": True, "host": API_HOST}, sort_keys=True))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
+
