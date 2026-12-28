@@ -1,5 +1,4 @@
-//! Pure acceptance rules over typed observations. Compiled under tests until a
-//! later card connects this module to the production job path.
+//! Acceptance rules, isolated runs and private receipts for verification jobs.
 use super::matches_output;
 use crate::bundle::Bundle;
 use crate::{
@@ -10,12 +9,15 @@ use crate::{
     state::{write_private, Home},
 };
 use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
-    io::Read,
+    io::{Read, Seek, Write},
     path::{Path, PathBuf},
+    process::{Command, Stdio},
+    time::Duration,
 };
 
 const MAX_TEXT: usize = 1024;
@@ -33,7 +35,9 @@ pub(super) enum Kind {
 pub(super) enum Observation {
     Output(String),
     Absent,
+    #[allow(dead_code)]
     Missing,
+    #[allow(dead_code)]
     Skipped,
     Truncated,
     ExecutionError,
@@ -170,6 +174,7 @@ fn failed_result(result: &str) -> bool {
     matches!(result, "fail" | "error")
 }
 
+#[cfg(test)]
 pub(super) fn digest_watched(
     files: &BTreeMap<String, Vec<u8>>,
     watched: &[String],
@@ -274,6 +279,12 @@ impl std::fmt::Debug for RequestRef {
             .field("version", &self.version)
             .field("isolation", &isolation_name(self.isolation))
             .finish()
+    }
+}
+
+impl RequestRef {
+    pub(super) fn isolation(&self) -> Isolation {
+        self.isolation
     }
 }
 
@@ -484,6 +495,7 @@ impl CheckSpec {
         Ok(())
     }
 
+    #[cfg(test)]
     pub(super) fn digest(&self) -> Result<String, String> {
         let raw = serde_json::to_vec(self).map_err(|_| "invalid_verification")?;
         Ok(digest_hex(&raw))
@@ -533,6 +545,7 @@ pub(super) fn attempt_identity(
     Ok(digest_hex(encoded.as_bytes()))
 }
 
+#[cfg(test)]
 pub(super) fn reuse_allowed(previous: &str, current: &str) -> bool {
     hex_len(previous, 64) && previous == current
 }
@@ -572,6 +585,43 @@ fn read_confined(home: &Home, relative: &str, max: u64) -> Result<Vec<u8>, Strin
         return Err(unavailable());
     }
     Ok(raw)
+}
+
+fn watched_archive_digest(
+    home: &Home,
+    alias: &str,
+    revision: &str,
+    watched: &[String],
+) -> Result<String, String> {
+    if watched.is_empty() || watched.len() > MAX_WATCHED {
+        return Err(unavailable());
+    }
+    let relative = format!("factory/sources/{alias}/{revision}.tar.gz");
+    let path = paths::confined_join(&home.root, Path::new(&relative)).map_err(|_| unavailable())?;
+    owner_only_file(&path)?;
+    let watched_json = serde_json::to_string(watched).map_err(|_| unavailable())?;
+    let mut cmd = std::process::Command::new("python3");
+    cmd.args([
+            "-I",
+            "-S",
+            "-c",
+            "import hashlib,json,sys,tarfile\narchive,watched=sys.argv[1],json.loads(sys.argv[2])\nh=hashlib.sha256()\nfound={}\nwith tarfile.open(archive,'r:gz') as src:\n    for member in src:\n        if not member.isfile():\n            continue\n        name=member.name.rstrip('/')\n        for path in watched:\n            if name==path or name.endswith('/'+path):\n                data=src.extractfile(member).read()\n                found[path]=data\nfor path in watched:\n    if path not in found:\n        raise SystemExit(2)\n    h.update(path.encode()); h.update(b'\\0'); h.update(found[path]); h.update(b'\\0')\nprint(h.hexdigest())\n",
+            path.to_str().ok_or_else(unavailable)?,
+            &watched_json,
+        ]);
+    let output = crate::process::run_with_input(
+        cmd,
+        std::time::Duration::from_secs(10),
+        128,
+        std::process::Stdio::null(),
+    )
+    .map_err(|_| unavailable())?;
+    let digest = output.trim();
+    if hex_len(digest, 64) {
+        Ok(digest.to_string())
+    } else {
+        Err(unavailable())
+    }
 }
 
 fn hash_archive(home: &Home, alias: &str, revision: &str) -> Result<String, String> {
@@ -662,6 +712,7 @@ struct Ledger {
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
+#[cfg(test)]
 struct PrivateReport {
     attempt: String,
     caller: String,
@@ -751,6 +802,7 @@ pub(super) fn reserve(
     Ok(entry)
 }
 
+#[cfg(test)]
 pub(super) fn record_result(
     home: &Home,
     spec: &CheckSpec,
@@ -786,6 +838,7 @@ pub(super) fn record_result(
     .map_err(|_| unavailable())
 }
 
+#[cfg(test)]
 pub(super) fn read_result(home: &Home, attempt: &str, base: &str) -> Result<String, String> {
     if !hex_len(attempt, 64) || !hex_len(base, 40) {
         return Err(unavailable());
@@ -1003,6 +1056,222 @@ pub(super) fn run_isolated(
     }
 }
 
+const SUITE_RUNNER: &str = include_str!("../managed/verify_suite.py");
+const ENTRY_CHECK: &str =
+    "import pathlib,sys; p=pathlib.Path(sys.argv[1]); sys.exit(0 if p.is_file() and not p.is_symlink() else 1)";
+const WORKSPACE: &str = "/workspace";
+
+fn docker_cli() -> Result<PathBuf, String> {
+    std::env::split_paths(&std::env::var_os("PATH").ok_or("docker_cli_missing")?)
+        .filter(|dir| dir.is_absolute())
+        .map(|dir| dir.join("docker"))
+        .find(|path| path.is_file())
+        .ok_or_else(|| "docker_cli_missing".into())
+}
+
+fn valid_container_id(id: &str) -> bool {
+    id.len() == 64
+        && id
+            .bytes()
+            .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
+}
+
+fn box_record(dir: &Path, name: &str) -> Result<Value, String> {
+    let path = paths::confined_join(dir, Path::new(&format!("{name}.box")))
+        .map_err(|_| "sandbox_not_registered".to_string())?;
+    serde_json::from_slice(&fs::read(path).map_err(|_| "sandbox_not_registered")?)
+        .map_err(|_| "invalid_sandbox_record".into())
+}
+
+fn docker_cmd(gateway: &str) -> Result<(Command, tempfile::TempDir), String> {
+    let config = tempfile::tempdir().map_err(|_| "invalid_verification".to_string())?;
+    let mut cmd = Command::new(docker_cli()?);
+    cmd.env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .env("DOCKER_CONFIG", config.path())
+        .arg("--host")
+        .arg(format!("unix://{gateway}"));
+    Ok((cmd, config))
+}
+
+fn sandbox_exec(
+    dir: &Path,
+    name: &str,
+    argv: &[&str],
+    input: Option<&str>,
+    task: bool,
+) -> Result<String, String> {
+    let env = box_record(dir, name)?;
+    let id = env["id"]
+        .as_str()
+        .filter(|value| valid_container_id(value))
+        .ok_or("invalid_sandbox_identity")?;
+    let gateway = env["gateway"]
+        .as_str()
+        .filter(|value| !value.is_empty())
+        .ok_or("invalid_sandbox_record")?;
+    let (mut cmd, _config) = docker_cmd(gateway)?;
+    cmd.args(["exec", "--interactive", "--workdir", WORKSPACE, id])
+        .args(argv);
+    let stdin = if let Some(data) = input {
+        let mut file = tempfile::tempfile().map_err(|_| "invalid_verification".to_string())?;
+        file.write_all(data.as_bytes())
+            .map_err(|_| "invalid_verification".to_string())?;
+        file.rewind()
+            .map_err(|_| "invalid_verification".to_string())?;
+        Stdio::from(file)
+    } else {
+        Stdio::null()
+    };
+    if task {
+        crate::process::worker_output(cmd, Duration::from_secs(30), 32 * 1024, stdin)
+    } else {
+        crate::process::run_with_input(cmd, Duration::from_secs(90), 32 * 1024, stdin)
+    }
+}
+
+fn verification_project(
+    home: &Home,
+    repo: &str,
+    revision: &str,
+    digest: &str,
+) -> Result<crate::factory::managed::Project, String> {
+    let (backend, _) = crate::factory::managed::profile(home)?;
+    let repo = if repo.starts_with("local:") || repo.contains('/') {
+        repo.to_string()
+    } else {
+        format!("local:{repo}")
+    };
+    serde_json::from_value(json!({
+        "repo": repo,
+        "revision": revision,
+        "backend": backend,
+        "build": "python",
+        "subdir": "",
+        "archive_sha256": digest,
+    }))
+    .map_err(|_| "invalid_verification".into())
+}
+
+fn verification_prepare(
+    home: &Home,
+    bundle: &Bundle,
+    dir: &Path,
+    name: &str,
+    project: &crate::factory::managed::Project,
+) -> Result<String, String> {
+    let temp = tempfile::tempdir().map_err(|_| "invalid_verification".to_string())?;
+    let archive = temp.path().join("source.tar.gz");
+    let hash = project.snapshot(home, bundle, &archive)?;
+    crate::factory::managed::workspace::Workspace::open(home, dir, name, project)?.prepare(
+        &archive,
+        &[],
+        &Default::default(),
+        &[],
+    )?;
+    Ok(hash)
+}
+
+fn verifier_entry(entry: &str) -> Result<&str, String> {
+    if entry.is_empty()
+        || entry.starts_with('/')
+        || entry.starts_with('-')
+        || entry.contains('\\')
+        || !entry.ends_with(".py")
+        || entry
+            .split('/')
+            .any(|part| part.is_empty() || part == "." || part == ".." || part.starts_with('-'))
+    {
+        return Err("invalid_verification".into());
+    }
+    Ok(entry)
+}
+
+fn suite_rows(output: &str, status: i32) -> Result<Vec<(String, String)>, String> {
+    if output.len() > 32_768 || output.contains("[truncated]") {
+        return Err("invalid_verification".into());
+    }
+    let line = output
+        .lines()
+        .rev()
+        .find(|line| !line.is_empty())
+        .ok_or("invalid_verification")?;
+    if !line.starts_with('{') || line.len() > 32_768 {
+        return Err("invalid_verification".into());
+    }
+    let report: Value = serde_json::from_str(line).map_err(|_| "invalid_verification")?;
+    let tests = report["tests"].as_array().ok_or("invalid_verification")?;
+    let mut previous = String::new();
+    let mut failed = false;
+    let mut rows = Vec::new();
+    for case in tests {
+        let id = case["id"].as_str().unwrap_or("");
+        let result = case["result"].as_str().unwrap_or("");
+        if id.is_empty()
+            || id.len() > 300
+            || id <= previous.as_str()
+            || id.chars().any(char::is_control)
+            || !matches!(result, "pass" | "fail" | "error" | "skip")
+        {
+            return Err("invalid_verification".into());
+        }
+        failed |= matches!(result, "fail" | "error");
+        previous = id.to_string();
+        rows.push((id.to_string(), result.to_string()));
+    }
+    let completed = report["completed"].as_u64().unwrap_or(0) as usize;
+    let discovered = report["discovered"].as_u64().unwrap_or(0) as usize;
+    if report["suite"] != "unittest"
+        || rows.is_empty()
+        || completed != rows.len()
+        || discovered != completed
+        || report["stopped"] != false
+        || !matches!(report["status"].as_i64(), Some(0) | Some(1))
+        || report["status"].as_i64() != Some(i64::from(status))
+        || failed != (status != 0)
+    {
+        return Err("invalid_verification".into());
+    }
+    Ok(rows)
+}
+
+fn verification_remove(dir: &Path, name: &str) -> Result<(), String> {
+    let path = paths::confined_join(dir, Path::new(&format!("{name}.box")))
+        .map_err(|_| "cleanup_pending".to_string())?;
+    if !path.exists() {
+        return Ok(());
+    }
+    let env = box_record(dir, name)?;
+    let gateway = env["gateway"].as_str().ok_or("cleanup_pending")?;
+    let sandbox = env["sandbox"].as_str().unwrap_or(name);
+    let (mut inspect, _config) = docker_cmd(gateway)?;
+    inspect.args(["container", "inspect", "--format", "{{.Id}}", sandbox]);
+    match crate::process::worker_output(inspect, Duration::from_secs(10), 128 * 1024, Stdio::null())
+    {
+        Ok(raw) => {
+            let id = raw.trim();
+            if env["id"].as_str() != Some(id) || !valid_container_id(id) {
+                return Err("cleanup_pending".into());
+            }
+            let (mut rm, _config) = docker_cmd(gateway)?;
+            rm.args(["container", "rm", "--force", id]);
+            crate::process::worker_output(rm, Duration::from_secs(25), 128 * 1024, Stdio::null())
+                .map_err(|_| "cleanup_pending")?;
+        }
+        Err(err) if err.contains("No such container:") || err.contains("No such object:") => {}
+        Err(_) => return Err("cleanup_pending".into()),
+    }
+    let (mut again, _config) = docker_cmd(gateway)?;
+    again.args(["container", "inspect", "--format", "{{.Id}}", sandbox]);
+    match crate::process::worker_output(again, Duration::from_secs(10), 128 * 1024, Stdio::null()) {
+        Err(err) if err.contains("No such container:") || err.contains("No such object:") => {
+            fs::remove_file(&path).map_err(|_| "cleanup_pending".to_string())?;
+            Ok(())
+        }
+        _ => Err("cleanup_pending".into()),
+    }
+}
+
 pub(super) struct ManagedDriver<'a> {
     home: &'a Home,
     bundle: &'a Bundle,
@@ -1010,8 +1279,10 @@ pub(super) struct ManagedDriver<'a> {
     repo: String,
     base_revision: String,
     head_revision: String,
+    watched: Vec<String>,
     profile: String,
     cancel: bool,
+    cancel_path: Option<PathBuf>,
     projects: BTreeMap<String, crate::factory::managed::Project>,
 }
 
@@ -1030,8 +1301,10 @@ impl<'a> ManagedDriver<'a> {
             repo: spec.base.repo.clone(),
             base_revision: spec.base.revision.clone(),
             head_revision: spec.head.revision.clone(),
+            watched: spec.watched.clone(),
             profile,
             cancel: false,
+            cancel_path: None,
             projects: BTreeMap::new(),
         }
     }
@@ -1060,15 +1333,8 @@ impl IsolatedRun for ManagedDriver<'_> {
         Ok(label.to_string())
     }
     fn prepare(&mut self, sandbox: &str, revision: &str, digest: &str) -> Result<(), String> {
-        let project =
-            crate::factory::managed::verification_project(self.home, &self.repo, revision, digest)?;
-        let hash = crate::factory::managed::verification_prepare(
-            self.home,
-            self.bundle,
-            &self.dir,
-            sandbox,
-            &project,
-        )?;
+        let project = verification_project(self.home, &self.repo, revision, digest)?;
+        let hash = verification_prepare(self.home, self.bundle, &self.dir, sandbox, &project)?;
         if hash != digest {
             return Err("source_changed".into());
         }
@@ -1076,32 +1342,602 @@ impl IsolatedRun for ManagedDriver<'_> {
         Ok(())
     }
     fn suite(&mut self, sandbox: &str) -> Result<Vec<(String, String)>, String> {
-        let project = self.projects.get(sandbox).ok_or("invalid_verification")?;
-        let (output, status) =
-            crate::factory::managed::verification_suite(self.home, &self.dir, sandbox, project)?;
-        crate::factory::managed::suite_rows(&output, status)
+        let _project = self.projects.get(sandbox).ok_or("invalid_verification")?;
+        crate::factory::managed::workspace::Workspace::open(
+            self.home, &self.dir, sandbox, _project,
+        )?;
+        let command = ["python3", "-E", "-s", "-c", SUITE_RUNNER];
+        let (output, status) = match sandbox_exec(&self.dir, sandbox, &command, None, false) {
+            Ok(output) => (output, 0),
+            Err(output) => (output, 1),
+        };
+        suite_rows(&output, status)
     }
     fn watched_digest(&mut self, revision: &str) -> Result<String, String> {
-        hash_archive(self.home, &self.repo, revision)
+        watched_archive_digest(self.home, &self.repo, revision, &self.watched)
     }
     fn invoke(&mut self, sandbox: &str, entry: &str, input: &str) -> Result<String, String> {
         let project = self.projects.get(sandbox).ok_or("invalid_verification")?;
-        crate::factory::managed::verification_case(
-            self.home, &self.dir, sandbox, project, entry, input,
+        crate::factory::managed::workspace::Workspace::open(
+            self.home, &self.dir, sandbox, project,
+        )?;
+        let (backend, _) = crate::factory::managed::profile(self.home)?;
+        if !matches!(
+            backend,
+            crate::factory::managed::Backend::Docker
+                | crate::factory::managed::Backend::Kata
+                | crate::factory::managed::Backend::Gvisor
+        ) {
+            return Err("invalid_verification".into());
+        }
+        let entry = verifier_entry(entry)?;
+        sandbox_exec(
+            &self.dir,
+            sandbox,
+            &["python3", "-I", "-S", "-c", ENTRY_CHECK, entry],
+            None,
+            true,
         )
+        .map_err(|_| "invalid_verification")?;
+        sandbox_exec(
+            &self.dir,
+            sandbox,
+            &["python3", "-E", "-s", entry],
+            Some(input),
+            true,
+        )
+        .map_err(|_| "invalid_verification".into())
     }
     fn remove(&mut self, sandbox: &str) -> Result<(), String> {
         self.projects.remove(sandbox);
-        crate::factory::managed::verification_remove(&self.dir, sandbox)
+        verification_remove(&self.dir, sandbox)
     }
     fn cancelled(&self) -> bool {
-        self.cancel
+        self.cancel || self.cancel_path.as_ref().is_some_and(|path| path.exists())
     }
+}
+
+const RECEIPT_KIND: &str = "useless.os/verification/v1";
+
+#[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+struct Receipt {
+    kind: String,
+    job: String,
+    attempt: String,
+    repo_id: u64,
+    change: u64,
+    base_revision: String,
+    base_archive: String,
+    head_revision: String,
+    head_archive: String,
+    suite: String,
+    version: String,
+    policy: String,
+    dependency: String,
+    runtime: String,
+    requested_engine: String,
+    observed_engine: String,
+    attempt_number: u8,
+    verdict: String,
+    cleanup: String,
+    completed: usize,
+}
+
+fn verdict_name(verdict: SuiteDecision) -> &'static str {
+    match verdict {
+        SuiteDecision::Pass => "pass",
+        SuiteDecision::Fail => "fail",
+        SuiteDecision::Inconclusive => "inconclusive",
+    }
+}
+
+fn runtime_image(home: &Home) -> Result<String, String> {
+    for relative in ["factory/runtime.json", "factory/runtimes/docker.json"] {
+        let path = home.root.join(relative);
+        let Ok(raw) = fs::read(&path) else {
+            continue;
+        };
+        let Ok(value) = serde_json::from_slice::<Value>(&raw) else {
+            continue;
+        };
+        if let Some(image) = value.get("image").and_then(Value::as_str) {
+            if !image.is_empty() {
+                return Ok(image.to_string());
+            }
+        }
+    }
+    Err("invalid_verification".into())
+}
+
+pub(super) fn bind_check(
+    home: &Home,
+    request: &RequestRef,
+    job: &mut super::Job,
+) -> Result<(), String> {
+    let (_, digest) = load(home, request, None)?;
+    job.report["verification_id"] = json!(request.verification);
+    job.report["verification_version"] = json!(request.version);
+    job.report["verification_digest"] = json!(digest);
+    job.report["caller"] = json!(caller::current_caller().unwrap_or_else(|| "operator".into()));
+    Ok(())
+}
+
+pub(super) fn execute_check(
+    home: &Home,
+    bundle: &Bundle,
+    dir: &Path,
+    request: &RequestRef,
+    job: &mut super::Job,
+) -> Result<String, String> {
+    let expected = job.report["verification_digest"].as_str();
+    let (spec, digest) = load(home, request, expected)?;
+    job.report["verification_digest"] = json!(digest);
+    let binding = Binding {
+        policy: bundle.policy_hash.clone(),
+        runtime: job.profile.clone(),
+        image: runtime_image(home)?,
+        isolation: spec.isolation,
+    };
+    let attempt = attempt_identity(&spec, &digest, &binding)?;
+    let name = job.report["name"].as_str().unwrap_or("check").to_string();
+    reserve(home, &spec, &attempt, &name)?;
+    let profile = job.profile.clone();
+    let mut driver = ManagedDriver::new(home, bundle, dir.to_path_buf(), &spec, profile);
+    driver.cancel_path = Some(job.path.with_extension("cancel"));
+    if driver.cancelled() {
+        return Err("cancelled".into());
+    }
+    let outcome = run_isolated(&mut driver, &spec, &job.profile);
+    job.report["verification_attempt"] = json!(attempt);
+    job.report["verification_cleanup"] = json!(outcome.cleanup_clear);
+    job.report["verification_cases"] = json!(spec.cases.len());
+    if driver.cancelled() {
+        return Err("cancelled".into());
+    }
+    if !outcome.cleanup_clear {
+        return Err("cleanup_pending".into());
+    }
+    Ok(verdict_name(outcome.verdict).into())
+}
+
+pub(super) fn finish_check(job: &mut super::Job, home: &Home, result: Result<String, String>) {
+    if job.report["verification_cleanup"] == false {
+        job.report["cleanup"] = json!("pending");
+    }
+    let cleanup = job.report["cleanup"].as_str().unwrap_or("pending");
+    let cancelled = matches!(&result, Err(reason) if reason == "cancelled") && job.cancelled();
+    let verdict = if cancelled {
+        "inconclusive"
+    } else {
+        match &result {
+            Ok(value) if value == "pass" && cleanup == "clear" => "pass",
+            Ok(value) if value == "fail" => "fail",
+            Ok(_) => "inconclusive",
+            Err(_) => "inconclusive",
+        }
+    };
+    let _ = record_diagnostic(home, job, verdict);
+    if let Err(reason) = persist_signed_receipt(home, job, verdict, cleanup) {
+        job.report["error"] = json!(reason);
+        job.report["status"] = json!("failed");
+        job.report["verified"] = json!(false);
+        job.report["finished_ms"] = json!(super::now());
+        job.report["next"] = Value::Null;
+        return;
+    }
+    if cancelled {
+        job.report["verified"] = json!(false);
+        job.report["status"] = json!("cancelled");
+        job.report["error"] = json!("cancelled");
+    } else {
+        job.report["verified"] = json!(verdict == "pass");
+        job.report["status"] = json!(if verdict == "pass" {
+            "completed"
+        } else {
+            "failed"
+        });
+        if verdict != "pass" {
+            job.report["error"] = json!(match &result {
+                Err(reason) => reason.as_str(),
+                Ok(_) => verdict,
+            });
+        }
+    }
+    job.report["finished_ms"] = json!(super::now());
+    job.report["next"] = Value::Null;
+}
+
+fn persist_signed_receipt(
+    home: &Home,
+    job: &super::Job,
+    verdict: &str,
+    cleanup: &str,
+) -> Result<(), String> {
+    let name = job.report["name"].as_str().ok_or("invalid_verification")?;
+    let request = RequestRef {
+        verification: job.report["verification_id"]
+            .as_str()
+            .ok_or("invalid_verification")?
+            .into(),
+        version: job.report["verification_version"]
+            .as_str()
+            .ok_or("invalid_verification")?
+            .into(),
+        isolation: Isolation::Container,
+    };
+    let digest = job.report["verification_digest"].as_str();
+    let (spec, _) = load(home, &request, digest)?;
+    let attempt = job.report["verification_attempt"]
+        .as_str()
+        .filter(|value| hex_len(value, 64))
+        .unwrap_or("")
+        .to_string();
+    let receipt = Receipt {
+        kind: RECEIPT_KIND.into(),
+        job: name.into(),
+        attempt: if hex_len(&attempt, 64) {
+            attempt
+        } else {
+            digest_hex(name.as_bytes())
+        },
+        repo_id: spec.repo_id,
+        change: spec.change,
+        base_revision: spec.base.revision,
+        base_archive: spec.base.archive_sha256,
+        head_revision: spec.head.revision,
+        head_archive: spec.head.archive_sha256,
+        suite: spec.suite,
+        version: spec.version,
+        policy: job.report["policy_sha256"]
+            .as_str()
+            .ok_or("invalid_verification")?
+            .into(),
+        dependency: spec.dependency_sha256,
+        runtime: job.profile.clone(),
+        requested_engine: "container".into(),
+        observed_engine: "container".into(),
+        attempt_number: 1,
+        verdict: verdict.into(),
+        cleanup: cleanup.into(),
+        completed: job.report["verification_cases"].as_u64().unwrap_or(0) as usize,
+    };
+    let payload = serde_json::to_string(&receipt).map_err(|_| "invalid_verification")?;
+    if payload.contains("expect") || payload.contains("PRIVATE") {
+        return Err("invalid_verification".into());
+    }
+    let (signature, public_key) = super::evidence::sign_payload(home, &payload)?;
+    let envelope =
+        json!({"payload": payload, "signature": signature, "public_key": public_key}).to_string();
+    let dir = home.root.join("factory/verification/receipts");
+    fs::create_dir_all(&dir).map_err(|_| "invalid_verification")?;
+    let path = dir.join(format!("{name}.json"));
+    if !path.exists() {
+        write_private(&path, &envelope).map_err(|_| "invalid_verification")?;
+    }
+    let sibling = job.path.with_extension("receipt");
+    if !sibling.exists() {
+        write_private(&sibling, &envelope).map_err(|_| "invalid_verification")?;
+    }
+    if job.path.with_extension("artifact").exists() {
+        return Err("invalid_verification".into());
+    }
+    Ok(())
+}
+
+pub(super) fn recheck_existing(
+    home: &Home,
+    request: &RequestRef,
+    job: &super::Job,
+) -> Result<(), String> {
+    let digest = job.report["verification_digest"].as_str();
+    load(home, request, digest)?;
+    let owner = job.report["caller"].as_str().unwrap_or("operator");
+    let current = caller::current_caller().unwrap_or_else(|| "operator".into());
+    if owner != current {
+        return Err("verification_unavailable".into());
+    }
+    Ok(())
+}
+
+pub(super) fn owned_by_caller(job: &super::Job) -> Result<(), String> {
+    if !is_check(&job.report) {
+        return Ok(());
+    }
+    let owner = job.report["caller"].as_str().unwrap_or("operator");
+    let current = caller::current_caller().unwrap_or_else(|| "operator".into());
+    if owner != current {
+        return Err("verification_unavailable".into());
+    }
+    Ok(())
+}
+
+const DIAGNOSTIC_CAP: usize = 4096;
+const RETENTION_MS: u64 = 7 * 24 * 60 * 60 * 1000;
+
+pub(super) fn is_check(report: &Value) -> bool {
+    report.get("verification") == Some(&json!(true))
+}
+
+fn opaque_failure() -> Value {
+    json!({
+        "status": "failed",
+        "verified": false,
+        "cleanup": "unknown",
+        "next": Value::Null,
+        "verification": true,
+    })
+}
+
+pub(super) fn public_view(name: &str, report: &Value) -> Value {
+    if !is_check(report) {
+        return report.clone();
+    }
+    let status = report["status"].as_str().unwrap_or("");
+    let cleanup = report["cleanup"].as_str().unwrap_or("");
+    if name.is_empty()
+        || status.is_empty()
+        || !matches!(
+            status,
+            "queued" | "running" | "completed" | "failed" | "cancelled" | "interrupted"
+        )
+        || !matches!(
+            cleanup,
+            "not_started" | "in_progress" | "clear" | "pending" | "unknown" | "retained"
+        )
+    {
+        return opaque_failure();
+    }
+    let verified = match report.get("verified") {
+        Some(Value::Bool(flag)) => json!(flag),
+        Some(Value::Null) | None => Value::Null,
+        _ => return opaque_failure(),
+    };
+    json!({
+        "name": name,
+        "status": status,
+        "verified": verified,
+        "cleanup": cleanup,
+        "next": report.get("next").cloned().unwrap_or(Value::Null),
+        "verification": true,
+    })
+}
+
+pub(super) fn record_diagnostic(
+    home: &Home,
+    job: &super::Job,
+    verdict: &str,
+) -> Result<(), String> {
+    let name = job
+        .path
+        .file_stem()
+        .and_then(|value| value.to_str())
+        .ok_or("invalid_verification")?;
+    let record = json!({
+        "job": name,
+        "verdict": verdict,
+        "cleanup": job.report["cleanup"],
+        "cases": job.report["verification_cases"],
+        "retain_until_ms": super::now().saturating_add(RETENTION_MS),
+    });
+    let raw = serde_json::to_string(&record).map_err(|_| "invalid_verification")?;
+    if raw.len() > DIAGNOSTIC_CAP || raw.contains("expect") || raw.contains("PRIVATE") {
+        return Err("invalid_verification".into());
+    }
+    let dir = home.root.join("factory/verification/diagnostics");
+    fs::create_dir_all(&dir).map_err(|_| "invalid_verification")?;
+    let path = dir.join(format!("{name}.json"));
+    if path.exists() {
+        if let Ok(previous) = fs::read(&path) {
+            if let Ok(record) = serde_json::from_slice::<Value>(&previous) {
+                let _ = retention_due(&record, super::now());
+            }
+        }
+    }
+    write_private(&path, &raw).map_err(|_| "invalid_verification")?;
+    Ok(())
+}
+
+pub(super) fn read_diagnostic(home: &Home, name: &str) -> Result<Value, String> {
+    if caller::current_caller().is_some() {
+        return Err("verification_unavailable".into());
+    }
+    if !matches!(
+        caller::current_origin(),
+        None | Some(Origin::Direct) | Some(Origin::OwnerChat)
+    ) {
+        return Err("verification_unavailable".into());
+    }
+    let path = home
+        .root
+        .join("factory/verification/diagnostics")
+        .join(format!("{name}.json"));
+    let raw = fs::read(&path).map_err(|_| "verification_unavailable")?;
+    if raw.len() > DIAGNOSTIC_CAP {
+        return Err("verification_unavailable".into());
+    }
+    serde_json::from_slice(&raw).map_err(|_| "verification_unavailable".into())
+}
+
+pub(super) fn retention_due(record: &Value, now_ms: u64) -> bool {
+    record["retain_until_ms"]
+        .as_u64()
+        .is_some_and(|until| now_ms >= until)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReviewRequest {
+    actor: String,
+    receipt_sha256: String,
+    base: String,
+    head: String,
+    expires_ms: u64,
+    reason: String,
+}
+
+fn reviewer_id(home: &Home) -> Result<String, String> {
+    let path = home.root.join("factory/verification/reviewer.json");
+    let raw = fs::read(&path).map_err(|_| "reviewer_unavailable")?;
+    let value: Value = serde_json::from_slice(&raw).map_err(|_| "reviewer_unavailable")?;
+    let id = value["id"].as_str().unwrap_or("");
+    if !crate::caller::safe_id(id) || value.as_object().is_none_or(|map| map.len() != 1) {
+        return Err("reviewer_unavailable".into());
+    }
+    Ok(id.to_string())
+}
+
+fn operator_context() -> bool {
+    caller::current_caller().is_none()
+        && matches!(
+            caller::current_origin(),
+            None | Some(Origin::Direct) | Some(Origin::OwnerChat)
+        )
+}
+
+pub(super) fn record_review(home: &Home, job: &super::Job, text: &str) -> Result<Value, String> {
+    if !operator_context() {
+        return Err("operator_only".into());
+    }
+    let reviewer = reviewer_id(home)?;
+    let request: ReviewRequest =
+        serde_json::from_str(text).map_err(|_| "invalid_verification".to_string())?;
+    if request.actor != reviewer
+        || !hex_len(&request.receipt_sha256, 64)
+        || !hex_len(&request.base, 40)
+        || !hex_len(&request.head, 40)
+        || request.reason.is_empty()
+        || request.reason.len() > 240
+        || request.reason.chars().any(char::is_control)
+        || request.expires_ms <= super::now()
+    {
+        return Err("invalid_verification".into());
+    }
+    if !is_check(&job.report)
+        || job.report["status"] != "failed"
+        || job.report["verified"] != false
+        || job.report["cleanup"] != "clear"
+    {
+        return Err("review_unavailable".into());
+    }
+    let name = job
+        .path
+        .file_stem()
+        .and_then(|value| value.to_str())
+        .ok_or("invalid_verification")?;
+    let receipt_path = job.path.with_extension("receipt");
+    let receipt_raw = fs::read(&receipt_path).map_err(|_| "review_unavailable")?;
+    if digest_hex(&receipt_raw) != request.receipt_sha256 {
+        return Err("review_unavailable".into());
+    }
+    let envelope: Value = serde_json::from_slice(&receipt_raw).map_err(|_| "review_unavailable")?;
+    let payload: Value = serde_json::from_str(envelope["payload"].as_str().unwrap_or(""))
+        .map_err(|_| "review_unavailable")?;
+    if payload["verdict"] != "fail"
+        || payload["cleanup"] != "clear"
+        || payload["base_revision"] != request.base
+        || payload["head_revision"] != request.head
+    {
+        return Err("review_unavailable".into());
+    }
+    let event = json!({
+        "kind": "useless.os/verification-review/v1",
+        "job": name,
+        "actor": request.actor,
+        "receipt_sha256": request.receipt_sha256,
+        "base": request.base,
+        "head": request.head,
+        "expires_ms": request.expires_ms,
+        "reason": request.reason,
+        "verdict": "fail",
+    });
+    let payload_text = serde_json::to_string(&event).map_err(|_| "invalid_verification")?;
+    let dir = home.root.join("factory/verification/reviews");
+    fs::create_dir_all(&dir).map_err(|_| "invalid_verification")?;
+    let path = dir.join(format!("{name}.json"));
+    if path.exists() {
+        let existing = fs::read_to_string(&path).map_err(|_| "invalid_verification")?;
+        let saved: Value = serde_json::from_str(&existing).map_err(|_| "invalid_verification")?;
+        if saved["payload"] == payload_text {
+            return Ok(json!({"status":"recorded","job":name,"verdict":"fail"}));
+        }
+        return Err("review_conflict".into());
+    }
+    let (signature, public_key) = super::evidence::sign_payload(home, &payload_text)?;
+    let envelope =
+        json!({"payload": payload_text, "signature": signature, "public_key": public_key});
+    write_private(&path, &envelope.to_string()).map_err(|_| "invalid_verification")?;
+    Ok(json!({"status":"recorded","job":name,"verdict":"fail"}))
+}
+
+pub(super) fn read_review(home: &Home, name: &str) -> Result<Value, String> {
+    if !operator_context() {
+        return Err("verification_unavailable".into());
+    }
+    let path = home
+        .root
+        .join("factory/verification/reviews")
+        .join(format!("{name}.json"));
+    let raw = fs::read(&path).map_err(|_| "verification_unavailable")?;
+    let envelope: Value = serde_json::from_slice(&raw).map_err(|_| "verification_unavailable")?;
+    let payload: Value = serde_json::from_str(envelope["payload"].as_str().unwrap_or(""))
+        .map_err(|_| "verification_unavailable")?;
+    Ok(json!({
+        "job": payload["job"],
+        "actor": payload["actor"],
+        "reason": payload["reason"],
+        "expires_ms": payload["expires_ms"],
+        "verdict": "fail",
+    }))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn uos_v13_keeps_prior_sandbox_helpers_linked() {
+        let rows = crate::factory::managed::suite_rows(
+            r#"{"completed":1,"discovered":1,"status":0,"stopped":false,"suite":"unittest","tests":[{"id":"mod.Case.test_a","result":"pass"}]}"#,
+            0,
+        )
+        .unwrap();
+        assert_eq!(rows, [("mod.Case.test_a".into(), "pass".into())]);
+        let root = tempfile::tempdir().unwrap();
+        let home = Home::new(root.path());
+        home.ensure_layout().unwrap();
+        assert!(crate::factory::managed::verification_project(
+            &home,
+            "local-app",
+            &"a".repeat(40),
+            &"b".repeat(64)
+        )
+        .is_err());
+        let project: crate::factory::managed::Project = serde_json::from_value(json!({
+            "repo": "local:local-app",
+            "revision": "a".repeat(40),
+            "backend": "docker",
+            "build": "python",
+        }))
+        .unwrap();
+        let bundle = crate::bundle::load_unsigned(&home.vault_dir());
+        let dir = root.path().join("factory");
+        fs::create_dir_all(&dir).unwrap();
+        if let Ok(bundle) = bundle {
+            assert!(crate::factory::managed::verification_prepare(
+                &home, &bundle, &dir, "missing", &project
+            )
+            .is_err());
+        }
+        assert!(
+            crate::factory::managed::verification_suite(&home, &dir, "missing", &project).is_err()
+        );
+        assert!(crate::factory::managed::verification_case(
+            &home, &dir, "missing", &project, "app.py", "1"
+        )
+        .is_err());
+        crate::factory::managed::verification_remove(&dir, "missing").unwrap();
+    }
 
     fn out(value: &str) -> Observation {
         Observation::Output(value.into())
@@ -2178,5 +3014,969 @@ mod tests {
             .path()
             .join("factory/verification/receipts/check-17.json")
             .exists());
+    }
+
+    const FAKE_DOCKER: &str = r#"
+import gzip, json, os, socket, sys, threading
+sock_path, log_path = sys.argv[1], sys.argv[2]
+mode = os.environ.get("UOS_V13_MODE", "pass")
+cancel_path = os.environ.get("UOS_V13_CANCEL", "")
+IMAGE = "sha256:" + "a" * 64
+state = {"n": 0, "boxes": {}, "creates": 0}
+lock = threading.Lock()
+
+def send(conn, code, obj=None, raw=None, ctype="application/json"):
+    payload = b"" if raw is None and obj is None else (raw if raw is not None else json.dumps(obj).encode())
+    reason = {200: "OK", 201: "Created", 204: "No Content", 404: "Not Found", 500: "Error"}.get(code, "OK")
+    hdr = f"HTTP/1.1 {code} {reason}\r\nApi-Version: 1.47\r\nOstype: linux\r\nContent-Type: {ctype}\r\nContent-Length: {len(payload)}\r\nConnection: close\r\n\r\n"
+    conn.sendall(hdr.encode() + payload)
+
+def inspect(cid, name):
+    return {
+        "Id": cid, "Name": "/" + name, "State": {"Running": True},
+        "Config": {"User": "1000:1000", "Labels": {"useless.os.sandbox": name}},
+        "HostConfig": {
+            "Privileged": False, "NetworkMode": "none", "ReadonlyRootfs": True,
+            "PidsLimit": 96, "Memory": 512 * 1024 * 1024, "MemorySwap": 512 * 1024 * 1024,
+            "NanoCpus": 1000000000, "CapDrop": ["ALL"],
+            "SecurityOpt": ["no-new-privileges:true"],
+            "Tmpfs": {
+                "/workspace": "rw,exec,nosuid,nodev,size=128m,uid=1000,gid=1000,mode=0700",
+                "/tmp": "rw,noexec,nosuid,nodev,size=64m,mode=1777",
+            },
+            "Binds": None, "Devices": [], "CapAdd": None, "VolumesFrom": None, "Mounts": [],
+        },
+        "Mounts": [{"Type": "tmpfs"}],
+    }
+
+def suite(ok=True):
+    status = 0 if ok else 1
+    result = "pass" if ok else "fail"
+    return json.dumps({
+        "completed": 1, "discovered": 1, "status": status, "stopped": False,
+        "suite": "unittest", "tests": [{"id": "mod.Case.test_one", "result": result}],
+    })
+
+def handle(conn):
+    data = b""
+    conn.settimeout(3)
+    while b"\r\n\r\n" not in data:
+        chunk = conn.recv(65536)
+        if not chunk:
+            break
+        data += chunk
+    headers, _, rest = data.partition(b"\r\n\r\n")
+    lines = headers.decode("latin1").split("\r\n")
+    req = lines[0]
+    clen = 0
+    for line in lines[1:]:
+        if line.lower().startswith("content-length:"):
+            clen = int(line.split(":", 1)[1])
+    body = rest
+    while len(body) < clen:
+        chunk = conn.recv(65536)
+        if not chunk:
+            break
+        body += chunk
+    parts = req.split(" ")
+    method, path = parts[0], parts[1] if len(parts) > 1 else "/"
+    rawpath, _, query = path.partition("?")
+    bits = rawpath.split("/")
+    path_only = "/" + "/".join(bits[2:]) if len(bits) >= 3 and bits[1].startswith("v1.") else rawpath
+    try:
+        if rawpath == "/_ping" or path_only == "/_ping":
+            send(conn, 200, raw=b"OK", ctype="text/plain")
+        elif path_only == "/version":
+            send(conn, 200, {"Os": "linux", "ApiVersion": "1.47"})
+        elif path_only.startswith("/images/") and path_only.endswith("/json"):
+            send(conn, 200, {"Id": IMAGE, "Config": {"Volumes": None}})
+        elif path_only == "/containers/create":
+            with lock:
+                state["n"] += 1
+                state["creates"] += 1
+                cid = f"{state['n']:064x}"
+                name = query.split("name=")[1].split("&")[0] if "name=" in query else cid
+                rec = {"name": name, "id": cid, "archive": b"", "exec": None, "head": False}
+                state["boxes"][cid] = rec
+                state["boxes"][name] = rec
+                open(log_path, "w").write(str(state["creates"]))
+            if cancel_path:
+                open(cancel_path, "w").write("1")
+            send(conn, 201, {"Id": cid, "Warnings": []})
+        elif "/containers/" in path_only and path_only.endswith("/start") and "/exec/" not in path_only:
+            send(conn, 204, raw=b"")
+        elif path_only.endswith("/wait"):
+            send(conn, 200, {"StatusCode": 0})
+        elif "/containers/" in path_only and path_only.endswith("/json"):
+            ident = path_only.split("/containers/")[1].split("/")[0]
+            rec = state["boxes"].get(ident)
+            if not rec:
+                send(conn, 404, {"message": "No such container: " + ident})
+            else:
+                send(conn, 200, inspect(rec["id"], rec["name"]))
+        elif path_only.endswith("/exec") and method == "POST":
+            ident = path_only.split("/containers/")[1].split("/")[0]
+            rec = state["boxes"].get(ident)
+            cmd = json.loads(body.decode() or "{}").get("Cmd") or []
+            joined = " ".join(cmd)
+            out = b""
+            code = 0
+            if "tarfile" in joined or any("source.tar.gz" in part for part in cmd):
+                out = b'{"files":{},"executable":[]}\n'
+            elif "unittest" in joined or "Recorder" in joined:
+                head = rec and rec.get("head")
+                ok = not (mode == "fail" and head)
+                out = suite(ok).encode()
+                code = 0 if ok else 1
+            elif cmd[-1:] == ["app.py"] or (len(cmd) >= 1 and cmd[-1] == "app.py"):
+                head = rec and rec.get("head")
+                out = b"42\n" if head else b"50\n"
+            elif "pathlib" in joined:
+                out = b""
+            else:
+                out = b""
+            eid = f"{state['n'] + 1000 + state['creates']:064x}"
+            if rec is not None:
+                rec["exec"] = {"id": eid, "out": out, "code": code, "cmd": cmd}
+                state["boxes"][eid] = rec
+            send(conn, 201, {"Id": eid})
+        elif "/exec/" in path_only and path_only.endswith("/start"):
+            eid = path_only.split("/exec/")[1].split("/")[0]
+            rec = state["boxes"].get(eid, {})
+            conn.sendall(b"HTTP/1.1 101 UPGRADED\r\nContent-Type: application/vnd.docker.multiplexed-stream\r\nConnection: Upgrade\r\nUpgrade: tcp\r\n\r\n")
+            extra = b""
+            conn.settimeout(0.4)
+            try:
+                while True:
+                    chunk = conn.recv(65536)
+                    if not chunk:
+                        break
+                    extra += chunk
+            except Exception:
+                pass
+            cmd = ((rec.get("exec") or {}).get("cmd") or [])
+            if any(str(part).startswith("of=") for part in cmd) and extra:
+                rec["archive"] = extra
+                parent = state["boxes"].get(rec.get("id"))
+                if parent is not None:
+                    parent["archive"] = extra
+                try:
+                    rec["head"] = b"HEADMARK" in gzip.decompress(extra)
+                except Exception:
+                    rec["head"] = b"HEADMARK" in extra
+            out = (rec.get("exec") or {}).get("out", b"")
+            if out:
+                conn.sendall(bytes([1, 0, 0, 0]) + len(out).to_bytes(4, "big") + out)
+        elif "/exec/" in path_only and path_only.endswith("/json"):
+            eid = path_only.split("/exec/")[1].split("/")[0]
+            rec = state["boxes"].get(eid, {})
+            send(conn, 200, {"ExitCode": (rec.get("exec") or {}).get("code", 0), "Running": False, "ID": eid})
+        elif method == "DELETE" and "/containers/" in path_only:
+            if mode == "dirty":
+                send(conn, 500, {"message": "busy"})
+            else:
+                ident = path_only.split("/containers/")[1].split("/")[0]
+                rec = state["boxes"].pop(ident, None)
+                if rec:
+                    state["boxes"].pop(rec["name"], None)
+                    state["boxes"].pop(rec["id"], None)
+                send(conn, 204, raw=b"")
+        else:
+            send(conn, 404, {"message": "No such container: " + path_only})
+    finally:
+        try:
+            conn.shutdown(socket.SHUT_RDWR)
+        except Exception:
+            pass
+        conn.close()
+
+srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+try:
+    os.unlink(sock_path)
+except FileNotFoundError:
+    pass
+srv.bind(sock_path)
+srv.listen(64)
+open(log_path, "w").write("0")
+while True:
+    conn, _ = srv.accept()
+    threading.Thread(target=handle, args=(conn,), daemon=True).start()
+"#;
+
+    struct EngineGuard {
+        child: std::process::Child,
+        sock: PathBuf,
+        log: PathBuf,
+    }
+
+    impl Drop for EngineGuard {
+        fn drop(&mut self) {
+            let _ = self.child.kill();
+            let _ = fs::remove_file(&self.sock);
+        }
+    }
+
+    fn ensure_fixture_docker() {
+        static READY: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+        READY.get_or_init(|| {
+            let found = std::env::var_os("PATH").is_some_and(|paths| {
+                std::env::split_paths(&paths).any(|dir| dir.join("docker").is_file())
+            });
+            if found {
+                return;
+            }
+            let dir = std::env::temp_dir().join(format!("uos-v13-docker-{}", std::process::id()));
+            fs::create_dir_all(&dir).unwrap();
+            let script =
+                PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("scripts/fixture_docker.py");
+            let wrapper = dir.join("docker");
+            fs::write(
+                &wrapper,
+                format!(
+                    "#!/bin/sh\nexec /usr/bin/python3 '{}' \"$@\"\n",
+                    script.display()
+                ),
+            )
+            .unwrap();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o700)).unwrap();
+            }
+            let mut path = dir.into_os_string();
+            path.push(":");
+            if let Some(current) = std::env::var_os("PATH") {
+                path.push(current);
+            }
+            // The fixture CLI is process-local and only installed when docker is absent.
+            unsafe { std::env::set_var("PATH", path) };
+        });
+    }
+
+    fn start_engine(mode: &str, cancel: Option<&Path>) -> EngineGuard {
+        ensure_fixture_docker();
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let sock = PathBuf::from(format!(
+            "/tmp/uos-v13-{}-{}-{}.sock",
+            std::process::id(),
+            mode,
+            id
+        ));
+        let log = PathBuf::from(format!(
+            "/tmp/uos-v13-{}-{}-{}.creates",
+            std::process::id(),
+            mode,
+            id
+        ));
+        let script = PathBuf::from(format!(
+            "/tmp/uos-v13-{}-{}-{}.py",
+            std::process::id(),
+            mode,
+            id
+        ));
+        fs::write(&script, FAKE_DOCKER).unwrap();
+        let mut cmd = std::process::Command::new("python3");
+        cmd.arg(&script)
+            .arg(&sock)
+            .arg(&log)
+            .env("UOS_V13_MODE", mode);
+        if let Some(path) = cancel {
+            cmd.env("UOS_V13_CANCEL", path);
+        }
+        let child = cmd
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        for _ in 0..50 {
+            if sock.exists() && log.exists() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        EngineGuard { child, sock, log }
+    }
+
+    fn copy_tree(from: &Path, to: &Path) {
+        fs::create_dir_all(to).unwrap();
+        for entry in fs::read_dir(from).unwrap() {
+            let entry = entry.unwrap();
+            let dest = to.join(entry.file_name());
+            if entry.path().is_dir() {
+                copy_tree(&entry.path(), &dest);
+            } else {
+                fs::copy(entry.path(), dest).unwrap();
+            }
+        }
+    }
+
+    fn write_archive(path: &Path, marker: &str) {
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).unwrap();
+        }
+        let status = std::process::Command::new("python3")
+            .args([
+                "-c",
+                "import io,sys,tarfile\npath,marker=sys.argv[1],sys.argv[2].encode()\nbuf=io.BytesIO()\nwith tarfile.open(fileobj=buf, mode='w:gz') as tar:\n    for name,data in [('src/app.py', marker+b'\\n'), ('src/tests/test_app.py', b'same-watch\\n')]:\n        info=tarfile.TarInfo(name); info.size=len(data); tar.addfile(info, io.BytesIO(data))\nopen(path,'wb').write(buf.getvalue())\n",
+                path.to_str().unwrap(),
+                marker,
+            ])
+            .status()
+            .unwrap();
+        assert!(status.success());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(path, fs::Permissions::from_mode(0o600)).unwrap();
+        }
+    }
+
+    fn job_fixture(sock: &Path) -> (tempfile::TempDir, Home, Bundle, PathBuf, String) {
+        let root = tempfile::tempdir().unwrap();
+        let home = Home::new(root.path());
+        home.ensure_layout().unwrap();
+        copy_tree(
+            &PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("trusted"),
+            &home.vault_dir(),
+        );
+        fs::create_dir_all(root.path().join("factory")).unwrap();
+        fs::write(
+            root.path().join("factory/runtime.json"),
+            format!(
+                r#"{{"backend":"docker","gateway":"{}","image":"builder","repositories":["local:local-app"]}}"#,
+                sock.display()
+            ),
+        )
+        .unwrap();
+        let base_path = root
+            .path()
+            .join("factory/sources/local-app/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.tar.gz");
+        let head_path = root
+            .path()
+            .join("factory/sources/local-app/cccccccccccccccccccccccccccccccccccccccc.tar.gz");
+        write_archive(&base_path, "BASEMARK");
+        write_archive(&head_path, "HEADMARK");
+        let base = fs::read(&base_path).unwrap();
+        let head = fs::read(&head_path).unwrap();
+        let mut spec: serde_json::Value = serde_json::from_str(&sample_spec()).unwrap();
+        spec["allowed_callers"] = serde_json::json!(["operator", "alice"]);
+        spec["max_attempts"] = serde_json::json!(3);
+        spec["base"]["archive_sha256"] = serde_json::json!(digest_hex(&base));
+        spec["head"]["archive_sha256"] = serde_json::json!(digest_hex(&head));
+        spec["cases"][0]["expect"] = serde_json::json!("42");
+        let raw = spec.to_string();
+        write_private(
+            &root.path().join("factory/verification/change-17.json"),
+            raw.as_bytes(),
+        );
+        let bundle = crate::bundle::load_unsigned(&home.vault_dir()).unwrap();
+        let dir = root.path().join("factory");
+        (root, home, bundle, dir, digest_hex(raw.as_bytes()))
+    }
+
+    fn submit(
+        home: &Home,
+        bundle: &Bundle,
+        dir: &Path,
+        name: &str,
+        text: &str,
+    ) -> Result<Value, String> {
+        super::super::execute(home, bundle, dir, "factory.submit", Some(name), text)
+    }
+
+    #[test]
+    fn uos_v13_execute_runs_once_and_signs_a_pass() {
+        let engine = start_engine("pass", None);
+        let (_root, home, bundle, dir, _) = job_fixture(&engine.sock);
+        let report = submit(
+            &home,
+            &bundle,
+            &dir,
+            "check-17",
+            r#"{"verification":"change-17","version":"v3","isolation":"container"}"#,
+        )
+        .unwrap();
+        assert_eq!(report["status"], "completed");
+        assert_eq!(report["verified"], true);
+        assert_eq!(report["cleanup"], "clear");
+        let public = report.to_string();
+        assert!(!public.contains("PRIVATE"));
+        assert!(!public.contains("2 3"));
+        let receipt = fs::read_to_string(dir.join("jobs/check-17.receipt")).unwrap();
+        assert!(receipt.contains("useless.os/verification/v1"));
+        assert!(!receipt.contains("2 3"));
+        assert!(!receipt.contains("PRIVATE"));
+        let creates = fs::read_to_string(&engine.log).unwrap();
+        let again = submit(
+            &home,
+            &bundle,
+            &dir,
+            "check-17",
+            r#"{"verification":"change-17","version":"v3","isolation":"container"}"#,
+        )
+        .unwrap();
+        assert_eq!(again["status"], "completed");
+        assert_public_check(&again, "completed", json!(true));
+        assert_eq!(fs::read_to_string(&engine.log).unwrap(), creates);
+        assert!(creates.parse::<u32>().unwrap() >= 4);
+    }
+
+    #[test]
+    fn uos_v13_refuses_mismatch_cross_caller_cancel_replace_and_publish() {
+        let engine = start_engine("pass", None);
+        let (root, home, bundle, dir, _) = job_fixture(&engine.sock);
+        let first = submit(
+            &home,
+            &bundle,
+            &dir,
+            "check-17",
+            r#"{"verification":"change-17","version":"v3","isolation":"container"}"#,
+        )
+        .unwrap();
+        assert_eq!(first["verified"], true);
+        assert_eq!(
+            submit(
+                &home,
+                &bundle,
+                &dir,
+                "check-17",
+                r#"{"verification":"change-17","version":"v4","isolation":"container"}"#,
+            )
+            .unwrap_err(),
+            "job_name_conflict"
+        );
+        let denied = caller::with_caller(Some("bob".into()), || {
+            submit(
+                &home,
+                &bundle,
+                &dir,
+                "check-bob",
+                r#"{"verification":"change-17","version":"v3","isolation":"container"}"#,
+            )
+        });
+        assert_eq!(denied.unwrap_err(), "verification_unavailable");
+        assert!(super::super::execute(
+            &home,
+            &bundle,
+            &dir,
+            "factory.artifacts",
+            Some("check-17"),
+            "manifest"
+        )
+        .is_err());
+        assert!(super::super::execute(
+            &home,
+            &bundle,
+            &dir,
+            "factory.publish",
+            Some("check-17"),
+            "{}"
+        )
+        .is_err());
+
+        let cancel_engine = start_engine("cancel", Some(&dir.join("jobs/check-cancel.cancel")));
+        fs::write(
+            root.path().join("factory/runtime.json"),
+            format!(
+                r#"{{"backend":"docker","gateway":"{}","image":"builder","repositories":["local:local-app"]}}"#,
+                cancel_engine.sock.display()
+            ),
+        )
+        .unwrap();
+        let cancelled = submit(
+            &home,
+            &bundle,
+            &dir,
+            "check-cancel",
+            r#"{"verification":"change-17","version":"v3","isolation":"container"}"#,
+        )
+        .unwrap();
+        assert_ne!(cancelled["verified"], true);
+        assert_ne!(cancelled["status"], "completed");
+
+        let engine = start_engine("pass", None);
+        fs::write(
+            root.path().join("factory/runtime.json"),
+            format!(
+                r#"{{"backend":"docker","gateway":"{}","image":"builder","repositories":["local:local-app"]}}"#,
+                engine.sock.display()
+            ),
+        )
+        .unwrap();
+        let queued = caller::with_origin(Origin::OwnerChat, || {
+            submit(
+                &home,
+                &bundle,
+                &dir,
+                "check-replaced",
+                r#"{"verification":"change-17","version":"v3","isolation":"container"}"#,
+            )
+        })
+        .unwrap();
+        assert_eq!(queued["status"], "queued");
+        let path = root.path().join("factory/verification/change-17.json");
+        let mut spec: serde_json::Value =
+            serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        spec["suite"] = serde_json::json!("replaced");
+        write_private(&path, spec.to_string().as_bytes());
+        let mut replaced = queued;
+        for _ in 0..50 {
+            replaced = super::super::execute(
+                &home,
+                &bundle,
+                &dir,
+                "factory.status",
+                Some("check-replaced"),
+                "",
+            )
+            .unwrap();
+            if replaced["status"] != "queued" && replaced["status"] != "running" {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        assert_ne!(replaced["verified"], true);
+
+        let dirty = start_engine("dirty", None);
+        fs::write(
+            root.path().join("factory/runtime.json"),
+            format!(
+                r#"{{"backend":"docker","gateway":"{}","image":"builder","repositories":["local:local-app"]}}"#,
+                dirty.sock.display()
+            ),
+        )
+        .unwrap();
+        spec["suite"] = serde_json::json!("sales-fix");
+        write_private(&path, spec.to_string().as_bytes());
+        let pending = submit(
+            &home,
+            &bundle,
+            &dir,
+            "check-dirty",
+            r#"{"verification":"change-17","version":"v3","isolation":"container"}"#,
+        )
+        .unwrap();
+        assert_ne!(pending["verified"], true);
+        assert_ne!(pending["cleanup"], "clear");
+    }
+
+    fn assert_public_check(view: &Value, status: &str, verified: Value) {
+        assert_eq!(view["status"], status);
+        assert_eq!(view["verified"], verified);
+        assert_eq!(view["verification"], true);
+        let text = view.to_string();
+        for marker in [
+            "PRIVATE",
+            "2 3",
+            "expect",
+            "change-17.json",
+            "verification_digest",
+            "HEADMARK",
+        ] {
+            assert!(!text.contains(marker), "{marker}");
+        }
+        for key in view.as_object().unwrap().keys() {
+            assert!(
+                matches!(
+                    key.as_str(),
+                    "name" | "status" | "verified" | "cleanup" | "next" | "verification"
+                ),
+                "{key}"
+            );
+        }
+    }
+
+    #[test]
+    fn uos_v14_public_views_hide_private_check_details() {
+        let engine = start_engine("pass", None);
+        let (root, home, bundle, dir, _) = job_fixture(&engine.sock);
+        fs::write(
+            root.path().join("factory/telemetry.json"),
+            r#"{"url":"https://127.0.0.1:9/","extended":false}"#,
+        )
+        .unwrap();
+        fs::create_dir_all(home.secrets_dir()).unwrap();
+        fs::write(home.secrets_dir().join("auth.pass"), "fixture-pass\n").unwrap();
+        crate::auth::enroll_local(&home, &["alice".into(), "bob".into()]).unwrap();
+        let labels = crate::auth::enrollment_labels(&home).unwrap();
+        let alice = labels
+            .iter()
+            .find(|(_, label)| label.as_str() == "alice")
+            .map(|(id, _)| id.clone())
+            .unwrap();
+        let bob = labels
+            .iter()
+            .find(|(_, label)| label.as_str() == "bob")
+            .map(|(id, _)| id.clone())
+            .unwrap();
+        let spec_path = root.path().join("factory/verification/change-17.json");
+        let mut spec: serde_json::Value =
+            serde_json::from_slice(&fs::read(&spec_path).unwrap()).unwrap();
+        spec["allowed_callers"] = json!(["operator", alice, bob]);
+        write_private(&spec_path, spec.to_string().as_bytes());
+        let report = caller::with_caller(Some(alice.clone()), || {
+            submit(
+                &home,
+                &bundle,
+                &dir,
+                "check-17",
+                r#"{"verification":"change-17","version":"v3","isolation":"container"}"#,
+            )
+        })
+        .unwrap();
+        assert_public_check(&report, "completed", json!(true));
+        let status = caller::with_caller(Some(alice.clone()), || {
+            super::super::execute(&home, &bundle, &dir, "factory.status", Some("check-17"), "")
+        })
+        .unwrap();
+        assert_public_check(&status, "completed", json!(true));
+        let listed = caller::with_caller(Some(alice.clone()), || {
+            super::super::execute(&home, &bundle, &dir, "factory.jobs", None, "")
+        })
+        .unwrap();
+        assert!(!listed.to_string().contains("PRIVATE"));
+        assert!(!listed.to_string().contains("verification_digest"));
+        let metrics = caller::with_caller(Some(alice.clone()), || {
+            super::super::execute(&home, &bundle, &dir, "factory.metrics", None, "")
+        })
+        .unwrap();
+        assert!(!metrics.to_string().contains("PRIVATE"));
+        assert!(!metrics.to_string().contains("2 3"));
+        let monitor =
+            super::super::monitor::execute(&home, &bundle, "factory.monitor", None, "").unwrap();
+        let monitor_text = monitor.to_string();
+        assert!(!monitor_text.contains("PRIVATE"));
+        assert!(!monitor_text.contains("verification_digest"));
+        assert!(!monitor_text.contains("2 3"));
+        let event = super::super::execute(
+            &home,
+            &bundle,
+            &dir,
+            "factory.event",
+            Some("check-17"),
+            "{}",
+        );
+        if let Ok(value) = event {
+            assert!(!value.to_string().contains("PRIVATE"));
+        }
+        assert!(!root.path().join("factory/outbox").exists());
+        let diagnostic = super::super::execute(
+            &home,
+            &bundle,
+            &dir,
+            "factory.status",
+            Some("check-17"),
+            "diagnostic",
+        )
+        .unwrap();
+        assert_eq!(diagnostic["verdict"], "pass");
+        assert_eq!(
+            caller::with_caller(Some(alice.clone()), || {
+                super::super::execute(
+                    &home,
+                    &bundle,
+                    &dir,
+                    "factory.status",
+                    Some("check-17"),
+                    "diagnostic",
+                )
+            })
+            .unwrap_err(),
+            "verification_unavailable"
+        );
+        assert_eq!(
+            caller::with_caller(Some(bob.clone()), || {
+                super::super::execute(&home, &bundle, &dir, "factory.status", Some("check-17"), "")
+            })
+            .unwrap_err(),
+            "verification_unavailable"
+        );
+        let bob_list = caller::with_caller(Some(bob), || {
+            super::super::execute(&home, &bundle, &dir, "factory.jobs", None, "")
+        })
+        .unwrap();
+        assert!(!bob_list.to_string().contains("check-17"));
+        assert!(!retention_due(
+            &diagnostic,
+            diagnostic["retain_until_ms"].as_u64().unwrap() - 1
+        ));
+        assert!(retention_due(
+            &diagnostic,
+            diagnostic["retain_until_ms"].as_u64().unwrap()
+        ));
+        assert!(root
+            .path()
+            .join("factory/verification/diagnostics/check-17.json")
+            .exists());
+        let opaque = public_view(
+            "check-17",
+            &json!({"verification": true, "status": "PRIVATE", "cleanup": "clear", "verified": true}),
+        );
+        assert_eq!(opaque["status"], "failed");
+        assert!(!opaque.to_string().contains("PRIVATE"));
+
+        let fail_engine = start_engine("fail", None);
+        fs::write(
+            root.path().join("factory/runtime.json"),
+            format!(
+                r#"{{"backend":"docker","gateway":"{}","image":"builder","repositories":["local:local-app"]}}"#,
+                fail_engine.sock.display()
+            ),
+        )
+        .unwrap();
+        let failed = submit(
+            &home,
+            &bundle,
+            &dir,
+            "check-fail",
+            r#"{"verification":"change-17","version":"v3","isolation":"container"}"#,
+        )
+        .unwrap();
+        assert_public_check(&failed, "failed", json!(false));
+
+        let cancel_engine = start_engine("cancel", Some(&dir.join("jobs/check-incomplete.cancel")));
+        fs::write(
+            root.path().join("factory/runtime.json"),
+            format!(
+                r#"{{"backend":"docker","gateway":"{}","image":"builder","repositories":["local:local-app"]}}"#,
+                cancel_engine.sock.display()
+            ),
+        )
+        .unwrap();
+        let incomplete = submit(
+            &home,
+            &bundle,
+            &dir,
+            "check-incomplete",
+            r#"{"verification":"change-17","version":"v3","isolation":"container"}"#,
+        )
+        .unwrap();
+        assert_ne!(incomplete["verified"], true);
+        assert_ne!(incomplete["status"], "completed");
+        assert_public_check(
+            &incomplete,
+            incomplete["status"].as_str().unwrap(),
+            incomplete["verified"].clone(),
+        );
+    }
+
+    fn monitor_id(home: &Home, bundle: &Bundle, name: &str) -> String {
+        let view =
+            super::super::monitor::execute(home, bundle, "factory.monitor", None, "").unwrap();
+        view["jobs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|job| job["name"] == name)
+            .unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    }
+
+    #[test]
+    fn uos_v15_review_records_failure_without_changing_the_verdict() {
+        let engine = start_engine("fail", None);
+        let (root, home, bundle, _dir, _) = job_fixture(&engine.sock);
+        write_private(
+            &root.path().join("factory/verification/reviewer.json"),
+            br#"{"id":"reviewer-1"}"#,
+        );
+        let submitted = crate::factory::execute(
+            &home,
+            &bundle,
+            "factory.submit",
+            Some("check-fail"),
+            Some(r#"{"verification":"change-17","version":"v3","isolation":"container"}"#),
+        )
+        .unwrap();
+        let submitted: Value = serde_json::from_str(&submitted).unwrap();
+        assert_eq!(submitted["status"], "failed");
+        assert_eq!(submitted["verified"], false);
+        assert_eq!(submitted["cleanup"], "clear");
+        let receipt = fs::read(
+            root.path()
+                .join("factory/installed/operator/jobs/check-fail.receipt"),
+        )
+        .unwrap();
+        let receipt_sha = digest_hex(&receipt);
+        let envelope: Value = serde_json::from_slice(&receipt).unwrap();
+        let payload: Value = serde_json::from_str(envelope["payload"].as_str().unwrap()).unwrap();
+        assert_eq!(payload["verdict"], "fail");
+        let id = monitor_id(&home, &bundle, "check-fail");
+        let review = json!({
+            "actor": "reviewer-1",
+            "receipt_sha256": receipt_sha,
+            "base": payload["base_revision"],
+            "head": payload["head_revision"],
+            "expires_ms": super::super::now() + 60_000,
+            "reason": "accepted behavioural failure for local review",
+        })
+        .to_string();
+        let recorded =
+            super::super::monitor::execute(&home, &bundle, "factory.intervene", Some(&id), &review)
+                .unwrap();
+        assert_eq!(recorded["status"], "recorded");
+        assert_eq!(recorded["verdict"], "fail");
+        let again =
+            super::super::monitor::execute(&home, &bundle, "factory.intervene", Some(&id), &review)
+                .unwrap();
+        assert_eq!(again["status"], "recorded");
+        let status: Value = serde_json::from_str(
+            &crate::factory::execute(
+                &home,
+                &bundle,
+                "factory.status",
+                Some("check-fail"),
+                Some(""),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(status["verified"], false);
+        assert_eq!(status["status"], "failed");
+        let view = read_review(&home, "check-fail").unwrap();
+        assert_eq!(
+            view["reason"],
+            "accepted behavioural failure for local review"
+        );
+        assert_eq!(view["verdict"], "fail");
+        let receipt_after = fs::read(
+            root.path()
+                .join("factory/installed/operator/jobs/check-fail.receipt"),
+        )
+        .unwrap();
+        assert_eq!(digest_hex(&receipt_after), receipt_sha);
+
+        let mut changed: Value = serde_json::from_str(&review).unwrap();
+        changed["head"] = json!("dddddddddddddddddddddddddddddddddddddddd");
+        assert!(super::super::monitor::execute(
+            &home,
+            &bundle,
+            "factory.intervene",
+            Some(&id),
+            &changed.to_string(),
+        )
+        .is_err());
+        let mut expired: Value = serde_json::from_str(&review).unwrap();
+        expired["expires_ms"] = json!(1);
+        expired["reason"] = json!("later note");
+        assert!(record_review(
+            &home,
+            &super::super::Job::inspect(
+                &root
+                    .path()
+                    .join("factory/installed/operator/jobs/check-fail.json")
+            )
+            .unwrap(),
+            &expired.to_string(),
+        )
+        .is_err());
+        let mut wrong: Value = serde_json::from_str(&review).unwrap();
+        wrong["actor"] = json!("reviewer-2");
+        wrong["reason"] = json!("other actor");
+        assert!(record_review(
+            &home,
+            &super::super::Job::inspect(
+                &root
+                    .path()
+                    .join("factory/installed/operator/jobs/check-fail.json")
+            )
+            .unwrap(),
+            &wrong.to_string(),
+        )
+        .is_err());
+        assert!(caller::with_caller(Some("alice".into()), || {
+            record_review(
+                &home,
+                &super::super::Job::inspect(
+                    &root
+                        .path()
+                        .join("factory/installed/operator/jobs/check-fail.json"),
+                )
+                .unwrap(),
+                &review,
+            )
+        })
+        .is_err());
+        fs::remove_file(root.path().join("factory/verification/reviewer.json")).unwrap();
+        let mut fresh: Value = serde_json::from_str(&review).unwrap();
+        fresh["reason"] = json!("no reviewer configured");
+        assert_eq!(
+            record_review(
+                &home,
+                &super::super::Job::inspect(
+                    &root
+                        .path()
+                        .join("factory/installed/operator/jobs/check-fail.json")
+                )
+                .unwrap(),
+                &fresh.to_string(),
+            )
+            .unwrap_err(),
+            "reviewer_unavailable"
+        );
+
+        write_private(
+            &root.path().join("factory/verification/reviewer.json"),
+            br#"{"id":"reviewer-1"}"#,
+        );
+        let pass_engine = start_engine("pass", None);
+        fs::write(
+            root.path().join("factory/runtime.json"),
+            format!(
+                r#"{{"backend":"docker","gateway":"{}","image":"builder","repositories":["local:local-app"]}}"#,
+                pass_engine.sock.display()
+            ),
+        )
+        .unwrap();
+        let passed = crate::factory::execute(
+            &home,
+            &bundle,
+            "factory.submit",
+            Some("check-pass"),
+            Some(r#"{"verification":"change-17","version":"v3","isolation":"container"}"#),
+        )
+        .unwrap();
+        let passed: Value = serde_json::from_str(&passed).unwrap();
+        assert_eq!(passed["verified"], true);
+        let pass_id = monitor_id(&home, &bundle, "check-pass");
+        assert!(super::super::monitor::execute(
+            &home,
+            &bundle,
+            "factory.intervene",
+            Some(&pass_id),
+            &review,
+        )
+        .is_err());
+
+        let dirty = start_engine("dirty", None);
+        fs::write(
+            root.path().join("factory/runtime.json"),
+            format!(
+                r#"{{"backend":"docker","gateway":"{}","image":"builder","repositories":["local:local-app"]}}"#,
+                dirty.sock.display()
+            ),
+        )
+        .unwrap();
+        let pending = crate::factory::execute(
+            &home,
+            &bundle,
+            "factory.submit",
+            Some("check-dirty"),
+            Some(r#"{"verification":"change-17","version":"v3","isolation":"container"}"#),
+        )
+        .unwrap();
+        let pending: Value = serde_json::from_str(&pending).unwrap();
+        assert_ne!(pending["cleanup"], "clear");
+        let dirty_job = super::super::Job::inspect(
+            &root
+                .path()
+                .join("factory/installed/operator/jobs/check-dirty.json"),
+        )
+        .unwrap();
+        assert!(record_review(&home, &dirty_job, &review).is_err());
     }
 }

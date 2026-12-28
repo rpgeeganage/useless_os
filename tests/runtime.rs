@@ -5171,3 +5171,60 @@ fn remote_turn_stays_within_provider_tool_limit() {
     assert!(max_tools > 0, "provider saw no tools");
     assert!(max_tools <= 128, "provider saw {max_tools} tools");
 }
+
+#[test]
+fn uos_v16_fixture_harness_and_protocol_reject_private_markers() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let output = Command::new("python3")
+        .args([
+            "-B",
+            root.join("scripts/verification_smoke.py").to_str().unwrap(),
+            "--fixture",
+        ])
+        .current_dir(&root)
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}{stdout}");
+    assert!(stdout.contains("\"mode\": \"fixture\""), "{stdout}");
+    assert!(stdout.contains("\"live\": false"), "{stdout}");
+    assert!(stdout.contains("\"verified\": true"), "{stdout}");
+    assert!(!stdout.contains("PRIVATE"), "{stdout}");
+    assert!(!stdout.contains("2 3"), "{stdout}");
+    let python = Command::new("python3")
+        .args(["-c", "import sys; print(sys.executable, end='')"])
+        .output()
+        .unwrap();
+    assert!(python.status.success());
+    let empty = std::env::temp_dir().join(format!(
+        "uos-v16-nopath-{}-{}",
+        std::process::id(),
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    fs::create_dir_all(&empty).unwrap();
+    let missing = Command::new(String::from_utf8(python.stdout).unwrap())
+        .args([
+            "-B",
+            root.join("scripts/verification_smoke.py").to_str().unwrap(),
+            "--real",
+        ])
+        .env("PATH", &empty)
+        .current_dir(&root)
+        .output()
+        .unwrap();
+    let _ = fs::remove_dir_all(&empty);
+    let missing_text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&missing.stderr),
+        String::from_utf8_lossy(&missing.stdout)
+    );
+    assert!(!missing.status.success(), "{missing_text}");
+    assert!(
+        missing_text.contains("real engine unavailable"),
+        "{missing_text}"
+    );
+}

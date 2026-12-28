@@ -268,6 +268,9 @@ fn enqueue(home: &Home, bundle: &Bundle, job: &Job) -> Result<&'static str, Stri
 }
 
 pub(super) fn submit(home: &Home, bundle: &Bundle, job: &Job) -> Option<&'static str> {
+    if job.report.get("verification") == Some(&json!(true)) {
+        return None;
+    }
     home.root
         .join("factory/telemetry.json")
         .exists()
