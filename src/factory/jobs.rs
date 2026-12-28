@@ -14,6 +14,8 @@ mod replay;
 pub(in crate::factory) mod snapshots;
 mod targets;
 pub(super) mod telemetry;
+#[cfg(test)]
+mod verification;
 mod workflow;
 use super::{error, managed, name_of, solve::Goal, step};
 use crate::{bundle::Bundle, caller, context::Origin, paths, state::Home};
