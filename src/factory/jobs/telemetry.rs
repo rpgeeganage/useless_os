@@ -150,6 +150,8 @@ struct Delivery {
     remaining: Vec<(String, Value)>,
     failures: u32,
     next_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    incident: Option<Escalation>,
 }
 
 const MAX_PENDING: usize = 128;
@@ -165,6 +167,7 @@ pub(super) fn pending(home: &Home) -> usize {
             entries
                 .flatten()
                 .filter(|e| e.path().extension().is_some_and(|v| v == "json"))
+                .filter(|e| !is_incident(&e.path()))
                 .take(MAX_PENDING)
                 .count()
         })
@@ -251,6 +254,7 @@ fn enqueue(home: &Home, bundle: &Bundle, job: &Job) -> Result<&'static str, Stri
         remaining: signals(home, &job.report, &id, cfg.extended),
         failures: 0,
         next_ms: 0,
+        incident: None,
     };
     {
         let _guard = lease(&dir.join("queue.lock"))?.ok_or("outbox_busy")?;
@@ -319,6 +323,7 @@ fn retry_one(home: &Home, bundle: &Bundle, path: &Path) -> Result<(), String> {
 }
 
 pub(crate) fn retry(home: &Home) {
+    retry_incidents(home);
     let Ok(dir) = folder(home) else {
         return;
     };
@@ -328,6 +333,7 @@ pub(crate) fn retry(home: &Home) {
     let mut queued = entries
         .flatten()
         .filter(|e| e.path().extension().is_some_and(|s| s == "json"))
+        .filter(|e| !is_incident(&e.path()))
         .peekable();
     if queued.peek().is_none() {
         return;
@@ -337,6 +343,211 @@ pub(crate) fn retry(home: &Home) {
     };
     for entry in queued.take(MAX_PENDING) {
         let _ = retry_one(home, &bundle, &entry.path());
+    }
+}
+
+const MAX_INCIDENTS: usize = 64;
+
+/// Incident events share the outbox but have no live recipient.
+#[derive(Serialize, Deserialize)]
+struct Escalation {
+    id: String,
+    state: String,
+}
+
+fn incident_lock(dir: &Path) -> Result<fs::File, String> {
+    for _ in 0..100 {
+        if let Some(held) = lease(&dir.join("queue.lock"))? {
+            return Ok(held);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    Err("outbox_busy".into())
+}
+
+fn is_incident(path: &Path) -> bool {
+    path.file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(|n| n.starts_with("incident-"))
+}
+
+fn incident_path(dir: &Path, id: &str) -> Result<PathBuf, String> {
+    if id.len() != 64 || !id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
+        return Err("invalid_incident".into());
+    }
+    paths::confined_join(dir, Path::new(&format!("incident-{id}.json")))
+}
+
+fn load_delivery(home: &Home, path: &Path) -> Result<Delivery, String> {
+    let relative = path
+        .strip_prefix(&home.root)
+        .map_err(error)?
+        .to_str()
+        .ok_or("outbox_path")?;
+    serde_json::from_slice(&device_file(home, relative, 16 * 1024)?).map_err(error)
+}
+
+pub(super) fn escalate(
+    home: &Home,
+    release: &Path,
+    policy: &str,
+    id: &str,
+    event: &Value,
+) -> Result<(), String> {
+    let dir = folder(home)?;
+    fs::create_dir_all(&dir).map_err(error)?;
+    let path = incident_path(&dir, id)?;
+    let _guard = incident_lock(&dir)?;
+    if path.try_exists().map_err(error)? {
+        return Ok(());
+    }
+    let held = fs::read_dir(&dir)
+        .map_err(error)?
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| is_incident(p) && p.extension().is_some_and(|s| s == "json"))
+        .take(MAX_INCIDENTS)
+        .count();
+    if held >= MAX_INCIDENTS {
+        return Err("outbox_full".into());
+    }
+    Delivery {
+        job: release.strip_prefix(&home.root).map_err(error)?.to_owned(),
+        submitted_ms: now(),
+        config: String::new(),
+        policy: policy.into(),
+        remaining: vec![("incident".into(), event.clone())],
+        failures: 0,
+        next_ms: 0,
+        incident: Some(Escalation {
+            id: id.into(),
+            state: "queued".into(),
+        }),
+    }
+    .save(&path)
+}
+
+/// Read one event only from the caller scope that owns its release.
+pub(super) fn incident(home: &Home, scope: &Path, id: &str) -> Result<Option<Value>, String> {
+    let path = incident_path(&folder(home)?, id)?;
+    if !path.try_exists().map_err(error)? {
+        return Ok(None);
+    }
+    let entry = load_delivery(home, &path)?;
+    let owner = scope.strip_prefix(&home.root).map_err(error)?;
+    let Some(meta) = entry.incident.filter(|m| m.id == id) else {
+        return Ok(None);
+    };
+    if entry.job.parent() != Some(owner.join("releases").as_path()) {
+        return Ok(None);
+    }
+    let event = entry
+        .remaining
+        .first()
+        .map(|(_, v)| v.clone())
+        .ok_or("invalid_incident")?;
+    Ok(Some(
+        json!({"id":id,"delivery":meta.state,"attempts":entry.failures,"event":event}),
+    ))
+}
+
+/// Incident delivery needs its own loopback sink. Tests may substitute one.
+fn deliver_incident(
+    home: &Home,
+    bundle: &Bundle,
+    path: &Path,
+    at: u64,
+    sink: impl FnOnce(&Value) -> Result<Value, String>,
+) -> Result<(), String> {
+    let dir = folder(home)?;
+    let _guard = incident_lock(&dir)?;
+    let mut entry = load_delivery(home, path)?;
+    let Some(mut meta) = entry.incident.take() else {
+        return Err("invalid_incident".into());
+    };
+    if meta.state == "sending" {
+        meta.state = "uncertain".into();
+        entry.incident = Some(meta);
+        return entry.save(path);
+    }
+    if meta.state != "queued" || entry.next_ms > at || entry.policy != bundle.policy_hash {
+        return Ok(());
+    }
+    let event = entry.remaining.first().ok_or("invalid_incident")?.1.clone();
+    let id = meta.id.clone();
+    entry.incident = Some(Escalation {
+        id: id.clone(),
+        state: "sending".into(),
+    });
+    entry.save(path)?;
+    let outcome = sink(&json!({"id":id,"event":event}));
+    meta.state = match outcome {
+        Ok(reply) if reply["acknowledged"] == id.as_str() => "delivered",
+        Err(e) if e == "unavailable" => {
+            entry.next_ms = at + (5000 << entry.failures.min(4));
+            entry.failures += 1;
+            if entry.failures > 4 {
+                "failed"
+            } else {
+                "queued"
+            }
+        }
+        Err(e) if e == "endpoint_denied" || e == "invalid_endpoint" => "refused",
+        _ => "uncertain",
+    }
+    .into();
+    entry.incident = Some(meta);
+    entry.save(path)
+}
+
+#[cfg(test)]
+pub(super) fn drain_incidents_with(
+    home: &Home,
+    bundle: &Bundle,
+    at: u64,
+    mut sink: impl FnMut(&Value) -> Result<Value, String>,
+) {
+    for entry in fs::read_dir(folder(home).unwrap()).unwrap().flatten() {
+        let path = entry.path();
+        if is_incident(&path) && path.extension().is_some_and(|s| s == "json") {
+            deliver_incident(home, bundle, &path, at, &mut sink).unwrap();
+        }
+    }
+}
+
+fn retry_incidents(home: &Home) {
+    let Ok(raw) = device_file(home, "factory/incidents.json", 4096) else {
+        return;
+    };
+    let Ok(cfg) = serde_json::from_slice::<Value>(&raw) else {
+        return;
+    };
+    let local = cfg["url"]
+        .as_str()
+        .and_then(|u| url::Url::parse(u).ok())
+        .is_some_and(|u| matches!(u.host_str(), Some("127.0.0.1" | "[::1]")));
+    let (Ok(dir), Ok(bundle)) = (folder(home), crate::gate::load_vault_bundle(home)) else {
+        return;
+    };
+    if !local || !capacity::current(home).active("factory-telemetry") {
+        return;
+    }
+    for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
+        let path = entry.path();
+        if is_incident(&path) && path.extension().is_some_and(|s| s == "json") {
+            let _ = deliver_incident(home, &bundle, &path, now(), |body| {
+                // Pin the checked configuration so delivery cannot switch hosts.
+                let pin = evidence::hash(&raw);
+                integrations::post(home, &bundle, "incidents", body, 3, Some(("logs", &pin)))
+                    .map_err(|e| {
+                        if e == "endpoint_changed" {
+                            "endpoint_denied".into()
+                        } else {
+                            e
+                        }
+                    })
+            });
+        }
     }
 }
 

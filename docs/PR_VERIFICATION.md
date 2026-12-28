@@ -68,3 +68,21 @@ Summarize de-identified local pilot records with `python3 -B scripts/pilot_summa
 The summary groups observed records by team and week and replaces team names with numbers. A repeated check counts once, and its latest adjudication wins, so a later customer rejection replaces an earlier confirmed catch. Simulated records are left out of every count.
 
 Precision is developer-confirmed catches over adjudicated warnings. False alerts are measured against adjudicated clean checks. Cost per accepted change includes failed attempts. Missing pricing, unverified acceptance or no accepted change leaves that figure unknown. This summary does not validate a pilot on its own. Validation needs the separately reviewed pilot evidence: two teams over two weeks, at least 30 supported checks, and owner review of retention and actual costs.
+
+## Recovery loop rehearsal
+
+Run `python3 -B scripts/controller_smoke.py --recovery-fixture` to drive the real factory clients against a scripted in-memory device. The rehearsal covers issue intake, a checked repair, a refused premature delivery, an observed merge, verification of the merged bytes, a canary, and recovery from an unhealthy canary. Each write loses its first reply, and the next step reads back the saved operation by name.
+
+The output records the scripted interventions, elapsed time, blocked work and generation transitions. A missing post-merge check stops before deployment planning for the merged change. Keep these results labelled as simulated. They do not show unattended production safety or any comparison with human change rates.
+
+### Opt-in controller settings
+
+- `mergedSource` (`repoId`, `maxAgeSeconds`) restricts delivery of a single-pipeline program to an operator-written record in `factory/merges/<program>.json`. The record names the merged revision, its archive digest, a signed passing receipt for those bytes in `factory/verification/receipts/`, and a target approval.
+- `canary.recoverySeconds` binds canary samples to one generation, expires stale samples and tests the rollback target before promotion. Set it above `soakSeconds`. An unknown rollout outcome stops automatic retries. If a canary is held, check `releases.<program>.incidents` before starting a replacement.
+- `escalate` writes one incident event to `factory/outbox` after a failed recovery. Owners see the event and its delivery state in `factory.progress` history under `releases.<program>.incidents[].escalation`. No recipient is configured by default. An optional loopback sink in `factory/incidents.json` must acknowledge the event `id` in `acknowledged`. An uncertain send stays `uncertain`.
+
+A merge record contains `state` (`merged`), `repo_id`, `change`, `method` (`merge`, `squash` or `rebase`), `proposed`, `revision`, `archive_sha256`, `observed_ms`, `receipt` and `approval`. The approval contains `program`, `environment`, `isolation` and `archive_sha256`. The pipeline source must already pin that revision and archive.
+
+### Separate live lab drill
+
+Run the live drill apart from the fixture, in a disposable lab with a real sandbox backend and an operator present. Start from the live [controller smoke](FACTORY_AUTONOMY.md) setup, then enable the opt-in settings above for a staging program. Record the actual interventions, elapsed time, cost and generation changes. Do not merge results with fixture output or point the drill at production.

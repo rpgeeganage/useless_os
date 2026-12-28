@@ -1,6 +1,7 @@
 """Offline, disposable end-to-end tests for program delivery and recovery."""
 from datetime import datetime, timezone
 import hashlib
+import http.client
 import json
 import os
 from pathlib import Path
@@ -255,6 +256,278 @@ def check(root, options):
     assert not call("factory.monitor")["environments"]
     print("paired agent, caller isolation and maintenance passed", flush=True)
 
+
+def digest(value):
+    return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
+
+
+class RecoveryFixture:
+    """Scripted device state for the offline recovery loop. Every write drops its reply."""
+
+    def __init__(self, missing_check=False):
+        self.missing_check = missing_check
+        self.calls, self.ops, self.jobs, self.receipts = [], {}, {}, {}
+        self.dropped, self.transitions = [], []
+        self.base, self.proposed, self.merged = "1" * 40, "2" * 40, "3" * 40
+        self.archive = digest(["fixture-archive", self.merged])
+        self.checks = {"proposed": (self.proposed, digest(["fixture-archive", self.proposed])),
+                       "post-merge": (self.merged, self.archive)}
+        self.merge = None
+        self.rollbacks = 0
+        self.release = {"current": {"app": "step-stable"}, "candidate": None, "percent": 100,
+                        "generation": "stable", "health": "passed", "incidents": []}
+
+    def delivery_blocker(self):
+        if not self.merge or self.merge.get("state") != "merged":
+            return "merge_evidence_missing"
+        receipt = self.receipts.get(self.merge["receipt"])
+        if not receipt:
+            return "merge_evidence_missing"
+        if (receipt["verdict"] != "pass" or receipt["head_revision"] != self.merge["revision"]
+                or receipt["head_archive"] != self.merge["archive_sha256"]):
+            return "merge_verdict_mismatch"
+        if not self.merge.get("approval"):
+            return "target_approval_required"
+        return None
+
+    def switch(self, name, **changes):
+        self.release.update(changes, generation=name)
+        self.transitions.append(name)
+
+    def write(self, action, target, body):
+        program = body.get("program")
+        if action == "factory.submit":
+            check_id = body["verification"]
+            revision, archive = self.checks[check_id]
+            passed = not (self.missing_check and check_id == "post-merge")
+            if passed:
+                self.receipts[target] = {"kind": "useless.os/verification/v1", "job": target, "verdict": "pass",
+                                         "head_revision": revision, "head_archive": archive}
+            job = {"name": target, "verification": True, "status": "completed" if passed else "failed",
+                   "verified": passed, "cleanup": "clear"}
+            self.jobs[target] = job
+            return job
+        op = {"name": target, "program": program, "status": "completed", "action": action}
+        if action == "factory.objective" and not body.get("deploy"):
+            change = "step-" + digest(target)[:32]
+            artifact = digest([change, "patch"])
+            self.jobs[change] = {"name": change, "status": "completed", "cleanup": "clear", "verified": True,
+                                 "verification": "passed", "artifact_sha256": artifact}
+            op["changes"] = {"app": change}
+        elif action == "factory.objective":
+            candidate = {"app": "step-" + digest(target)[:32]}
+            self.switch(target, candidate=candidate, percent=10, health="passed")
+            op["changes"] = candidate
+        elif action == "factory.rollout" and body.get("op") == "advance":
+            if self.release["candidate"]:
+                incident = {"operation": target, "cause": "canary_degraded", "recovery": "rolled_back",
+                            "status": "blocked",
+                            "escalation": {"id": digest(["app", self.release["generation"], "canary_degraded"]),
+                                           "next_action": "inspect_incident"}}
+                self.switch(target, candidate=None, percent=100, health="rolled_back", incidents=[incident])
+                self.rollbacks += 1
+                op.update(status="failed", reason="canary_degraded", next_action="inspect_incident")
+            else:
+                op.update(status="failed", reason="no_canary")
+        else:
+            raise KeyError(action)
+        if body.get("deploy") or action == "factory.rollout":
+            op["release"] = json.loads(json.dumps(self.release))
+        self.ops[target] = op
+        return op
+
+    def handle(self, action, target=None, text=None):
+        body = json.loads(text) if text and action != "factory.artifacts" else text
+        self.calls.append((action, target, body))
+        if action == "factory.negotiate":
+            info = {"program": target, "program_sha256": "a" * 64, "isolation": "container", "environment": "staging",
+                    "ready": True, "rollout_ready": True, "delivery": True, "storage_ready": True, "blocked": [],
+                    "pipelines": {"app": {"workflow_sha256": "b" * 64}}}
+            if body is None:
+                return info
+            deploy = body.get("deploy", False)
+            plan = {"delivery": deploy}
+            blocked = []
+            if deploy:
+                reason = self.delivery_blocker()
+                if reason:
+                    blocked.append(reason)
+                else:
+                    plan["merged_source"] = digest(self.merge)
+            return {**info, "simulation": True, "plan": plan, "blocked": blocked, "ready": not blocked}
+        if action == "factory.discover":
+            return {"pipelines": {"app": {"github": "acme/app", "workflow_sha256": "b" * 64}}, "verification": {}}
+        if action == "factory.onboard":
+            return {"ready": body["verification"] in self.checks, "blocked": [], "isolation": "container"}
+        if action == "factory.status":
+            return self.jobs[target]
+        if action == "factory.artifacts":
+            artifact = self.jobs[target]["artifact_sha256"]
+            return {"artifact_sha256": artifact, "payload": json.dumps({"artifact_sha256": artifact})}
+        if action == "factory.progress":
+            if target is None:
+                return {"operations": list(self.ops.values()),
+                        "releases": {"app": json.loads(json.dumps(self.release))}}
+            return self.ops[target]
+        if action in ("factory.objective", "factory.rollout", "factory.submit"):
+            store = self.jobs if action == "factory.submit" else self.ops
+            if target in store:
+                return store[target]
+            if action == "factory.objective" and body.get("deploy") and self.delivery_blocker():
+                raise PermissionError(self.delivery_blocker())
+            self.write(action, target, body)
+            self.dropped.append(target)
+            raise ConnectionResetError(target)
+        raise KeyError(action)
+
+
+def fixture_device(state):
+    """Use the real Device client over an in-memory connection."""
+    device = submit.Device("http://127.0.0.1:1", secrets.token_hex(16))
+
+    class Connection:
+        def request(self, method, path, body, headers):
+            self.path, self.body = path, json.loads(body) if body else None
+
+        def getresponse(self):
+            if self.path == "/a2c/tools":
+                names = ("sandbox.status", "factory.submit", "factory.status", "factory.onboard", "factory.discover")
+                out = {"tools": [{"name": n} for n in names]}
+            else:
+                message = self.body
+                out = {"type": "TOOL_RESULT", "session_id": message["session_id"],
+                       "tool_call_id": message["tool_call_id"]}
+                try:
+                    result = state.handle(message["tool"], **message["args"])
+                    out.update(status="success", output=json.dumps(result))
+                except ConnectionResetError:
+                    raise http.client.RemoteDisconnected("lost reply") from None
+                except (KeyError, PermissionError):
+                    out.update(status="denied")
+            self.payload, self.status = json.dumps(out).encode(), 200
+            return self
+
+        def read(self, size):
+            return self.payload[:size]
+
+        def close(self):
+            pass
+
+    device.connect = Connection
+    return device
+
+
+def recovery_loop(root, missing_check=False):
+    """Drive the real clients through one simulated repair, rollout and recovery."""
+    from examples.factory import application, issue
+    started = time.monotonic()
+    state = RecoveryFixture(missing_check)
+    interventions, blocked, stages = [], [], []
+    plans = 0
+
+    def stage_done(name):
+        stages.append({"stage": name, "elapsed_ms": round((time.monotonic() - started) * 1000, 1)})
+
+    def verify(check_id, revision):
+        report = submit.run(device, check_id, submit.verification_request(check_id, "1"), 0)
+        receipt = state.receipts.get(check_id)
+        return (report.get("status") == "completed" and report.get("verified") is True and report.get("cleanup") == "clear"
+                and receipt is not None and receipt["head_revision"] == revision)
+
+    def send(name, body):
+        try:
+            return client.request(device, name, body, "container", 0)
+        except (OSError, http.client.HTTPException):
+            return client.wait(device, name, None, 0, body["program"])
+
+    payload = {"objective": "Release the verified repair", "deploy": True, "environment": "staging",
+               "isolation": "container"}
+    device = fixture_device(state)
+    ticket = {"number": 12, "state": "open", "title": "Totals are wrong", "body": "Repair totals",
+              "updated_at": "2026-01-01T00:00:00Z", "repository_url": "https://api.github.com/repos/acme/app"}
+    journal = Path(root) / "journal"
+    intake = issue.objective(device, "app", ticket, 12, repo="acme/app", journal=journal)
+    assert issue.objective(device, "app", ticket, 12, repo="acme/app", journal=journal)["name"] == intake["name"]
+    assert intake["status"] == "completed", intake
+    stage_done("issue_intake")
+
+    submit.collect_evidence(device, intake["changes"]["app"])
+    assert verify("proposed", state.proposed)
+    stage_done("checked_repair")
+
+    early = application.inspect(device, "app", payload, plan=True)
+    assert early["ready"] is False and "merge_evidence_missing" in early["blocked"], early
+    blocked.append({"stage": "premature_delivery", "reason": early["blocked"][0]})
+    try:
+        device.call("factory.objective", target="premature", text=json.dumps(application.objective("app", payload)))
+    except RuntimeError:
+        pass
+    assert "premature" not in state.ops and not state.transitions
+    stage_done("premature_delivery_denied")
+
+    # The operator's own independent observation of an externally merged change.
+    observed = {"state": "merged", "method": "squash", "proposed": state.proposed, "revision": state.merged,
+                "archive_sha256": state.archive}
+    interventions.append("observe_merge")
+    stage_done("merged_observation")
+
+    delivered = False
+    if not verify("post-merge", observed["revision"]):
+        blocked.append({"stage": "post_merge_verification", "reason": "verification_missing"})
+    else:
+        stage_done("post_merge_verification")
+        state.merge = {**observed, "receipt": "post-merge",
+                       "approval": {"program": "app", "environment": "staging", "isolation": "container",
+                                    "archive_sha256": observed["archive_sha256"]}}
+        interventions.append("approve_target")
+        plans += 1
+        plan = application.inspect(device, "app", payload, plan=True)
+        assert plan["ready"] is True and plan["plan"]["merged_source"] == digest(state.merge), plan
+        stage_done("deployment_planning")
+        done = send("deliver", application.objective("app", payload))
+        assert done["status"] == "completed" and done["release"]["candidate"], done
+        stage_done("canary")
+
+        recovery = send("observe", {"program": "app", "op": "advance"})
+        assert recovery["reason"] == "canary_degraded", recovery
+        again = client.request(device, "observe", {"program": "app", "op": "advance"}, "container", 0)
+        assert again == recovery
+        stage_done("recovery")
+
+        release = device.call("factory.progress")["releases"]["app"]
+        assert release["current"] == {"app": "step-stable"} and release["health"] == "rolled_back", release
+        assert release["incidents"][0]["escalation"]["next_action"] == "inspect_incident"
+        interventions.append("inspect_incident")
+        stage_done("incident_readback")
+        delivered = True
+
+    actions = [call[0] for call in state.calls]
+    report = {
+        "simulated": True, "physical_trials": 0, "live_releases": 0, "delivered_to_canary": delivered,
+        "stages": stages, "interventions": interventions, "blocked": blocked,
+        "generation_transitions": list(state.transitions), "lost_replies": list(state.dropped),
+        "elapsed_ms": round((time.monotonic() - started) * 1000, 1),
+        "counts": {
+            "objectives": sum(1 for name in state.ops if name.startswith("ticket-")),
+            "deliveries": sum(1 for op in state.ops.values() if op["action"] == "factory.objective"
+                              and not op["name"].startswith("ticket-")),
+            "merge_calls": sum(1 for a in actions if "merge" in a or a == "factory.publish"),
+            "rollbacks": state.rollbacks,
+            "incidents": len(state.release["incidents"]),
+        },
+        "post_merge_plans": plans,
+        "writes": [call[1] for call in state.calls
+                   if call[0] in ("factory.objective", "factory.rollout", "factory.submit")],
+        "actions": sorted(set(actions)),
+        "cost": None,
+    }
+    return report
+
+
+if __name__ == "__main__" and sys.argv[1:] == ["--recovery-fixture"]:
+    with tempfile.TemporaryDirectory(prefix="factory-recovery-") as folder:
+        print(json.dumps(recovery_loop(folder), indent=2))
+    sys.exit(0)
 
 if __name__ == "__main__":
     parser = arguments()
