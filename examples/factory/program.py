@@ -1,7 +1,10 @@
 """Run or reconnect to one approved program through the paired agent API."""
 import argparse
+from hashlib import sha256
 import http.client
 import json
+import os
+from pathlib import Path
 import re
 import sys
 import time
@@ -40,6 +43,39 @@ def request(device, name, body, isolation, timeout):
     data = dict(body, program_sha256=digest, isolation=isolation)
     result = device.call(action, target=name, text=json.dumps(data, separators=(",", ":")))
     return wait(device, name, result, timeout, body["program"])
+
+
+def objective_once(device, journal, key, binding, body, isolation, max_seconds):
+    """Preflight and submit one bounded, non-deploying objective. Repeats only poll."""
+    if set(body) != {"program", "goal", "program_sha256"} or type(max_seconds) is not int or max_seconds < 1:
+        raise ValueError("bounded objective required")
+    path = Path(journal)
+    name = "ticket-" + sha256(json.dumps([key, binding]).encode()).hexdigest()[:32]
+    record = path / (sha256(json.dumps(key).encode()).hexdigest() + ".json")
+    expected = {"name": name, "binding": binding}
+    if record.exists():
+        if json.loads(record.read_text()) != expected:
+            raise ValueError("objective binding changed")
+        return wait(device, name, None, 0, body["program"])
+    data = {**body, "isolation": isolation, "deploy": False, "constraints": {"max_seconds": max_seconds}}
+    text = json.dumps(data, separators=(",", ":"))
+    plan = device.call("factory.negotiate", target=body["program"], text=text)
+    if (not isinstance(plan, dict) or plan.get("simulation") is not True or plan.get("ready") is not True
+            or plan.get("program") != body["program"] or plan.get("isolation") != isolation
+            or plan.get("program_sha256") != body["program_sha256"]
+            or (plan.get("plan") or {}).get("delivery") is not False):
+        raise ValueError("objective blocked or changed")
+    path.mkdir(parents=True, exist_ok=True, mode=0o700)
+    fd = os.open(record, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w") as handle:
+        handle.write(json.dumps(expected))
+        handle.flush()
+        os.fsync(handle.fileno())
+    try:
+        result = device.call("factory.objective", target=name, text=text)
+    except (OSError, http.client.HTTPException, RuntimeError):
+        result = None
+    return wait(device, name, result, 0, body["program"])
 
 
 def wait(device, name, result, timeout, program=None):

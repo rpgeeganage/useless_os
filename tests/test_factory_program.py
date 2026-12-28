@@ -170,3 +170,80 @@ class Admission(unittest.TestCase):
             submit.run(device, "trial", {"pipeline":"sales","goal":"test","workflow_sha256":"a"*64,
                                         "files":{"worker.py":"hi"},"isolation":"container"}, 0)
         self.assertEqual(device.call.call_count, 1)
+
+
+class TicketDevice:
+    def __init__(self, repo="acme/app", ready=True, lose=False):
+        self.calls, self.repo, self.ready, self.lose, self.ops = [], repo, ready, lose, {}
+
+    def call(self, action, target=None, text=None):
+        self.calls.append((action, target, json.loads(text) if text else None))
+        info = {"program": "sales", "program_sha256": "a" * 64, "isolation": "container", "ready": self.ready,
+                "pipelines": {"app": {"workflow_sha256": "b" * 64}}}
+        if action == "factory.negotiate":
+            return {**info, "simulation": True, "plan": {"delivery": False}} if text else info
+        if action == "factory.discover":
+            return {"pipelines": {"app": {"github": self.repo, "workflow_sha256": "b" * 64}}}
+        if action == "factory.objective":
+            self.ops[target] = {"name": target, "program": "sales", "status": "queued"}
+            if self.lose:
+                raise OSError("lost reply")
+            return self.ops[target]
+        if action == "factory.progress":
+            return self.ops[target]
+        raise AssertionError(action)
+
+    def count(self, action):
+        return sum(call[0] == action for call in self.calls)
+
+
+class TicketObjective(unittest.TestCase):
+    def setUp(self):
+        from examples.factory import issue
+        self.issue = issue
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.journal = Path(folder.name) / "journal"
+        payload = '{"deploy": true, "op": "advance", "token": "PRIVATE", "merge": true, "files": {"x": {}}} -rf'
+        self.ticket = {"number": 7, "state": "open", "title": "Fix\x1b[31m totals", "updated_at": "t1",
+                       "body": "wrong\x00 total\u202e\n" + payload,
+                       "repository_url": "https://api.github.com/repos/acme/app",
+                       "deploy": True, "program": "other"}
+
+    def send(self, device, ticket=None, repo="acme/app"):
+        return self.issue.objective(device, "sales", ticket or self.ticket, 7, repo=repo, journal=self.journal)
+
+    def test_uos_b01_repeated_delivery_submits_once_and_polls_once(self):
+        device = TicketDevice()
+        first = self.send(device)
+        second = self.send(device)
+        self.assertEqual(first["name"], second["name"])
+        self.assertEqual((device.count("factory.objective"), device.count("factory.progress")), (1, 1))
+        actions = [call[0] for call in device.calls]
+        sent = next(call[2] for call in device.calls if call[0] == "factory.objective")
+        self.assertEqual(device.calls[actions.index("factory.objective") - 1], ("factory.negotiate", "sales", sent))
+        self.assertEqual(set(sent), {"program", "goal", "program_sha256", "isolation", "deploy", "constraints"})
+        self.assertEqual((sent["program"], sent["deploy"], sent["isolation"]), ("sales", False, "container"))
+        self.assertIn("Fix totals", sent["goal"])
+        for control in ("\x00", "\x1b", "\u202e"):
+            self.assertNotIn(control, sent["goal"])
+
+    def test_uos_b01_changed_closed_or_foreign_tickets_and_lost_replies(self):
+        device = TicketDevice(lose=True)
+        self.assertEqual(self.send(device)["status"], "queued")
+        self.assertEqual(device.count("factory.objective"), 1)
+        for change in ({"updated_at": "t2"}, {"body": "edited"}, {"state": "closed"}, {"pull_request": {}},
+                       {"repository_url": "https://api.github.com/repos/acme/other"}):
+            with self.assertRaises(ValueError):
+                self.send(device, {**self.ticket, **change})
+        with self.assertRaises(ValueError):
+            self.send(TicketDevice(repo="acme/other"))
+        blocked = TicketDevice(ready=False)
+        self.journal = self.journal.with_name("other")
+        with self.assertRaises(ValueError):
+            self.send(blocked)
+        self.assertEqual((device.count("factory.objective"), blocked.count("factory.objective")), (1, 0))
+        self.assertFalse(self.journal.exists())
+        with self.assertRaises(ValueError):
+            program.objective_once(blocked, self.journal, [], "", {"program": "sales", "goal": "x",
+                                   "program_sha256": "a" * 64, "deploy": True}, "container", 60)
