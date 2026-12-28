@@ -439,3 +439,53 @@ class FactoryClientTests(unittest.TestCase):
         first, second = (call.args[1] for call in request.call_args_list)
         self.assertEqual(first["session_id"], second["session_id"])
         self.assertNotEqual(first["tool_call_id"], second["tool_call_id"])
+
+    def test_uos_a03_client_discovers_submits_and_reconnects_without_a_browser(self):
+        job = submit.verification_request("change-17", "v3")
+        self.assertEqual(submit.route(job), ("factory.submit", "verification"))
+        self.assertEqual(submit.route({"source": {"repo": "local"}, "task": "check", "expect": "42"})[0], "factory.submit")
+        device = Fixture()
+        device.tools.extend(["factory.onboard", "factory.discover"])
+        calls = []
+
+        def call(action, **args):
+            calls.append((action, args))
+            if action == "factory.discover":
+                return {"verification": {"submit": "factory.submit"}}
+            if action == "factory.onboard":
+                return {"task": "verification", "ready": True, "blocked": [], "isolation": "container"}
+            if action == "factory.submit":
+                raise RuntimeError("lost reply")
+            if action == "factory.status":
+                return {"name": "check-17", "status": "completed", "verified": True, "cleanup": "clear", "verification": True}
+            if action == "sandbox.status":
+                return device.config
+            return {"status": "queued"}
+
+        with patch.object(device, "call", side_effect=call):
+            report = submit.run(device, "check-17", job, 0)
+        self.assertEqual(report["status"], "completed")
+        self.assertEqual([name for name, _ in calls], ["factory.discover", "factory.onboard", "factory.submit", "factory.status"])
+        self.assertEqual(calls[-1][1]["text"], json.dumps(job, separators=(",", ":")))
+        self.assertNotIn("cases", json.dumps(report))
+
+    def test_uos_a03_preflight_does_not_submit_and_denial_hides_cases(self):
+        job = submit.verification_request("change-17", "v3")
+        device = Fixture()
+        device.tools.extend(["factory.onboard", "factory.discover"])
+        calls = []
+
+        def blocked(action, **args):
+            calls.append(action)
+            if action == "factory.discover":
+                return {"verification": {"submit": "factory.submit"}}
+            if action == "factory.onboard":
+                return {"task": "verification", "ready": False, "blocked": ["missing_isolation"], "isolation": "managed"}
+            raise AssertionError(action)
+
+        with patch.object(device, "call", side_effect=blocked), self.assertRaisesRegex(RuntimeError, "preflight"):
+            submit.run(device, "check-17", job, 0)
+        self.assertEqual(calls, ["factory.discover", "factory.onboard"])
+        denied = Fixture()
+        with patch.object(denied, "call", side_effect=AssertionError("no call")), self.assertRaisesRegex(RuntimeError, "permissions"):
+            submit.run(denied, "check-17", job, 0)

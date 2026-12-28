@@ -1107,29 +1107,109 @@ pub(crate) fn complete_formatted(
     Ok(driver.complete(&model_path, system, user, &bundle.llm.runtime)?)
 }
 
-struct ModelLock {
+#[derive(Debug)]
+pub(crate) struct ModelLock {
     path: PathBuf,
+}
+
+#[derive(Clone)]
+pub(crate) struct ModelWait {
+    pub deadline_ms: u64,
+    pub pin: String,
+    pub budget: std::sync::Arc<std::sync::atomic::AtomicU32>,
+    pub cancelled: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    pub home: Home,
+}
+
+thread_local! {
+    static MODEL_WAIT: std::cell::RefCell<Option<ModelWait>> = const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+thread_local! {
+    static TEST_CLOCK_MS: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
+}
+
+pub(crate) fn with_model_wait<T>(wait: ModelWait, work: impl FnOnce() -> T) -> T {
+    MODEL_WAIT.with(|slot| {
+        let previous = slot.replace(Some(wait));
+        let result = work();
+        slot.replace(previous);
+        result
+    })
+}
+
+#[cfg(test)]
+pub(crate) fn set_test_clock(ms: Option<u64>) {
+    TEST_CLOCK_MS.with(|slot| slot.set(ms));
+}
+
+#[cfg(test)]
+pub(crate) fn hold_model(home: &Home) -> Result<ModelLock, GateError> {
+    ModelLock::acquire(home)
+}
+
+fn clock_ms() -> u64 {
+    #[cfg(test)]
+    if let Some(fixed) = TEST_CLOCK_MS.with(|slot| slot.get()) {
+        return fixed;
+    }
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|value| value.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+fn recheck_wait(wait: &ModelWait) -> Result<(), GateError> {
+    if wait.cancelled.load(std::sync::atomic::Ordering::SeqCst) || crate::caller::deadline_expired()
+    {
+        return Err(GateError::Denied("model wait cancelled".into()));
+    }
+    if clock_ms() > wait.deadline_ms {
+        return Err(GateError::Denied("model wait expired".into()));
+    }
+    if wait.budget.load(std::sync::atomic::Ordering::SeqCst) == 0 {
+        return Err(GateError::Denied("model budget exhausted".into()));
+    }
+    crate::capacity::allows(&wait.home, "mind.ask").map_err(GateError::Denied)?;
+    let state = fs::read_to_string(wait.home.llm_state_path()).unwrap_or_default();
+    if !wait.pin.is_empty() && !state.contains(&wait.pin) {
+        return Err(GateError::Denied("model pin changed".into()));
+    }
+    Ok(())
 }
 
 impl ModelLock {
     fn acquire(home: &Home) -> Result<Self, GateError> {
         let path = home.model_lock_path();
-        for _ in 0..200 {
+        let wait = MODEL_WAIT.with(|slot| slot.borrow().clone());
+        let started = clock_ms();
+        loop {
+            if let Some(wait) = &wait {
+                recheck_wait(wait)?;
+            } else if clock_ms().saturating_sub(started) >= 10_000 {
+                return Err(GateError::Denied("mind is busy".into()));
+            }
             match OpenOptions::new().write(true).create_new(true).open(&path) {
                 Ok(mut file) => {
                     let _ = writeln!(file, "{}", std::process::id());
+                    if let Some(wait) = &wait {
+                        recheck_wait(wait)?;
+                        wait.budget
+                            .fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+                    }
                     return Ok(Self { path });
                 }
                 Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {
                     if lock_stale(&path) {
                         let _ = fs::remove_file(&path);
                     }
+                    // Wait without holding the model lock or any factory resource.
                     std::thread::sleep(std::time::Duration::from_millis(50));
                 }
                 Err(err) => return Err(err.into()),
             }
         }
-        Err(GateError::Denied("mind is busy".into()))
     }
 }
 
