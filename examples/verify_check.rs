@@ -114,6 +114,7 @@ fn verify(
         || receipt.runtime.is_empty()
         || receipt.requested_engine.is_empty()
         || receipt.observed_engine.is_empty()
+        || receipt.verdict == "pass" && receipt.requested_engine != receipt.observed_engine
         || !matches!(receipt.verdict.as_str(), "pass" | "fail" | "inconclusive")
     {
         return Err(Outcome::Invalid);

@@ -338,6 +338,26 @@ fn runsc_registered(cfg: &Value) -> bool {
         .is_some_and(|p| Path::new(p).file_name().and_then(|v| v.to_str()) == Some("runsc"))
 }
 
+pub(super) fn check_registration(backend: Backend, raw: &str) -> Result<(), String> {
+    let cfg = serde_json::from_str::<Value>(raw).ok();
+    let (ok, missing) = match backend {
+        Backend::Kata => (
+            cfg.as_ref().is_some_and(kata_registered),
+            "kata_runtime_unavailable",
+        ),
+        Backend::Gvisor => (
+            cfg.as_ref().is_some_and(runsc_registered),
+            "gvisor_runtime_unavailable",
+        ),
+        _ => return Ok(()),
+    };
+    if ok {
+        Ok(())
+    } else {
+        Err(missing.into())
+    }
+}
+
 impl Engine for Docker<'_> {
     fn capture(&self, cwd: &str, path: &str) -> Result<Vec<u8>, String> {
         let id = self
@@ -375,30 +395,22 @@ impl Engine for Docker<'_> {
         {
             return Err("linux_containers_required".into());
         }
-        if self.backend == Backend::Kata {
+        if matches!(self.backend, Backend::Kata | Backend::Gvisor) {
+            let (format, missing) = if self.backend == Backend::Kata {
+                (
+                    r#"{{json (index .Runtimes "kata")}}"#,
+                    "kata_runtime_unavailable",
+                )
+            } else {
+                (
+                    r#"{{json (index .Runtimes "runsc")}}"#,
+                    "gvisor_runtime_unavailable",
+                )
+            };
             let raw = self
-                .invoke(
-                    &["info", "--format", r#"{{json (index .Runtimes "kata")}}"#],
-                    10,
-                )
-                .map_err(|_| "kata_runtime_unavailable")?;
-            let cfg: Value = serde_json::from_str(&raw).map_err(|_| "kata_runtime_unavailable")?;
-            if !kata_registered(&cfg) {
-                return Err("kata_runtime_unavailable".into());
-            }
-        }
-        if self.backend == Backend::Gvisor {
-            let cfg = self
-                .invoke(
-                    &["info", "--format", r#"{{json (index .Runtimes "runsc")}}"#],
-                    10,
-                )
-                .ok()
-                .and_then(|s| serde_json::from_str(&s).ok())
-                .ok_or("gvisor_runtime_unavailable")?;
-            if !runsc_registered(&cfg) {
-                return Err("gvisor_runtime_unavailable".into());
-            }
+                .invoke(&["info", "--format", format], 10)
+                .map_err(|_| missing)?;
+            check_registration(self.backend, &raw)?;
         }
         Ok(())
     }
