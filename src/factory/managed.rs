@@ -1096,6 +1096,53 @@ pub(super) fn dependency_pins(home: &Home) -> Result<Vec<String>, String> {
         .chain(cfg.packs.into_values())
         .collect())
 }
+// Confirm an explicitly selected stricter runtime before any worker starts.
+pub(super) fn strict_route(home: &Home, profile: &str) -> Result<String, String> {
+    let cfg = config(home)?;
+    let engine = cfg
+        .backend
+        .client_with(&cfg.gateway, None, cfg.resources.clone());
+    check_route(home.factory_isolation, &cfg, profile, || {
+        cfg.backend.cli()?;
+        engine.check()?;
+        if cfg.require_rootless {
+            super::docker::require_rootless(&cfg.gateway, cfg.daemon_id.as_deref().unwrap_or(""))?;
+        }
+        super::docker::Docker {
+            backend: cfg.backend,
+            socket: &cfg.gateway,
+            id: None,
+            resources: cfg.resources.clone(),
+        }
+        .image_id(&cfg.image)
+    })
+}
+
+fn check_route(
+    isolation: super::Isolation,
+    cfg: &Config,
+    profile: &str,
+    probe: impl FnOnce() -> Result<String, String>,
+) -> Result<String, String> {
+    let required = match isolation {
+        super::Isolation::Gvisor => Backend::Gvisor,
+        super::Isolation::Microvm => Backend::Kata,
+        _ => return Err("isolation_backend_mismatch".into()),
+    };
+    if cfg.backend != required {
+        return Err("isolation_backend_mismatch".into());
+    }
+    if cfg.fingerprint()? != profile {
+        return Err("runtime_changed".into());
+    }
+    cfg.resources.validate()?;
+    let image = probe()?;
+    if image.is_empty() {
+        return Err("invalid_image_identity".into());
+    }
+    Ok(image)
+}
+
 pub(super) fn profile(home: &Home) -> Result<(Backend, String), String> {
     let cfg = config(home)?;
     Ok((cfg.backend, cfg.fingerprint()?))
@@ -1784,6 +1831,54 @@ mod tests {
                 return Ok(self.stdout.clone());
             }
             Ok(String::new())
+        }
+    }
+
+    #[test]
+    fn uos_a08_strict_route_requires_matching_registered_runtime() {
+        use crate::factory::{docker::check_registration, Isolation};
+        for (isolation, name, backend, evidence) in [
+            (
+                Isolation::Gvisor,
+                "gvisor",
+                Backend::Gvisor,
+                r#"{"path":"/usr/bin/runsc"}"#,
+            ),
+            (
+                Isolation::Microvm,
+                "kata",
+                Backend::Kata,
+                r#"{"runtimeType":"io.containerd.kata.v2"}"#,
+            ),
+        ] {
+            let cfg: Config = serde_json::from_value(json!({
+                "backend": name, "gateway": "/run/fixture.sock", "image": "builder",
+                "repositories": ["local:app"]
+            }))
+            .unwrap();
+            let profile = cfg.fingerprint().unwrap();
+            let route = |isolation, profile: &str, raw: &str| {
+                check_route(isolation, &cfg, profile, || {
+                    check_registration(backend, raw)?;
+                    Ok(format!("sha256:{}", "a".repeat(64)))
+                })
+            };
+            assert!(route(isolation, &profile, evidence).is_ok());
+            assert!(route(isolation, &profile, "null").is_err());
+            assert!(route(isolation, &profile, r#"{"path":"/usr/bin/runc"}"#).is_err());
+            assert!(route(isolation, "stale", evidence).is_err());
+            assert!(route(Isolation::Container, &profile, evidence).is_err());
+            let other = if isolation == Isolation::Gvisor {
+                Isolation::Microvm
+            } else {
+                Isolation::Gvisor
+            };
+            assert!(route(other, &profile, evidence).is_err());
+            let mut weak = serde_json::to_value(&cfg).unwrap();
+            weak["resources"] = json!({"cpus": 0});
+            let weak: Config = serde_json::from_value(weak).unwrap();
+            let weak_profile = weak.fingerprint().unwrap();
+            assert!(check_route(isolation, &weak, &weak_profile, || panic!("probed")).is_err());
         }
     }
 

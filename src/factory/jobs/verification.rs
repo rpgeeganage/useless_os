@@ -290,7 +290,7 @@ impl RequestRef {
 
 #[derive(Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-struct SourcePin {
+pub(super) struct SourcePin {
     repo: String,
     revision: String,
     archive_sha256: String,
@@ -339,6 +339,43 @@ pub(super) struct CheckSpec {
     // Operator opt-in lifetime for a signed, clear public baseline.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     baseline_cache_seconds: Option<u64>,
+    // Operator opt-in trusted test driver that runs in its own sandbox.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    driver: Option<DriverSpec>,
+}
+
+#[derive(Clone, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+struct DriverSpec {
+    protocol: String,
+    source: SourcePin,
+    entry: String,
+    messages: u8,
+    max_bytes: usize,
+    deadline_seconds: u64,
+}
+
+impl DriverSpec {
+    fn validate(&self, spec: &CheckSpec) -> Result<(), String> {
+        let pin = &self.source;
+        if self.protocol != "cli"
+            || !opaque_id(&pin.repo)
+            || !hex_len(&pin.revision, 40)
+            || !hex_len(&pin.archive_sha256, 64)
+            || [&spec.base, &spec.head].iter().any(|other| {
+                other.repo == pin.repo
+                    || other.archive_sha256 == pin.archive_sha256
+                    || other.revision == pin.revision
+            })
+            || !safe_rel(&self.entry, true)
+            || !(1..=8).contains(&self.messages)
+            || !(1..=MAX_TEXT).contains(&self.max_bytes)
+            || !(1..=120).contains(&self.deadline_seconds)
+        {
+            return Err("invalid_verification".into());
+        }
+        Ok(())
+    }
 }
 
 impl std::fmt::Debug for CheckSpec {
@@ -371,6 +408,23 @@ fn isolation_name(isolation: Isolation) -> &'static str {
         Isolation::Microvm => "microvm",
         Isolation::Gvisor => "gvisor",
     }
+}
+
+fn verifier_isolation(isolation: Isolation) -> bool {
+    matches!(
+        isolation,
+        Isolation::Container | Isolation::Gvisor | Isolation::Microvm
+    )
+}
+
+fn job_isolation(report: &Value) -> Result<Isolation, String> {
+    let isolation = match report.get("isolation") {
+        None => Isolation::Container,
+        Some(value) => serde_json::from_value(value.clone()).map_err(|_| unavailable())?,
+    };
+    verifier_isolation(isolation)
+        .then_some(isolation)
+        .ok_or_else(unavailable)
 }
 
 fn opaque_id(value: &str) -> bool {
@@ -419,7 +473,7 @@ pub(super) fn parse_request(text: &str) -> Result<RequestRef, String> {
     if !opaque_id(&req.verification) || !opaque_id(&req.version) {
         return Err("invalid_verification".into());
     }
-    if req.isolation != Isolation::Container {
+    if !verifier_isolation(req.isolation) {
         return Err("invalid_verification".into());
     }
     Ok(req)
@@ -439,7 +493,7 @@ impl CheckSpec {
             || self.repo_id == 0
             || self.change == 0
             || self.allowed_callers.is_empty()
-            || self.isolation != Isolation::Container
+            || !verifier_isolation(self.isolation)
             || !(1..=3).contains(&self.max_attempts)
             || self.runner != "python_unittest"
             || !safe_rel(&self.entry, true)
@@ -451,6 +505,9 @@ impl CheckSpec {
             || self.cases.len() > MAX_CASES
         {
             return Err("invalid_verification".into());
+        }
+        if let Some(driver) = &self.driver {
+            driver.validate(self)?;
         }
         if self
             .baseline_cache_seconds
@@ -706,7 +763,10 @@ pub(super) fn load(
     if expected_digest.is_some_and(|expected| expected != digest) {
         return Err(unavailable());
     }
-    for pin in [&spec.base, &spec.head] {
+    let pins = [&spec.base, &spec.head]
+        .into_iter()
+        .chain(spec.driver.as_ref().map(|driver| &driver.source));
+    for pin in pins {
         if hash_archive(home, &pin.repo, &pin.revision)? != pin.archive_sha256 {
             return Err(unavailable());
         }
@@ -894,6 +954,124 @@ pub(super) trait IsolatedRun {
     fn cached_baseline(&mut self) -> Option<SuiteRows> {
         None
     }
+    fn prepare_driver(&mut self, _sandbox: &str, _source: &SourcePin) -> Result<String, String> {
+        Err(unavailable())
+    }
+    fn identity(&mut self, _sandbox: &str) -> Result<String, String> {
+        Err(unavailable())
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Proposal {
+    input: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Judgement {
+    verdict: String,
+}
+
+fn driver_step<T: serde::de::DeserializeOwned>(
+    run: &mut dyn IsolatedRun,
+    sandbox: &str,
+    driver: &DriverSpec,
+    message: Value,
+) -> Result<T, String> {
+    let raw = run.invoke(sandbox, &driver.entry, &message.to_string())?;
+    if raw.len() > driver.max_bytes * 6 + 64 {
+        return Err(unavailable());
+    }
+    serde_json::from_str(raw.trim_end()).map_err(|_| unavailable())
+}
+
+fn drive(
+    run: &mut dyn IsolatedRun,
+    spec: &CheckSpec,
+    driver: &DriverSpec,
+    judge: &str,
+    candidate: &str,
+    deadline: std::time::Instant,
+) -> Result<SuiteDecision, String> {
+    let judge_id = run.prepare_driver(judge, &driver.source)?;
+    run.prepare(candidate, &spec.head.revision, &spec.head.archive_sha256)?;
+    let candidate_id = run.identity(candidate)?;
+    if !valid_container_id(&judge_id)
+        || !valid_container_id(&candidate_id)
+        || judge_id == candidate_id
+    {
+        return Err(unavailable());
+    }
+    let bounded = |bytes: &str| {
+        if bytes.len() > driver.max_bytes || bytes.contains('\0') {
+            Err(unavailable())
+        } else {
+            Ok(())
+        }
+    };
+    for round in 0..driver.messages {
+        if run.cancelled() {
+            return Err("cancelled".into());
+        }
+        if std::time::Instant::now() >= deadline {
+            return Err(unavailable());
+        }
+        let proposal: Proposal =
+            driver_step(run, judge, driver, json!({"op": "propose", "round": round}))?;
+        bounded(&proposal.input)?;
+        let output = run.invoke(candidate, &spec.entry, &proposal.input)?;
+        bounded(&output)?;
+        if std::time::Instant::now() >= deadline {
+            return Err(unavailable());
+        }
+        let judgement: Judgement = driver_step(
+            run,
+            judge,
+            driver,
+            json!({"op": "judge", "round": round, "output": output}),
+        )?;
+        if std::time::Instant::now() >= deadline {
+            return Err(unavailable());
+        }
+        match judgement.verdict.as_str() {
+            "pass" => return Ok(SuiteDecision::Pass),
+            "fail" => return Ok(SuiteDecision::Fail),
+            "next" => {}
+            _ => return Err(unavailable()),
+        }
+    }
+    Ok(SuiteDecision::Inconclusive)
+}
+
+fn run_separate(
+    run: &mut dyn IsolatedRun,
+    log: &mut SandboxLog,
+    spec: &CheckSpec,
+    driver: &DriverSpec,
+) -> SuiteDecision {
+    let deadline = std::time::Instant::now() + Duration::from_secs(driver.deadline_seconds);
+    let mut open = Vec::new();
+    let mut start = |run: &mut dyn IsolatedRun, label: &str| {
+        let sandbox = run.create(label)?;
+        log.created.push(sandbox.clone());
+        open.push(sandbox.clone());
+        Ok::<_, String>(sandbox)
+    };
+    let outcome = start(run, "separate-driver").and_then(|judge| {
+        let candidate = start(run, "separate-candidate")?;
+        drive(run, spec, driver, &judge, &candidate, deadline)
+    });
+    let mut removed = Vec::new();
+    for sandbox in open {
+        match run.remove(&sandbox) {
+            Ok(()) => removed.push(sandbox),
+            Err(_) => log.cleanup_clear = false,
+        }
+    }
+    log.removed.extend(removed);
+    outcome.unwrap_or(SuiteDecision::Inconclusive)
 }
 
 type SuiteRows = Vec<(String, String)>;
@@ -1102,6 +1280,17 @@ pub(super) fn run_isolated(
             Err(_) => return failed(log, checkpoints),
         };
         decisions.push((kind, decide_case(kind, &base_obs, &head_obs, &case.expect)));
+    }
+    if let Some(separate) = &spec.driver {
+        if step(driver, &mut checkpoints, "separate-driver").is_err() {
+            return failed(log, checkpoints);
+        }
+        let decision = match run_separate(driver, &mut log, spec, separate) {
+            SuiteDecision::Pass => CaseDecision::Pass,
+            SuiteDecision::Fail => CaseDecision::Fail,
+            SuiteDecision::Inconclusive => CaseDecision::Inconclusive,
+        };
+        decisions.push((Kind::Feature, decision));
     }
     if driver.cancelled() || !log.cleanup_clear || log.created != log.removed {
         return failed(log, checkpoints);
@@ -1510,6 +1699,26 @@ impl IsolatedRun for ManagedDriver<'_> {
         )
         .map_err(|_| "invalid_verification".into())
     }
+    fn prepare_driver(&mut self, sandbox: &str, source: &SourcePin) -> Result<String, String> {
+        let project = verification_project(
+            self.home,
+            &source.repo,
+            &source.revision,
+            &source.archive_sha256,
+        )?;
+        let hash = verification_prepare(self.home, self.bundle, &self.dir, sandbox, &project)?;
+        if hash != source.archive_sha256 {
+            return Err("source_changed".into());
+        }
+        self.projects.insert(sandbox.to_string(), project);
+        self.identity(sandbox)
+    }
+    fn identity(&mut self, sandbox: &str) -> Result<String, String> {
+        box_record(&self.dir, sandbox)?["id"]
+            .as_str()
+            .map(str::to_owned)
+            .ok_or_else(unavailable)
+    }
     fn cached_baseline(&mut self) -> Option<SuiteRows> {
         read_baseline(
             self.home,
@@ -1609,10 +1818,29 @@ pub(super) fn execute_check(
     let expected = job.report["verification_digest"].as_str();
     let (spec, digest) = load(home, request, expected)?;
     job.report["verification_digest"] = json!(digest);
+    let image = if spec.isolation == Isolation::Container {
+        runtime_image(home)?
+    } else {
+        let observed = if home.factory_isolation == spec.isolation {
+            crate::factory::managed::strict_route(home, &job.profile)
+        } else {
+            Err("isolation_backend_mismatch".into())
+        };
+        match observed {
+            Ok(image) => {
+                job.report["verification_engine"] = json!(isolation_name(spec.isolation));
+                image
+            }
+            Err(reason) => {
+                job.report["verification_feedback"] = json!("unavailable_infrastructure");
+                return Err(reason);
+            }
+        }
+    };
     let binding = Binding {
         policy: bundle.policy_hash.clone(),
         runtime: job.profile.clone(),
-        image: runtime_image(home)?,
+        image,
         isolation: spec.isolation,
     };
     let attempt = attempt_identity(&spec, &digest, &binding)?;
@@ -1730,7 +1958,7 @@ fn persist_signed_receipt(
             .as_str()
             .ok_or("invalid_verification")?
             .into(),
-        isolation: Isolation::Container,
+        isolation: job_isolation(&job.report)?,
     };
     let digest = job.report["verification_digest"].as_str();
     let (spec, _) = load(home, &request, digest)?;
@@ -1761,8 +1989,14 @@ fn persist_signed_receipt(
             .into(),
         dependency: spec.dependency_sha256,
         runtime: job.profile.clone(),
-        requested_engine: "container".into(),
-        observed_engine: "container".into(),
+        requested_engine: isolation_name(request.isolation).into(),
+        observed_engine: if request.isolation == Isolation::Container
+            || job.report["verification_engine"] == isolation_name(request.isolation)
+        {
+            isolation_name(request.isolation).into()
+        } else {
+            "unobserved".into()
+        },
         attempt_number: 1,
         verdict: verdict.into(),
         cleanup: cleanup.into(),
@@ -1968,7 +2202,7 @@ pub(super) fn read_feedback(home: &Home, job: &super::Job) -> Result<Value, Stri
             .as_str()
             .ok_or("verification_unavailable")?
             .into(),
-        isolation: Isolation::Container,
+        isolation: job_isolation(&job.report)?,
     };
     let (spec, _) = load(home, &request, job.report["verification_digest"].as_str())?;
     let exhausted = attempts_exhausted(home, &spec);
@@ -4770,5 +5004,277 @@ while True:
         assert!(read_baseline(&reopened, &key, &bundle.policy_hash).is_some());
         fs::remove_file(root.path().join("factory/provenance.key")).unwrap();
         assert!(read_baseline(&reopened, &key, &bundle.policy_hash).is_none());
+    }
+
+    #[test]
+    fn uos_a08_strict_verification_never_falls_back_to_another_engine() {
+        let engine = start_engine("pass", None);
+        let (root, home, bundle, dir, _) = job_fixture(&engine.sock);
+        for (isolation, backend) in [("gvisor", "gvisor"), ("microvm", "kata")] {
+            edit_spec(root.path(), |spec| {
+                spec["isolation"] = json!(isolation);
+                spec["cases"][0]["expect"] = json!("PRIVATE-MARKER");
+            });
+            let request = CHECK.replace("container", isolation);
+            assert!(submit(&home, &bundle, &dir, "missing", &request).is_err());
+            let routes = root.path().join("factory/runtimes");
+            fs::create_dir_all(&routes).unwrap();
+            let route = routes.join(format!("{backend}.json"));
+            let config = |kind: &str| {
+                json!({"backend": kind, "gateway": engine.sock, "image": "builder",
+                       "repositories": ["local:local-app"]})
+                .to_string()
+            };
+            fs::write(&route, config("docker")).unwrap();
+            assert!(submit(&home, &bundle, &dir, "mismatch", &request).is_err());
+            assert!(submit(&home, &bundle, &dir, "downgrade", CHECK).is_err());
+            fs::write(&route, config(backend)).unwrap();
+            let view = submit(&home, &bundle, &dir, isolation, &request).unwrap();
+            assert_eq!(view["status"], "failed", "{view}");
+            assert_eq!(view["verified"], false, "{view}");
+            assert!(!view.to_string().contains("PRIVATE"));
+            assert_eq!(creates(&engine), 0);
+            let envelope: Value = serde_json::from_slice(
+                &fs::read(
+                    root.path()
+                        .join(format!("factory/verification/receipts/{isolation}.json")),
+                )
+                .unwrap(),
+            )
+            .unwrap();
+            let receipt: Value =
+                serde_json::from_str(envelope["payload"].as_str().unwrap()).unwrap();
+            assert_eq!(receipt["requested_engine"], isolation);
+            assert_eq!(receipt["observed_engine"], "unobserved");
+
+            let path = dir.join(format!("jobs/{isolation}.json"));
+            let mut job = super::super::Job::inspect(&path).unwrap();
+            job.report["name"] = json!("observed");
+            job.report["verification_engine"] = json!(isolation);
+            persist_signed_receipt(&home, &job, "inconclusive", "clear").unwrap();
+            let envelope: Value = serde_json::from_slice(
+                &fs::read(
+                    root.path()
+                        .join("factory/verification/receipts/observed.json"),
+                )
+                .unwrap(),
+            )
+            .unwrap();
+            let receipt: Value =
+                serde_json::from_str(envelope["payload"].as_str().unwrap()).unwrap();
+            assert_eq!(receipt["observed_engine"], isolation);
+            fs::remove_file(
+                root.path()
+                    .join("factory/verification/receipts/observed.json"),
+            )
+            .unwrap();
+        }
+        assert!(parse_request(&CHECK.replace("container", "gateway")).is_err());
+    }
+
+    struct Pair {
+        inner: Fixture,
+        sides: BTreeMap<String, String>,
+        received: Vec<(String, String)>,
+        files: Vec<(String, String)>,
+        verdicts: Vec<&'static str>,
+        output: String,
+        same_id: bool,
+        fail_create: bool,
+        fail_remove: Option<&'static str>,
+    }
+
+    impl Pair {
+        fn new(verdicts: &[&'static str]) -> Self {
+            Self {
+                inner: Fixture::new(),
+                sides: BTreeMap::new(),
+                received: Vec::new(),
+                files: Vec::new(),
+                verdicts: verdicts.iter().rev().copied().collect(),
+                output: "pass".into(),
+                same_id: false,
+                fail_create: false,
+                fail_remove: None,
+            }
+        }
+        fn side(&self, sandbox: &str) -> String {
+            self.sides.get(sandbox).cloned().unwrap_or_default()
+        }
+    }
+
+    const DRIVER_REV: &str = "dddddddddddddddddddddddddddddddddddddddd";
+
+    impl IsolatedRun for Pair {
+        fn revalidate(&mut self, a: &str, b: &str, c: &str) -> Result<(), String> {
+            self.inner.revalidate(a, b, c)
+        }
+        fn create(&mut self, label: &str) -> Result<String, String> {
+            if self.fail_create && label == "separate-candidate" {
+                return Err("provisioning_failed".into());
+            }
+            let id = self.inner.create(label)?;
+            self.sides.insert(id.clone(), label.into());
+            Ok(id)
+        }
+        fn prepare(&mut self, sandbox: &str, revision: &str, digest: &str) -> Result<(), String> {
+            let side = self.side(sandbox);
+            self.files.push((side, revision.into()));
+            self.inner.prepare(sandbox, revision, digest)
+        }
+        fn prepare_driver(&mut self, sandbox: &str, source: &SourcePin) -> Result<String, String> {
+            let side = self.side(sandbox);
+            self.files.push((side, source.revision.clone()));
+            self.identity(sandbox)
+        }
+        fn identity(&mut self, sandbox: &str) -> Result<String, String> {
+            let key = if self.same_id { "same" } else { sandbox };
+            Ok(digest_hex(key.as_bytes()))
+        }
+        fn suite(&mut self, sandbox: &str) -> Result<Vec<(String, String)>, String> {
+            self.inner.suite(sandbox)
+        }
+        fn watched_digest(&mut self, revision: &str) -> Result<String, String> {
+            self.inner.watched_digest(revision)
+        }
+        fn invoke(&mut self, sandbox: &str, entry: &str, input: &str) -> Result<String, String> {
+            let side = self.side(sandbox);
+            if !side.starts_with("separate-") {
+                return self.inner.invoke(sandbox, entry, input);
+            }
+            self.received.push((side.clone(), input.into()));
+            if side == "separate-candidate" {
+                return Ok(self.output.clone());
+            }
+            assert_eq!(entry, "drive.py");
+            let message: Value = serde_json::from_str(input).unwrap();
+            if message["op"] == "propose" {
+                return Ok(json!({"input": format!("probe-{}", message["round"])}).to_string());
+            }
+            let trusted_marker = "DRIVER-ONLY-MARKER";
+            assert_ne!(message["output"], trusted_marker);
+            Ok(json!({"verdict": self.verdicts.pop().unwrap_or("next")}).to_string())
+        }
+        fn remove(&mut self, sandbox: &str) -> Result<(), String> {
+            if self.fail_remove == Some(self.side(sandbox).as_str()) {
+                return Err("cleanup_pending".into());
+            }
+            self.inner.remove(sandbox)
+        }
+        fn cancelled(&self) -> bool {
+            false
+        }
+    }
+
+    fn paired_spec(edit: impl FnOnce(&mut Value)) -> String {
+        let mut spec: Value = serde_json::from_str(&sample_spec()).unwrap();
+        spec["driver"] = json!({
+            "protocol": "cli",
+            "source": {"repo": "judge", "revision": DRIVER_REV, "archive_sha256": "1".repeat(64)},
+            "entry": "drive.py", "messages": 3, "max_bytes": 64, "deadline_seconds": 30
+        });
+        edit(&mut spec);
+        spec.to_string()
+    }
+
+    #[test]
+    fn uos_a09_supervisor_relays_only_inputs_and_trusts_the_driver_verdict() {
+        let spec = parse_spec(&paired_spec(|_| {})).unwrap();
+        let mut pair = Pair::new(&["next", "fail"]);
+        let outcome = run_isolated(&mut pair, &spec, "runtime");
+        assert_eq!(outcome.verdict, SuiteDecision::Fail);
+        let candidate: Vec<_> = pair
+            .received
+            .iter()
+            .filter(|(side, _)| side == "separate-candidate")
+            .map(|(_, bytes)| bytes.as_str())
+            .collect();
+        assert_eq!(candidate, ["probe-0", "probe-1"]);
+        assert!(pair
+            .files
+            .iter()
+            .all(|(side, rev)| (rev == DRIVER_REV) == (side == "separate-driver")));
+        assert!(pair
+            .received
+            .iter()
+            .all(|(_, bytes)| !bytes.contains("DRIVER-ONLY-MARKER")));
+        assert_eq!(outcome.created.len(), 6);
+        assert_eq!(outcome.removed, outcome.created);
+
+        let mut good = Pair::new(&["pass"]);
+        assert_eq!(
+            run_isolated(&mut good, &spec, "runtime").verdict,
+            SuiteDecision::Pass
+        );
+        let mut endless = Pair::new(&[]);
+        assert_eq!(
+            run_isolated(&mut endless, &spec, "runtime").verdict,
+            SuiteDecision::Inconclusive
+        );
+        assert_eq!(endless.received.len(), 9);
+    }
+
+    #[test]
+    fn uos_a09_unsupported_pairs_and_failed_sides_are_declined_and_cleaned() {
+        for protocol in ["browser", "library"] {
+            assert!(
+                parse_spec(&paired_spec(|s| s["driver"]["protocol"] = json!(protocol))).is_err()
+            );
+        }
+        assert!(parse_spec(&paired_spec(|s| s["driver"]["source"] = s["head"].clone())).is_err());
+        assert!(parse_spec(&paired_spec(|s| s["driver"]["mount"] = json!("/shared"))).is_err());
+        assert!(parse_spec(&paired_spec(|s| s["driver"]["messages"] = json!(9))).is_err());
+        let spec = parse_spec(&paired_spec(|_| {})).unwrap();
+
+        let mut same = Pair::new(&["pass"]);
+        same.same_id = true;
+        let outcome = run_isolated(&mut same, &spec, "runtime");
+        assert_ne!(outcome.verdict, SuiteDecision::Pass);
+        assert!(same.received.is_empty());
+        assert_eq!(outcome.removed, outcome.created);
+
+        let mut large = Pair::new(&["pass"]);
+        large.output = "x".repeat(65);
+        assert_ne!(
+            run_isolated(&mut large, &spec, "runtime").verdict,
+            SuiteDecision::Pass
+        );
+        assert_eq!(large.received.len(), 2);
+
+        let mut half = Pair::new(&["pass"]);
+        half.fail_create = true;
+        let outcome = run_isolated(&mut half, &spec, "runtime");
+        assert_ne!(outcome.verdict, SuiteDecision::Pass);
+        assert_eq!(outcome.removed, outcome.created);
+
+        let mut stuck = Pair::new(&["pass"]);
+        stuck.fail_remove = Some("separate-driver");
+        let outcome = run_isolated(&mut stuck, &spec, "runtime");
+        assert!(!outcome.cleanup_clear);
+        assert_eq!(outcome.removed.len(), 5);
+        assert_eq!(stuck.inner.live.len(), 1);
+
+        let mut plain = Fixture::new();
+        let outcome = run_isolated(&mut plain, &spec, "runtime");
+        assert_ne!(outcome.verdict, SuiteDecision::Pass);
+        assert_eq!(outcome.removed, outcome.created);
+
+        let engine = start_engine("pass", None);
+        let (root, home, bundle, dir, _) = job_fixture(&engine.sock);
+        let archive = root
+            .path()
+            .join(format!("factory/sources/judge/{DRIVER_REV}.tar.gz"));
+        fs::create_dir_all(archive.parent().unwrap()).unwrap();
+        write_archive(&archive, "DRIVERMARK");
+        let paired: Value = serde_json::from_str(&paired_spec(|_| {})).unwrap();
+        edit_spec(root.path(), |value| {
+            value["driver"] = paired["driver"].clone();
+            value["driver"]["source"]["archive_sha256"] =
+                json!(digest_hex(&fs::read(&archive).unwrap()));
+        });
+        let view = submit(&home, &bundle, &dir, "paired", CHECK).unwrap();
+        assert_public_check(&view, "failed", json!(false));
+        assert_eq!(view["cleanup"], "clear");
+        assert_eq!(creates(&engine), 6);
     }
 }
