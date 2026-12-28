@@ -123,8 +123,13 @@ pub(super) fn simulate(
             .as_str()
             .ok_or("program_unavailable")?,
     )?;
-    let plan = describe(&p.isolation.scope(home), &p, req.deploy)?;
+    let mut plan = describe(&p.isolation.scope(home), &p, req.deploy)?;
     let mut blockers = vec![];
+    match merged_source(&p.isolation.scope(home), bundle, name, &p, &req) {
+        Ok(Some((digest, _))) => plan["merged_source"] = json!(digest),
+        Ok(None) => (),
+        Err(reason) => blockers.push(reason),
+    }
     if let Some(limits) = &req.constraints {
         if let Err(reason) = limits.check(&plan["estimate"]) {
             blockers.push(reason);
@@ -157,6 +162,178 @@ pub(super) fn simulate(
     info["plan"] = plan;
     info["simulation"] = json!(true);
     Ok(info)
+}
+
+/// Opt-in guard for rollouts derived from an independently observed merge.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub(super) struct MergeGuard {
+    repo_id: u64,
+    max_age_seconds: u64,
+}
+
+/// Written by the operator. Callers cannot supply this record.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MergedSource {
+    state: String,
+    repo_id: u64,
+    change: u64,
+    method: String,
+    proposed: String,
+    revision: String,
+    archive_sha256: String,
+    observed_ms: u64,
+    receipt: String,
+    approval: Option<Approval>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Approval {
+    program: String,
+    environment: String,
+    isolation: Isolation,
+    archive_sha256: String,
+}
+
+impl MergeGuard {
+    pub(super) fn valid(&self, p: &Program) -> bool {
+        self.repo_id > 0
+            && (1..=604_800).contains(&self.max_age_seconds)
+            && p.pipelines.len() == 1
+            && !p.health.is_empty()
+            && !p.continuous
+            && p.repair.is_none()
+            && p.maintenance.iter().all(|m| !m.deploy)
+    }
+}
+
+fn operator_file(home: &Home, relative: &str) -> Result<Vec<u8>, String> {
+    let path = paths::confined_join(&home.root, Path::new(relative))?;
+    let meta = fs::symlink_metadata(path).map_err(|_| "merge_evidence_missing")?;
+    #[cfg(unix)]
+    let shared = std::os::unix::fs::PermissionsExt::mode(&meta.permissions()) & 0o022 != 0;
+    #[cfg(not(unix))]
+    let shared = false;
+    if !meta.is_file() || shared {
+        return Err("merge_evidence_untrusted".into());
+    }
+    workflow::device_file(home, relative, 64 * 1024)
+}
+
+/// Check the observed merge and its own signed verdict. Returns the record digest and source bytes.
+pub(super) fn merged_source(
+    home: &Home,
+    bundle: &Bundle,
+    name: &str,
+    p: &Program,
+    req: &RequestData,
+) -> Result<Option<(String, String)>, String> {
+    if !req.deploy || p.merged_source.is_none() {
+        return Ok(None);
+    }
+    if !req.files.values().all(BTreeMap::is_empty) {
+        return Err("merged_source_edited".into());
+    }
+    observed_merge(home, bundle, name, p)
+}
+
+fn observed_merge(
+    home: &Home,
+    bundle: &Bundle,
+    name: &str,
+    p: &Program,
+) -> Result<Option<(String, String)>, String> {
+    let Some(guard) = p.merged_source.as_ref() else {
+        return Ok(None);
+    };
+    let raw = operator_file(home, &format!("factory/merges/{name}.json"))?;
+    let m: MergedSource = serde_json::from_slice(&raw).map_err(|_| "invalid_merge_record")?;
+    if m.state != "merged" {
+        return Err("unmerged_change".into());
+    }
+    let (spec, _, _) = workflow::definition(home, &p.pipelines[0])?;
+    let age = now().checked_sub(m.observed_ms).ok_or("stale_merge")?;
+    if age > guard.max_age_seconds * 1000 {
+        return Err("stale_merge".into());
+    }
+    if m.repo_id != guard.repo_id
+        || m.change == 0
+        || !matches!(m.method.as_str(), "merge" | "squash" | "rebase")
+        || m.proposed.len() != 40
+        || !m.proposed.bytes().all(|c| c.is_ascii_hexdigit())
+        || m.revision.eq_ignore_ascii_case(&m.proposed)
+        || m.revision != spec.source.revision
+        || spec.source.archive_sha256.as_deref() != Some(m.archive_sha256.as_str())
+    {
+        return Err("merged_source_mismatch".into());
+    }
+    let approval = m.approval.as_ref().ok_or("target_approval_required")?;
+    if approval.program != name
+        || approval.environment != p.environment
+        || approval.isolation != p.isolation
+        || approval.archive_sha256 != m.archive_sha256
+    {
+        return Err("target_approval_required".into());
+    }
+    name_of(Some(&m.receipt))?;
+    let envelope: Value = serde_json::from_slice(&operator_file(
+        home,
+        &format!("factory/verification/receipts/{}.json", m.receipt),
+    )?)
+    .map_err(|_| "merge_verdict_invalid")?;
+    let payload = envelope["payload"]
+        .as_str()
+        .ok_or("merge_verdict_invalid")?;
+    let key = evidence::key(home, false)?.verifying_key();
+    let signature = envelope["signature"]
+        .as_str()
+        .and_then(|s| hex::decode(s).ok())
+        .and_then(|b| ed25519_dalek::Signature::from_slice(&b).ok())
+        .ok_or("merge_verdict_invalid")?;
+    key.verify_strict(payload.as_bytes(), &signature)
+        .map_err(|_| "merge_verdict_invalid")?;
+    let r: Value = serde_json::from_str(payload).map_err(|_| "merge_verdict_invalid")?;
+    if r["kind"] != "useless.os/verification/v1"
+        || r["job"] != m.receipt.as_str()
+        || r["verdict"] != "pass"
+        || r["cleanup"] != "clear"
+        || r["policy"] != bundle.policy_hash.as_str()
+        || r["requested_engine"] != json!(p.isolation)
+        || r["observed_engine"] != r["requested_engine"]
+        || r["completed"].as_u64().unwrap_or(0) == 0
+        || r["repo_id"] != m.repo_id
+        || r["change"] != m.change
+        || r["head_revision"] != m.revision.as_str()
+        || r["head_archive"] != m.archive_sha256.as_str()
+    {
+        return Err("merge_verdict_mismatch".into());
+    }
+    Ok(Some((evidence::hash(&raw), m.archive_sha256)))
+}
+
+/// The signed deployable change must come from exactly the merged bytes.
+pub(super) fn merged_change(op: &Operation<'_>, pinned: &Value, set: &Value) -> Result<(), String> {
+    let (spec_name, p) = (op.request.program.as_str(), &op.program);
+    let Some((digest, archive)) = observed_merge(op.home, op.bundle, spec_name, p)? else {
+        return Ok(());
+    };
+    if *pinned != digest.as_str() {
+        return Err("merge_record_changed".into());
+    }
+    let pipeline = &p.pipelines[0];
+    let id = set[pipeline].as_str().ok_or("verified_job_required")?;
+    let job = Job::inspect(&file(op.dir, "jobs", id)?)?;
+    let artifact = evidence::verified(op.home, &job)?;
+    evidence::check_publication(op.home, op.bundle, &artifact)?;
+    let (_, workflow_pin, _) = workflow::definition(op.home, pipeline)?;
+    if job.report["source_sha256"] != archive.as_str()
+        || job.report["workflow_sha256"] != workflow_pin.as_str()
+    {
+        return Err("merged_source_mismatch".into());
+    }
+    Ok(())
 }
 
 impl Operation<'_> {
@@ -307,5 +484,163 @@ mod tests {
         ] {
             assert!(c.check(&e).is_err());
         }
+    }
+}
+
+#[cfg(test)]
+mod merge_tests {
+    use super::*;
+    use fixture::Fixture;
+
+    fn program() -> Value {
+        json!({"pipelines":["web"],"isolation":"container","environment":"staging",
+            "health":{"web":{"input":"ok","expect":"ok"}},
+            "mergedSource":{"repoId":7,"maxAgeSeconds":600}})
+    }
+
+    fn objective() -> Value {
+        json!({"program":"app","goal":"change","deploy":true})
+    }
+
+    fn record() -> Value {
+        json!({"state":"merged","repo_id":7,"change":42,"method":"squash","proposed":"e".repeat(40),
+            "revision":"a".repeat(40),"archive_sha256":"b".repeat(64),"observed_ms":now(),"receipt":"post-merge",
+            "approval":{"program":"app","environment":"staging","isolation":"container","archive_sha256":"b".repeat(64)}})
+    }
+
+    fn put(f: &Fixture, path: &str, value: &Value) {
+        save(&f.home.root.join(path), value).unwrap();
+    }
+
+    fn receipt(f: &Fixture, name: &str, revision: &str, archive: &str) {
+        let payload =
+            json!({"kind":"useless.os/verification/v1","job":name,"attempt":"1".repeat(64),
+            "repo_id":7,"change":42,"base_revision":"f".repeat(40),"base_archive":"0".repeat(64),
+            "head_revision":revision,"head_archive":archive,"suite":"suite","version":"1",
+            "policy":f.bundle.policy_hash,"dependency":"2".repeat(64),"runtime":"3".repeat(64),
+            "requested_engine":"container","observed_engine":"container","attempt_number":1,
+            "verdict":"pass","cleanup":"clear","completed":2})
+            .to_string();
+        let (signature, public_key) = evidence::sign_payload(&f.home, &payload).unwrap();
+        put(
+            f,
+            &format!("factory/verification/receipts/{name}.json"),
+            &json!({"payload":payload,"signature":signature,"public_key":public_key}),
+        );
+    }
+
+    fn try_deploy(f: &Fixture, name: &str, body: Value) -> Result<Value, String> {
+        execute(
+            &f.home,
+            &f.bundle,
+            &f.dir,
+            "factory.objective",
+            Some(name),
+            &body.to_string(),
+        )
+    }
+
+    fn refused(f: &Fixture, value: Value, reason: &str) {
+        put(f, "factory/merges/app.json", &value);
+        let preview = f.call("factory.negotiate", "app", objective());
+        assert_eq!(preview["ready"], false);
+        assert!(
+            preview["blocked"]
+                .as_array()
+                .unwrap()
+                .contains(&json!(reason)),
+            "{preview}"
+        );
+        assert_eq!(try_deploy(f, "blocked", objective()).unwrap_err(), reason);
+        assert!(!file(&f.dir, "releases", "app").unwrap().exists());
+    }
+
+    #[test]
+    fn uos_b05_matching_merge_plans_and_activates_the_signed_change() {
+        for method in ["merge", "squash", "rebase"] {
+            let f = Fixture::new(program());
+            receipt(&f, "post-merge", &"a".repeat(40), &"b".repeat(64));
+            let mut m = record();
+            m["method"] = json!(method);
+            put(&f, "factory/merges/app.json", &m);
+            let preview = f.call("factory.negotiate", "app", objective());
+            let pin = preview["plan"]["merged_source"].clone();
+            assert!(pin.is_string(), "{preview}");
+            let mut local = program();
+            local.as_object_mut().unwrap().remove("mergedSource");
+            let baseline = Fixture::new(local).call("factory.negotiate", "app", objective());
+            assert_eq!(preview["blocked"], baseline["blocked"], "{preview}");
+            assert!(baseline["plan"].get("merged_source").is_none());
+            f.worker(|_, _, input| Ok(input.to_owned()));
+            let done = f.deploy("merged");
+            assert_eq!(done["status"], "completed", "{done}");
+            let change = f.release()["current"]["web"].as_str().unwrap().to_owned();
+            let job = Job::inspect(&file(&f.dir, "jobs", &change).unwrap()).unwrap();
+            assert_eq!(job.report["source_sha256"], "b".repeat(64));
+            assert!(evidence::verified(&f.home, &job).is_ok());
+            assert_eq!(f.deploy("merged")["status"], "completed");
+            assert_eq!(f.release()["current"]["web"], change.as_str());
+        }
+    }
+
+    #[test]
+    fn uos_b05_mismatched_source_receipt_or_approval_blocks() {
+        let f = Fixture::new(program());
+        receipt(&f, "post-merge", &"a".repeat(40), &"b".repeat(64));
+        receipt(&f, "before", &"e".repeat(40), &"c".repeat(64));
+        for (field, value, reason) in [
+            (
+                "archive_sha256",
+                json!("c".repeat(64)),
+                "merged_source_mismatch",
+            ),
+            ("receipt", json!("before"), "merge_verdict_mismatch"),
+            ("approval", Value::Null, "target_approval_required"),
+            ("state", json!("proposed"), "unmerged_change"),
+            ("proposed", json!("a".repeat(40)), "merged_source_mismatch"),
+            ("observed_ms", json!(0), "stale_merge"),
+        ] {
+            let mut m = record();
+            m[field] = value;
+            refused(&f, m, reason);
+        }
+        let mut other = record();
+        other["approval"]["environment"] = json!("production");
+        refused(&f, other, "target_approval_required");
+        let mut edited = objective();
+        edited["files"] = json!({"web":{"worker.py":"x"}});
+        put(&f, "factory/merges/app.json", &record());
+        assert_eq!(
+            try_deploy(&f, "edited", edited).unwrap_err(),
+            "merged_source_edited"
+        );
+        assert_eq!(fs::read_dir(f.dir.join("jobs")).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn uos_b05_receipt_alone_or_withdrawn_merge_never_activates() {
+        let f = Fixture::new(program());
+        receipt(&f, "post-merge", &"a".repeat(40), &"b".repeat(64));
+        assert_eq!(
+            try_deploy(&f, "alone", objective()).unwrap_err(),
+            "merge_evidence_missing"
+        );
+        let promoted = f.call(
+            "factory.objective",
+            "alone",
+            json!({"program":"app","goal":"x"}),
+        );
+        assert_eq!(promoted["status"], "completed", "{promoted}");
+        assert!(!file(&f.dir, "releases", "app").unwrap().exists());
+
+        let path = f.home.root.join("factory/merges/app.json");
+        put(&f, "factory/merges/app.json", &record());
+        f.worker(move |_, _, input| {
+            let _ = fs::remove_file(&path);
+            Ok(input.to_owned())
+        });
+        let withdrawn = f.deploy("withdrawn");
+        assert_eq!(withdrawn["reason"], "merge_evidence_missing", "{withdrawn}");
+        assert!(!file(&f.dir, "releases", "app").unwrap().exists());
     }
 }

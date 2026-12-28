@@ -247,3 +247,40 @@ class TicketObjective(unittest.TestCase):
         with self.assertRaises(ValueError):
             program.objective_once(blocked, self.journal, [], "", {"program": "sales", "goal": "x",
                                    "program_sha256": "a" * 64, "deploy": True}, "container", 60)
+
+
+class RecoveryLoop(unittest.TestCase):
+    def setUp(self):
+        import sys
+        scripts = Path(__file__).resolve().parents[1] / "scripts"
+        with patch.object(sys, "path", [str(scripts), *sys.path]):
+            loader = importlib.util.spec_from_file_location("controller_smoke", scripts / "controller_smoke.py")
+            self.smoke = importlib.util.module_from_spec(loader)
+            loader.loader.exec_module(self.smoke)
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+
+    def test_uos_b08_loop_recovers_once_after_lost_replies(self):
+        report = self.smoke.recovery_loop(self.root)
+        self.assertEqual(report["counts"], {"objectives": 1, "deliveries": 1, "merge_calls": 0,
+                                            "rollbacks": 1, "incidents": 1})
+        self.assertEqual([s["stage"] for s in report["stages"]], [
+            "issue_intake", "checked_repair", "premature_delivery_denied", "merged_observation",
+            "post_merge_verification", "deployment_planning", "canary", "recovery", "incident_readback"])
+        self.assertEqual(report["writes"].count(report["lost_replies"][0]), 1)
+        self.assertEqual(report["lost_replies"][1:], ["proposed", "post-merge", "deliver", "observe"])
+        self.assertEqual(report["generation_transitions"], ["deliver", "observe"])
+        self.assertEqual(report["interventions"], ["observe_merge", "approve_target", "inspect_incident"])
+        self.assertEqual(report["blocked"][0]["stage"], "premature_delivery")
+        self.assertTrue(report["simulated"])
+        self.assertEqual((report["physical_trials"], report["live_releases"], report["cost"]), (0, 0, None))
+
+    def test_uos_b08_missing_post_merge_check_stops_before_planning(self):
+        report = self.smoke.recovery_loop(self.root, missing_check=True)
+        self.assertEqual(report["post_merge_plans"], 0)
+        self.assertFalse(report["delivered_to_canary"])
+        self.assertNotIn("deliver", report["writes"])
+        self.assertEqual(report["generation_transitions"], [])
+        self.assertEqual(report["blocked"][-1], {"stage": "post_merge_verification", "reason": "verification_missing"})
+        self.assertEqual(report["counts"]["objectives"], 1)

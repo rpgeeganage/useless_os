@@ -15,6 +15,12 @@ pub(in crate::factory) use budget::snapshot_cap;
 use std::collections::{BTreeMap, BTreeSet};
 type Files = BTreeMap<String, managed::workspace::Changes>;
 
+/// On a fixture thread, briefly wait out leases inherited by concurrent test forks.
+#[cfg(test)]
+fn lease(path: &Path) -> Result<Option<fs::File>, String> {
+    fixture::lease(path)
+}
+
 pub(super) const ACTIONS: &[&str] = &[
     "factory.negotiate",
     "factory.objective",
@@ -68,7 +74,10 @@ struct Program {
     limits: budget::Limits,
     canary: Option<canary::Gate>,
     repair: Option<incidents::Repair>,
+    #[serde(default)]
+    escalate: bool,
     service: Option<service::Service>,
+    merged_source: Option<plan::MergeGuard>,
     probe_seconds: Option<u64>,
     interval_seconds: Option<u64>,
     #[serde(default)]
@@ -95,6 +104,7 @@ impl Program {
             "development" | "testing" | "staging" | "production"
         ) || p.reconcile_upstream && !p.continuous
             || p.service.as_ref().is_some_and(|s| !s.valid(&p))
+            || p.merged_source.as_ref().is_some_and(|g| !g.valid(&p))
             || p.repair.as_ref().is_some_and(|v| {
                 p.probe_seconds.is_none()
                     || v.goal.trim().is_empty()
@@ -915,6 +925,14 @@ impl Operation<'_> {
                 Ok(())
             };
         }
+        let guarded = self
+            .program
+            .canary
+            .as_ref()
+            .is_some_and(canary::Gate::guarded);
+        if guarded {
+            self.reconcile_transition(&r)?;
+        }
         if let Some(version) = self.state.get("base") {
             if version != generation(&r) {
                 // A committed write can outlive its release. Recover the saved
@@ -983,11 +1001,23 @@ impl Operation<'_> {
             self.state["changes"] = set.clone();
             return Ok(());
         }
+        if guarded
+            && (self.request.deploy || matches!(op.as_str(), "advance" | "check" | "rollback"))
+        {
+            self.settle_writes()?;
+        }
         let mut failure = None;
+        let mut held = None;
+        let already_held = r["traffic"]["held"].is_string();
         let mut measured = r["traffic"].clone();
         if op.is_empty() {
             if self.request.deploy && !r["candidate"].is_null() {
-                return Err("rollout_in_progress".into());
+                if !(guarded && r["traffic"]["held"].is_string()) {
+                    return Err("rollout_in_progress".into());
+                }
+                r["candidate"] = Value::Null;
+                r["traffic"] = Value::Null;
+                r["percent"] = json!(100);
             }
             let expected = if self.state["maintenance"] == "dependencies" {
                 let (name, files, unchanged) = self.dependency_target(&r["current"])?;
@@ -1002,8 +1032,18 @@ impl Operation<'_> {
                 None
             };
             self.deployment_storage()?;
+            plan::merged_source(
+                self.home,
+                self.bundle,
+                &self.request.program,
+                &self.program,
+                &self.request,
+            )?;
             self.reserve()?;
             let set = self.implement(&r["current"])?;
+            if self.request.deploy {
+                plan::merged_change(self, &self.state["plan"]["merged_source"], &set)?;
+            }
             if let Some((name, files)) = expected {
                 let job = Job::inspect(&file(
                     self.dir,
@@ -1032,8 +1072,12 @@ impl Operation<'_> {
             } else {
                 r["candidate"] = set;
                 r["percent"] = json!(first);
-                if self.program.canary.is_some() {
+                if self.program.merged_source.is_some() {
+                    r["merged_source"] = self.state["plan"]["merged_source"].clone();
+                }
+                if let Some(gate) = &self.program.canary {
                     canary::begin(&mut r, &self.state["name"]);
+                    canary::bind(&mut r, gate, &self.state["name"]);
                 }
             }
             r["health"] = json!("passed");
@@ -1046,6 +1090,9 @@ impl Operation<'_> {
             let canary = !r["candidate"].is_null();
             if op == "advance" && !canary {
                 return Err("no_canary".into());
+            }
+            if op == "advance" {
+                plan::merged_change(self, &r["merged_source"], &r["candidate"])?;
             }
             let set = if canary {
                 r["candidate"].clone()
@@ -1062,10 +1109,22 @@ impl Operation<'_> {
             });
             match check {
                 Ok(()) => {
-                    if canary
+                    let ready = canary
                         && op == "advance"
-                        && (self.program.canary.is_none() || r["traffic"]["decision"] == "ready")
-                    {
+                        && (self.program.canary.is_none() || r["traffic"]["decision"] == "ready");
+                    let mut ready = ready;
+                    if guarded && ready {
+                        let target = r["current"].clone();
+                        match self.test_rollback_target(&target) {
+                            Ok(()) => (),
+                            Err(e) if e == "rollback_target_unavailable" => {
+                                ready = false;
+                                held = Some(e);
+                            }
+                            Err(e) => return Err(e),
+                        }
+                    }
+                    if ready {
                         let next = self
                             .program
                             .rollout
@@ -1077,12 +1136,20 @@ impl Operation<'_> {
                             promote(&mut r, set);
                         } else {
                             r["percent"] = json!(next);
-                            if self.program.canary.is_some() {
+                            if let Some(gate) = &self.program.canary {
                                 canary::begin(&mut r, &self.state["name"]);
+                                canary::bind(&mut r, gate, &self.state["name"]);
                             }
                         }
                     }
                     r["health"] = json!("passed");
+                    if guarded && !already_held && r["traffic"]["expired"] == true {
+                        held = Some("canary_expired".into());
+                    }
+                    if let Some(reason) = &held {
+                        r["traffic"]["decision"] = json!("paused");
+                        r["traffic"]["held"] = json!(reason);
+                    }
                 }
                 Err(e)
                     if matches!(
@@ -1114,6 +1181,11 @@ impl Operation<'_> {
         self.checkpoint()?;
         if self.request.deploy {
             self.check_dependencies("publish")?;
+            plan::merged_change(
+                self,
+                &self.state["plan"]["merged_source"],
+                &self.state["changes"],
+            )?;
         }
         let _lock = lease(&release.with_extension("lock"))?.ok_or("factory_busy")?;
         let live = read(&release)?;
@@ -1148,6 +1220,15 @@ impl Operation<'_> {
             failure.as_deref(),
             self.program.repair.is_some() && failure.as_deref() != Some("canary_timed_out"),
         );
+        if let Some(reason) = &held {
+            let mut stopped = r.clone();
+            stopped["candidate"] = Value::Null;
+            incidents::record(&mut stopped, &self.state, Some(reason), false);
+            r["incidents"] = stopped["incidents"].clone();
+        }
+        if self.program.escalate {
+            incidents::mark(self.dir, &self.request.program, &mut r, &self.state);
+        }
         r["last_operation"] = self.state["name"].clone();
         r["policy"] = self.state["policy"].clone();
         r["pin"] = self.state["pin"].clone();
@@ -1166,7 +1247,24 @@ impl Operation<'_> {
             let next = at + s * 1000;
             deadline.filter(|&t| t > at).map_or(next, |t| next.min(t))
         }));
+        if guarded {
+            if r["traffic"]["held"].is_string() {
+                r["next_ms"] = Value::Null;
+            }
+            if r["generation"] != *generation(&live) || self.state.get("transition").is_some() {
+                self.settle_writes()?;
+                self.intend(&live, &r)?;
+            }
+            #[cfg(test)]
+            fixture::interrupt("before");
+        }
         save(&release, &r)?;
+        if self.program.escalate {
+            // The supervisor retries the enqueue from the durable release.
+            let _ = incidents::sync(self.home, self.dir, &self.request.program);
+        }
+        #[cfg(test)]
+        fixture::interrupt("after");
         if self.request.deploy {
             self.state["timeline"]["publish"] = json!({"status":"completed","finished_ms":now()});
         }
@@ -1303,6 +1401,14 @@ fn execute_saved(
     if let Some(reason) = v["reason"].as_str() {
         v["next_action"] = json!(automation::advice(reason));
     }
+    if v["status"] == "failed" && v.get("transition").is_some() && v.get("release").is_none() {
+        let reason = v["reason"]
+            .as_str()
+            .unwrap_or("transition_uncertain")
+            .to_owned();
+        let program = v["program"].as_str().ok_or("invalid_program")?.to_owned();
+        automation::freeze(dir, &program, &reason)?;
+    }
     v["finished_ms"] = json!(now());
     v.as_object_mut().ok_or("invalid_record")?.remove("request");
     v["next_ms"] = Value::Null;
@@ -1400,9 +1506,14 @@ impl Context<'_> {
             guard(home, self.bundle, "factory.rollout")?;
         }
         let plan = if action == "factory.objective" && kind != Some("dependencies") {
-            let plan = plan::describe(home, &p, req.deploy)?;
+            let mut plan = plan::describe(home, &p, req.deploy)?;
             if let Some(limits) = &req.constraints {
                 limits.check(&plan["estimate"])?;
+            }
+            if let Some((digest, _)) =
+                plan::merged_source(home, self.bundle, &req.program, &p, &req)?
+            {
+                plan["merged_source"] = json!(digest);
             }
             plan
         } else {
@@ -1559,6 +1670,15 @@ impl Context<'_> {
             if result["status"] == "failed" {
                 let _guard = lease(&path.with_extension("lock"))?.ok_or("factory_busy")?;
                 v = read(&path)?;
+                if v["next_ms"] == due
+                    && p.canary.as_ref().is_some_and(canary::Gate::guarded)
+                    && automation::uncertain(result["reason"].as_str().unwrap_or_default())
+                {
+                    return Err(result["reason"]
+                        .as_str()
+                        .unwrap_or("transition_uncertain")
+                        .into());
+                }
                 if v["next_ms"] == due {
                     v["next_ms"] = json!(now() + p.probe_seconds.ok_or("probes_disabled")? * 1000);
                     v["last_probe_error"] = result["reason"].clone();
@@ -1617,6 +1737,9 @@ pub(crate) fn supervise(home: &Home) {
                     }
                 }
             }
+            for name in records(&dir, "releases").unwrap_or_default() {
+                let _ = incidents::sync(home, &dir, &name);
+            }
             for section in ["schedules", "releases"] {
                 for name in records(&dir, section).unwrap_or_default() {
                     if lifecycle::admits(&dir, &name, None).is_ok()
@@ -1661,7 +1784,9 @@ pub(super) fn execute(
         background: !matches!(caller::current_origin(), None | Some(Origin::Direct)),
     };
     if action == "factory.progress" && target.is_none() {
-        return history(dir);
+        let mut view = history(dir)?;
+        incidents::readback(home, dir, &mut view)?;
+        return Ok(view);
     }
     if action == "factory.negotiate" && target.is_none() {
         let root = paths::confined_join(&home.root, Path::new("factory"))?;
@@ -1862,6 +1987,8 @@ mod fixture {
     pub(super) type Worker = Rc<dyn Fn(&str, &str, &str) -> Result<String, String>>;
     thread_local! {
         static WORKER: RefCell<Option<Worker>> = const { RefCell::new(None) };
+        static CRASH: RefCell<Option<&'static str>> = const { RefCell::new(None) };
+        static WRITES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     }
 
     pub(super) struct Fixture {
@@ -1971,6 +2098,71 @@ mod fixture {
 
         pub fn release(&self) -> Value {
             read(&file(&self.dir, "releases", "app").unwrap()).unwrap()
+        }
+    }
+
+    pub(super) fn lease(path: &Path) -> Result<Option<fs::File>, String> {
+        let scripted = WORKER.with(|w| w.borrow().is_some());
+        for _ in 0..if scripted { 200 } else { 0 } {
+            if let Some(held) = crate::factory::jobs::lease(path)? {
+                return Ok(Some(held));
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+        crate::factory::jobs::lease(path)
+    }
+
+    pub(super) fn interrupt(point: &str) {
+        if point == "after" {
+            WRITES.with(|w| w.set(w.get() + 1));
+        }
+        if CRASH.with(|c| c.borrow().is_some_and(|at| at == point)) {
+            CRASH.with(|c| c.replace(None));
+            std::panic::resume_unwind(Box::new("injected interruption"));
+        }
+    }
+
+    pub(super) fn writes() -> usize {
+        WRITES.with(std::cell::Cell::get)
+    }
+
+    impl Fixture {
+        pub fn crash(&self, point: &'static str, name: &str, op: &str) {
+            CRASH.with(|c| c.replace(Some(point)));
+            let body = json!({"program":"app","op":op}).to_string();
+            let died = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                execute(
+                    &self.home,
+                    &self.bundle,
+                    &self.dir,
+                    "factory.rollout",
+                    Some(name),
+                    &body,
+                )
+            }));
+            assert!(died.is_err());
+        }
+
+        pub fn resume(&self, name: &str) -> Value {
+            dispatch(&self.home, &self.bundle, &self.dir, name, None, false).unwrap()
+        }
+
+        pub fn tick(&self) {
+            let ctx = Context {
+                home: &self.home,
+                bundle: &self.bundle,
+                dir: &self.dir,
+                background: false,
+            };
+            ctx.tick("releases", "app").unwrap();
+        }
+
+        pub fn invoke(&self, name: &str) -> Value {
+            self.call(
+                "factory.rollout",
+                name,
+                json!({"program":"app","op":"invoke","pipeline":"web","input":"traffic"}),
+            )
         }
     }
 

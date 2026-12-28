@@ -11,6 +11,8 @@ pub(super) struct Gate {
     max_worker_ms: Option<u64>,
     timeout_seconds: Option<u64>,
     on_timeout: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    recovery_seconds: Option<u64>,
 }
 impl Gate {
     pub(super) fn valid(&self) -> bool {
@@ -25,6 +27,22 @@ impl Gate {
                 .as_deref()
                 .is_none_or(|s| self.timeout_seconds.is_some() && matches!(s, "pause" | "rollback"))
             && self.max_worker_ms.is_none_or(|n| (1..=120000).contains(&n))
+            && self
+                .recovery_seconds
+                .is_none_or(|s| s > self.soak_seconds && s <= 2_592_000)
+    }
+    /// Opt-in recovery binds evidence to one generation and expires stale samples.
+    pub(super) fn guarded(&self) -> bool {
+        self.recovery_seconds.is_some()
+    }
+    fn expired(&self, traffic: &Value, at: u64) -> bool {
+        self.recovery_seconds.is_some_and(|s| {
+            let last = traffic["observed_ms"]
+                .as_u64()
+                .or_else(|| traffic["started_ms"].as_u64());
+            last.and_then(|t| at.checked_sub(t))
+                .is_none_or(|age| age > s * 1000)
+        })
     }
     pub(super) fn deadline(&self, traffic: &Value) -> Option<u64> {
         Some(
@@ -49,6 +67,9 @@ impl Gate {
             }
             return "collecting";
         }
+        if self.expired(traffic, at) {
+            return "expired";
+        }
         if errors * 100 > self.max_failure_percent * count {
             return "degraded";
         }
@@ -63,6 +84,52 @@ impl Gate {
 
 pub(super) fn begin(r: &mut Value, name: &Value) {
     r["traffic"] = json!({"step":name,"started_ms":now(),"samples":0,"failed":0,"slow":0,"decision":"collecting"});
+}
+
+pub(super) fn bind(r: &mut Value, gate: &Gate, name: &Value) {
+    if gate.guarded() {
+        r["traffic"]["generation"] = name.clone();
+        r["traffic"]["candidate_sha256"] =
+            json!(evidence::hash(r["candidate"].to_string().as_bytes()));
+    }
+}
+
+fn bound(r: &Value) -> bool {
+    let t = &r["traffic"];
+    t["generation"].is_string()
+        && t["generation"] == *generation(r)
+        && t["candidate_sha256"] == evidence::hash(r["candidate"].to_string().as_bytes()).as_str()
+}
+
+/// Only a replay job that really ran the candidate worker can count.
+fn trusted(dir: &Path, prior: &Value, state: &Value, failed: bool) -> Result<bool, String> {
+    if state["base"] != *generation(prior) {
+        return Ok(false);
+    }
+    let timeline = &state["timeline"];
+    let Some((stage, id)) = ["invoke", "service"]
+        .into_iter()
+        .find_map(|k| timeline[k]["job"].as_str().map(|id| (k, id)))
+    else {
+        return Ok(false);
+    };
+    let expected = evidence::hash(
+        json!([state["name"], state["fingerprint"], stage])
+            .to_string()
+            .as_bytes(),
+    );
+    let path = file(dir, "jobs", id)?;
+    if id != format!("step-{}", &expected[..32]) || !path.try_exists().map_err(error)? {
+        return Ok(false);
+    }
+    let job = Job::inspect(&path)?.report;
+    Ok(job["tool"] == "factory.replay"
+        && job["cleanup"] == "clear"
+        && if failed {
+            matches!(job["status"].as_str(), Some("failed" | "completed"))
+        } else {
+            job["status"] == "completed" && job["output"].is_string()
+        })
 }
 
 pub(super) fn observe(
@@ -91,8 +158,22 @@ pub(super) fn observe(
         Err(e) if e == "output_mismatch" => false, // arbitrary caller expectation
         Err(_) => return Ok(()),
     };
+    if gate.guarded()
+        && (!bound(prior)
+            || outcome.as_ref().is_err_and(|e| e == "output_mismatch")
+            || !trusted(dir, prior, state, failed)?)
+    {
+        return Ok(());
+    }
     let _lock = lease(&path.with_extension("lock"))?.ok_or("factory_busy")?;
     let mut live = read(path)?;
+    if gate.guarded()
+        && (!bound(&live)
+            || generation(&live) != generation(prior)
+            || gate.expired(&live["traffic"], now()))
+    {
+        return Ok(());
+    }
     if live["candidate"] != prior["candidate"]
         || live["traffic"]["step"] != prior["traffic"]["step"]
         || live["candidate"].is_null()
@@ -119,6 +200,7 @@ pub(super) fn observe(
             .is_some_and(|n| n > limit)
     });
     let seen = window["seen"].as_object_mut().ok_or("invalid_traffic")?;
+    let fresh = !seen.contains_key(key);
     // Keep the newest 256 results. Replaying an existing operation cannot
     // increment either counter.
     if !seen.contains_key(key) && seen.len() >= 256 {
@@ -135,6 +217,9 @@ pub(super) fn observe(
     t["samples"] = json!(seen.len());
     t["failed"] = json!(seen.values().filter(|v| v["failed"] == true).count());
     t["slow"] = json!(seen.values().filter(|v| v["slow"] == true).count());
+    if gate.guarded() && fresh {
+        t["observed_ms"] = json!(now());
+    }
     t["decision"] = json!(gate.verdict(t, now()));
     save(&log, &window)?;
     save(path, &live)
@@ -145,8 +230,15 @@ pub(super) fn evaluate(r: &mut Value, gate: Option<&Gate>) -> Result<(), String>
         if r["traffic"]["step"].is_null() {
             return Err("canary_policy_changed".into());
         }
+        if gate.guarded() && !bound(r) {
+            return Err("canary_generation_changed".into());
+        }
         let decision = gate.verdict(&r["traffic"], now());
         r["traffic"]["decision"] = json!(decision);
+        if decision == "expired" {
+            r["traffic"]["decision"] = json!("paused");
+            r["traffic"]["expired"] = json!(true);
+        }
         if decision == "timed_out" {
             return Err("canary_timed_out".into());
         }
@@ -169,6 +261,7 @@ mod tests {
             max_worker_ms: Some(20),
             timeout_seconds: None,
             on_timeout: None,
+            recovery_seconds: None,
         };
         let mut t = json!({"started_ms":200,"samples":3,"failed":1});
         assert_eq!(g.verdict(&t, 99999), "collecting");
@@ -211,6 +304,7 @@ mod tests {
             max_worker_ms: Some(10),
             timeout_seconds: None,
             on_timeout: None,
+            recovery_seconds: None,
         };
         for _ in 0..2 {
             observe(
