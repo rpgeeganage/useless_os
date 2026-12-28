@@ -25,6 +25,8 @@ PAIRED_FIELDS = ("id", "seed", "model", "budget", "evaluator", "arm", "result")
 ARMS = ("ci", "review", "private")
 PAIRED_ARMS = ("visible", "withheld")
 RESULTS = ("pass", "flag", "unrun")
+REVIEW_COST_FIELDS = ("id", "cost_micros", "seconds")
+EVIDENCE = ("unspecified", "synthetic", "field")
 
 
 class TrialError(Exception):
@@ -359,6 +361,109 @@ def score(roster, cases, labels, runs, digest):
     }
 
 
+def read_review_costs(stream, roster):
+    known = {row["id"] for row in roster}
+    costs = {}
+    for index, item in _iter_objects(stream):
+        _require_fields(item, REVIEW_COST_FIELDS, index)
+        ident = item["id"]
+        if not isinstance(ident, str) or not ID_RE.fullmatch(ident):
+            raise TrialError("invalid_id", index)
+        if ident not in known:
+            raise TrialError("unknown_id", index)
+        if ident in costs:
+            raise TrialError("duplicate_id", index)
+        for name in ("cost_micros", "seconds"):
+            value = item[name]
+            if value is not None and (isinstance(value, bool) or not isinstance(value, int) or value < 0):
+                raise TrialError("invalid_" + name, index)
+        costs[ident] = {"cost_micros": item["cost_micros"], "seconds": item["seconds"]}
+    return costs
+
+
+def combined_verdict(ci, private, review):
+    # A reviewer vote can add a flag but never clears a deterministic failure.
+    if "flag" in (ci, private):
+        return "flag"
+    if ci != "pass" or private != "pass":
+        return "unrun"
+    return "flag" if review == "flag" else "pass"
+
+
+def reviewer(roster, cases, labels, runs, digest, costs=None, evidence="unspecified"):
+    if freeze(cases) != digest:
+        raise TrialError("stale_digest", 0)
+    if evidence not in EVIDENCE:
+        raise TrialError("invalid_evidence", 0)
+    costs = costs or {}
+    by_case = {row["id"]: row for row in cases}
+    by_label = {row["id"]: row for row in labels}
+    by_run = {(row["id"], row["arm"]): row["result"] for row in fill_unrun(roster, runs, digest)}
+    counts = dict(adjudicated=0, unknown=0, compared=0, compared_defects=0, compared_controls=0,
+                  unreviewed=0, incomplete_checks=0, overlapping_catches=0, shared_misses=0,
+                  additional_false_alarms=0)
+    unique = {arm: 0 for arm in ARMS}
+    catches = {arm: 0 for arm in ARMS}
+    verdicts = {result: 0 for result in RESULTS}
+    prices, times = [], []
+    for item in roster:
+        ident = item["id"]
+        label = by_label[ident]
+        if label["label"] not in ("defect", "clean") or not label["corroborated"]:
+            counts["unknown"] += 1
+            continue
+        counts["adjudicated"] += 1
+        arms = {arm: by_run[(ident, arm)] for arm in ARMS}
+        if by_case[ident]["status"] == "cannot_author":
+            arms["private"] = "unrun"
+        verdicts[combined_verdict(arms["ci"], arms["private"], arms["review"])] += 1
+        if arms["review"] == "unrun":
+            counts["unreviewed"] += 1
+            continue
+        if "unrun" in arms.values():
+            counts["incomplete_checks"] += 1
+            continue
+        counts["compared"] += 1
+        measured = costs.get(ident, {})
+        if measured.get("cost_micros") is not None:
+            prices.append(measured["cost_micros"])
+        if measured.get("seconds") is not None:
+            times.append(measured["seconds"])
+        flagged = [arm for arm in ARMS if arms[arm] == "flag"]
+        if label["label"] == "defect":
+            counts["compared_defects"] += 1
+            for arm in flagged:
+                catches[arm] += 1
+            if not flagged:
+                counts["shared_misses"] += 1
+            elif len(flagged) == 1:
+                unique[flagged[0]] += 1
+            elif "review" in flagged:
+                counts["overlapping_catches"] += 1
+        else:
+            counts["compared_controls"] += 1
+            if flagged == ["review"]:
+                counts["additional_false_alarms"] += 1
+    compared = counts["compared"]
+    missing_cost = compared - len(prices)
+    return {
+        **counts,
+        "selected": len(roster),
+        "coverage": compared / counts["adjudicated"] if counts["adjudicated"] else None,
+        "catches": catches,
+        "unique_catches": unique,
+        "combined": verdicts,
+        "review_cost_micros": sum(prices) if prices and not missing_cost else None,
+        "missing_cost": missing_cost,
+        "review_median_seconds": _rank(times, 0.5),
+        "review_p90_seconds": _rank(times, 0.9),
+        "missing_time": compared - len(times),
+        "evidence": evidence,
+        "enable_reviewer": False,
+        "decision": None,
+    }
+
+
 def read_paired(stream):
     rows = []
     seen = set()
@@ -508,6 +613,12 @@ def main(argv=None):
     scored.add_argument("labels")
     scored.add_argument("runs")
     scored.add_argument("--freeze-file", required=True)
+    review_cmd = sub.add_parser("reviewer")
+    for name in ("roster", "cases", "labels", "runs"):
+        review_cmd.add_argument(name)
+    review_cmd.add_argument("--freeze-file", required=True)
+    review_cmd.add_argument("--costs")
+    review_cmd.add_argument("--evidence", choices=EVIDENCE, default="unspecified")
     paired_cmd = sub.add_parser("paired")
     paired_cmd.add_argument("paired")
     args = parser.parse_args(argv)
@@ -541,7 +652,14 @@ def main(argv=None):
             labels = read_labels(stream, roster)
         with _open_text(args.runs) as stream:
             runs = read_runs(stream, roster, digest)
-        report = score(roster, cases, labels, runs, digest)
+        if args.command == "reviewer":
+            costs = {}
+            if args.costs is not None:
+                with _open_text(args.costs) as stream:
+                    costs = read_review_costs(stream, roster)
+            report = reviewer(roster, cases, labels, runs, digest, costs, args.evidence)
+        else:
+            report = score(roster, cases, labels, runs, digest)
         print(json.dumps(report, separators=(",", ":"), sort_keys=True))
         return 0
     except TrialError as exc:
