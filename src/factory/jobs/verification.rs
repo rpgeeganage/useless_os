@@ -332,6 +332,13 @@ pub(super) struct CheckSpec {
     dependency_sha256: String,
     suite: String,
     cases: Vec<CaseSpec>,
+    // Operator opt-in: seconds of elapsed check time inside which one
+    // diagnostic repeat of a failing public suite may start.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    diagnostic_repeat_seconds: Option<u64>,
+    // Operator opt-in lifetime for a signed, clear public baseline.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    baseline_cache_seconds: Option<u64>,
 }
 
 impl std::fmt::Debug for CheckSpec {
@@ -442,6 +449,18 @@ impl CheckSpec {
             || !opaque_id(&self.suite)
             || self.cases.is_empty()
             || self.cases.len() > MAX_CASES
+        {
+            return Err("invalid_verification".into());
+        }
+        if self
+            .baseline_cache_seconds
+            .is_some_and(|seconds| !(1..=3600).contains(&seconds))
+        {
+            return Err("invalid_verification".into());
+        }
+        if self
+            .diagnostic_repeat_seconds
+            .is_some_and(|seconds| !(1..=600).contains(&seconds))
         {
             return Err("invalid_verification".into());
         }
@@ -869,6 +888,31 @@ pub(super) trait IsolatedRun {
     fn invoke(&mut self, sandbox: &str, entry: &str, input: &str) -> Result<String, String>;
     fn remove(&mut self, sandbox: &str) -> Result<(), String>;
     fn cancelled(&self) -> bool;
+    fn charge_repeat(&mut self) -> Result<(), String> {
+        Err(unavailable())
+    }
+    fn cached_baseline(&mut self) -> Option<SuiteRows> {
+        None
+    }
+}
+
+type SuiteRows = Vec<(String, String)>;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Stability {
+    pub category: &'static str,
+    pub first: SuiteRows,
+    pub repeat: Option<SuiteRows>,
+    pub repeat_ms: u64,
+}
+
+fn stability_of(first: &[(String, String)], repeat: &[(String, String)]) -> &'static str {
+    let map = |rows: &[(String, String)]| rows.iter().cloned().collect::<BTreeMap<_, _>>();
+    if map(first) == map(repeat) {
+        "stable_failure"
+    } else {
+        "unstable"
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -879,6 +923,8 @@ pub(super) struct IsolatedOutcome {
     pub checkpoints: Vec<String>,
     pub cleanup_clear: bool,
     pub feedback: &'static str,
+    pub stability: Option<Stability>,
+    pub fresh_baseline: Option<SuiteRows>,
 }
 
 fn kind_of(kind: &CaseKind) -> Kind {
@@ -947,7 +993,10 @@ pub(super) fn run_isolated(
         checkpoints,
         cleanup_clear: log.cleanup_clear,
         feedback: "unavailable_infrastructure",
+        stability: None,
+        fresh_baseline: None,
     };
+    let started = std::time::Instant::now();
     let step = |driver: &mut dyn IsolatedRun,
                 checkpoints: &mut Vec<String>,
                 name: &str|
@@ -967,9 +1016,17 @@ pub(super) fn run_isolated(
         return failed(log, checkpoints);
     }
     let mut suites = Vec::new();
+    let mut reused = false;
     for (label, pin) in [("suite-base", &spec.base), ("suite-head", &spec.head)] {
         if step(driver, &mut checkpoints, label).is_err() {
             return failed(log, checkpoints);
+        }
+        if label == "suite-base" && spec.baseline_cache_seconds.is_some() {
+            if let Some(rows) = driver.cached_baseline().filter(|rows| clear_baseline(rows)) {
+                reused = true;
+                suites.push(rows);
+                continue;
+            }
         }
         match with_fresh_sandbox(
             driver,
@@ -1049,7 +1106,53 @@ pub(super) fn run_isolated(
     if driver.cancelled() || !log.cleanup_clear || log.created != log.removed {
         return failed(log, checkpoints);
     }
-    let verdict = decide_change(&project, &decisions);
+    let mut verdict = decide_change(&project, &decisions);
+    let mut stability = None;
+    let public_failure = !project.regressions.is_empty() || !project.newly_failing.is_empty();
+    let private_failure = decisions
+        .iter()
+        .any(|(_, decision)| *decision == CaseDecision::Fail);
+    if let Some(limit) = spec.diagnostic_repeat_seconds {
+        if public_failure && !private_failure {
+            let mut record = Stability {
+                category: "not_repeated",
+                first: suites[1].clone(),
+                repeat: None,
+                repeat_ms: 0,
+            };
+            if started.elapsed() < Duration::from_secs(limit) {
+                if step(driver, &mut checkpoints, "suite-head-repeat").is_err() {
+                    return failed(log, checkpoints);
+                }
+                if driver.charge_repeat().is_ok() {
+                    let begun = std::time::Instant::now();
+                    let rerun = with_fresh_sandbox(
+                        driver,
+                        &mut log,
+                        "suite-head-repeat",
+                        &spec.head.revision,
+                        &spec.head.archive_sha256,
+                        |driver, sandbox| driver.suite(sandbox),
+                    );
+                    if driver.cancelled() || !log.cleanup_clear || log.created != log.removed {
+                        return failed(log, checkpoints);
+                    }
+                    record.repeat_ms = begun.elapsed().as_millis() as u64;
+                    match rerun {
+                        Ok(rows) => {
+                            record.category = stability_of(&record.first, &rows);
+                            record.repeat = Some(rows);
+                            if record.category == "unstable" {
+                                verdict = SuiteDecision::Inconclusive;
+                            }
+                        }
+                        Err(_) => record.category = "repeat_unavailable",
+                    }
+                }
+            }
+            stability = Some(record);
+        }
+    }
     let feedback = if !project.regressions.is_empty() || !project.newly_failing.is_empty() {
         "public_project_failure"
     } else if verdict == SuiteDecision::Fail {
@@ -1066,6 +1169,8 @@ pub(super) fn run_isolated(
         checkpoints,
         cleanup_clear: log.cleanup_clear,
         feedback,
+        stability,
+        fresh_baseline: (!reused && clear_baseline(&suites[0])).then(|| suites[0].clone()),
     }
 }
 
@@ -1297,6 +1402,8 @@ pub(super) struct ManagedDriver<'a> {
     cancel: bool,
     cancel_path: Option<PathBuf>,
     projects: BTreeMap<String, crate::factory::managed::Project>,
+    charge: Option<(CheckSpec, String, String)>,
+    baseline: Option<String>,
 }
 
 impl<'a> ManagedDriver<'a> {
@@ -1319,6 +1426,8 @@ impl<'a> ManagedDriver<'a> {
             cancel: false,
             cancel_path: None,
             projects: BTreeMap::new(),
+            charge: None,
+            baseline: None,
         }
     }
 }
@@ -1401,6 +1510,17 @@ impl IsolatedRun for ManagedDriver<'_> {
         )
         .map_err(|_| "invalid_verification".into())
     }
+    fn cached_baseline(&mut self) -> Option<SuiteRows> {
+        read_baseline(
+            self.home,
+            self.baseline.as_deref()?,
+            &self.bundle.policy_hash,
+        )
+    }
+    fn charge_repeat(&mut self) -> Result<(), String> {
+        let (spec, attempt, job) = self.charge.take().ok_or_else(unavailable)?;
+        charge_repeat(self.home, &spec, &attempt, &job)
+    }
     fn remove(&mut self, sandbox: &str) -> Result<(), String> {
         self.projects.remove(sandbox);
         verification_remove(&self.dir, sandbox)
@@ -1468,7 +1588,10 @@ pub(super) fn bind_check(
     request: &RequestRef,
     job: &mut super::Job,
 ) -> Result<(), String> {
-    let (_, digest) = load(home, request, None)?;
+    let (spec, digest) = load(home, request, None)?;
+    if spec.baseline_cache_seconds.is_some() && operator_context() {
+        job.report["verification_producer"] = json!(true);
+    }
     job.report["verification_id"] = json!(request.verification);
     job.report["verification_version"] = json!(request.version);
     job.report["verification_digest"] = json!(digest);
@@ -1505,14 +1628,36 @@ pub(super) fn execute_check(
     let profile = job.profile.clone();
     let mut driver = ManagedDriver::new(home, bundle, dir.to_path_buf(), &spec, profile);
     driver.cancel_path = Some(job.path.with_extension("cancel"));
+    driver.charge = Some((spec.clone(), attempt.clone(), name.clone()));
+    if spec.baseline_cache_seconds.is_some() {
+        driver.baseline = Some(baseline_key(&spec, &binding));
+    }
     if driver.cancelled() {
         return Err("cancelled".into());
     }
     let outcome = run_isolated(&mut driver, &spec, &job.profile);
+    if let (Some(key), Some(ttl), Some(rows)) = (
+        &driver.baseline,
+        spec.baseline_cache_seconds,
+        &outcome.fresh_baseline,
+    ) {
+        if operator_context()
+            && job.report["verification_producer"] == true
+            && job.report["caller"] == "operator"
+            && outcome.cleanup_clear
+            && !driver.cancelled()
+        {
+            let _ = store_baseline(home, key, &binding.policy, rows, ttl);
+        }
+    }
     job.report["verification_attempt"] = json!(attempt);
     job.report["verification_cleanup"] = json!(outcome.cleanup_clear);
     job.report["verification_cases"] = json!(spec.cases.len());
     job.report["verification_feedback"] = json!(outcome.feedback);
+    if let Some(stability) = &outcome.stability {
+        persist_stability(home, &attempt, stability)?;
+        job.report["verification_stability"] = json!(stability.category);
+    }
     if driver.cancelled() {
         return Err("cancelled".into());
     }
@@ -1661,6 +1806,127 @@ pub(super) fn recheck_existing(
     Ok(())
 }
 
+fn clear_baseline(rows: &[(String, String)]) -> bool {
+    let mut ids = BTreeSet::new();
+    !rows.is_empty()
+        && rows
+            .iter()
+            .all(|(id, result)| !id.is_empty() && result == "pass" && ids.insert(id.as_str()))
+}
+
+fn baseline_key(spec: &CheckSpec, binding: &Binding) -> String {
+    let identity = json!({
+        "repo": spec.repo_id,
+        "base": spec.base.revision,
+        "archive": spec.base.archive_sha256,
+        "runtime": binding.runtime,
+        "image": binding.image,
+        "dependency": spec.dependency_sha256,
+        "command": [spec.runner, digest_hex(SUITE_RUNNER.as_bytes())],
+        "policy": binding.policy,
+        "scope": [spec.base.repo, isolation_name(binding.isolation)],
+        "suite": spec.suite,
+    });
+    digest_hex(identity.to_string().as_bytes())
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Baseline {
+    key: String,
+    policy: String,
+    expires_ms: u64,
+    rows: SuiteRows,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SignedBaseline {
+    payload: String,
+    signature: String,
+}
+
+fn store_baseline(
+    home: &Home,
+    key: &str,
+    policy: &str,
+    rows: &[(String, String)],
+    ttl: u64,
+) -> Result<(), String> {
+    if !operator_context() || !hex_len(key, 64) || !clear_baseline(rows) {
+        return Err(unavailable());
+    }
+    let payload = serde_json::to_string(&Baseline {
+        key: key.into(),
+        policy: policy.into(),
+        expires_ms: super::now().saturating_add(ttl.saturating_mul(1000)),
+        rows: rows.to_vec(),
+    })
+    .map_err(|_| unavailable())?;
+    let signature = super::evidence::sign_baseline(home, &payload)?;
+    let raw =
+        serde_json::to_string(&SignedBaseline { payload, signature }).map_err(|_| unavailable())?;
+    if raw.len() as u64 > MAX_SPEC {
+        return Err(unavailable());
+    }
+    let dir = home.root.join("factory/verification/baselines");
+    fs::create_dir_all(&dir).map_err(|_| unavailable())?;
+    write_private(&dir.join(format!("{key}.json")), &raw).map_err(|_| unavailable())
+}
+
+fn read_baseline(home: &Home, key: &str, policy: &str) -> Option<SuiteRows> {
+    if !hex_len(key, 64) {
+        return None;
+    }
+    let raw = read_confined(
+        home,
+        &format!("factory/verification/baselines/{key}.json"),
+        MAX_SPEC,
+    )
+    .ok()?;
+    let signed: SignedBaseline = serde_json::from_slice(&raw).ok()?;
+    super::evidence::verify_baseline(home, &signed.payload, &signed.signature).ok()?;
+    let record: Baseline = serde_json::from_str(&signed.payload).ok()?;
+    (record.key == key
+        && record.policy == policy
+        && super::now() < record.expires_ms
+        && clear_baseline(&record.rows))
+    .then_some(record.rows)
+}
+
+fn charge_repeat(home: &Home, spec: &CheckSpec, attempt: &str, job: &str) -> Result<(), String> {
+    let repeat = digest_hex(format!("useless.os/verification-repeat/v1\n{attempt}").as_bytes());
+    reserve(home, spec, &repeat, job).map(|_| ())
+}
+
+fn persist_stability(home: &Home, attempt: &str, stability: &Stability) -> Result<(), String> {
+    if !hex_len(attempt, 64) {
+        return Err(unavailable());
+    }
+    let dir = home.root.join("factory/verification/stability");
+    fs::create_dir_all(&dir).map_err(|_| unavailable())?;
+    let record = json!({
+        "attempt": attempt,
+        "category": stability.category,
+        "first": stability.first,
+        "repeat": stability.repeat,
+        "repeat_ms": stability.repeat_ms,
+    });
+    write_private(&dir.join(format!("{attempt}.json")), &record.to_string())
+        .map_err(|_| unavailable())
+}
+
+fn stability_category(report: &Value) -> Option<&'static str> {
+    [
+        "stable_failure",
+        "unstable",
+        "not_repeated",
+        "repeat_unavailable",
+    ]
+    .into_iter()
+    .find(|name| report["verification_stability"] == *name)
+}
+
 fn attempts_exhausted(home: &Home, spec: &CheckSpec) -> bool {
     let Ok((_, _, ledger_rel, _)) = budget_paths(home, spec) else {
         return false;
@@ -1722,10 +1988,14 @@ pub(super) fn read_feedback(home: &Home, job: &super::Job) -> Result<Value, Stri
     ) {
         return Err("verification_unavailable".into());
     }
-    Ok(json!({
+    let mut view = json!({
         "category": category,
         "next": if exhausted { Value::Null } else { json!("propose") },
-    }))
+    });
+    if let Some(stability) = stability_category(&job.report) {
+        view["stability"] = json!(stability);
+    }
+    Ok(view)
 }
 
 pub(super) fn owned_by_caller(job: &super::Job) -> Result<(), String> {
@@ -1801,13 +2071,16 @@ pub(super) fn record_diagnostic(
         .file_stem()
         .and_then(|value| value.to_str())
         .ok_or("invalid_verification")?;
-    let record = json!({
+    let mut record = json!({
         "job": name,
         "verdict": verdict,
         "cleanup": job.report["cleanup"],
         "cases": job.report["verification_cases"],
         "retain_until_ms": super::now().saturating_add(RETENTION_MS),
     });
+    if let Some(stability) = stability_category(&job.report) {
+        record["stability"] = json!(stability);
+    }
     let raw = serde_json::to_string(&record).map_err(|_| "invalid_verification")?;
     if raw.len() > DIAGNOSTIC_CAP || raw.contains("expect") || raw.contains("PRIVATE") {
         return Err("invalid_verification".into());
@@ -4209,5 +4482,293 @@ while True:
         assert_public_check(&status, "failed", json!(false));
         assert!(!status.to_string().contains("exhausted"));
         assert!(!status.to_string().contains("category"));
+    }
+
+    struct Repeating {
+        inner: Fixture,
+        suites: Vec<&'static str>,
+        budget: u32,
+        cancel_on_repeat: bool,
+        stop: bool,
+    }
+
+    impl Repeating {
+        fn new(first: &'static str, second: &'static str) -> Self {
+            Self {
+                inner: Fixture::new(),
+                suites: vec![second, first, "pass"],
+                budget: 1,
+                cancel_on_repeat: false,
+                stop: false,
+            }
+        }
+    }
+
+    impl IsolatedRun for Repeating {
+        fn revalidate(&mut self, a: &str, b: &str, c: &str) -> Result<(), String> {
+            self.inner.revalidate(a, b, c)
+        }
+        fn create(&mut self, label: &str) -> Result<String, String> {
+            self.inner.create(label)
+        }
+        fn prepare(&mut self, sandbox: &str, revision: &str, digest: &str) -> Result<(), String> {
+            self.inner.prepare(sandbox, revision, digest)
+        }
+        fn suite(&mut self, _sandbox: &str) -> Result<Vec<(String, String)>, String> {
+            let result = self.suites.pop().ok_or("unexpected_repeat")?;
+            Ok(vec![("mod.Case.test_a".into(), result.into())])
+        }
+        fn watched_digest(&mut self, revision: &str) -> Result<String, String> {
+            self.inner.watched_digest(revision)
+        }
+        fn invoke(&mut self, sandbox: &str, entry: &str, input: &str) -> Result<String, String> {
+            let out = self.inner.invoke(sandbox, entry, input);
+            if self.cancel_on_repeat && sandbox == "box-4" {
+                self.stop = true;
+            }
+            out
+        }
+        fn remove(&mut self, sandbox: &str) -> Result<(), String> {
+            self.inner.remove(sandbox)
+        }
+        fn cancelled(&self) -> bool {
+            self.stop
+        }
+        fn charge_repeat(&mut self) -> Result<(), String> {
+            self.budget = self.budget.checked_sub(1).ok_or("exhausted")?;
+            Ok(())
+        }
+    }
+
+    fn repeat_spec() -> CheckSpec {
+        let mut spec: Value = serde_json::from_str(&sample_spec()).unwrap();
+        spec["diagnostic_repeat_seconds"] = json!(60);
+        parse_spec(&spec.to_string()).unwrap()
+    }
+
+    #[test]
+    fn uos_a06_one_repeat_separates_unstable_from_stable_failures() {
+        let spec = repeat_spec();
+        let mut flaky = Repeating::new("fail", "pass");
+        let outcome = run_isolated(&mut flaky, &spec, "runtime");
+        assert_eq!(outcome.verdict, SuiteDecision::Inconclusive);
+        let record = outcome.stability.unwrap();
+        assert_eq!(record.category, "unstable");
+        assert_eq!(record.first[0].1, "fail");
+        assert_eq!(record.repeat.unwrap()[0].1, "pass");
+        assert_eq!(outcome.created.len(), 5);
+        assert_eq!(outcome.removed, outcome.created);
+        assert_eq!(flaky.budget, 0);
+
+        let mut stable = Repeating::new("fail", "fail");
+        let outcome = run_isolated(&mut stable, &spec, "runtime");
+        assert_eq!(outcome.verdict, SuiteDecision::Fail);
+        assert_eq!(outcome.stability.unwrap().category, "stable_failure");
+
+        let plain = parse_spec(&sample_spec()).unwrap();
+        let mut off = Repeating::new("fail", "pass");
+        let outcome = run_isolated(&mut off, &plain, "runtime");
+        assert_eq!(outcome.verdict, SuiteDecision::Fail);
+        assert!(outcome.stability.is_none());
+        assert_eq!(outcome.created.len(), 4);
+    }
+
+    #[test]
+    fn uos_a06_cancel_budget_and_private_mismatch_block_the_repeat() {
+        let spec = repeat_spec();
+        let mut cancelled = Repeating::new("fail", "pass");
+        cancelled.cancel_on_repeat = true;
+        let outcome = run_isolated(&mut cancelled, &spec, "runtime");
+        assert_ne!(outcome.verdict, SuiteDecision::Pass);
+        assert_eq!(cancelled.budget, 1);
+        assert_eq!(cancelled.inner.created.len(), 4);
+
+        let mut spent = Repeating::new("fail", "pass");
+        spent.budget = 0;
+        let outcome = run_isolated(&mut spent, &spec, "runtime");
+        assert_eq!(outcome.verdict, SuiteDecision::Fail);
+        assert_eq!(outcome.stability.unwrap().category, "not_repeated");
+        assert_eq!(spent.inner.created.len(), 4);
+
+        let mut mismatch = Repeating::new("fail", "pass");
+        mismatch.inner.head_out = "58";
+        let outcome = run_isolated(&mut mismatch, &spec, "runtime");
+        assert_eq!(outcome.verdict, SuiteDecision::Fail);
+        assert!(outcome.stability.is_none());
+        assert_eq!(mismatch.budget, 1);
+
+        let mut bad: Value = serde_json::from_str(&sample_spec()).unwrap();
+        bad["diagnostic_repeat_seconds"] = json!(0);
+        assert!(parse_spec(&bad.to_string()).is_err());
+    }
+
+    #[test]
+    fn uos_a06_job_charges_the_repeat_and_keeps_observations_private() {
+        let engine = start_engine("fail", None);
+        let (root, home, bundle, dir, _) = job_fixture(&engine.sock);
+        let spec_path = root.path().join("factory/verification/change-17.json");
+        let mut spec: Value = serde_json::from_slice(&fs::read(&spec_path).unwrap()).unwrap();
+        spec["diagnostic_repeat_seconds"] = json!(600);
+        write_private(&spec_path, spec.to_string().as_bytes());
+        consent(root.path(), "operator", true);
+        let failed = submit(
+            &home,
+            &bundle,
+            &dir,
+            "check-repeat",
+            r#"{"verification":"change-17","version":"v3","isolation":"container"}"#,
+        )
+        .unwrap();
+        assert_public_check(&failed, "failed", json!(false));
+        let parsed = parse_spec(&spec.to_string()).unwrap();
+        let (_, _, ledger_rel, _) = budget_paths(&home, &parsed).unwrap();
+        let ledger = read_ledger(&home, &ledger_rel).unwrap();
+        assert_eq!(ledger.attempts.len(), 2);
+        let stored: Value = serde_json::from_slice(
+            &fs::read(root.path().join(format!(
+                "factory/verification/stability/{}.json",
+                ledger.attempts[0].attempt
+            )))
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(stored["category"], "stable_failure");
+        assert_eq!(stored["first"], stored["repeat"]);
+        assert_eq!(
+            read_diagnostic(&home, "check-repeat").unwrap()["stability"],
+            "stable_failure"
+        );
+        let view = feedback(&home, &bundle, &dir, "check-repeat").unwrap();
+        assert_eq!(view["stability"], "stable_failure");
+        let text = format!("{view}{failed}");
+        for marker in ["fix-total", "2 3", "expect", "mod.Case"] {
+            assert!(!text.contains(marker), "{marker}");
+        }
+    }
+
+    const CHECK: &str = r#"{"verification":"change-17","version":"v3","isolation":"container"}"#;
+
+    fn creates(engine: &EngineGuard) -> u64 {
+        fs::read_to_string(&engine.log).unwrap().parse().unwrap()
+    }
+
+    fn edit_spec(root: &Path, edit: impl FnOnce(&mut Value)) {
+        let path = root.join("factory/verification/change-17.json");
+        let mut spec: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        edit(&mut spec);
+        write_private(&path, spec.to_string().as_bytes());
+    }
+
+    fn cached_files(root: &Path) -> Vec<PathBuf> {
+        fs::read_dir(root.join("factory/verification/baselines"))
+            .map(|entries| entries.flatten().map(|entry| entry.path()).collect())
+            .unwrap_or_default()
+    }
+
+    #[test]
+    fn uos_a07_warm_baseline_matches_cold_and_skips_one_base_run() {
+        let engine = start_engine("pass", None);
+        let (root, home, bundle, dir, _) = job_fixture(&engine.sock);
+        edit_spec(root.path(), |spec| {
+            spec["baseline_cache_seconds"] = json!(600)
+        });
+        let cold = submit(&home, &bundle, &dir, "cold", CHECK).unwrap();
+        assert_public_check(&cold, "completed", json!(true));
+        assert_eq!(creates(&engine), 4);
+        let files = cached_files(root.path());
+        assert_eq!(files.len(), 1);
+        let stored = fs::read_to_string(&files[0]).unwrap();
+        for marker in ["fix-total", "2 3", "expect"] {
+            assert!(!stored.contains(marker), "{marker}");
+        }
+        edit_spec(root.path(), |spec| spec["change"] = json!(5));
+        let warm = submit(&home, &bundle, &dir, "warm", CHECK).unwrap();
+        assert_public_check(&warm, "completed", json!(true));
+        assert_eq!(creates(&engine), 7);
+        assert_eq!(fs::read_to_string(&files[0]).unwrap(), stored);
+
+        let mut signed: SignedBaseline = serde_json::from_str(&stored).unwrap();
+        let key = files[0].file_stem().unwrap().to_str().unwrap().to_string();
+        assert!(read_baseline(&home, &key, &bundle.policy_hash).is_some());
+        assert!(read_baseline(&home, &key, &"0".repeat(64)).is_none());
+        let mut record: Baseline = serde_json::from_str(&signed.payload).unwrap();
+        record.expires_ms = 1;
+        let expired = serde_json::to_string(&record).unwrap();
+        let signature = super::super::evidence::sign_baseline(&home, &expired).unwrap();
+        write_private(
+            &files[0],
+            serde_json::to_string(&SignedBaseline {
+                payload: expired,
+                signature,
+            })
+            .unwrap()
+            .as_bytes(),
+        );
+        assert!(read_baseline(&home, &key, &bundle.policy_hash).is_none());
+        signed.signature = "00".repeat(64);
+        write_private(
+            &files[0],
+            serde_json::to_string(&signed).unwrap().as_bytes(),
+        );
+        edit_spec(root.path(), |spec| spec["change"] = json!(6));
+        let fresh = submit(&home, &bundle, &dir, "corrupt", CHECK).unwrap();
+        assert_public_check(&fresh, "completed", json!(true));
+        assert_eq!(creates(&engine), 11);
+
+        edit_spec(root.path(), |spec| {
+            spec["change"] = json!(7);
+            spec["dependency_sha256"] = json!("f".repeat(64));
+        });
+        let changed = submit(&home, &bundle, &dir, "dependency", CHECK).unwrap();
+        assert_public_check(&changed, "completed", json!(true));
+        assert_eq!(creates(&engine), 15);
+    }
+
+    #[test]
+    fn uos_a07_callers_and_unclean_runs_cannot_fill_the_cache() {
+        let engine = start_engine("pass", None);
+        let (root, home, bundle, dir, _) = job_fixture(&engine.sock);
+        edit_spec(root.path(), |spec| {
+            spec["baseline_cache_seconds"] = json!(600)
+        });
+        let rows = vec![("mod.Case.test_a".to_string(), "pass".to_string())];
+        let key = "a".repeat(64);
+        caller::with_caller(Some("alice".into()), || {
+            assert!(store_baseline(&home, &key, &bundle.policy_hash, &rows, 60).is_err());
+            let request = parse_request(CHECK).unwrap();
+            let mut job = super::super::Job {
+                path: dir.join("caller.json"),
+                profile: crate::factory::managed::profile(&home).unwrap().1,
+                fingerprint: String::new(),
+                candidate: None,
+                sandbox: String::new(),
+                report: json!({"name": "caller", "verification_producer": true}),
+            };
+            bind_check(&home, &request, &mut job).unwrap();
+            let verdict = execute_check(&home, &bundle, &dir, &request, &mut job).unwrap();
+            assert_eq!(verdict, "pass");
+        });
+        assert_eq!(creates(&engine), 4);
+        assert!(cached_files(root.path()).is_empty());
+        let failed = vec![("mod.Case.test_a".to_string(), "fail".to_string())];
+        assert!(store_baseline(&home, &key, &bundle.policy_hash, &failed, 60).is_err());
+        assert!(store_baseline(&home, &key, &bundle.policy_hash, &[], 60).is_err());
+
+        let mut spec: Value = serde_json::from_str(&sample_spec()).unwrap();
+        spec["baseline_cache_seconds"] = json!(60);
+        let spec = parse_spec(&spec.to_string()).unwrap();
+        let mut dirty = Fixture::new();
+        dirty.dirty = true;
+        assert!(run_isolated(&mut dirty, &spec, "runtime")
+            .fresh_baseline
+            .is_none());
+        let reopened = Home::new(root.path());
+        fs::remove_file(root.path().join("factory/provenance.key")).ok();
+        assert!(read_baseline(&reopened, &key, &bundle.policy_hash).is_none());
+
+        store_baseline(&home, &key, &bundle.policy_hash, &rows, 60).unwrap();
+        assert!(read_baseline(&reopened, &key, &bundle.policy_hash).is_some());
+        fs::remove_file(root.path().join("factory/provenance.key")).unwrap();
+        assert!(read_baseline(&reopened, &key, &bundle.policy_hash).is_none());
     }
 }

@@ -799,3 +799,99 @@ class RehearsalTests(unittest.TestCase):
             self.assertEqual(scored.returncode, 2)
             self.assertIn("stale_digest", scored.stderr)
             self.assertNotIn("Traceback", scored.stderr)
+
+
+def reviewer_bundle(trial, rows):
+    roster_rows, case_rows, label_rows = [], [], []
+    for index, (label, *_arms) in enumerate(rows):
+        ident = f"ticket-{index:02d}"
+        roster_rows.append(roster_row(id=ident, base=hex40(2 * index + 1), head=hex40(2 * index + 2)))
+        case_rows.append(case_row(id=ident))
+        label_rows.append(label_row(id=ident, label=label, corroborated=label != "unknown"))
+    roster = trial.read_roster(io.StringIO(jsonl(*roster_rows)))
+    cases = trial.read_cases(io.StringIO(jsonl(*case_rows)), roster)
+    labels = trial.read_labels(io.StringIO(jsonl(*label_rows)), roster)
+    digest = trial.freeze(cases)
+    runs = [
+        run_row(id=f"ticket-{index:02d}", arm=arm, result=result, digest=digest)
+        for index, (_label, *arms) in enumerate(rows)
+        for arm, result in zip(("ci", "private", "review"), arms)
+    ]
+    return roster, cases, labels, trial.read_runs(io.StringIO(jsonl(*runs)), roster, digest), digest
+
+
+class ReviewerValueTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.trial = load_pr_trial()
+
+    def test_uos_a05_reviewer_summary_separates_unique_and_shared_catches(self):
+        bundle = reviewer_bundle(self.trial, [
+            ("defect", "pass", "pass", "flag"),
+            ("defect", "pass", "flag", "pass"),
+            ("defect", "pass", "flag", "flag"),
+            ("defect", "pass", "pass", "pass"),
+            ("clean", "pass", "pass", "flag"),
+            ("defect", "pass", "flag", "unrun"),
+            ("unknown", "pass", "pass", "flag"),
+        ])
+        costs = self.trial.read_review_costs(io.StringIO(jsonl(
+            {"id": "ticket-00", "cost_micros": 1200, "seconds": 30},
+            {"id": "ticket-01", "cost_micros": None, "seconds": 20},
+        )), bundle[0])
+        report = self.trial.reviewer(*bundle, costs=costs)
+        self.assertEqual(report["adjudicated"], 6)
+        self.assertEqual(report["unknown"], 1)
+        self.assertEqual(report["compared"], 5)
+        self.assertEqual(report["compared_defects"], 4)
+        self.assertEqual(report["compared_controls"], 1)
+        self.assertEqual(report["unreviewed"], 1)
+        self.assertEqual(report["unique_catches"], {"ci": 0, "private": 1, "review": 1})
+        self.assertEqual(report["overlapping_catches"], 1)
+        self.assertEqual(report["shared_misses"], 1)
+        self.assertEqual(report["additional_false_alarms"], 1)
+        self.assertIsNone(report["review_cost_micros"])
+        self.assertEqual(report["missing_cost"], 4)
+        self.assertEqual(report["review_median_seconds"], 20)
+        self.assertEqual(report["missing_time"], 3)
+
+        overlap = reviewer_bundle(self.trial, [("defect", "pass", "flag", "flag")])
+        priced = self.trial.read_review_costs(io.StringIO(jsonl(
+            {"id": "ticket-00", "cost_micros": 900, "seconds": 5},
+        )), overlap[0])
+        tied = self.trial.reviewer(*overlap, costs=priced)
+        self.assertEqual(tied["unique_catches"]["review"], 0)
+        self.assertEqual(tied["review_cost_micros"], 900)
+        self.assertIsNone(self.trial.reviewer(*overlap)["review_cost_micros"])
+
+    def test_uos_a05_reviewer_cannot_override_or_enable_a_model(self):
+        self.assertEqual(self.trial.combined_verdict("pass", "flag", "pass"), "flag")
+        self.assertEqual(self.trial.combined_verdict("flag", "pass", "pass"), "flag")
+        self.assertEqual(self.trial.combined_verdict("pass", "unrun", "pass"), "unrun")
+        self.assertEqual(self.trial.combined_verdict("pass", "pass", "flag"), "flag")
+        bundle = reviewer_bundle(self.trial, [("defect", "pass", "pass", "flag")] * 10)
+        self.assertEqual(self.trial.reviewer(*bundle)["evidence"], "unspecified")
+        report = self.trial.reviewer(*bundle, evidence="synthetic")
+        self.assertEqual(report["unique_catches"]["review"], 10)
+        self.assertFalse(report["enable_reviewer"])
+        self.assertIsNone(report["decision"])
+        self.assertEqual(report["evidence"], "synthetic")
+        with self.assertRaises(self.trial.TrialError):
+            self.trial.read_review_costs(io.StringIO(jsonl(
+                {"id": "ticket-00", "cost_micros": -1, "seconds": 5},
+            )), bundle[0])
+
+    def test_uos_a05_cli_reports_reviewer_value_without_case_content(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            paths, _ = write_study(tmp, self.trial)
+            costs = Path(tmp) / "costs.jsonl"
+            costs.write_text("")
+            done = run_cli("reviewer", str(paths["roster"]), str(paths["cases"]), str(paths["labels"]),
+                           str(paths["runs"]), "--freeze-file", str(paths["freeze"]), "--costs", str(costs))
+            self.assertEqual(done.returncode, 0, done.stderr)
+            report = json.loads(done.stdout)
+            self.assertEqual(report["adjudicated"], 50)
+            self.assertIsNone(report["review_cost_micros"])
+            self.assertNotIn("50 -8", done.stdout)
+            self.assertNotIn(tmp, done.stdout)
+        self.assertIn("pr_trial.py reviewer", (ROOT / "docs" / "PR_TRIAL.md").read_text())

@@ -47,6 +47,18 @@ A confirmed defect needs a later repair that resolves the observed behaviour. A 
 
 Keep incomplete studies, missed screens, false alerts, declined authorship, unrun arms and unknown labels in the report. Do not project synthetic precision onto a real team's pull requests.
 
+## Second reviewer
+
+Compare an independently captured `review` arm with CI and private acceptance on the same adjudicated IDs:
+
+```sh
+python3 -B scripts/pr_trial.py reviewer ROSTER CASES LABELS RUNS --freeze-file FREEZE --costs COSTS --evidence synthetic
+```
+
+`COSTS` is optional. Each row has `id`, `cost_micros` and `seconds`, and either measurement may be null. The total review cost stays null when any compared review has no price. Declare `--evidence` as `synthetic` or `field`; reports are `unspecified` otherwise. Keep synthetic and field reports apart.
+
+The report shows unique catches for each arm, overlapping catches, misses shared by all arms, additional false alarms, cases that could not be reviewed and incomplete deterministic checks, with their denominators. Only independently adjudicated labels count. A reviewer vote can add a flag but cannot clear a failed CI or private check. The report always leaves `enable_reviewer` false and `decision` null.
+
 ## Deletion owner
 
 The custodian deletes private roster, case, freeze and run files after the owner records the study decision. Record the deletion date with the private evidence location.

@@ -326,6 +326,27 @@ pub(super) fn verify_payload(
         .map_err(|_| "invalid_signature".into())
 }
 
+// Domain-separate cached public baselines from receipts and service archives.
+pub(super) fn sign_baseline(home: &Home, payload: &str) -> Result<String, String> {
+    Ok(hex::encode(
+        key(home, true)?
+            .sign(format!("useless.os/baseline-cache/v1\n{payload}").as_bytes())
+            .to_bytes(),
+    ))
+}
+
+pub(super) fn verify_baseline(home: &Home, payload: &str, signature: &str) -> Result<(), String> {
+    let raw = hex::decode(signature).map_err(|_| "invalid_signature")?;
+    let sig = Signature::from_slice(&raw).map_err(|_| "invalid_signature")?;
+    key(home, false)?
+        .verifying_key()
+        .verify(
+            format!("useless.os/baseline-cache/v1\n{payload}").as_bytes(),
+            &sig,
+        )
+        .map_err(|_| "invalid_signature".into())
+}
+
 pub(super) fn check_publication(home: &Home, bundle: &Bundle, a: &Artifact) -> Result<(), String> {
     let signed: Value = serde_json::from_str(&a.payload).map_err(error)?;
     if signed["policy_sha256"] != bundle.policy_hash
