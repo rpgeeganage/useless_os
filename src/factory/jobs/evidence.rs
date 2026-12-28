@@ -300,6 +300,33 @@ pub(super) fn verified(home: &Home, job: &Job) -> Result<Artifact, String> {
     Ok(a)
 }
 
+#[cfg(test)]
+pub(super) fn sign_payload(home: &Home, payload: &str) -> Result<(String, String), String> {
+    let signer = key(home, true)?;
+    Ok((
+        hex::encode(signer.sign(payload.as_bytes()).to_bytes()),
+        hex::encode(signer.verifying_key().to_bytes()),
+    ))
+}
+
+#[cfg(test)]
+pub(super) fn verify_payload(
+    home: &Home,
+    payload: &str,
+    signature: &str,
+    pinned: &str,
+) -> Result<(), String> {
+    let trusted = key(home, false)?.verifying_key();
+    if hex::encode(trusted.to_bytes()) != pinned {
+        return Err("invalid_signature".into());
+    }
+    let sig = Signature::from_slice(&hex::decode(signature).map_err(|_| "invalid_signature")?)
+        .map_err(|_| "invalid_signature")?;
+    trusted
+        .verify(payload.as_bytes(), &sig)
+        .map_err(|_| "invalid_signature".into())
+}
+
 pub(super) fn check_publication(home: &Home, bundle: &Bundle, a: &Artifact) -> Result<(), String> {
     let signed: Value = serde_json::from_str(&a.payload).map_err(error)?;
     if signed["policy_sha256"] != bundle.policy_hash

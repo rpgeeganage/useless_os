@@ -1,6 +1,7 @@
 //! Pure acceptance rules over typed observations. Compiled under tests until a
 //! later card connects this module to the production job path.
 use super::matches_output;
+use crate::bundle::Bundle;
 use crate::{
     caller,
     context::Origin,
@@ -801,6 +802,303 @@ pub(super) fn read_result(home: &Home, attempt: &str, base: &str) -> Result<Stri
     Ok(report.verdict)
 }
 
+pub(super) trait IsolatedRun {
+    fn revalidate(
+        &mut self,
+        base_digest: &str,
+        head_digest: &str,
+        runtime: &str,
+    ) -> Result<(), String>;
+    fn create(&mut self, label: &str) -> Result<String, String>;
+    fn prepare(&mut self, sandbox: &str, revision: &str, digest: &str) -> Result<(), String>;
+    fn suite(&mut self, sandbox: &str) -> Result<Vec<(String, String)>, String>;
+    fn watched_digest(&mut self, revision: &str) -> Result<String, String>;
+    fn invoke(&mut self, sandbox: &str, entry: &str, input: &str) -> Result<String, String>;
+    fn remove(&mut self, sandbox: &str) -> Result<(), String>;
+    fn cancelled(&self) -> bool;
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct IsolatedOutcome {
+    pub verdict: SuiteDecision,
+    pub created: Vec<String>,
+    pub removed: Vec<String>,
+    pub checkpoints: Vec<String>,
+    pub cleanup_clear: bool,
+}
+
+fn kind_of(kind: &CaseKind) -> Kind {
+    match kind {
+        CaseKind::Regression => Kind::Regression,
+        CaseKind::Fix => Kind::Fix,
+        CaseKind::Feature => Kind::Feature,
+    }
+}
+
+fn observation(result: Result<String, String>) -> Observation {
+    match result {
+        Ok(output) if output.len() > 32_768 => Observation::Truncated,
+        Ok(output) => Observation::Output(output),
+        Err(reason) if reason.contains("timed out") || reason.contains("timeout") => {
+            Observation::ExecutionError
+        }
+        Err(_) => Observation::ExecutionError,
+    }
+}
+
+struct SandboxLog {
+    created: Vec<String>,
+    removed: Vec<String>,
+    cleanup_clear: bool,
+}
+
+fn with_fresh_sandbox<T>(
+    driver: &mut dyn IsolatedRun,
+    log: &mut SandboxLog,
+    label: &str,
+    revision: &str,
+    digest: &str,
+    work: impl FnOnce(&mut dyn IsolatedRun, &str) -> Result<T, String>,
+) -> Result<T, String> {
+    let sandbox = driver.create(label)?;
+    log.created.push(sandbox.clone());
+    let outcome = driver
+        .prepare(&sandbox, revision, digest)
+        .and_then(|_| work(driver, &sandbox));
+    match driver.remove(&sandbox) {
+        Ok(()) => log.removed.push(sandbox),
+        Err(_) => log.cleanup_clear = false,
+    }
+    if !log.cleanup_clear {
+        return Err("cleanup_pending".into());
+    }
+    outcome
+}
+
+pub(super) fn run_isolated(
+    driver: &mut dyn IsolatedRun,
+    spec: &CheckSpec,
+    runtime: &str,
+) -> IsolatedOutcome {
+    let mut log = SandboxLog {
+        created: Vec::new(),
+        removed: Vec::new(),
+        cleanup_clear: true,
+    };
+    let mut checkpoints = Vec::new();
+    let failed = |log: SandboxLog, checkpoints| IsolatedOutcome {
+        verdict: SuiteDecision::Inconclusive,
+        created: log.created,
+        removed: log.removed,
+        checkpoints,
+        cleanup_clear: log.cleanup_clear,
+    };
+    let step = |driver: &mut dyn IsolatedRun,
+                checkpoints: &mut Vec<String>,
+                name: &str|
+     -> Result<(), String> {
+        if driver.cancelled() {
+            return Err("cancelled".into());
+        }
+        driver.revalidate(
+            &spec.base.archive_sha256,
+            &spec.head.archive_sha256,
+            runtime,
+        )?;
+        checkpoints.push(name.to_string());
+        Ok(())
+    };
+    if step(driver, &mut checkpoints, "start").is_err() {
+        return failed(log, checkpoints);
+    }
+    let mut suites = Vec::new();
+    for (label, pin) in [("suite-base", &spec.base), ("suite-head", &spec.head)] {
+        if step(driver, &mut checkpoints, label).is_err() {
+            return failed(log, checkpoints);
+        }
+        match with_fresh_sandbox(
+            driver,
+            &mut log,
+            label,
+            &pin.revision,
+            &pin.archive_sha256,
+            |driver, sandbox| driver.suite(sandbox),
+        ) {
+            Ok(rows) => suites.push(rows),
+            Err(_) => return failed(log, checkpoints),
+        }
+    }
+    let watched_base = match driver.watched_digest(&spec.base.revision) {
+        Ok(value) => value,
+        Err(_) => return failed(log, checkpoints),
+    };
+    let watched_head = match driver.watched_digest(&spec.head.revision) {
+        Ok(value) => value,
+        Err(_) => return failed(log, checkpoints),
+    };
+    let base_rows: Vec<(&str, &str)> = suites[0]
+        .iter()
+        .map(|(id, result)| (id.as_str(), result.as_str()))
+        .collect();
+    let head_rows: Vec<(&str, &str)> = suites[1]
+        .iter()
+        .map(|(id, result)| (id.as_str(), result.as_str()))
+        .collect();
+    let project = match compare_project_suites(
+        &base_rows,
+        &head_rows,
+        true,
+        true,
+        &watched_base,
+        &watched_head,
+    ) {
+        Ok(value) => value,
+        Err(_) => return failed(log, checkpoints),
+    };
+    let mut decisions = Vec::new();
+    for case in &spec.cases {
+        let kind = kind_of(&case.kind);
+        let mut base_obs = Observation::Absent;
+        if kind != Kind::Feature {
+            if step(driver, &mut checkpoints, &format!("case-{}-base", case.id)).is_err() {
+                return failed(log, checkpoints);
+            }
+            match with_fresh_sandbox(
+                driver,
+                &mut log,
+                &format!("case-{}-base", case.id),
+                &spec.base.revision,
+                &spec.base.archive_sha256,
+                |driver, sandbox| driver.invoke(sandbox, &spec.entry, &case.input),
+            ) {
+                Ok(output) => base_obs = observation(Ok(output)),
+                Err(_) => return failed(log, checkpoints),
+            }
+        }
+        if step(driver, &mut checkpoints, &format!("case-{}-head", case.id)).is_err() {
+            return failed(log, checkpoints);
+        }
+        let head_obs = match with_fresh_sandbox(
+            driver,
+            &mut log,
+            &format!("case-{}-head", case.id),
+            &spec.head.revision,
+            &spec.head.archive_sha256,
+            |driver, sandbox| driver.invoke(sandbox, &spec.entry, &case.input),
+        ) {
+            Ok(output) => observation(Ok(output)),
+            Err(_) => return failed(log, checkpoints),
+        };
+        decisions.push((kind, decide_case(kind, &base_obs, &head_obs, &case.expect)));
+    }
+    if driver.cancelled() || !log.cleanup_clear || log.created != log.removed {
+        return failed(log, checkpoints);
+    }
+    IsolatedOutcome {
+        verdict: decide_change(&project, &decisions),
+        created: log.created,
+        removed: log.removed,
+        checkpoints,
+        cleanup_clear: log.cleanup_clear,
+    }
+}
+
+pub(super) struct ManagedDriver<'a> {
+    home: &'a Home,
+    bundle: &'a Bundle,
+    dir: PathBuf,
+    repo: String,
+    base_revision: String,
+    head_revision: String,
+    profile: String,
+    cancel: bool,
+    projects: BTreeMap<String, crate::factory::managed::Project>,
+}
+
+impl<'a> ManagedDriver<'a> {
+    pub(super) fn new(
+        home: &'a Home,
+        bundle: &'a Bundle,
+        dir: PathBuf,
+        spec: &CheckSpec,
+        profile: String,
+    ) -> Self {
+        Self {
+            home,
+            bundle,
+            dir,
+            repo: spec.base.repo.clone(),
+            base_revision: spec.base.revision.clone(),
+            head_revision: spec.head.revision.clone(),
+            profile,
+            cancel: false,
+            projects: BTreeMap::new(),
+        }
+    }
+}
+
+impl IsolatedRun for ManagedDriver<'_> {
+    fn revalidate(
+        &mut self,
+        base_digest: &str,
+        head_digest: &str,
+        runtime: &str,
+    ) -> Result<(), String> {
+        if runtime != self.profile || crate::factory::managed::profile(self.home)?.1 != self.profile
+        {
+            return Err("runtime_changed".into());
+        }
+        if hash_archive(self.home, &self.repo, &self.base_revision)? != base_digest
+            || hash_archive(self.home, &self.repo, &self.head_revision)? != head_digest
+        {
+            return Err("source_changed".into());
+        }
+        Ok(())
+    }
+    fn create(&mut self, label: &str) -> Result<String, String> {
+        crate::factory::managed::create_for_job(self.home, &self.dir, label, &self.profile)?;
+        Ok(label.to_string())
+    }
+    fn prepare(&mut self, sandbox: &str, revision: &str, digest: &str) -> Result<(), String> {
+        let project =
+            crate::factory::managed::verification_project(self.home, &self.repo, revision, digest)?;
+        let hash = crate::factory::managed::verification_prepare(
+            self.home,
+            self.bundle,
+            &self.dir,
+            sandbox,
+            &project,
+        )?;
+        if hash != digest {
+            return Err("source_changed".into());
+        }
+        self.projects.insert(sandbox.to_string(), project);
+        Ok(())
+    }
+    fn suite(&mut self, sandbox: &str) -> Result<Vec<(String, String)>, String> {
+        let project = self.projects.get(sandbox).ok_or("invalid_verification")?;
+        let (output, status) =
+            crate::factory::managed::verification_suite(self.home, &self.dir, sandbox, project)?;
+        crate::factory::managed::suite_rows(&output, status)
+    }
+    fn watched_digest(&mut self, revision: &str) -> Result<String, String> {
+        hash_archive(self.home, &self.repo, revision)
+    }
+    fn invoke(&mut self, sandbox: &str, entry: &str, input: &str) -> Result<String, String> {
+        let project = self.projects.get(sandbox).ok_or("invalid_verification")?;
+        crate::factory::managed::verification_case(
+            self.home, &self.dir, sandbox, project, entry, input,
+        )
+    }
+    fn remove(&mut self, sandbox: &str) -> Result<(), String> {
+        self.projects.remove(sandbox);
+        crate::factory::managed::verification_remove(&self.dir, sandbox)
+    }
+    fn cancelled(&self) -> bool {
+        self.cancel
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1511,5 +1809,374 @@ mod tests {
             &same,
         )
         .is_err());
+    }
+
+    struct Fixture {
+        next: u32,
+        live: BTreeMap<String, BTreeMap<String, String>>,
+        created: Vec<String>,
+        removed: Vec<String>,
+        files_seen: Vec<(String, bool)>,
+        cancel_after: Option<usize>,
+        steps: usize,
+        stale: bool,
+        timeout: bool,
+        dirty: bool,
+        fail_runner: bool,
+        mutate_suite_a: bool,
+        base_out: &'static str,
+        head_out: &'static str,
+    }
+
+    impl Fixture {
+        fn new() -> Self {
+            Self {
+                next: 0,
+                live: BTreeMap::new(),
+                created: Vec::new(),
+                removed: Vec::new(),
+                files_seen: Vec::new(),
+                cancel_after: None,
+                steps: 0,
+                stale: false,
+                timeout: false,
+                dirty: false,
+                fail_runner: false,
+                mutate_suite_a: false,
+                base_out: "50",
+                head_out: "42",
+            }
+        }
+        fn tick(&mut self) {
+            self.steps += 1;
+        }
+    }
+
+    impl IsolatedRun for Fixture {
+        fn revalidate(&mut self, _: &str, _: &str, _: &str) -> Result<(), String> {
+            self.tick();
+            if self.stale {
+                Err("runtime_changed".into())
+            } else {
+                Ok(())
+            }
+        }
+        fn create(&mut self, _label: &str) -> Result<String, String> {
+            self.next += 1;
+            let id = format!("box-{}", self.next);
+            self.live.insert(id.clone(), BTreeMap::new());
+            self.created.push(id.clone());
+            Ok(id)
+        }
+        fn prepare(&mut self, sandbox: &str, _revision: &str, _digest: &str) -> Result<(), String> {
+            let files = self.live.get(sandbox).ok_or("missing")?;
+            self.files_seen
+                .push((sandbox.to_string(), files.contains_key("pwned")));
+            if self.timeout {
+                Err("command timed out".into())
+            } else {
+                Ok(())
+            }
+        }
+        fn suite(&mut self, sandbox: &str) -> Result<Vec<(String, String)>, String> {
+            if self.fail_runner {
+                return Err("runner_failed".into());
+            }
+            if self.mutate_suite_a && sandbox == "box-1" {
+                self.live
+                    .get_mut(sandbox)
+                    .unwrap()
+                    .insert("pwned".into(), "1".into());
+            }
+            Ok(vec![("mod.Case.test_a".into(), "pass".into())])
+        }
+        fn watched_digest(&mut self, _revision: &str) -> Result<String, String> {
+            Ok("watched".into())
+        }
+        fn invoke(&mut self, sandbox: &str, _entry: &str, input: &str) -> Result<String, String> {
+            assert_eq!(input, "2 3");
+            if self.live.get(sandbox).unwrap().contains_key("pwned") {
+                return Ok("99".into());
+            }
+            Ok(if sandbox == "box-3" {
+                self.base_out.into()
+            } else {
+                self.head_out.into()
+            })
+        }
+        fn remove(&mut self, sandbox: &str) -> Result<(), String> {
+            if self.dirty {
+                return Err("cleanup_pending".into());
+            }
+            self.live.remove(sandbox);
+            self.removed.push(sandbox.to_string());
+            Ok(())
+        }
+        fn cancelled(&self) -> bool {
+            self.cancel_after.is_some_and(|limit| self.steps > limit)
+        }
+    }
+
+    #[test]
+    fn uos_v10_fresh_sandboxes_isolate_suite_and_case_runs() {
+        let spec = parse_spec(&sample_spec()).unwrap();
+        let mut fixture = Fixture::new();
+        fixture.mutate_suite_a = true;
+        let outcome = run_isolated(&mut fixture, &spec, "runtime");
+        assert_eq!(outcome.verdict, SuiteDecision::Pass);
+        assert_eq!(outcome.created, ["box-1", "box-2", "box-3", "box-4"]);
+        assert_eq!(outcome.removed, outcome.created);
+        assert!(outcome.cleanup_clear);
+        assert!(outcome.checkpoints.contains(&"suite-base".into()));
+        assert!(outcome.checkpoints.contains(&"suite-head".into()));
+        assert!(fixture.live.is_empty());
+        assert!(fixture.files_seen.iter().all(|(_, pwned)| !pwned));
+        assert_eq!(fixture.created.len(), 4);
+    }
+
+    #[test]
+    fn uos_v10_cancel_stale_timeout_dirty_and_runner_failure_do_not_pass() {
+        let spec = parse_spec(&sample_spec()).unwrap();
+        for setup in [
+            |f: &mut Fixture| f.cancel_after = Some(0),
+            |f: &mut Fixture| f.stale = true,
+            |f: &mut Fixture| f.timeout = true,
+            |f: &mut Fixture| f.dirty = true,
+            |f: &mut Fixture| f.fail_runner = true,
+        ] {
+            let mut fixture = Fixture::new();
+            setup(&mut fixture);
+            let outcome = run_isolated(&mut fixture, &spec, "runtime");
+            assert_ne!(outcome.verdict, SuiteDecision::Pass);
+            if !fixture.created.is_empty() {
+                assert!(outcome.removed.len() == fixture.created.len() || !outcome.cleanup_clear);
+            }
+        }
+        let root = tempfile::tempdir().unwrap();
+        let home = Home::new(root.path());
+        home.ensure_layout().unwrap();
+        fn copy_tree(from: &Path, to: &Path) {
+            fs::create_dir_all(to).unwrap();
+            for entry in fs::read_dir(from).unwrap() {
+                let entry = entry.unwrap();
+                let dest = to.join(entry.file_name());
+                if entry.path().is_dir() {
+                    copy_tree(&entry.path(), &dest);
+                } else {
+                    fs::copy(entry.path(), dest).unwrap();
+                }
+            }
+        }
+        copy_tree(
+            &PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("trusted"),
+            &home.vault_dir(),
+        );
+        fs::create_dir_all(root.path().join("factory")).unwrap();
+        fs::write(
+            root.path().join("factory/runtime.json"),
+            r#"{"backend":"docker","image":"builder","inline_python":true}"#,
+        )
+        .unwrap();
+        let bundle = crate::bundle::load_unsigned(&home.vault_dir()).unwrap();
+        let profile = crate::factory::managed::profile(&home).unwrap().1;
+        let mut driver = ManagedDriver::new(
+            &home,
+            &bundle,
+            root.path().join("factory"),
+            &spec,
+            profile.clone(),
+        );
+        let outcome = run_isolated(&mut driver, &spec, &profile);
+        assert_ne!(outcome.verdict, SuiteDecision::Pass);
+        assert!(outcome.created.is_empty());
+    }
+
+    const RECEIPT_KIND: &str = "useless.os/verification/v1";
+
+    #[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
+    #[serde(deny_unknown_fields)]
+    struct Receipt {
+        kind: String,
+        job: String,
+        attempt: String,
+        repo_id: u64,
+        change: u64,
+        base_revision: String,
+        base_archive: String,
+        head_revision: String,
+        head_archive: String,
+        suite: String,
+        version: String,
+        policy: String,
+        dependency: String,
+        runtime: String,
+        requested_engine: String,
+        observed_engine: String,
+        attempt_number: u8,
+        verdict: String,
+        cleanup: String,
+        completed: usize,
+    }
+
+    fn sample_receipt(spec: &CheckSpec, verdict: &str, cleanup: &str) -> Receipt {
+        Receipt {
+            kind: RECEIPT_KIND.into(),
+            job: "check-17".into(),
+            attempt: "aa".repeat(32),
+            repo_id: spec.repo_id,
+            change: spec.change,
+            base_revision: spec.base.revision.clone(),
+            base_archive: spec.base.archive_sha256.clone(),
+            head_revision: spec.head.revision.clone(),
+            head_archive: spec.head.archive_sha256.clone(),
+            suite: spec.suite.clone(),
+            version: spec.version.clone(),
+            policy: "ff".repeat(32),
+            dependency: spec.dependency_sha256.clone(),
+            runtime: "rootless-1".into(),
+            requested_engine: "container".into(),
+            observed_engine: "container".into(),
+            attempt_number: 1,
+            verdict: verdict.into(),
+            cleanup: cleanup.into(),
+            completed: 2,
+        }
+    }
+
+    fn persist_receipt(home: &Home, receipt: &Receipt) -> Result<(String, String, String), String> {
+        if receipt.kind != RECEIPT_KIND || receipt.cleanup.is_empty() {
+            return Err("invalid_verification".into());
+        }
+        let payload = serde_json::to_string(receipt).map_err(|_| "invalid_verification")?;
+        if payload.contains("2 3") || payload.contains("expect") {
+            return Err("invalid_verification".into());
+        }
+        let (signature, public_key) = super::super::evidence::sign_payload(home, &payload)?;
+        let dir = home.root.join("factory/verification/receipts");
+        fs::create_dir_all(&dir).map_err(|_| "invalid_verification")?;
+        let path = dir.join(format!("{}.json", receipt.job));
+        if path.exists() || path.with_extension("artifact").exists() {
+            return Err("invalid_verification".into());
+        }
+        crate::state::write_private(
+            &path,
+            &serde_json::json!({
+                "payload": payload,
+                "signature": signature,
+                "public_key": public_key,
+            })
+            .to_string(),
+        )
+        .map_err(|_| "invalid_verification")?;
+        Ok((payload, signature, public_key))
+    }
+
+    fn verify_receipt(
+        home: &Home,
+        payload: &str,
+        signature: &str,
+        pinned: &str,
+        expected: &Receipt,
+    ) -> Result<SuiteDecision, String> {
+        super::super::evidence::verify_payload(home, payload, signature, pinned)?;
+        let receipt: Receipt = serde_json::from_str(payload).map_err(|_| "invalid_verification")?;
+        if receipt != *expected || receipt.kind != RECEIPT_KIND {
+            return Err("invalid_verification".into());
+        }
+        match receipt.verdict.as_str() {
+            "pass" if receipt.cleanup == "clear" => Ok(SuiteDecision::Pass),
+            "fail" => Ok(SuiteDecision::Fail),
+            _ => Ok(SuiteDecision::Inconclusive),
+        }
+    }
+
+    fn receipt_home() -> (tempfile::TempDir, Home) {
+        let root = tempfile::tempdir().unwrap();
+        let home = Home::new(root.path());
+        fs::create_dir_all(root.path().join("factory")).unwrap();
+        (root, home)
+    }
+
+    #[test]
+    fn uos_v11_signed_receipts_bind_cleanup_and_stay_private() {
+        let spec = parse_spec(&sample_spec()).unwrap();
+        let (_root, home) = receipt_home();
+        let pass = sample_receipt(&spec, "pass", "clear");
+        let (payload, signature, public_key) = persist_receipt(&home, &pass).unwrap();
+        assert_eq!(
+            verify_receipt(&home, &payload, &signature, &public_key, &pass).unwrap(),
+            SuiteDecision::Pass
+        );
+        assert!(!payload.contains("2 3"));
+        assert!(!payload.contains("42"));
+        let fail = sample_receipt(&spec, "fail", "clear");
+        let (fail_payload, fail_sig, fail_key) = persist_receipt(
+            &home,
+            &Receipt {
+                job: "check-fail".into(),
+                ..fail.clone()
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            verify_receipt(
+                &home,
+                &fail_payload,
+                &fail_sig,
+                &fail_key,
+                &Receipt {
+                    job: "check-fail".into(),
+                    ..fail
+                }
+            )
+            .unwrap(),
+            SuiteDecision::Fail
+        );
+        assert!(home
+            .root
+            .join("factory/verification/receipts/check-17.json")
+            .is_file());
+        assert!(!home.root.join("factory/jobs/check-17.artifact").exists());
+        assert!(persist_receipt(&home, &pass).is_err());
+    }
+
+    #[test]
+    fn uos_v11_rejects_changed_binding_and_refuses_publishable_packets() {
+        let spec = parse_spec(&sample_spec()).unwrap();
+        let (_root, home) = receipt_home();
+        let expected = sample_receipt(&spec, "pass", "clear");
+        let (payload, signature, public_key) = persist_receipt(&home, &expected).unwrap();
+        for mutate in [
+            |r: &mut Receipt| r.head_revision = "dd".repeat(20),
+            |r: &mut Receipt| r.base_revision = "ee".repeat(20),
+            |r: &mut Receipt| r.verdict = "fail".into(),
+            |r: &mut Receipt| r.policy = "11".repeat(32),
+            |r: &mut Receipt| r.cleanup = "retained".into(),
+        ] {
+            let mut changed = expected.clone();
+            mutate(&mut changed);
+            let tampered = serde_json::to_string(&changed).unwrap();
+            assert!(verify_receipt(&home, &tampered, &signature, &public_key, &expected).is_err());
+            assert!(verify_receipt(&home, &payload, &signature, &public_key, &changed).is_err());
+        }
+        let change_payload = r#"{"kind":"useless.os/verified-change","passed":true}"#;
+        let (change_sig, change_key) =
+            super::super::evidence::sign_payload(&home, change_payload).unwrap();
+        assert!(
+            verify_receipt(&home, change_payload, &change_sig, &change_key, &expected).is_err()
+        );
+        let blocked = tempfile::tempdir().unwrap();
+        let blocked_home = Home::new(blocked.path());
+        fs::create_dir_all(blocked.path().join("factory/verification")).unwrap();
+        fs::write(
+            blocked.path().join("factory/verification/receipts"),
+            b"nope",
+        )
+        .unwrap();
+        assert!(persist_receipt(&blocked_home, &expected).is_err());
+        assert!(!blocked
+            .path()
+            .join("factory/verification/receipts/check-17.json")
+            .exists());
     }
 }

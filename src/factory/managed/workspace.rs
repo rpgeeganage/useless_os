@@ -305,3 +305,36 @@ impl<'a> Workspace<'a> {
 pub(super) fn verification_suite_command() -> [&'static str; 5] {
     ["python3", "-E", "-s", "-c", include_str!("verify_suite.py")]
 }
+
+#[cfg(test)]
+impl Workspace<'_> {
+    pub(super) fn run_verification_suite(&self) -> Result<(String, i32), String> {
+        self.env.verify(&config(self.home)?)?;
+        match self.env.client().exec(
+            &self.env.sandbox,
+            &self.project.cwd(),
+            &verification_suite_command(),
+            None,
+        ) {
+            Ok(output) => Ok((output, 0)),
+            Err(output) => Ok((output, 1)),
+        }
+    }
+
+    pub(super) fn run_verification_case(
+        &self,
+        backend: Backend,
+        entry: &str,
+        input: &str,
+    ) -> Result<String, String> {
+        self.env.verify(&config(self.home)?)?;
+        run_verifier_cli(
+            self.env.client().as_ref(),
+            &self.env.sandbox,
+            &self.project.cwd(),
+            backend,
+            entry,
+            input,
+        )
+    }
+}
