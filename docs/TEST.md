@@ -40,6 +40,8 @@ Run `python3 -B -m unittest discover -s tests -p 'test_factory.py'` for task cov
 
 Run the [cross-runtime suite and record results](VALIDATION.md#run-the-suite) on a prepared test device. A local Docker pass provides no evidence of a guest boot, gateway policy or physical board.
 
+The automated fixture checks for the PR verification harness are currently skipped. See [skipped tests](PR_VERIFICATION.md#skipped-tests).
+
 Use the [factory how-tos](FACTORY_HOWTOS.md) to reproduce offline builder and isolation checks, the local model trial and an optional local collector run. The workflow test also stops its own CLI during verification, checks recovery and verifies selective retry after a transient telemetry failure. For the optional local model trial, add `--role` to also register a reviewer and send one A2A task. This uses a larger context for the skill catalog. The live GitHub command is separate and can create public history. Keep it out of automatic tests.
 
 ### Check the web console

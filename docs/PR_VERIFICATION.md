@@ -6,11 +6,20 @@ Use this path only on a disposable device home. Fixture mode uses a fake runtime
 
 1. Build the device binary and the offline receipt checker.
 2. Keep private archives and the check definition under the operator home.
-3. Run the harness in fixture mode for automated checks.
+3. Run the harness in fixture mode.
 
 ```sh
 python3 -B scripts/verification_smoke.py --fixture
 ```
+
+## Skipped tests
+
+The automated fixture checks for this harness are currently skipped, so CI does not run them:
+
+- `uos_v16_fixture_harness_and_protocol_reject_private_markers` in `tests/runtime.rs`
+- `test_uos_v16_fixture_harness_accepts_42_and_rejects_50_58_and_tamper` in `tests/test_verification_smoke.py`
+
+The harness's fake engine waits only 0.4 seconds for an archive upload, and the expected passing check has intermittently failed on CI. The skipped Rust test also covered the missing-engine check, which `test_uos_v16_real_mode_reports_a_missing_engine` still runs. Re-enable both tests once the fake engine reliably receives the full upload.
 
 ## Field
 
