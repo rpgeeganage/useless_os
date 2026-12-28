@@ -5192,16 +5192,31 @@ fn uos_v16_fixture_harness_and_protocol_reject_private_markers() {
     assert!(stdout.contains("\"verified\": true"), "{stdout}");
     assert!(!stdout.contains("PRIVATE"), "{stdout}");
     assert!(!stdout.contains("2 3"), "{stdout}");
-    let missing = Command::new("python3")
+    let python = Command::new("python3")
+        .args(["-c", "import sys; print(sys.executable, end='')"])
+        .output()
+        .unwrap();
+    assert!(python.status.success());
+    let empty = std::env::temp_dir().join(format!(
+        "uos-v16-nopath-{}-{}",
+        std::process::id(),
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    fs::create_dir_all(&empty).unwrap();
+    let missing = Command::new(String::from_utf8(python.stdout).unwrap())
         .args([
             "-B",
             root.join("scripts/verification_smoke.py").to_str().unwrap(),
             "--real",
         ])
-        .env("PATH", "/usr/bin:/bin")
+        .env("PATH", &empty)
         .current_dir(&root)
         .output()
         .unwrap();
+    let _ = fs::remove_dir_all(&empty);
     let missing_text = format!(
         "{}{}",
         String::from_utf8_lossy(&missing.stderr),

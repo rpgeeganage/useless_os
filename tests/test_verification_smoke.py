@@ -1,7 +1,9 @@
 """Automated checks for the local verification harness."""
 import json
+import os
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -38,13 +40,14 @@ class VerificationSmokeTests(unittest.TestCase):
         self.assertEqual(leftover, [])
 
     def test_uos_v16_real_mode_reports_a_missing_engine(self):
-        proc = subprocess.run(
-            [sys.executable, "-B", str(ROOT / "scripts/verification_smoke.py"), "--real"],
-            cwd=ROOT,
-            capture_output=True,
-            text=True,
-            env={**dict(**{k: v for k, v in __import__("os").environ.items()}), "PATH": "/usr/bin:/bin"},
-        )
+        with tempfile.TemporaryDirectory() as empty:
+            proc = subprocess.run(
+                [sys.executable, "-B", str(ROOT / "scripts/verification_smoke.py"), "--real"],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+                env={**os.environ, "PATH": empty},
+            )
         self.assertNotEqual(proc.returncode, 0)
         self.assertIn("real engine unavailable", proc.stderr + proc.stdout)
         self.assertNotIn('"live": true', proc.stdout)
