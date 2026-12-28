@@ -997,6 +997,97 @@ pub(super) fn collect_suite_report(
     parse_suite_report(&output, exit_status)
 }
 
+#[cfg(test)]
+pub(super) fn suite_rows(output: &str, status: i32) -> Result<Vec<(String, String)>, String> {
+    let report = parse_suite_report(output, status)?;
+    Ok(report
+        .tests
+        .into_iter()
+        .map(|case| (case.id, case.result))
+        .collect())
+}
+
+#[cfg(test)]
+pub(super) fn verification_project(
+    home: &Home,
+    repo: &str,
+    revision: &str,
+    digest: &str,
+) -> Result<Project, String> {
+    let cfg = config(home)?;
+    let repo = if repo.starts_with("local:") || github_path(repo).is_some() {
+        repo.to_string()
+    } else {
+        format!("local:{repo}")
+    };
+    Ok(Project {
+        repo,
+        revision: revision.into(),
+        backend: cfg.backend,
+        build: Builder::Python,
+        subdir: String::new(),
+        archive_sha256: Some(digest.into()),
+    })
+}
+
+#[cfg(test)]
+pub(super) fn verification_prepare(
+    home: &Home,
+    bundle: &Bundle,
+    dir: &Path,
+    name: &str,
+    project: &Project,
+) -> Result<String, String> {
+    let temp = tempfile::tempdir().map_err(error)?;
+    let archive = temp.path().join("source.tar.gz");
+    let hash = project.snapshot(home, bundle, &archive)?;
+    workspace::Workspace::open(home, dir, name, project)?.prepare(
+        &archive,
+        &[],
+        &Default::default(),
+        &[],
+    )?;
+    Ok(hash)
+}
+
+#[cfg(test)]
+pub(super) fn verification_suite(
+    home: &Home,
+    dir: &Path,
+    name: &str,
+    project: &Project,
+) -> Result<(String, i32), String> {
+    workspace::Workspace::open(home, dir, name, project)?.run_verification_suite()
+}
+
+#[cfg(test)]
+pub(super) fn verification_case(
+    home: &Home,
+    dir: &Path,
+    name: &str,
+    project: &Project,
+    entry: &str,
+    input: &str,
+) -> Result<String, String> {
+    let backend = config(home)?.backend;
+    workspace::Workspace::open(home, dir, name, project)?
+        .run_verification_case(backend, entry, input)
+}
+
+#[cfg(test)]
+pub(super) fn verification_remove(dir: &Path, name: &str) -> Result<(), String> {
+    let path = state_path(dir, name)?;
+    if !path.exists() {
+        return Ok(());
+    }
+    let result = remove(dir, &path, name, read(&path)?)?;
+    if result["status"] == "removed" {
+        Ok(())
+    } else {
+        Err("cleanup_pending".into())
+    }
+}
+
 pub(super) fn dependency_pins(home: &Home) -> Result<Vec<String>, String> {
     let cfg = config(home)?;
     Ok(cfg
