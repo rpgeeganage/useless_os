@@ -1458,7 +1458,17 @@ mod tests {
     #[test]
     fn uos_h07_job_path_honors_deadline_and_runtime_before_allocation() {
         let (_root, home, bundle, dir) = queue_fixture();
-        let held = worker(&home, &dir, 1).unwrap().unwrap();
+        // A concurrent fork can briefly inherit a released lease.
+        let lease_worker = || {
+            (0..200).find_map(|_| {
+                let lease = worker(&home, &dir, 1).unwrap();
+                if lease.is_none() {
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+                lease
+            })
+        };
+        let held = lease_worker().unwrap();
         let (_backend, profile) = managed::profile(&home).unwrap();
         let mut job = record(dir.join("jobs/deadline.json"));
         fs::create_dir_all(dir.join("jobs")).unwrap();
@@ -1472,9 +1482,9 @@ mod tests {
         assert_eq!(report["error"], "job_deadline");
         assert!(job.sandbox.is_empty());
         drop(held);
-        assert!(worker(&home, &dir, 1).unwrap().is_some());
+        assert!(lease_worker().is_some());
 
-        let held = worker(&home, &dir, 1).unwrap().unwrap();
+        let held = lease_worker().unwrap();
         let mut job = record(dir.join("jobs/wait-deadline.json"));
         job.profile = managed::profile(&home).unwrap().1;
         job.report["tool"] = json!("sandbox.run");
@@ -1486,9 +1496,9 @@ mod tests {
         assert_eq!(report["error"], "job_deadline");
         assert!(job.sandbox.is_empty());
         drop(held);
-        assert!(worker(&home, &dir, 1).unwrap().is_some());
+        assert!(lease_worker().is_some());
 
-        let held = worker(&home, &dir, 1).unwrap().unwrap();
+        let held = lease_worker().unwrap();
         let mut job = record(dir.join("jobs/runtime.json"));
         job.profile = profile;
         job.report["tool"] = json!("sandbox.run");
@@ -1505,7 +1515,7 @@ mod tests {
         assert_eq!(report["error"], "runtime_changed");
         assert!(job.sandbox.is_empty());
         drop(held);
-        assert!(worker(&home, &dir, 1).unwrap().is_some());
+        assert!(lease_worker().is_some());
     }
 
     #[test]

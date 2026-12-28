@@ -15,6 +15,7 @@ import stat
 import subprocess
 import tarfile
 import tempfile
+import sys
 import threading
 import time
 
@@ -483,11 +484,288 @@ def exercise(mode: str) -> dict:
         shutil.rmtree(root, ignore_errors=True)
 
 
+SIGNER = "factory/provenance.key"
+STATE = "factory/verification"
+LEDGER = STATE + "/ledger/17-4-sales-fix.json"
+
+
+class RestoreRefused(RuntimeError):
+    pass
+
+
+def private_write(path: Path, data: bytes, mode: int = 0o600) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "wb") as handle:
+        handle.write(data)
+        os.fchmod(handle.fileno(), mode)
+
+
+def ed25519_public(seed: bytes) -> str:
+    """Derive the public half of a stored seed so a restore can prove identity."""
+    p = 2**255 - 19
+    d = -121665 * pow(121666, p - 2, p) % p
+
+    def add(a, b):
+        x = (a[1] - a[0]) * (b[1] - b[0]) % p
+        y = (a[1] + a[0]) * (b[1] + b[0]) % p
+        c = 2 * d * a[3] * b[3] % p
+        z = 2 * a[2] * b[2] % p
+        e, f, g, h = y - x, z - c, z + c, y + x
+        return (e * f % p, g * h % p, f * g % p, e * h % p)
+
+    gy = 4 * pow(5, p - 2, p) % p
+    xx = (gy * gy - 1) * pow(d * gy * gy + 1, p - 2, p) % p
+    gx = pow(xx, (p + 3) // 8, p)
+    if (gx * gx - xx) % p:
+        gx = gx * pow(2, (p - 1) // 4, p) % p
+    if gx & 1:
+        gx = p - gx
+    scalar = int.from_bytes(hashlib.sha512(seed).digest()[:32], "little")
+    scalar = (scalar & ((1 << 254) - 8)) | (1 << 254)
+    point, base = (0, 1, 1, 0), (gx, gy, 1, gx * gy % p)
+    while scalar:
+        if scalar & 1:
+            point = add(point, base)
+        base = add(base, base)
+        scalar >>= 1
+    inv = pow(point[2], p - 2, p)
+    x, y = point[0] * inv % p, point[1] * inv % p
+    return (y | ((x & 1) << 255)).to_bytes(32, "little").hex()
+
+
+def home_files(home: Path) -> dict[str, Path]:
+    found = {}
+    for path in sorted(home.rglob("*")):
+        relative = path.relative_to(home).as_posix()
+        if path.is_symlink():
+            raise RestoreRefused("symlink")
+        if path.is_dir() or (path.name.startswith("owner.") and relative != "owner.key"):
+            continue
+        if relative.startswith("workspace/") or relative.endswith(".box"):
+            continue
+        if path.is_file() and relative != SIGNER:
+            found[relative] = path
+    return found
+
+
+def approvals(files: dict[str, str]) -> dict[str, str]:
+    prefix = STATE + "/"
+    return {name: pin for name, pin in files.items()
+            if name.startswith(prefix) and name.count("/") == 2 and name.endswith(".json")}
+
+
+def backup(home: Path, dest: Path, custodian: Path, interrupt: int | None = None) -> dict:
+    """Copy a stopped home. The manifest is written last and the signer travels separately."""
+    if (home / "owner.pid").exists():
+        raise RestoreRefused("verifier running")
+    seed = (home / SIGNER).read_bytes()
+    dest.mkdir(mode=0o700)
+    files, readable = {}, []
+    for index, (name, path) in enumerate(home_files(home).items()):
+        if interrupt is not None and index >= interrupt:
+            raise RestoreRefused("interrupted")
+        data = path.read_bytes()
+        private_write(dest / "files" / name, data)
+        files[name] = digest(data)
+        if path.stat().st_mode & 0o044:
+            readable.append(name)
+    manifest = json.dumps({"signer": ed25519_public(seed), "files": files, "readable": readable},
+                          sort_keys=True).encode()
+    private_write(dest / "manifest.json", manifest)
+    private_write(custodian, seed)
+    return {"manifest": digest(manifest), "signer": ed25519_public(seed), "approvals": approvals(files)}
+
+
+def restore(source: Path, home: Path, custodian: Path, trust: dict) -> dict:
+    """Restore into a new home only. Pending checks are reported and never reissued."""
+    if home.exists() or home.is_symlink():
+        raise RestoreRefused("occupied home")
+    try:
+        raw = (source / "manifest.json").read_bytes()
+        if digest(raw) != trust.get("manifest"):
+            raise RestoreRefused("partial backup")
+        manifest = json.loads(raw)
+        files = manifest["files"]
+        if SIGNER in files or any(Path(n).is_absolute() or ".." in Path(n).parts or n.startswith("workspace/")
+                                  for n in files):
+            raise RestoreRefused("unexpected path")
+        staged = {name: (source / "files" / name).read_bytes() for name in files}
+    except (OSError, ValueError, KeyError, TypeError):
+        raise RestoreRefused("partial backup") from None
+    if any(digest(staged[n]) != files[n] for n in files):
+        raise RestoreRefused("partial backup")
+    if not trust.get("approvals") or approvals(files) != trust["approvals"]:
+        raise RestoreRefused("missing approval")
+    try:
+        seed = custodian.read_bytes()
+    except OSError:
+        raise RestoreRefused("wrong identity") from None
+    if len(seed) != 32 or not ed25519_public(seed) == manifest["signer"] == trust.get("signer"):
+        raise RestoreRefused("wrong identity")
+    stage = Path(tempfile.mkdtemp(prefix=".restore-", dir=home.parent))
+    try:
+        readable = set(manifest.get("readable", []))
+        for name, data in {**staged, SIGNER: seed}.items():
+            private_write(stage / name, data, 0o644 if name in readable else 0o600)
+        (stage / "workspace").mkdir(mode=0o700)
+        if home.exists():
+            raise RestoreRefused("occupied home")
+        os.rename(stage, home)
+    finally:
+        shutil.rmtree(stage, ignore_errors=True)
+    journal = [Path(n).stem for n in files if n.startswith(STATE + "/journal/")]
+    pending = [name for name in journal if f"{STATE}/receipts/{name}.json" not in files]
+    return {"pending": pending, "reissued": 0}
+
+
+def device(bin_path: Path, home: Path, *args, **kwargs) -> str:
+    return run([str(bin_path), "--home", str(home), "--trusted", str(home.parent / "trusted"), *args],
+               stderr=subprocess.PIPE, timeout=60, **kwargs)
+
+
+def caller_status(bin_path: Path, home: Path, tokens: list[str]) -> list[int]:
+    import urllib.error
+    import urllib.request
+    env = {**os.environ, "USELESS_VERIFIER": "1"}
+    server = subprocess.Popen(
+        [str(bin_path), "--home", str(home), "--trusted", str(home.parent / "trusted"),
+         "web", "--listen", "127.0.0.1:0"],
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env, cwd=ROOT)
+    try:
+        addr = server.stdout.readline().strip().removeprefix("web http://")
+        codes = []
+        for token in tokens:
+            request = urllib.request.Request(f"http://{addr}/a2c/tools",
+                                             headers={"Authorization": "Bearer " + token})
+            try:
+                with urllib.request.urlopen(request, timeout=20) as reply:
+                    codes.append(reply.status)
+            except urllib.error.HTTPError as error:
+                codes.append(error.code)
+                error.close()
+        return codes
+    finally:
+        server.kill()
+        server.wait(timeout=10)
+        server.stdout.close()
+        stop_owner(home)
+
+
+def refusal(call) -> str | None:
+    try:
+        call()
+    except RestoreRefused as error:
+        return str(error)
+    return None
+
+
+def pinned_readback(receipt: Path, job: str, pinned: str) -> dict:
+    proc = subprocess.run([*verifier(), job, "v3", BASE, GOOD, pinned], input=receipt.read_bytes(),
+                          cwd=ROOT, capture_output=True, timeout=30)
+    return json.loads(proc.stdout) if proc.stdout else {}
+
+
+def rehearse_restore() -> dict:
+    root = Path(tempfile.mkdtemp(prefix="uos-a12-")).resolve()
+    home, fresh = root / "device", root / "restored"
+    search = os.environ.get("PATH", "")
+    try:
+        shutil.copytree(ROOT / "trusted", root / "trusted")
+        bin_path = binary()
+        verifier()
+        tools = root / "tools"
+        tools.mkdir()
+        (tools / "docker").write_text("#!/bin/sh\nexit 1\n")
+        (tools / "docker").chmod(0o700)
+        (tools / "python3").symlink_to(sys.executable)
+        os.environ["PATH"] = str(tools) + os.pathsep + "/usr/bin:/bin"
+        device(bin_path, home, "init")
+        device(bin_path, home, "boot")
+        base, good = archive("BASE"), archive("GOOD")
+        prepare(home, str(root / "absent.sock"), {BASE: base, GOOD: good})
+        spec = home / STATE / "change-17.json"
+        write_spec(spec, base, good, GOOD, attempts=1)
+        withdrawn = {**json.loads(spec.read_text()), "id": "change-18", "change": 5}
+        private_write(home / STATE / "change-18.json", json.dumps(withdrawn).encode())
+        request = '{"verification":"change-17","version":"v3","isolation":"container"}'
+
+        def submit_check(target, name, text=request):
+            return json.loads(device(bin_path, target, "do", "factory.submit", name, "--text", text))
+
+        submit_check(home, "refund-old")
+        receipt = f"{STATE}/receipts/refund-old.json"
+        issued = device(bin_path, home, "enroll", "keeper", "retired",
+                        env={**os.environ, "USELESS_AUTH_PASSPHRASE": "fixture-pass"})
+        tokens = dict(line.split(":", 1) for line in issued.splitlines()[1:])
+        device(bin_path, home, "enroll", "--revoke", "retired")
+        (home / STATE / "change-18.json").unlink()
+        pending = {"name": "refund-pending", "binding": {"base": BASE, "head": GOOD},
+                   "request": json.loads(request)}
+        private_write(home / STATE / "journal/refund-pending.json", json.dumps(pending).encode())
+        private_write(home / "workspace/scratch", b"worker")
+        stop_owner(home)
+        (home / "owner.pid").unlink(missing_ok=True)
+
+        custodian = root / "custodian"
+        result = {"interrupted": refusal(lambda: backup(home, root / "partial", root / "unused", interrupt=20))}
+        trust = backup(home, root / "backup", custodian)
+        signer_separate = not (root / "backup/files" / SIGNER).exists()
+        private_write(root / "stranger", os.urandom(32))
+        probe = root / "probe"
+        result["partial"] = refusal(lambda: restore(root / "partial", probe, custodian, trust))
+        torn = root / "torn"
+        shutil.copytree(root / "backup", torn)
+        (torn / "files" / LEDGER).write_bytes(b"{")
+        result["torn"] = refusal(lambda: restore(torn, probe, custodian, trust))
+        result["identity"] = refusal(lambda: restore(root / "backup", probe, root / "stranger", trust))
+        result["approval"] = refusal(lambda: restore(root / "backup", probe, custodian, {**trust, "approvals": {}}))
+        result["occupied"] = refusal(lambda: restore(root / "backup", home, custodian, trust))
+        result["probe_untouched"] = not probe.exists()
+        result["signer_separate"] = signer_separate
+        result["private_backup"] = not (root / "backup").stat().st_mode & 0o077
+
+        restored = restore(root / "backup", fresh, custodian, trust)
+        result["pending"] = restored["pending"]
+        result["worker_storage_empty"] = not any((fresh / "workspace").iterdir())
+        ledger = (fresh / LEDGER).read_bytes()
+        device(bin_path, fresh, "boot")
+        result["readback"] = pinned_readback(fresh / receipt, "refund-old", trust["signer"]).get("signature_verified")
+        result["stranger_readback"] = pinned_readback(fresh / receipt, "refund-old", "00" * 32).get(
+            "signature_verified", False)
+        result["duplicate_status"] = submit_check(fresh, "refund-old")["status"]
+        result["exhausted"] = submit_check(fresh, "refund-again")["status"]
+        try:
+            submit_check(fresh, "refund-withdrawn", request.replace("change-17", "change-18"))
+            result["withdrawn_refused"] = False
+        except subprocess.CalledProcessError:
+            result["withdrawn_refused"] = True
+        result["keeper_code"], result["revoked_code"] = caller_status(
+            bin_path, fresh, [tokens["keeper"], tokens["retired"]])
+        result["ledger_retained"] = (fresh / LEDGER).read_bytes() == ledger
+        jobs = fresh / "factory/installed/operator/jobs"
+        result["reissued"] = restored["reissued"] + int((jobs / "refund-pending.json").exists())
+        private_write(fresh / STATE / "change-19.json", json.dumps({**withdrawn, "id": "change-19", "change": 6}).encode())
+        submit_check(fresh, "refund-next", request.replace("change-17", "change-19"))
+        renewed = fresh / STATE / "receipts/refund-next.json"
+        result["same_signer"] = pinned_readback(renewed, "refund-next", trust["signer"]).get("signature_verified")
+        return result
+    finally:
+        for target in (home, fresh):
+            stop_owner(target)
+        os.environ["PATH"] = search
+        shutil.rmtree(root, ignore_errors=True)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--fixture", action="store_true", default=True)
     parser.add_argument("--real", action="store_true")
+    parser.add_argument("--restore", action="store_true")
     args = parser.parse_args()
+    if args.restore and not args.real:
+        print(json.dumps(rehearse_restore(), indent=2))
+        return
     mode = "real" if args.real else "fixture"
     result = exercise(mode)
     print(json.dumps(result, indent=2))
