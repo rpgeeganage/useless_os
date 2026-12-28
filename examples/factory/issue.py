@@ -6,6 +6,7 @@ import json
 import re
 import subprocess
 import sys
+import unicodedata
 
 from .submit import Device, ISOLATION, completion, onboard, preflight, run, verified_change
 
@@ -130,6 +131,45 @@ def repair(device, pipeline, issue, number, *, repo=None, draft=False, wait=900,
     if draft:
         result["publication"] = device.call("factory.publish", target=name, text=digest)
     return result
+
+
+def _data(value):
+    if not isinstance(value, str):
+        raise ValueError("invalid issue content")
+    value = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", value)
+    return "".join(ch for ch in value if ch in "\n\t" or unicodedata.category(ch)[0] != "C").strip()
+
+
+def objective(device, program_name, issue, number, *, repo, journal, isolation="container", max_seconds=600):
+    """Opt-in: map one same-repository open issue onto an approved program objective."""
+    from .program import objective_once
+    if not isinstance(repo, str) or not re.fullmatch(SLUG, repo) or repo.lower() == "owner/repo":
+        raise ValueError("approved repository required")
+    if not isinstance(issue, dict) or type(number) is not int:
+        raise ValueError("select an open issue")
+    expected = f"https://api.github.com/repos/{repo}".lower()
+    if str(issue.get("repository_url")).lower() != expected:
+        raise ValueError("issue belongs to a different repository")
+    updated = issue.get("updated_at")
+    if not isinstance(updated, str) or not updated:
+        raise ValueError("issue revision required")
+    title, body = _data(issue.get("title")), _data(issue.get("body") if issue.get("body") is not None else "")
+    goal = issue_goal({**issue, "title": title, "body": body}, number)
+    info = device.call("factory.negotiate", target=program_name)
+    digest = info.get("program_sha256") if isinstance(info, dict) else None
+    pipelines = info.get("pipelines") if digest else None
+    if not pipelines or info.get("program") != program_name or info.get("isolation") != isolation:
+        raise ValueError("program unavailable")
+    catalog = device.call("factory.discover").get("pipelines", {})
+    for name, spec in pipelines.items():
+        source = catalog.get(name) or {}
+        if (str(source.get("github") or "").lower() != repo.lower() or source.get("requirements")
+                or not spec.get("workflow_sha256") or source.get("workflow_sha256") != spec["workflow_sha256"]):
+            raise ValueError("issue and approved program sources must match")
+    key = [repo.lower(), number, program_name]
+    binding = sha256(json.dumps([number, updated, goal, digest, isolation, max_seconds]).encode()).hexdigest()
+    body = {"program": program_name, "goal": goal, "program_sha256": digest}
+    return objective_once(device, journal, key, binding, body, isolation, max_seconds)
 
 
 def main():

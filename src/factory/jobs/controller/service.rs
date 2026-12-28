@@ -37,6 +37,20 @@ struct Health {
     request: Request,
     expect: Value,
 }
+/// One write on a disposable state generation, then readback through health.request.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Rehearsal {
+    request: Request,
+    response: Value,
+    state: Value,
+    readback: Value,
+}
+const REHEARSAL_STAGES: [&str; 3] = [
+    "accept-state:start",
+    "accept-state:write",
+    "accept-state:readback",
+];
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub(super) struct Service {
@@ -51,6 +65,7 @@ pub(super) struct Service {
     routes: Vec<Route>,
     migrations: Vec<Migration>,
     health: Health,
+    rehearsal: Option<Rehearsal>,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -105,6 +120,18 @@ impl Service {
             && self.health.request.method == "GET"
             && self.route(&self.health.request).is_ok()
             && self.health.expect.to_string().len() <= 2048
+            && self.rehearsal.as_ref().is_none_or(|r| {
+                r.request.method == "POST"
+                    && r.request.key == self.health.request.key
+                    && self.route(&r.request).is_ok()
+                    && self.check_state(&r.state).is_ok()
+                    && r.state != self.defaults()
+                    && r.response.to_string().len() <= 2048
+                    && r.readback.to_string().len() <= 2048
+            })
+    }
+    pub(super) fn rehearses(&self, stage: &str) -> bool {
+        self.rehearsal.is_some() && REHEARSAL_STAGES.contains(&stage)
     }
     fn route(&self, req: &Request) -> Result<&Route, String> {
         name_of(Some(&req.key))?;
@@ -115,6 +142,18 @@ impl Service {
             .iter()
             .find(|r| r.method == req.method && r.path == req.path)
             .ok_or_else(|| "unknown_service_route".into())
+    }
+    fn reply(&self, request: &Request, raw: &str) -> Result<Reply, String> {
+        let reply: Reply = serde_json::from_str(raw).map_err(|_| "invalid_service_reply")?;
+        if reply.response.to_string().len() > 4096
+            || (request.method == "GET" && reply.state.is_some())
+        {
+            return Err("invalid_service_reply".into());
+        }
+        if request.method == "POST" {
+            self.check_state(reply.state.as_ref().ok_or("missing_service_state")?)?;
+        }
+        Ok(reply)
     }
     fn defaults(&self) -> Value {
         let mut data = json!({});
@@ -224,7 +263,67 @@ impl Operation<'_> {
         {
             return Err("service_health_failed".into());
         }
+        if label == "accept" {
+            self.rehearse(set)?;
+        }
         Ok(())
+    }
+    fn rehearse(&mut self, set: &Value) -> Result<(), String> {
+        if self
+            .program
+            .service
+            .as_ref()
+            .is_none_or(|s| s.rehearsal.is_none())
+        {
+            return Ok(());
+        }
+        // The probe needs its own copy of the definition while workers update self.
+        let (owner, digest) = Program::load(self.home, &self.request.program)?;
+        if self.state["pin"] != owner.identity(self.home, &digest)? {
+            return Err("program_changed".into());
+        }
+        let spec = owner.service.ok_or("service_disabled")?;
+        let probe = spec.rehearsal.as_ref().ok_or("service_disabled")?;
+        let release = file(self.dir, "releases", &self.request.program)?;
+        let base = self.state["base"].clone();
+        let previous = read(&release)?["current"].clone();
+        let mut edges = BTreeSet::new();
+        for req in [&probe.request, &spec.health.request] {
+            let pipeline = spec.route(req)?.pipeline.clone();
+            if !set[&pipeline].is_string() {
+                return Err("rehearsal_edge_missing".into());
+            }
+            for chain in &self.program.integration {
+                for pair in chain
+                    .path
+                    .windows(2)
+                    .filter(|pair| pair.contains(&pipeline))
+                {
+                    if pair.iter().any(|k| !set[k].is_string()) {
+                        return Err("rehearsal_edge_missing".into());
+                    }
+                    edges.insert(pair.to_vec());
+                }
+            }
+            edges.insert(vec![pipeline]);
+        }
+        let identify = || {
+            if generation(&read(&release)?) != &base {
+                return Err("release_changed".into());
+            }
+            Ok(evidence::hash(json!([base, set]).to_string().as_bytes()))
+        };
+        let mut summary = rehearse_state(&spec, probe, identify, |stage, req, state| {
+            self.service_request(set, stage, req, state)
+        })?;
+        summary["edges"] = json!(edges.into_iter().take(12).collect::<Vec<_>>());
+        summary["previous_sha256"] = if previous.is_null() {
+            Value::Null
+        } else {
+            json!(evidence::hash(previous.to_string().as_bytes()))
+        };
+        self.state["service"] = json!({"rehearsal":summary});
+        save(self.path, &self.state)
     }
     fn service_request(
         &mut self,
@@ -237,20 +336,11 @@ impl Operation<'_> {
         let pipeline = spec.route(request)?.pipeline.clone();
         let input = json!({"request":request,"state":state}).to_string();
         let raw = self.invoke(stage, set, &pipeline, &input, None)?;
-        let reply: Reply = serde_json::from_str(&raw).map_err(|_| "invalid_service_reply")?;
-        if reply.response.to_string().len() > 4096
-            || (request.method == "GET" && reply.state.is_some())
-        {
-            return Err("invalid_service_reply".into());
-        }
-        if request.method == "POST" {
-            self.program
-                .service
-                .as_ref()
-                .ok_or("service_disabled")?
-                .check_state(reply.state.as_ref().ok_or("missing_service_state")?)?;
-        }
-        Ok(reply)
+        self.program
+            .service
+            .as_ref()
+            .ok_or("service_disabled")?
+            .reply(request, &raw)
     }
     fn sample_service(&self, r: &Value, outcome: &Result<String, String>) -> Result<(), String> {
         let key = &self.request.program;
@@ -429,6 +519,96 @@ impl Operation<'_> {
     }
 }
 
+/// Drives one write through a scratch SQLite file. Failure drops only that file.
+fn rehearse_state(
+    spec: &Service,
+    probe: &Rehearsal,
+    mut identify: impl FnMut() -> Result<String, String>,
+    mut call: impl FnMut(&str, &Request, Value) -> Result<Reply, String>,
+) -> Result<Value, String> {
+    let folder = tempfile::tempdir().map_err(error)?;
+    let path = folder.path().join("rehearsal.sqlite");
+    let key = &probe.request.key;
+    let identity = identify()?;
+    let open = |identify: &mut dyn FnMut() -> Result<String, String>| {
+        let mut tx = Store::scratch(&path)?;
+        if tx.active()?.map(|(pin, _)| pin) != Some(identify()?) {
+            return Err("rehearsal_generation_changed".to_owned());
+        }
+        Ok(tx)
+    };
+    let load = |tx: &mut Store| -> Result<Value, String> {
+        serde_json::from_str(&tx.get(key)?.ok_or("rehearsal_state_missing")?)
+            .map_err(|_| "invalid_service_state".into())
+    };
+    let mut tx = Store::scratch(&path)?;
+    tx.migrate(spec)?;
+    tx.activate(Some((&identity, "rehearsal")))?;
+    tx.put(key, &spec.defaults())?;
+    tx.commit_scratch()?;
+
+    let mut tx = open(&mut identify)?;
+    let start = load(&mut tx)?;
+    drop(tx);
+    if start != spec.defaults()
+        || call(REHEARSAL_STAGES[0], &spec.health.request, start.clone())?.response
+            != spec.health.expect
+    {
+        return Err("rehearsal_start_failed".into());
+    }
+
+    let fingerprint = json!(evidence::hash(json!(probe.request).to_string().as_bytes()));
+    let mut write = || -> Result<Value, String> {
+        let mut tx = open(&mut identify)?;
+        if let Some(saved) = tx.receipt("write", &fingerprint)? {
+            return Ok(saved);
+        }
+        if load(&mut tx)? != start {
+            return Err("rehearsal_state_changed".into());
+        }
+        let reply = call(REHEARSAL_STAGES[1], &probe.request, start.clone())?;
+        let next = reply.state.ok_or("missing_service_state")?;
+        if next != probe.state || reply.response != probe.response {
+            return Err("rehearsal_write_failed".into());
+        }
+        tx.put(key, &next)?;
+        let saved = json!({"response":reply.response});
+        tx.finish(
+            "write",
+            fingerprint.as_str().ok_or("invalid_operation")?,
+            &saved,
+        )?;
+        Ok(saved)
+    };
+    // A lost reply after commit is recovered from the durable receipt.
+    let first = write()?;
+    if write()? != first {
+        return Err("rehearsal_duplicate_failed".into());
+    }
+
+    let mut tx = open(&mut identify)?;
+    let stored = load(&mut tx)?;
+    let receipt = tx.receipt("write", &fingerprint)?;
+    drop(tx);
+    if receipt.as_ref() != Some(&first) {
+        return Err("rehearsal_readback_missing".into());
+    }
+    if stored != probe.state {
+        return Err("rehearsal_state_changed".into());
+    }
+    let observed = call(REHEARSAL_STAGES[2], &spec.health.request, stored.clone())?.response;
+    if observed.is_null() || observed != probe.readback {
+        return Err("rehearsal_readback_failed".into());
+    }
+    if identify()? != identity {
+        return Err("rehearsal_generation_changed".into());
+    }
+    Ok(
+        json!({"status":"passed","storage":"sqlite","writes":1,"duplicates":1,"restart":true,
+        "generation_sha256":identity,"state_sha256":evidence::hash(stored.to_string().as_bytes())}),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -439,6 +619,114 @@ mod tests {
         )
         .unwrap()
     }
+    fn counter_program() -> Value {
+        let read = json!({"method":"GET","path":"/total","key":"orders"});
+        let write = json!({"method":"POST","path":"/total","key":"orders","body":1});
+        let routes: Vec<Value> = ["GET", "POST"]
+            .iter()
+            .map(|m| json!({"method":m,"path":"/total","pipeline":"counter"}))
+            .collect();
+        json!({"pipelines":["counter"],"isolation":"container","health":{"counter":{"input":"ok","expect":"ok"}},
+            "service":{"routes":routes,"migrations":[{"field":"total","default":0}],
+            "health":{"request":read,"expect":{"total":0}},
+            "rehearsal":{"request":write,"response":{"total":1},"state":{"total":1},"readback":{"total":1}}}})
+    }
+
+    fn counter(input: &str, step: i64, lost_read: bool) -> Result<String, String> {
+        let Ok(packet) = serde_json::from_str::<Value>(input) else {
+            return Ok(input.to_owned());
+        };
+        let total = packet["state"]["total"].as_i64().unwrap();
+        Ok(if packet["request"]["method"] == "POST" {
+            let next = json!({"total":total + step});
+            json!({"response":next,"state":next})
+        } else if lost_read && total > 0 {
+            json!({"response":null})
+        } else {
+            json!({"response":{"total":total}})
+        }
+        .to_string())
+    }
+
+    #[test]
+    fn uos_b03_stateful_rehearsal_counts_once_in_scratch_state() {
+        let f = fixture::Fixture::new(counter_program());
+        let writes = std::rc::Rc::new(std::cell::Cell::new(0));
+        let seen = writes.clone();
+        f.worker(move |_, _, input| {
+            if input.contains("\"POST\"") {
+                seen.set(seen.get() + 1);
+            }
+            counter(input, 1, false)
+        });
+        let first = f.deploy("first");
+        assert_eq!(first["status"], "completed", "{first}");
+        assert!(first["service"]["rehearsal"]["previous_sha256"].is_null());
+        let before = f.release()["current"].clone();
+        let second = f.deploy("second");
+        assert_eq!(second["status"], "completed", "{second}");
+        let summary = &second["service"]["rehearsal"];
+        assert_eq!(
+            (&summary["writes"], &summary["duplicates"]),
+            (&json!(1), &json!(1))
+        );
+        assert_eq!(summary["edges"], json!([["counter"]]));
+        assert_eq!(
+            summary["previous_sha256"],
+            evidence::hash(before.to_string().as_bytes())
+        );
+        assert_eq!(writes.get(), 2);
+        assert_eq!(f.release()["previous"], before);
+        assert!(!f.dir.join("services/app.sqlite").exists());
+        f.rollout("start", "service-start");
+        let post = json!({"program":"app","op":"request","api":{"method":"POST","path":"/total","key":"orders","body":1}});
+        let once = f.call("factory.rollout", "inc", post.clone());
+        let again = f.call("factory.rollout", "inc", post);
+        assert_eq!(once["output"], json!({"total":1}), "{once}");
+        assert_eq!(again["output"], once["output"]);
+        assert_eq!(writes.get(), 3);
+    }
+
+    #[test]
+    fn uos_b03_failed_rehearsal_keeps_the_approved_generation() {
+        let f = fixture::Fixture::new(counter_program());
+        f.worker(|_, _, input| counter(input, 1, false));
+        assert_eq!(f.deploy("first")["status"], "completed");
+        assert_eq!(f.rollout("start", "service-start")["status"], "completed");
+        let before = f.release();
+        let db = f.dir.join("services/app.sqlite");
+        for (name, step, lost, reason) in [
+            ("double", 2, false, "rehearsal_write_failed"),
+            ("blind", 1, true, "rehearsal_readback_failed"),
+        ] {
+            f.worker(move |_, _, input| counter(input, step, lost));
+            let failed = f.deploy(name);
+            assert_eq!(failed["reason"], reason, "{failed}");
+            assert_eq!(f.release(), before);
+            assert_eq!(Store::scratch(&db).unwrap().get("orders").unwrap(), None);
+        }
+        let spec: Service = serde_json::from_value(counter_program()["service"].clone()).unwrap();
+        let probe = spec.rehearsal.as_ref().unwrap();
+        let mut calls = 0;
+        let drift = rehearse_state(
+            &spec,
+            probe,
+            || {
+                calls += 1;
+                Ok(format!("g{}", calls / 3))
+            },
+            |_, req, state| {
+                let input = json!({"request":req,"state":state}).to_string();
+                spec.reply(req, &counter(&input, 1, false)?)
+            },
+        );
+        assert_eq!(drift.unwrap_err(), "rehearsal_generation_changed");
+        let mut bad = counter_program();
+        bad["service"]["rehearsal"]["state"] = json!({"total":0});
+        let program: Program = serde_json::from_value(bad).unwrap();
+        assert!(!program.service.as_ref().unwrap().valid(&program));
+    }
+
     #[test]
     fn interrupted_migration_reopens_without_partial_records() {
         const ENV: &str = "USELESS_TEST_INTERRUPTED_MIGRATION_DIR";

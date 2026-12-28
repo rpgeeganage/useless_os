@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from examples.factory import health, scaffold
+from examples.factory import health, maintenance, provision, scaffold
 
 
 class Health(unittest.TestCase):
@@ -88,6 +88,77 @@ class Starters(unittest.TestCase):
                     result = subprocess.check_output([sys.executable, "-I", "-c", code], input=probe["input"], text=True)
                     self.assertEqual(result.strip(), probe["expect"])
                 self.assertFalse((path/"owner/pipelines/demo/activation.json").exists())
+
+
+class DependencyFix(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name).resolve()
+        (self.root / "wheels").mkdir()
+        wheels = {}
+        for pin in ("alpha==2.0", "beta==2.0"):
+            sha = provision.digest(pin.encode())
+            (self.root / "wheels" / f"{sha}.whl").write_bytes(pin.encode())
+            wheels[pin] = sha
+        self.profile = {"wheels": wheels}
+        self.locked = "alpha==1.0\nbeta==1.0\n"
+        self.fixed = "alpha==2.0\nbeta==1.0\n"
+        self.scanner = {"id": "scanner", "rules_sha256": "c" * 64}
+        self.finding = {"id": "ADV-1", "package": "alpha==1.0", "blocking": True}
+        self.scan = self.report(self.locked, [self.finding], 10)
+        self.rescan = self.report(self.fixed, [], 20)
+        self.pin = provision.digest(self.fixed.encode())
+        self.acceptance = {"candidate_sha256": self.pin, "passed": True, "reviewer": "suite"}
+
+    def report(self, manifest, findings, at):
+        return {"scanner": "scanner", "rules_sha256": "c" * 64, "status": "completed", "scanned_at": at,
+                "manifest_sha256": provision.digest(manifest.encode()), "findings": findings}
+
+    def fix(self, **changes):
+        args = {"scan": self.scan, "finding": "ADV-1", "rescan": self.rescan, "acceptance": self.acceptance}
+        with patch.object(provision.Local, "call", side_effect=AssertionError("effect")) as effect:
+            result = maintenance.dependency_fix(self.root, self.profile, self.locked, self.scanner, **{**args, **changes})
+        self.assertEqual(effect.call_count, 0)
+        self.assertIs(result["release"], False)
+        self.assertNotIn("PRIVATE", json.dumps(result))
+        return result
+
+    def test_uos_b02_verified_candidate_is_review_only(self):
+        result = self.fix()
+        self.assertEqual(result["status"], "review_only")
+        self.assertEqual(result["requirements.txt"], self.fixed)
+        self.assertEqual(len(result["evidence"]), 3)
+        other = self.fix(rescan={**self.rescan, "scanned_at": 21})
+        self.assertNotEqual(result["binding_sha256"], other["binding_sha256"])
+
+    def test_uos_b02_stale_skipped_or_regressing_scans_block(self):
+        new = {"id": "ADV-2", "package": "alpha==2.0", "blocking": True}
+        cases = [
+            ("stale_scan", {"scan": {**self.scan, "manifest_sha256": "0" * 64}}),
+            ("untrusted_scan", {"scan": {**self.scan, "scanner": "PRIVATE"}}),
+            ("rescan_required", {"rescan": None}),
+            ("untrusted_rescan", {"rescan": {**self.rescan, "status": "skipped"}}),
+            ("untrusted_rescan", {"rescan": {**self.rescan, "rules_sha256": "d" * 64}}),
+            ("stale_rescan", {"rescan": self.scan}),
+            ("stale_rescan", {"rescan": self.report("alpha==2.0\nbeta==2.0\n", [], 20)}),
+            ("finding_remains", {"rescan": self.report(self.fixed, [self.finding], 20)}),
+            ("new_blocking_finding", {"rescan": self.report(self.fixed, [new], 20)}),
+            ("acceptance_required", {"acceptance": None}),
+            ("acceptance_required", {"acceptance": {**self.acceptance, "reviewer": "scanner"}}),
+        ]
+        for reason, change in cases:
+            self.assertEqual(self.fix(**change)["reason"], reason)
+        real = maintenance.updates
+        def widened(profile, text):
+            result = real(profile, text)
+            if len(profile["wheels"]) == 1:
+                result["requirements.txt"] = result["requirements.txt"].replace("beta==1.0", "beta==2.0")
+            return result
+        with patch.object(maintenance, "updates", widened):
+            self.assertEqual(self.fix()["reason"], "unrelated_change")
+        (self.root / "wheels" / f"{self.profile['wheels']['alpha==2.0']}.whl").write_bytes(b"tampered")
+        self.assertEqual(self.fix()["reason"], "unapproved_inputs")
 
 
 if __name__ == "__main__":

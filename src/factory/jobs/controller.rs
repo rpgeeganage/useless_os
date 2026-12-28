@@ -701,7 +701,20 @@ impl Operation<'_> {
     }
     fn child(&mut self, stage: &str, action: &str, data: Value) -> Result<Value, String> {
         self.checkpoint()?;
-        self.check_dependencies(stage)?;
+        if self.request.deploy
+            && self
+                .program
+                .service
+                .as_ref()
+                .is_some_and(|s| s.rehearses(stage))
+        {
+            self.check_dependencies("accept-api")?;
+            if self.state["timeline"]["accept-api"]["status"] != "completed" {
+                return Err("dependency_incomplete".into());
+            }
+        } else {
+            self.check_dependencies(stage)?;
+        }
         if action != "factory.replay" {
             guard(self.home, self.bundle, action)?;
         }
@@ -720,6 +733,12 @@ impl Operation<'_> {
         save(self.path, &self.state)?;
         // execute compares the entire typed fingerprint before adopting any prior result.
         let call = |tool: &str, body: &str| {
+            #[cfg(test)]
+            if let Some(result) =
+                fixture::child(self.home, self.bundle, self.dir, tool, &name, body)
+            {
+                return result;
+            }
             super::execute(self.home, self.bundle, self.dir, tool, Some(&name), body)
         };
         let mut result = call(action, &data.to_string())?;
@@ -1831,5 +1850,210 @@ mod tests {
         assert!(!view.to_string().contains("private"));
         assert_eq!(view["bottleneck"]["stage"], "verify");
         assert_eq!(view["trends"][0]["passed"], 1);
+    }
+}
+
+/// Disposable controller with scripted workers. Evidence is still signed and verified.
+#[cfg(test)]
+mod fixture {
+    use super::*;
+    use std::{cell::RefCell, rc::Rc};
+
+    pub(super) type Worker = Rc<dyn Fn(&str, &str, &str) -> Result<String, String>>;
+    thread_local! {
+        static WORKER: RefCell<Option<Worker>> = const { RefCell::new(None) };
+    }
+
+    pub(super) struct Fixture {
+        _root: tempfile::TempDir,
+        pub home: Home,
+        pub bundle: Bundle,
+        pub dir: PathBuf,
+    }
+
+    impl Drop for Fixture {
+        fn drop(&mut self) {
+            WORKER.with(|w| w.replace(None));
+        }
+    }
+
+    fn copy_tree(from: &Path, to: &Path) {
+        fs::create_dir_all(to).unwrap();
+        for entry in fs::read_dir(from).unwrap() {
+            let entry = entry.unwrap();
+            let dest = to.join(entry.file_name());
+            if entry.path().is_dir() {
+                copy_tree(&entry.path(), &dest);
+            } else {
+                fs::copy(entry.path(), dest).unwrap();
+            }
+        }
+    }
+
+    impl Fixture {
+        pub fn new(program: Value) -> Self {
+            let root = tempfile::tempdir().unwrap();
+            let home = Home::new(root.path());
+            home.ensure_layout().unwrap();
+            copy_tree(
+                &PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("trusted"),
+                &home.vault_dir(),
+            );
+            fs::write(
+                crate::capacity::stub_path(&home),
+                "ram_kb 16777216\ncpu_count 8\n",
+            )
+            .unwrap();
+            let names = program["pipelines"].as_array().unwrap().clone();
+            let repos: Vec<String> = names
+                .iter()
+                .map(|n| format!("local:{}", n.as_str().unwrap()))
+                .collect();
+            save(
+                &home.root.join("factory/runtime.json"),
+                &json!({"backend":"docker","image":"builder","repositories":repos}),
+            )
+            .unwrap();
+            for name in names {
+                let name = name.as_str().unwrap();
+                let source = json!({"repo":format!("local:{name}"),"backend":"docker","revision":"a".repeat(40),
+                    "build":"python","archive_sha256":"b".repeat(64)});
+                save(&home.root.join(format!("factory/pipelines/{name}/factory.yaml")),
+                    &json!({"apiVersion":"useless.os/v1alpha1","kind":"SoftwareFactory",
+                    "spec":{"source":source,"editable":["worker.py"],"holdouts":[{"input":"x","expect":"y"}]}})).unwrap();
+            }
+            save(&home.root.join("factory/programs/app.json"), &program).unwrap();
+            let bundle = crate::gate::load_vault_bundle(&home).unwrap();
+            let dir = home.root.join("factory/installed/operator");
+            fs::create_dir_all(dir.join("jobs")).unwrap();
+            let fixture = Fixture {
+                _root: root,
+                home,
+                bundle,
+                dir,
+            };
+            fixture.worker(|_, _, input| Ok(input.to_owned()));
+            fixture
+        }
+
+        pub fn worker(&self, f: impl Fn(&str, &str, &str) -> Result<String, String> + 'static) {
+            WORKER.with(|w| w.replace(Some(Rc::new(f))));
+        }
+
+        pub fn call(&self, action: &str, name: &str, body: Value) -> Value {
+            let text = if body.is_null() {
+                String::new()
+            } else {
+                body.to_string()
+            };
+            execute(
+                &self.home,
+                &self.bundle,
+                &self.dir,
+                action,
+                Some(name),
+                &text,
+            )
+            .unwrap()
+        }
+
+        pub fn deploy(&self, name: &str) -> Value {
+            self.call(
+                "factory.objective",
+                name,
+                json!({"program":"app","goal":"change","deploy":true}),
+            )
+        }
+
+        pub fn rollout(&self, name: &str, op: &str) -> Value {
+            self.call("factory.rollout", name, json!({"program":"app","op":op}))
+        }
+
+        pub fn release(&self) -> Value {
+            read(&file(&self.dir, "releases", "app").unwrap()).unwrap()
+        }
+    }
+
+    pub(super) fn child(
+        home: &Home,
+        bundle: &Bundle,
+        dir: &Path,
+        tool: &str,
+        name: &str,
+        body: &str,
+    ) -> Option<Result<Value, String>> {
+        let worker = WORKER.with(|w| w.borrow().clone())?;
+        let path = file(dir, "jobs", name).unwrap();
+        if path.exists() {
+            return Some(Ok(Job::inspect(&path).unwrap().report));
+        }
+        let req: Value = serde_json::from_str(body).unwrap();
+        let mut job = crate::factory::jobs::tests::record(path);
+        job.profile = managed::profile(home).unwrap().1;
+        job.report["name"] = json!(name);
+        job.report["tool"] = json!(tool);
+        job.report["isolation"] = req["isolation"].clone();
+        job.report["policy_sha256"] = json!(bundle.policy_hash);
+        job.report["status"] = json!("completed");
+        job.report["cleanup"] = json!("clear");
+        job.report["verified"] = json!(true);
+        match tool {
+            "factory.prepare" => {
+                let key = req["repo"].as_str().unwrap().trim_start_matches("local:");
+                let (spec, _, _) = workflow::definition(home, key).unwrap();
+                job.report["source_sha256"] = json!(spec.source.archive_sha256);
+                job.report["preparation"] = json!({"ready":true,"source":spec.source,
+                    "source_sha256":spec.source.archive_sha256});
+            }
+            "factory.execute" => {
+                let key = req["pipeline"].as_str().unwrap();
+                let (spec, pin, _) = workflow::definition(home, key).unwrap();
+                job.report["pipeline"] = json!(key);
+                job.report["workflow_sha256"] = json!(pin);
+                job.report["source_sha256"] = req["source_sha256"].clone();
+                job.report["verification"] = json!("passed");
+                let inputs = BTreeMap::from([("worker.py".to_owned(), Some("old\n".to_owned()))]);
+                let files = BTreeMap::from([("worker.py".to_owned(), Some(format!("{name}\n")))]);
+                let inventory = json!({"packages":[],"output":{"name":"worker.py","sha256":"c".repeat(64)},
+                    "sources":{},"partial":false});
+                evidence::store(
+                    home,
+                    bundle,
+                    &mut job,
+                    &spec,
+                    evidence::Change {
+                        inputs: &inputs,
+                        files: &files,
+                        executable: &[],
+                        inventory,
+                        snapshot: Value::Null,
+                    },
+                )
+                .unwrap();
+            }
+            "factory.replay" => {
+                let output = worker(
+                    req["pipeline"].as_str().unwrap(),
+                    req["change"].as_str().unwrap(),
+                    req["input"].as_str().unwrap(),
+                );
+                match output {
+                    Ok(out) if req["expect"].is_null() || req["expect"] == out.as_str() => {
+                        job.report["output"] = json!(out);
+                    }
+                    Ok(_) => {
+                        job.report["status"] = json!("failed");
+                        job.report["error"] = json!("output_mismatch");
+                    }
+                    Err(reason) => {
+                        job.report["status"] = json!("failed");
+                        job.report["error"] = json!(reason);
+                    }
+                }
+            }
+            other => panic!("unexpected fixture tool {other}"),
+        }
+        job.save().unwrap();
+        Some(Ok(job.report))
     }
 }

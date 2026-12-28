@@ -532,6 +532,130 @@ def rehearse(home):
     return state
 
 
+REVIEW_POLICY = {"repo_id", "verifier_key", "version", "required_ci", "classes", "sensitive",
+                 "reviewers", "required_reviews", "max_age"}
+REVIEW_EVIDENCE = {"base", "head", "author", "files", "receipt", "verified_at", "ci", "reviews",
+                   "override", "uncertain"}
+
+
+def _stamp(value, now, max_age):
+    if type(value) is not int or value > now:
+        raise Rejected("uncertain_evidence")
+    if now - value > max_age:
+        raise Rejected("expired_evidence")
+
+
+def _review_policy(approved, policy):
+    try:
+        valid = (isinstance(policy, dict) and set(policy) == REVIEW_POLICY
+                 and policy["repo_id"] == approved["repo_id"]
+                 and _digest(policy["verifier_key"]) and isinstance(policy["version"], str)
+                 and isinstance(policy["classes"], dict) and policy["classes"]
+                 and all(isinstance(k, str) and k.endswith("/") and isinstance(v, list)
+                         and all(isinstance(r, str) for r in v) for k, v in policy["classes"].items())
+                 and all(isinstance(policy[k], list) and all(isinstance(v, str) and v for v in policy[k])
+                         for k in ("required_ci", "sensitive", "reviewers"))
+                 and policy["required_ci"] and policy["reviewers"]
+                 and _positive(policy["required_reviews"]) and _positive(policy["max_age"]))
+    except (KeyError, TypeError, ValueError):
+        valid = False
+    if not valid:
+        raise Rejected("risk_policy_required")
+
+
+def _review_reasons(approved, installation, binding, policy, evidence, reread, now):
+    _review_policy(approved, policy)
+    try:
+        fresh = normalize(approved, installation, reread())
+    except Exception:
+        raise Rejected("pull_unavailable") from None
+    if fresh != binding or evidence["base"] != binding["base"] or evidence["head"] != binding["head"]:
+        raise Rejected("stale_revision")
+    if evidence["override"] is not False:
+        raise Rejected("override_present")
+    if evidence["uncertain"] is not False:
+        raise Rejected("uncertain_evidence")
+    age = policy["max_age"]
+    files = evidence["files"]
+    if not isinstance(files, list) or not files:
+        raise Rejected("unclassified_change")
+    needed = set()
+    for name in files:
+        parts = name.split("/") if isinstance(name, str) else [""]
+        if any(part in ("", ".", "..") for part in parts) or "\\" in name:
+            raise Rejected("unclassified_change")
+        if name.startswith(".github/") or any(name.startswith(prefix) for prefix in policy["sensitive"]):
+            raise Rejected("sensitive_path")
+        matches = [roles for prefix, roles in policy["classes"].items() if name.startswith(prefix)]
+        if not matches:
+            raise Rejected("unclassified_change")
+        for roles in matches:
+            needed.update(roles)
+    name = job_name(binding)
+    receipt = evidence["receipt"]
+    if not isinstance(receipt, bytes):
+        raise Rejected("verdict_required")
+    _stamp(evidence["verified_at"], now, age)
+    try:
+        view = _verify_receipt(name, policy["version"], binding["base"], binding["head"],
+                               policy["verifier_key"], receipt)
+        signed = json.loads(json.loads(receipt)["payload"])
+    except Exception:
+        raise Rejected("verdict_required") from None
+    if view.get("signature_verified") is not True or signed["repo_id"] != binding["repo_id"] \
+            or signed["change"] != binding["number"]:
+        raise Rejected("verdict_required")
+    ci = evidence["ci"]
+    for check in policy["required_ci"]:
+        runs = [run for run in ci if run.get("name") == check]
+        if not runs:
+            raise Rejected("ci_missing")
+        for run in runs:
+            if run.get("head") != binding["head"]:
+                raise Rejected("stale_revision")
+            if run.get("conclusion") != "success":
+                raise Rejected("ci_failed")
+            _stamp(run.get("at"), now, age)
+    author = evidence["author"]
+    if not isinstance(author, str) or not author:
+        raise Rejected("uncertain_evidence")
+    latest = {}
+    for review in sorted(evidence["reviews"], key=lambda r: r["at"]):
+        who = review["reviewer"]
+        if who in policy["reviewers"] and who != author:
+            latest[who] = review
+    if any(r.get("state") == "changes_requested" for r in latest.values()):
+        raise Rejected("changes_requested")
+    approvals = [r for r in latest.values() if r.get("state") == "approved"]
+    current = []
+    for review in approvals:
+        if review.get("head") == binding["head"] and review.get("base") == binding["base"]:
+            _stamp(review.get("at"), now, age)
+            current.append(review)
+    if len(current) < policy["required_reviews"] or not needed <= {r["reviewer"] for r in current}:
+        raise Rejected("stale_review" if len(current) < len(approvals) else "review_missing")
+    try:
+        again = normalize(approved, installation, reread())
+    except Exception:
+        raise Rejected("pull_unavailable") from None
+    if again != binding:
+        raise Rejected("stale_revision")
+
+
+def review_eligibility(approved, installation, binding, policy, evidence, reread, now):
+    """Read-only advisory decision. It grants no merge authority."""
+    try:
+        if not isinstance(evidence, dict) or set(evidence) != REVIEW_EVIDENCE or type(now) is not int:
+            raise Rejected("uncertain_evidence")
+        _review_reasons(approved, installation, binding, policy, evidence, reread, now)
+    except Rejected as error:
+        return {"decision": "not_ready", "reason": str(error), "merge_authority": False, "writes": 0}
+    except Exception:
+        return {"decision": "not_ready", "reason": "uncertain_evidence", "merge_authority": False, "writes": 0}
+    return {"decision": "ready_for_review", "reason": None, "base": binding["base"], "head": binding["head"],
+            "merge_authority": False, "writes": 0}
+
+
 def dry_run(config):
     if not isinstance(config, dict) or config.get("host") != API_HOST:
         raise Rejected("host")

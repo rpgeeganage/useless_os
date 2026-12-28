@@ -65,6 +65,20 @@ pub(super) enum Store {
 }
 
 impl Store {
+    /// A disposable SQLite generation that never touches the live service file.
+    pub(super) fn scratch(path: &Path) -> Result<Self, String> {
+        let conn = Connection::open(path).map_err(db)?;
+        init(&conn)?;
+        conn.execute_batch("BEGIN IMMEDIATE").map_err(db)?;
+        Ok(Self::Local(conn))
+    }
+    pub(super) fn commit_scratch(self) -> Result<(), String> {
+        match self {
+            Self::Local(c) => c.execute_batch("COMMIT").map_err(db),
+            #[cfg(feature = "team-storage")]
+            Self::Server(_) => Err("service_storage_error".into()),
+        }
+    }
     pub(super) fn open(op: &Operation<'_>, path: &Path) -> Result<Self, String> {
         let storage = &op
             .program

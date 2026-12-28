@@ -632,3 +632,73 @@ class PrPilotTests(unittest.TestCase):
                 "Disable reporting",
             ):
                 self.assertIn(phrase, docs)
+
+
+class ReviewEligibilityTests(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.pull = pull()
+        self.binding = pr_check.normalize(APPROVED, 55, self.pull)
+        name = pr_check.job_name(self.binding)
+        packet, key = sign_receipt(folder.name, receipt_payload(name, BASE, HEAD))
+        self.packet = packet
+        self.policy = {"repo_id": 101, "verifier_key": key, "version": "v3", "required_ci": ["unit"],
+                       "classes": {"src/": ["owner"], "docs/": []}, "sensitive": ["src/auth/"],
+                       "reviewers": ["owner", "peer", "author"], "required_reviews": 1, "max_age": 100}
+        self.review = {"reviewer": "owner", "state": "approved", "head": HEAD, "base": BASE, "at": 950}
+        self.evidence = {"base": BASE, "head": HEAD, "author": "author", "files": ["src/app.py"],
+                         "receipt": json.dumps(packet).encode(), "verified_at": 950,
+                         "ci": [{"name": "unit", "head": HEAD, "conclusion": "success", "at": 950}],
+                         "reviews": [self.review], "override": False, "uncertain": False}
+
+    def decide(self, reread=None, policy=None, **changes):
+        from unittest import mock
+        with mock.patch.object(pr_check, "publish_check") as publish, \
+                mock.patch.object(pr_check.HttpAdapter, "request") as request:
+            result = pr_check.review_eligibility(APPROVED, 55, self.binding, policy or self.policy,
+                                                 {**self.evidence, **changes}, reread or (lambda: self.pull), 1000)
+        self.assertEqual(publish.call_count + request.call_count, 0)
+        self.assertIs(result["merge_authority"], False)
+        self.assertNotIn(MARKER, json.dumps(result))
+        return result
+
+    def test_uos_b04_small_change_is_ready_for_review(self):
+        reads = []
+        result = self.decide(reread=lambda: reads.append(1) or self.pull)
+        self.assertEqual(result["decision"], "ready_for_review")
+        self.assertEqual((result["base"], result["head"], result["writes"], len(reads)), (BASE, HEAD, 0, 2))
+
+    def test_uos_b04_advanced_or_incomplete_evidence_is_not_ready(self):
+        for side in ("head", "base"):
+            moved = copy.deepcopy(self.pull)
+            moved[side]["sha"] = "c" * 40
+            self.assertEqual(self.decide(reread=lambda: moved)["reason"], "stale_revision")
+            sequence = iter([self.pull, moved])
+            self.assertEqual(self.decide(reread=lambda: next(sequence))["reason"], "stale_revision")
+        forged = json.dumps({**self.packet, "signature": "0" * 128}).encode()
+        ci = self.evidence["ci"][0]
+        cases = [
+            ("review_missing", {"reviews": []}),
+            ("review_missing", {"reviews": [{**self.review, "reviewer": "author"}]}),
+            ("review_missing", {"reviews": [{**self.review, "reviewer": "peer"}]}),
+            ("stale_review", {"reviews": [{**self.review, "head": "c" * 40}]}),
+            ("changes_requested", {"reviews": [self.review, {**self.review, "reviewer": "peer", "state": "changes_requested"}]}),
+            ("override_present", {"override": True, "reviews": []}),
+            ("override_present", {"override": True}),
+            ("uncertain_evidence", {"uncertain": True}),
+            ("uncertain_evidence", {"ci": MARKER}),
+            ("sensitive_path", {"files": ["src/auth/" + MARKER]}),
+            ("sensitive_path", {"files": [".github/workflows/ci.yml"]}),
+            ("unclassified_change", {"files": [MARKER]}),
+            ("unclassified_change", {"files": ["src/../auth"]}),
+            ("expired_evidence", {"verified_at": 800}),
+            ("expired_evidence", {"reviews": [{**self.review, "at": 800}]}),
+            ("verdict_required", {"receipt": forged}),
+            ("verdict_required", {"receipt": None}),
+            ("ci_missing", {"ci": []}),
+            ("ci_failed", {"ci": [{**ci, "conclusion": "failure"}]}),
+        ]
+        for reason, change in cases:
+            self.assertEqual(self.decide(**change)["reason"], reason, change)
+        self.assertEqual(self.decide(policy={"repo_id": 101})["reason"], "risk_policy_required")
