@@ -170,7 +170,11 @@ pub(in crate::factory) fn execute(
     let controls = ["factory.monitor", "factory.cancel", "factory.intervene"]
         .iter()
         .all(|t| permission(home, bundle, t));
-    if change && (!controls || target.is_none() || !matches!(text, "cancel" | "cleanup")) {
+    if change
+        && (!controls
+            || target.is_none()
+            || !(matches!(text, "cancel" | "cleanup") || text.starts_with('{')))
+    {
         return Err("explicit_operator_action_required".into());
     }
     let root = paths::confined_join(&home.root, Path::new("factory/installed"))?;
@@ -296,6 +300,9 @@ pub(in crate::factory) fn execute(
             if target != Some(&id) {
                 continue;
             }
+            if text.starts_with('{') {
+                return super::verification::record_review(home, &job, text);
+            }
             if operation != Some(text) {
                 return Err("job_state_changed".into());
             }
@@ -314,13 +321,18 @@ pub(in crate::factory) fn execute(
         summary["caller"] = json!(label);
         summary["local"] = json!(scope == "operator");
         summary["operation"] = json!(operation.filter(|_| controls));
-        summary["reason"] = json!(reason(&job.report));
-        let steps = job.report["steps"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .take(96);
-        summary["steps"] = Value::Array(steps.map(stage_summary).collect());
+        if job.report.get("verification") == Some(&json!(true)) {
+            summary["reason"] = Value::Null;
+            summary["steps"] = json!([]);
+        } else {
+            summary["reason"] = json!(reason(&job.report));
+            let steps = job.report["steps"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .take(96);
+            summary["steps"] = Value::Array(steps.map(stage_summary).collect());
+        }
         jobs.push(summary);
     }
     if change {

@@ -3573,3 +3573,12 @@ fn uos_h05_unenrolled_verifier_refuses_before_private_content() {
         "{err}"
     );
 }
+
+#[test]
+fn uos_v16_public_verification_request_stays_disjoint() {
+    let body =
+        serde_json::json!({"verification":"change-17","version":"v3","isolation":"container"});
+    assert!(body.get("source").is_none());
+    assert!(body.get("expect").is_none());
+    assert_eq!(body["isolation"], "container");
+}

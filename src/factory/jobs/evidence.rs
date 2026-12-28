@@ -300,7 +300,6 @@ pub(super) fn verified(home: &Home, job: &Job) -> Result<Artifact, String> {
     Ok(a)
 }
 
-#[cfg(test)]
 pub(super) fn sign_payload(home: &Home, payload: &str) -> Result<(String, String), String> {
     let signer = key(home, true)?;
     Ok((

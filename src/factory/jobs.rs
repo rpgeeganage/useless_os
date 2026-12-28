@@ -14,7 +14,6 @@ mod replay;
 pub(in crate::factory) mod snapshots;
 mod targets;
 pub(super) mod telemetry;
-#[cfg(test)]
 mod verification;
 mod workflow;
 use super::{error, managed, name_of, solve::Goal, step};
@@ -89,6 +88,7 @@ enum Request {
     Solve(Goal),
     Prepare(managed::Inspection),
     Project(Submission),
+    Check(verification::RequestRef),
     Python(managed::Inline),
 }
 impl Request {
@@ -105,6 +105,18 @@ impl Request {
                 "provide repo, revision and optional build, subdir and isolation".into()
             }),
             "factory.submit" => {
+                if let Ok(value) = serde_json::from_str::<Value>(text) {
+                    if value.get("verification").is_some() {
+                        if value.get("source").is_some()
+                            || value.get("task").is_some()
+                            || value.get("test_only").is_some()
+                            || value.get("expect").is_some()
+                        {
+                            return Err("invalid_verification".into());
+                        }
+                        return verification::parse_request(text).map(Self::Check);
+                    }
+                }
                 let req: Submission = serde_json::from_str(text)
                     .map_err(|_| "provide source, task and optional expect")?;
                 if req.test_only && (!req.task.is_empty() || req.expect.is_some()) {
@@ -144,6 +156,7 @@ impl Request {
             Self::Python(code) => code.isolation(),
             Self::Prepare(req) => req.isolation,
             Self::Project(project) => project.isolation,
+            Self::Check(request) => request.isolation(),
         }
     }
     fn fingerprint(&self) -> Result<String, String> {
@@ -160,6 +173,10 @@ impl Request {
             }
             Self::Replay(r) => return r.validate(home, bundle),
             Self::Workflow(work) => return work.validate(home, bundle),
+            Self::Check(request) => {
+                verification::load(home, request, None)?;
+                ("factory.submit", None)
+            }
             Self::Solve(_) => ("factory.solve", None),
             Self::Project(job) => ("factory.submit", Some(&job.source)),
             Self::Python(_) => ("sandbox.run", None),
@@ -193,6 +210,18 @@ impl Request {
         if let Self::Python(code) = self {
             return code.validate(home);
         }
+        if matches!(self, Self::Check(_)) {
+            return managed::profile(home).and_then(|(backend, _)| {
+                if matches!(
+                    backend,
+                    managed::Backend::Docker | managed::Backend::Kata | managed::Backend::Gvisor
+                ) {
+                    Ok(())
+                } else {
+                    Err("invalid_verification".into())
+                }
+            });
+        }
         managed::validate_job(home, bundle, source)
     }
     fn expected(&self) -> Option<&str> {
@@ -203,6 +232,7 @@ impl Request {
             Self::Solve(g) => Some(&g.expect),
             Self::Project(p) if p.test_only => Some("passed"),
             Self::Project(p) => p.expect.as_deref(),
+            Self::Check(_) => Some("pass"),
             Self::Python(p) => p.expected(),
         }
     }
@@ -409,6 +439,7 @@ impl Job {
             Request::Project(project) if project.test_only => {
                 self.report["test_only"] = json!(true)
             }
+            Request::Check(_) => self.report["verification"] = json!(true),
             _ => {}
         }
     }
@@ -485,7 +516,22 @@ impl Job {
             _ => {}
         }
         out["attention"] = json!(attention);
+        if verification::is_check(&self.report) {
+            return verification::public_view(name, &self.report);
+        }
         out
+    }
+    fn reply(&self) -> Value {
+        let name = self
+            .path
+            .file_stem()
+            .and_then(|value| value.to_str())
+            .unwrap_or("");
+        if verification::is_check(&self.report) {
+            verification::public_view(name, &self.report)
+        } else {
+            self.report.clone()
+        }
     }
     fn cancel(&mut self, home: &Home, bundle: &Bundle, dir: &Path) -> Result<(), String> {
         if self.active() {
@@ -679,6 +725,10 @@ impl Job {
         dir: &Path,
         req: &Request,
     ) -> Result<String, String> {
+        if let Request::Check(request) = req {
+            self.stage(home, bundle, "factory.submit")?;
+            return verification::execute_check(home, bundle, dir, request, self);
+        }
         if let Some(session @ managed::session::Session::Attach { .. }) = req.session() {
             self.stage(home, bundle, "sandbox.run")?;
             self.sandbox = session.attach(home, dir, &self.profile)?;
@@ -747,6 +797,7 @@ impl Job {
                 }
                 Err("missing_worker_result".into())
             }
+            Request::Check(_) => Err("generated_worker_required".into()),
             Request::Python(p) => {
                 self.report["source_sha256"] =
                     json!(hex::encode(Sha256::digest(p.source().as_bytes())));
@@ -891,7 +942,7 @@ impl Job {
                 let reason = checkpoint.err().unwrap_or_else(|| reason.into());
                 self.finish(Err(reason), None);
                 self.save()?;
-                return Ok(self.report.clone());
+                return Ok(self.reply());
             }
             if let Some(lock) = worker_lane(
                 home,
@@ -902,7 +953,7 @@ impl Job {
                 if let Err(reason) = self.checkpoint(home, bundle) {
                     self.finish(Err(reason), None);
                     self.save()?;
-                    return Ok(self.report.clone());
+                    return Ok(self.reply());
                 }
                 if self.report["deadline_ms"]
                     .as_u64()
@@ -910,7 +961,7 @@ impl Job {
                 {
                     self.finish(Err("job_deadline".into()), None);
                     self.save()?;
-                    return Ok(self.report.clone());
+                    return Ok(self.reply());
                 }
                 break lock;
             }
@@ -973,11 +1024,18 @@ impl Job {
         }
         self.report["stage"] = last_stage;
         self.report["stage_started_ms"] = stage_start;
-        self.finish(result, req.expected());
+        if matches!(req, Request::Check(_)) {
+            verification::finish_check(self, home, result);
+        } else {
+            self.finish(result, req.expected());
+        }
         if self.report["cleanup"] == "pending" {
             self.report["next"] = json!("factory.cancel");
         }
         self.save()?;
+        if verification::is_check(&self.report) {
+            return Ok(self.reply());
+        }
         if let Some(state) = telemetry::submit(home, bundle, self) {
             self.report["telemetry"] = json!(state);
             self.save()?;
@@ -1009,6 +1067,9 @@ fn list(root: &Path) -> Result<Value, String> {
     let mut entries = Vec::new();
     for (_, name, path) in candidates.into_iter().take(32) {
         let job = Job::inspect(&path)?;
+        if verification::owned_by_caller(&job).is_err() {
+            continue;
+        }
         entries.push(job.summary(&name));
     }
     let mut response = json!({});
@@ -1069,12 +1130,22 @@ pub(super) fn execute(
         let mut job = Job::inspect(&path)?;
         // After an uncertain send, verify the entire original typed request
         // before adopting a job whose name may already have been taken.
+        if text == "diagnostic" {
+            return verification::read_diagnostic(home, name);
+        }
+        if text == "review" {
+            return verification::read_review(home, name);
+        }
         if !text.is_empty() {
             let tool = job.report["tool"].as_str().ok_or("unknown_job_action")?;
             if Request::parse(tool, text)?.fingerprint()? != job.fingerprint {
                 return Err("job_name_conflict".into());
             }
             job.report["request_matches"] = json!(true);
+        }
+        verification::owned_by_caller(&job)?;
+        if verification::is_check(&job.report) {
+            return Ok(verification::public_view(name, &job.report));
         }
         return Ok(job.report);
     }
@@ -1098,11 +1169,15 @@ pub(super) fn execute(
             return Err("invalid_cancel_scope".into());
         }
         let mut job = Job::inspect(&path)?;
+        verification::owned_by_caller(&job)?;
         job.cancel(home, bundle, dir)?;
         if job.active() {
             return Ok(
                 json!({"status":"cancellation_requested","name":name,"next":"factory.status"}),
             );
+        }
+        if verification::is_check(&job.report) {
+            return Ok(verification::public_view(name, &job.report));
         }
         return Ok(job.report);
     }
@@ -1119,6 +1194,10 @@ pub(super) fn execute(
             let old = Job::inspect(&path)?;
             if old.fingerprint != fingerprint {
                 return Err("job_name_conflict".into());
+            }
+            if let Request::Check(request) = &request {
+                verification::recheck_existing(home, request, &old)?;
+                return Ok(verification::public_view(name, &old.report));
             }
             return Ok(old.report);
         }
@@ -1169,6 +1248,9 @@ pub(super) fn execute(
         if let Request::Workflow(work) = &request {
             work.bind(&mut job, home)?;
         }
+        if let Request::Check(check) = &request {
+            verification::bind_check(home, check, &mut job)?;
+        }
         job.save()?;
         (job, request)
     } else {
@@ -1195,7 +1277,11 @@ pub(super) fn execute(
             .name("factory-job".into())
             .spawn(run)
             .map_err(error)?;
-        Ok(accepted)
+        if verification::is_check(&accepted) {
+            Ok(verification::public_view(name, &accepted))
+        } else {
+            Ok(accepted)
+        }
     }
 }
 

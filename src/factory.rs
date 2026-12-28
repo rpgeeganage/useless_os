@@ -426,6 +426,11 @@ pub(crate) fn execute(
         if home.guest.is_some() || caller::current_caller().is_some() {
             return Err("operator_only".into());
         }
+        if action == "factory.intervene"
+            && !(matches!(text, "cancel" | "cleanup") || text.starts_with('{'))
+        {
+            return Err("explicit_operator_action_required".into());
+        }
         return jobs::monitor::execute(home, bundle, action, target, text).map(|v| v.to_string());
     }
     if matches!(action, "factory.execute" | "factory.event")

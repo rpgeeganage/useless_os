@@ -798,7 +798,10 @@ fn factory_intervene(
     #[serde(deny_unknown_fields)]
     struct Action {
         id: String,
+        #[serde(default)]
         operation: String,
+        #[serde(default)]
+        review: Option<Value>,
     }
     if !request.headers().iter().any(|h| {
         h.field.equiv("Content-Type")
@@ -813,17 +816,20 @@ fn factory_intervene(
     let Ok(change) = serde_json::from_str::<Action>(&body) else {
         return json_err(400, "Expected job id and operation");
     };
+    let review = change
+        .review
+        .as_ref()
+        .and_then(|value| serde_json::to_string(value).ok());
     if change.id.len() != 24
         || !change.id.bytes().all(|c| c.is_ascii_hexdigit())
-        || !matches!(change.operation.as_str(), "cleanup" | "cancel")
+        || !(matches!(change.operation.as_str(), "cleanup" | "cancel") || review.is_some())
     {
         return json_err(400, "Unknown job or operation");
     }
-    let result = session.runtime.execute(
-        "factory.intervene",
-        Some(&change.id),
-        Some(&change.operation),
-    );
+    let operation = review.as_deref().unwrap_or(change.operation.as_str());
+    let result = session
+        .runtime
+        .execute("factory.intervene", Some(&change.id), Some(operation));
     match result {
         Ok(raw) => json_ok(serde_json::from_str(&raw).unwrap_or(Value::Null)),
         Err(_) => json_err(

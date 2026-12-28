@@ -74,6 +74,13 @@ class Device:
         return json.loads(reply["output"])
 
 
+def verification_request(check_id, version):
+    """Return the disjoint verification submit body. The reference grants no access."""
+    if not check_id or not version:
+        raise ValueError("verification id and version are required")
+    return {"verification": check_id, "version": version, "isolation": "container"}
+
+
 def tasks():
     return json.loads((Path(__file__).resolve().parents[2] / "src/factory/tasks.json").read_text())
 
