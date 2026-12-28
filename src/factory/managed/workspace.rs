@@ -300,3 +300,8 @@ impl<'a> Workspace<'a> {
             .map_err(|_| "worker_execution_failed".into())
     }
 }
+
+#[cfg(test)]
+pub(super) fn verification_suite_command() -> [&'static str; 5] {
+    ["python3", "-E", "-s", "-c", include_str!("verify_suite.py")]
+}

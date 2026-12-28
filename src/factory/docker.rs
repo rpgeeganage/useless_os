@@ -5,6 +5,7 @@ use super::{
     managed::{Backend, Engine},
     openshell::ROOT,
 };
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
     fs::File,
@@ -18,6 +19,7 @@ const MEMORY: u64 = 512 * 1024 * 1024;
 const OUTPUT: usize = 32 * 1024;
 const WORK: &str = "/workspace:rw,exec,nosuid,nodev,size=128m,uid=1000,gid=1000,mode=0700";
 const TEMP: &str = "/tmp:rw,noexec,nosuid,nodev,size=64m,mode=1777";
+const PIDS: i64 = 96;
 pub(super) const PROFILE: &[&str] = &[
     "--detach",
     "--rm",
@@ -41,10 +43,105 @@ pub(super) const PROFILE: &[&str] = &[
     ROOT,
     "--entrypoint=/bin/sleep",
 ];
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Resources {
+    #[serde(default = "default_cpus")]
+    pub cpus: u8,
+    #[serde(default = "default_memory")]
+    pub memory_mib: u32,
+    #[serde(default = "default_workspace")]
+    pub workspace_mib: u32,
+}
+
+fn default_cpus() -> u8 {
+    1
+}
+fn default_memory() -> u32 {
+    512
+}
+fn default_workspace() -> u32 {
+    128
+}
+
+impl Default for Resources {
+    fn default() -> Self {
+        Self {
+            cpus: 1,
+            memory_mib: 512,
+            workspace_mib: 128,
+        }
+    }
+}
+
+impl Resources {
+    pub(super) fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+
+    pub(super) fn validate(&self) -> Result<(), String> {
+        if !(1..=4).contains(&self.cpus)
+            || !(256..=4096).contains(&self.memory_mib)
+            || !(64..=1024).contains(&self.workspace_mib)
+            || self.workspace_mib >= self.memory_mib
+        {
+            return Err("invalid_runtime_config".into());
+        }
+        Ok(())
+    }
+
+    fn memory_bytes(&self) -> u64 {
+        if self.memory_mib == 512 {
+            MEMORY
+        } else {
+            u64::from(self.memory_mib) * 1024 * 1024
+        }
+    }
+
+    fn nano_cpus(&self) -> u64 {
+        u64::from(self.cpus) * 1_000_000_000
+    }
+
+    fn work(&self) -> String {
+        format!(
+            "/workspace:rw,exec,nosuid,nodev,size={}m,uid=1000,gid=1000,mode=0700",
+            self.workspace_mib
+        )
+    }
+
+    pub(super) fn flags(&self) -> Vec<String> {
+        vec![
+            "--detach".into(),
+            "--rm".into(),
+            "--pull=never".into(),
+            "--network=none".into(),
+            "--read-only".into(),
+            "--user=1000:1000".into(),
+            "--cap-drop=ALL".into(),
+            "--security-opt=no-new-privileges:true".into(),
+            format!("--pids-limit={PIDS}"),
+            format!("--cpus={}", self.cpus),
+            format!("--memory={}m", self.memory_mib),
+            format!("--memory-swap={}m", self.memory_mib),
+            "--no-healthcheck".into(),
+            "--log-driver=none".into(),
+            "--tmpfs".into(),
+            self.work(),
+            "--tmpfs".into(),
+            TEMP.into(),
+            "--workdir".into(),
+            ROOT.into(),
+            "--entrypoint=/bin/sleep".into(),
+        ]
+    }
+}
+
 pub(super) struct Docker<'a> {
     pub backend: Backend,
     pub socket: &'a str,
     pub id: Option<&'a str>,
+    pub resources: Resources,
 }
 
 fn valid_id(id: &str) -> bool {
@@ -52,21 +149,27 @@ fn valid_id(id: &str) -> bool {
 }
 
 pub(super) fn verify(info: &Value) -> Result<(), String> {
+    verify_profile(info, &Resources::default())
+}
+
+pub(super) fn verify_profile(info: &Value, resources: &Resources) -> Result<(), String> {
+    resources.validate().map_err(|_| "sandbox_policy_changed")?;
     let h = &info["host"];
+    let work = resources.work();
     if info["user"] != "1000:1000"
         || h["Privileged"] != false
         || h["NetworkMode"] != "none"
         || h["ReadonlyRootfs"] != true
-        || h["PidsLimit"] != 96
-        || h["Memory"] != MEMORY
-        || h["MemorySwap"] != MEMORY
-        || h["NanoCpus"] != 1_000_000_000
+        || h["PidsLimit"] != PIDS
+        || h["Memory"] != resources.memory_bytes()
+        || h["MemorySwap"] != resources.memory_bytes()
+        || h["NanoCpus"] != resources.nano_cpus()
         || h["CapDrop"] != json!(["ALL"]) && h["CapDrop"] != json!(["CAP_ALL"])
         || !h["SecurityOpt"].as_array().is_some_and(|opts| {
             opts.iter()
                 .any(|v| v == "no-new-privileges:true" || v == "no-new-privileges")
         })
-        || h["Tmpfs"][ROOT] != WORK.split_once(':').unwrap().1
+        || h["Tmpfs"][ROOT] != work.split_once(':').unwrap().1
         || h["Tmpfs"]["/tmp"] != TEMP.split_once(':').unwrap().1
         || h["Tmpfs"].as_object().map(|v| v.len()) != Some(2)
         || ["Binds", "Devices", "CapAdd", "VolumesFrom", "Mounts"]
@@ -89,7 +192,7 @@ impl Docker<'_> {
         let info = self.get(name).ok()??;
         if info["host"]["CgroupnsMode"] != "private"
             || info["phase"] != "Ready"
-            || verify(&info).is_err()
+            || verify_profile(&info, &self.resources).is_err()
         {
             return None;
         }
@@ -210,6 +313,7 @@ pub(super) fn require_rootless(socket: &str, expected_daemon: &str) -> Result<()
         backend: Backend::Docker,
         socket,
         id: None,
+        resources: Resources::default(),
     };
     let raw = docker
         .invoke(&["info", "--format", "{{json .}}"], 10)
@@ -307,7 +411,8 @@ impl Engine for Docker<'_> {
         } else if self.backend == Backend::Gvisor {
             args.push("--runtime=runsc");
         }
-        args.extend_from_slice(PROFILE);
+        let flags = self.resources.flags();
+        args.extend(flags.iter().map(String::as_str));
         let lifetime = ttl.to_string();
         args.extend([id.as_str(), lifetime.as_str()]);
         let created = self.invoke(&args, 60).map_err(|_| "provisioning_failed")?;
@@ -483,5 +588,89 @@ mod tests {
             *info.pointer_mut(path).unwrap() = value;
             assert!(verify(&info).is_err(), "{path}");
         }
+    }
+
+    fn inspect(resources: &Resources) -> Value {
+        json!({
+            "user": "1000:1000", "mounts": [],
+            "host": {
+                "Privileged": false, "NetworkMode":"none", "ReadonlyRootfs":true,
+                "PidsLimit": PIDS,
+                "Memory": resources.memory_bytes(),
+                "MemorySwap": resources.memory_bytes(),
+                "NanoCpus": resources.nano_cpus(),
+                "CapDrop":["ALL"], "SecurityOpt":["no-new-privileges:true"],
+                "Tmpfs":{
+                    "/workspace": resources.work().split_once(':').unwrap().1,
+                    "/tmp": TEMP.split_once(':').unwrap().1
+                }
+            }
+        })
+    }
+
+    #[test]
+    fn uos_v05_default_profile_matches_original_flags_and_limits() {
+        let resources = Resources::default();
+        assert_eq!(
+            resources.flags(),
+            PROFILE
+                .iter()
+                .map(|flag| (*flag).to_string())
+                .collect::<Vec<_>>()
+        );
+        assert!(verify(&inspect(&resources)).is_ok());
+        assert!(verify_profile(&inspect(&resources), &resources).is_ok());
+        assert_eq!(MEMORY, 512 * 1024 * 1024);
+    }
+
+    #[test]
+    fn uos_v05_larger_lower_and_mismatched_profiles_fail_closed() {
+        let larger = Resources {
+            cpus: 2,
+            memory_mib: 1024,
+            workspace_mib: 256,
+        };
+        let lower = Resources {
+            cpus: 1,
+            memory_mib: 256,
+            workspace_mib: 64,
+        };
+        assert!(larger.validate().is_ok());
+        assert!(lower.validate().is_ok());
+        assert_ne!(larger.flags(), Resources::default().flags());
+        assert!(verify_profile(&inspect(&larger), &larger).is_ok());
+        assert!(verify_profile(&inspect(&lower), &lower).is_ok());
+        assert!(verify_profile(&inspect(&Resources::default()), &larger).is_err());
+
+        let mut cpu = inspect(&larger);
+        cpu["host"]["NanoCpus"] = json!(1_000_000_000);
+        assert!(verify_profile(&cpu, &larger).is_err());
+        let mut memory = inspect(&larger);
+        memory["host"]["Memory"] = json!(MEMORY);
+        assert!(verify_profile(&memory, &larger).is_err());
+        let mut swap = inspect(&larger);
+        swap["host"]["MemorySwap"] = json!(MEMORY);
+        assert!(verify_profile(&swap, &larger).is_err());
+        let mut pids = inspect(&larger);
+        pids["host"]["PidsLimit"] = json!(0);
+        assert!(verify_profile(&pids, &larger).is_err());
+        let mut tmpfs = inspect(&larger);
+        tmpfs["host"]["Tmpfs"]["/workspace"] =
+            json!("rw,exec,nosuid,nodev,size=128m,uid=1000,gid=1000,mode=0700");
+        assert!(verify_profile(&tmpfs, &larger).is_err());
+        let mut mounts = inspect(&larger);
+        mounts["mounts"] = json!([{"Type":"bind"}]);
+        assert!(verify_profile(&mounts, &larger).is_err());
+
+        assert!(Resources {
+            cpus: 8,
+            memory_mib: 1024,
+            workspace_mib: 256,
+        }
+        .validate()
+        .is_err());
+        assert!(
+            serde_json::from_str::<Resources>(r#"{"cpus":2,"flags":["--privileged"]}"#).is_err()
+        );
     }
 }

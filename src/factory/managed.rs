@@ -34,6 +34,56 @@ sys.exit(0 if results.wasSuccessful() else 1)
 "#;
 
 const MAX_SOURCE: u64 = 24 * 1024 * 1024;
+#[cfg(test)]
+const VERIFIER_ENTRY_CHECK: &str = "import pathlib,sys; p=pathlib.Path(sys.argv[1]); sys.exit(0 if p.is_file() and not p.is_symlink() else 1)";
+
+#[cfg(test)]
+pub(super) fn verifier_entry(entry: &str) -> Result<&str, String> {
+    if entry.is_empty()
+        || entry.starts_with('/')
+        || entry.starts_with('-')
+        || entry.contains('\\')
+        || !entry.ends_with(".py")
+        || entry
+            .split('/')
+            .any(|part| part.is_empty() || part == "." || part == ".." || part.starts_with('-'))
+    {
+        return Err("invalid_verification".into());
+    }
+    Ok(entry)
+}
+
+#[cfg(test)]
+pub(super) fn verifier_argv(entry: &str, backend: Backend) -> Result<[&str; 4], String> {
+    if !matches!(backend, Backend::Docker | Backend::Kata | Backend::Gvisor) {
+        return Err("invalid_verification".into());
+    }
+    let entry = verifier_entry(entry)?;
+    Ok(["python3", "-E", "-s", entry])
+}
+
+#[cfg(test)]
+pub(super) fn run_verifier_cli(
+    engine: &dyn Engine,
+    sandbox: &str,
+    cwd: &str,
+    backend: Backend,
+    entry: &str,
+    input: &str,
+) -> Result<String, String> {
+    let argv = verifier_argv(entry, backend)?;
+    engine
+        .exec(
+            sandbox,
+            cwd,
+            &["python3", "-I", "-S", "-c", VERIFIER_ENTRY_CHECK, entry],
+            None,
+        )
+        .map_err(|_| "invalid_verification")?;
+    engine
+        .exec(sandbox, cwd, &argv, Some(input))
+        .map_err(|_| "invalid_verification".into())
+}
 
 #[derive(Serialize, Deserialize, Clone, PartialEq)]
 #[serde(rename_all = "lowercase")]
@@ -79,12 +129,21 @@ impl Backend {
         *self == Self::Openshell
     }
     fn client<'a>(self, gateway: &'a str, id: Option<&'a str>) -> Box<dyn Engine + 'a> {
+        self.client_with(gateway, id, super::docker::Resources::default())
+    }
+    fn client_with<'a>(
+        self,
+        gateway: &'a str,
+        id: Option<&'a str>,
+        resources: super::docker::Resources,
+    ) -> Box<dyn Engine + 'a> {
         match self {
             Self::Openshell => Box::new(Gateway(gateway)),
             Self::Docker | Self::Kata | Self::Gvisor => Box::new(super::docker::Docker {
                 backend: self,
                 socket: gateway,
                 id,
+                resources,
             }),
         }
     }
@@ -227,6 +286,8 @@ struct Config {
     daemon_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     queue_wait_s: Option<u64>,
+    #[serde(default, skip_serializing_if = "super::docker::Resources::is_default")]
+    resources: super::docker::Resources,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -242,6 +303,8 @@ struct Environment {
     phase: Phase,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     session: Option<session::Lease>,
+    #[serde(default, skip_serializing_if = "super::docker::Resources::is_default")]
+    resources: super::docker::Resources,
 }
 
 #[derive(Serialize, Deserialize, Copy, Clone, PartialEq)]
@@ -366,6 +429,8 @@ fn parse_config(file: fs::File, current: bool) -> Result<Config, String> {
         || cfg
             .queue_wait_s
             .is_some_and(|value| !(60..=3600).contains(&value))
+        || cfg.resources.validate().is_err()
+        || (cfg.backend == Backend::Openshell && !cfg.resources.is_default())
         || cfg.wheels.len() > 12
         || cfg.wheels.iter().any(|(pin, hash)| {
             pin.len() > 168
@@ -381,6 +446,14 @@ fn parse_config(file: fs::File, current: bool) -> Result<Config, String> {
     Ok(cfg)
 }
 
+fn cfg_flags(resources: &super::docker::Resources) -> String {
+    if resources.is_default() {
+        super::docker::PROFILE.join(" ")
+    } else {
+        resources.flags().join(" ")
+    }
+}
+
 impl Config {
     fn fingerprint(&self) -> Result<String, String> {
         let mut hash = Sha256::new();
@@ -388,7 +461,7 @@ impl Config {
         match self.backend {
             Backend::Openshell => hash.update(POLICY.as_bytes()),
             Backend::Docker | Backend::Kata | Backend::Gvisor => {
-                hash.update(super::docker::PROFILE.join(" ").as_bytes())
+                hash.update(cfg_flags(&self.resources).as_bytes())
             }
         }
         Ok(hex::encode(hash.finalize()))
@@ -638,7 +711,8 @@ fn read(path: &Path) -> Result<Environment, String> {
 }
 impl Environment {
     fn client(&self) -> Box<dyn Engine + '_> {
-        self.backend.client(&self.gateway, self.id.as_deref())
+        self.backend
+            .client_with(&self.gateway, self.id.as_deref(), self.resources.clone())
     }
     fn save(&self, path: &Path) -> Result<(), String> {
         crate::state::write_private(path, &serde_json::to_string(self).map_err(error)?)
@@ -658,7 +732,11 @@ impl Environment {
             if self.backend == Backend::Gvisor && info["host"]["Runtime"] != "runsc" {
                 return Err("gvisor_runtime_required".into());
             }
-            return super::docker::verify(info);
+            return if self.resources.is_default() {
+                super::docker::verify(info)
+            } else {
+                super::docker::verify_profile(info, &self.resources)
+            };
         }
         let policy = &info["policy"];
         let files = &policy["filesystem_policy"];
@@ -779,6 +857,146 @@ pub(super) fn run(
     Ok(result)
 }
 
+#[cfg(test)]
+pub(super) fn dependency_digest(wheels: &std::collections::BTreeMap<String, String>) -> String {
+    let mut encoded = String::new();
+    for (pin, hash) in wheels {
+        encoded.push_str(pin);
+        encoded.push('=');
+        encoded.push_str(hash);
+        encoded.push('\n');
+    }
+    hex::encode(Sha256::digest(encoded.as_bytes()))
+}
+
+#[cfg(test)]
+fn approved_pin(pin: &str) -> bool {
+    pin.split_once("==").is_some_and(|(name, version)| {
+        !name.is_empty()
+            && !version.is_empty()
+            && !pin.contains("://")
+            && !pin.contains('/')
+            && name
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+    })
+}
+
+#[cfg(test)]
+pub(super) fn approve_dependencies(
+    home: &Home,
+    required: &[String],
+    expected_digest: &str,
+) -> Result<String, String> {
+    let wheels = config(home)?.wheels;
+    if wheels.keys().any(|pin| !approved_pin(pin)) {
+        return Err("verification_unavailable".into());
+    }
+    let digest = dependency_digest(&wheels);
+    if digest != expected_digest {
+        return Err("verification_unavailable".into());
+    }
+    for pin in required {
+        if pin.contains("://")
+            || pin.contains("git+")
+            || !approved_pin(pin)
+            || !wheels.contains_key(pin)
+        {
+            return Err("verification_unavailable".into());
+        }
+        let hash = &wheels[pin];
+        let path =
+            paths::confined_join(&home.root, Path::new(&format!("factory/wheels/{hash}.whl")))
+                .map_err(|_| "verification_unavailable")?;
+        if !path.is_file() {
+            return Err("verification_unavailable".into());
+        }
+        let bytes = fs::read(&path).map_err(|_| "verification_unavailable")?;
+        if hex::encode(Sha256::digest(&bytes)) != *hash {
+            return Err("verification_unavailable".into());
+        }
+    }
+    Ok(digest)
+}
+
+#[cfg(test)]
+#[derive(Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub(super) struct SuiteReport {
+    suite: String,
+    tests: Vec<SuiteCase>,
+    completed: usize,
+    discovered: usize,
+    stopped: bool,
+    status: i32,
+}
+
+#[cfg(test)]
+#[derive(Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub(super) struct SuiteCase {
+    id: String,
+    result: String,
+}
+
+#[cfg(test)]
+pub(super) fn parse_suite_report(output: &str, exit_status: i32) -> Result<SuiteReport, String> {
+    if output.len() > 32_768 || output.contains("[truncated]") {
+        return Err("invalid_verification".into());
+    }
+    let line = output
+        .lines()
+        .rev()
+        .find(|line| !line.is_empty())
+        .ok_or("invalid_verification")?;
+    if !line.starts_with('{') || line.len() > 32_768 {
+        return Err("invalid_verification".into());
+    }
+    let report: SuiteReport = serde_json::from_str(line).map_err(|_| "invalid_verification")?;
+    let mut previous = "";
+    let mut failed = false;
+    for case in &report.tests {
+        if case.id.is_empty()
+            || case.id.len() > 300
+            || case.id.as_str() <= previous
+            || case.id.chars().any(|c| c.is_control())
+            || !matches!(case.result.as_str(), "pass" | "fail" | "error" | "skip")
+        {
+            return Err("invalid_verification".into());
+        }
+        failed |= matches!(case.result.as_str(), "fail" | "error");
+        previous = case.id.as_str();
+    }
+    if report.suite != "unittest"
+        || report.tests.is_empty()
+        || report.completed != report.tests.len()
+        || report.discovered != report.completed
+        || report.stopped
+        || !matches!(report.status, 0 | 1)
+        || report.status != exit_status
+        || failed != (exit_status != 0)
+    {
+        return Err("invalid_verification".into());
+    }
+    Ok(report)
+}
+
+#[cfg(test)]
+pub(super) fn collect_suite_report(
+    engine: &dyn Engine,
+    sandbox: &str,
+    cwd: &str,
+    exit_status: i32,
+) -> Result<SuiteReport, String> {
+    let command = workspace::verification_suite_command();
+    let output = match engine.exec(sandbox, cwd, &command, None) {
+        Ok(output) if exit_status == 0 => output,
+        Err(output) if exit_status != 0 => output,
+        _ => return Err("invalid_verification".into()),
+    };
+    parse_suite_report(&output, exit_status)
+}
+
 pub(super) fn dependency_pins(home: &Home) -> Result<Vec<String>, String> {
     let cfg = config(home)?;
     Ok(cfg
@@ -827,7 +1045,9 @@ fn create(
     {
         return Err("sandbox_limit_reached".into());
     }
-    let gateway = cfg.backend.client(&cfg.gateway, None);
+    let gateway = cfg
+        .backend
+        .client_with(&cfg.gateway, None, cfg.resources.clone());
     gateway.check()?;
     if cfg.require_rootless {
         super::docker::require_rootless(&cfg.gateway, cfg.daemon_id.as_deref().unwrap_or(""))?;
@@ -843,6 +1063,7 @@ fn create(
         source_sha256: None,
         phase: Phase::Provisioning,
         session,
+        resources: cfg.resources.clone(),
     };
     // Keep the generated name through an interrupted create so a failed
     // provision can be reconciled without accepting a caller's gateway ID.
@@ -919,6 +1140,7 @@ pub(super) fn resources(dir: &Path, name: &str) -> Option<Value> {
         backend: env.backend,
         socket: &env.gateway,
         id: env.id.as_deref(),
+        resources: env.resources.clone(),
     }
     .resources(&env.sandbox)
 }
@@ -975,6 +1197,7 @@ pub(super) fn execute(
                         backend: cfg.backend,
                         socket: &cfg.gateway,
                         id: None,
+                        resources: cfg.resources.clone(),
                     }
                     .image_id(&cfg.image)
                     .map(|_| ()),
@@ -1021,7 +1244,9 @@ pub(super) fn execute(
         return Ok(result);
     }
     env.verify(&cfg)?;
-    let gw = env.backend.client(&env.gateway, env.id.as_deref());
+    let gw = env
+        .backend
+        .client_with(&env.gateway, env.id.as_deref(), env.resources.clone());
     let outcome = match action {
         "factory.build" if env.phase == Phase::Empty => {
             let project: Project =
@@ -1285,6 +1510,7 @@ mod tests {
             require_rootless: false,
             daemon_id: None,
             queue_wait_s: None,
+            resources: crate::factory::docker::Resources::default(),
         };
         assert!(cfg.approves("local:example"));
         assert!(!cfg.approves("https://github.com/owner/project"));
@@ -1338,6 +1564,7 @@ mod tests {
             source_sha256: None,
             phase: Phase::Empty,
             session: None,
+            resources: crate::factory::docker::Resources::default(),
         };
         assert!(env.sandbox.len() <= 19);
         let info = json!({"id":"only-this","phase":"Ready","policy":{"version":1,
@@ -1358,5 +1585,374 @@ mod tests {
         let mut network = info;
         network["policy"]["network_policies"] = json!({"new-rule":{}});
         assert!(env.check(&network).is_err());
+    }
+
+    #[test]
+    fn uos_v05_default_runtime_keeps_serialization_and_fingerprint() {
+        let root = tempfile::tempdir().unwrap();
+        let home = Home::new(root.path());
+        let dir = root.path().join("factory");
+        fs::create_dir(&dir).unwrap();
+        let runtime = dir.join("runtime.json");
+        fs::write(
+            &runtime,
+            r#"{"backend":"docker","image":"builder","inline_python":true}"#,
+        )
+        .unwrap();
+        let plain = config(&home).unwrap();
+        assert!(plain.resources.is_default());
+        let encoded = serde_json::to_value(&plain).unwrap();
+        assert!(encoded.get("resources").is_none());
+        let plain_fp = plain.fingerprint().unwrap();
+        fs::write(
+            &runtime,
+            r#"{"backend":"docker","image":"builder","inline_python":true,"resources":{"cpus":1,"memory_mib":512,"workspace_mib":128}}"#,
+        )
+        .unwrap();
+        assert_eq!(config(&home).unwrap().fingerprint().unwrap(), plain_fp);
+    }
+
+    #[test]
+    fn uos_v05_approved_profile_changes_identity_and_rejects_raw_flags() {
+        let root = tempfile::tempdir().unwrap();
+        let home = Home::new(root.path());
+        let dir = root.path().join("factory");
+        fs::create_dir(&dir).unwrap();
+        let runtime = dir.join("runtime.json");
+        fs::write(
+            &runtime,
+            r#"{"backend":"docker","image":"builder","inline_python":true}"#,
+        )
+        .unwrap();
+        let plain_fp = config(&home).unwrap().fingerprint().unwrap();
+        fs::write(
+            &runtime,
+            r#"{"backend":"docker","image":"builder","inline_python":true,"resources":{"cpus":2,"memory_mib":1024,"workspace_mib":256}}"#,
+        )
+        .unwrap();
+        let larger = config(&home).unwrap();
+        assert_eq!(larger.resources.cpus, 2);
+        assert_ne!(larger.fingerprint().unwrap(), plain_fp);
+        fs::write(
+            &runtime,
+            r#"{"backend":"docker","image":"builder","inline_python":true,"resources":{"cpus":1,"memory_mib":256,"workspace_mib":64}}"#,
+        )
+        .unwrap();
+        assert_eq!(config(&home).unwrap().resources.memory_mib, 256);
+        for invalid in [
+            r#"{"backend":"docker","image":"builder","inline_python":true,"resources":{"cpus":2,"flags":["--privileged"]}}"#,
+            r#"{"backend":"docker","image":"builder","inline_python":true,"resources":"--cpus=8"}"#,
+            r#"{"backend":"openshell","gateway":"local","image":"builder","inline_python":true,"resources":{"cpus":2,"memory_mib":1024,"workspace_mib":256}}"#,
+            r#"{"backend":"docker","image":"builder","inline_python":true,"resources":{"cpus":8,"memory_mib":1024,"workspace_mib":256}}"#,
+        ] {
+            fs::write(&runtime, invalid).unwrap();
+            assert!(config(&home).is_err(), "{invalid}");
+        }
+    }
+
+    struct FakeEngine {
+        files: std::cell::RefCell<Vec<String>>,
+        calls: std::cell::RefCell<Vec<(Vec<String>, Option<String>)>>,
+        stdout: String,
+    }
+
+    impl Engine for FakeEngine {
+        fn check(&self) -> Result<(), String> {
+            Ok(())
+        }
+        fn create(&self, _name: &str, _image: &str, _ttl: u64) -> Result<Value, String> {
+            Err("unused".into())
+        }
+        fn get(&self, _name: &str) -> Result<Option<Value>, String> {
+            Ok(None)
+        }
+        fn remove(&self, _name: &str) -> Result<bool, String> {
+            Ok(true)
+        }
+        fn upload(&self, _name: &str, source: &Path, destination: &str) -> Result<(), String> {
+            self.files
+                .borrow_mut()
+                .push(format!("{}:{}", destination, source.display()));
+            Ok(())
+        }
+        fn exec(
+            &self,
+            _name: &str,
+            _cwd: &str,
+            argv: &[&str],
+            task: Option<&str>,
+        ) -> Result<String, String> {
+            self.calls.borrow_mut().push((
+                argv.iter().map(|part| (*part).to_string()).collect(),
+                task.map(str::to_owned),
+            ));
+            if argv.contains(&"src/missing.py") {
+                return Err("missing".into());
+            }
+            if argv.first() == Some(&"python3") && argv.get(3) == Some(&"src/total.py") {
+                return Ok(self.stdout.clone());
+            }
+            Ok(String::new())
+        }
+    }
+
+    #[test]
+    fn uos_v06_approved_cli_runs_without_worker_and_hides_answers() {
+        assert_eq!(
+            verifier_argv("src/total.py", Backend::Docker).unwrap(),
+            ["python3", "-E", "-s", "src/total.py"]
+        );
+        let engine = FakeEngine {
+            files: Default::default(),
+            calls: Default::default(),
+            stdout: "42\n".into(),
+        };
+        let output = run_verifier_cli(
+            &engine,
+            "box",
+            "/workspace",
+            Backend::Docker,
+            "src/total.py",
+            "2 3",
+        )
+        .unwrap();
+        assert_eq!(output.trim_end_matches(['\r', '\n']), "42");
+        for (argv, stdin) in engine.calls.borrow().iter() {
+            assert!(!argv.iter().any(|part| part.contains("42")));
+            assert_ne!(stdin.as_deref(), Some("42"));
+            assert!(!argv.iter().any(|part| part == "worker.py"));
+        }
+        assert!(engine.files.borrow().is_empty());
+    }
+
+    #[test]
+    fn uos_v06_rejects_unsafe_entry_missing_file_and_surprise_backend() {
+        for entry in [
+            "-c",
+            "python3 -c pass",
+            "../total.py",
+            "src/total.py;id",
+            "/tmp/total.py",
+        ] {
+            assert!(verifier_argv(entry, Backend::Docker).is_err(), "{entry}");
+        }
+        assert!(verifier_argv("src/total.py", Backend::Openshell).is_err());
+        let engine = FakeEngine {
+            files: Default::default(),
+            calls: Default::default(),
+            stdout: "42\n".into(),
+        };
+        assert!(run_verifier_cli(
+            &engine,
+            "box",
+            "/workspace",
+            Backend::Docker,
+            "src/missing.py",
+            "2 3",
+        )
+        .is_err());
+        assert!(engine
+            .calls
+            .borrow()
+            .iter()
+            .all(|(argv, _)| argv.get(3) != Some(&"src/total.py".to_string())));
+    }
+
+    fn wheel_home(bytes: &[u8], pin: &str) -> (tempfile::TempDir, Home, String) {
+        let root = tempfile::tempdir().unwrap();
+        let home = Home::new(root.path());
+        let dir = root.path().join("factory");
+        fs::create_dir_all(dir.join("wheels")).unwrap();
+        let hash = hex::encode(Sha256::digest(bytes));
+        fs::write(dir.join(format!("wheels/{hash}.whl")), bytes).unwrap();
+        fs::write(
+            dir.join("runtime.json"),
+            format!(
+                r#"{{"backend":"docker","image":"builder","inline_python":true,"wheels":{{"{pin}":"{hash}"}}}}"#
+            ),
+        )
+        .unwrap();
+        let digest = dependency_digest(&config(&home).unwrap().wheels);
+        (root, home, digest)
+    }
+
+    #[test]
+    fn uos_v07_approved_wheel_and_zero_dependencies_bind_the_same_digest() {
+        let (_root, home, digest) = wheel_home(b"approved-wheel", "demo==1.0");
+        assert_eq!(
+            approve_dependencies(&home, &["demo==1.0".into()], &digest).unwrap(),
+            digest
+        );
+        let empty = tempfile::tempdir().unwrap();
+        let empty_home = Home::new(empty.path());
+        fs::create_dir(empty.path().join("factory")).unwrap();
+        fs::write(
+            empty.path().join("factory/runtime.json"),
+            r#"{"backend":"docker","image":"builder","inline_python":true}"#,
+        )
+        .unwrap();
+        let empty_digest = dependency_digest(&config(&empty_home).unwrap().wheels);
+        assert_eq!(
+            approve_dependencies(&empty_home, &[], &empty_digest).unwrap(),
+            empty_digest
+        );
+        assert_eq!(
+            approve_dependencies(&home, &["demo==1.0".into()], &digest).unwrap(),
+            approve_dependencies(&home, &["demo==1.0".into()], &digest).unwrap()
+        );
+    }
+
+    #[test]
+    fn uos_v07_refuses_mismatch_missing_unexpected_remote_and_source_builds() {
+        let (root, home, digest) = wheel_home(b"approved-wheel", "demo==1.0");
+        let before = fs::read_dir(root.path().join("factory/wheels"))
+            .unwrap()
+            .count();
+        for required in [
+            vec!["other==1.0".into()],
+            vec!["https://example.invalid/demo.whl".into()],
+            vec!["demo==1.0".into(), "extra==2.0".into()],
+            vec!["git+https://example.invalid/demo.git".into()],
+        ] {
+            let err = approve_dependencies(&home, &required, &digest).unwrap_err();
+            assert_eq!(err, "verification_unavailable");
+            assert!(!err.contains("approved-wheel"));
+        }
+        fs::write(
+            root.path().join("factory/wheels").join(format!(
+                "{}.whl",
+                hex::encode(Sha256::digest(b"approved-wheel"))
+            )),
+            b"changed-wheel",
+        )
+        .unwrap();
+        assert!(approve_dependencies(&home, &["demo==1.0".into()], &digest).is_err());
+        fs::remove_file(root.path().join("factory/wheels").join(format!(
+            "{}.whl",
+            hex::encode(Sha256::digest(b"approved-wheel"))
+        )))
+        .unwrap();
+        assert!(approve_dependencies(&home, &["demo==1.0".into()], &digest).is_err());
+        assert_eq!(
+            fs::read_dir(root.path().join("factory/wheels"))
+                .unwrap()
+                .count(),
+            before - 1
+        );
+        assert!(!root.path().join("factory/jobs").exists());
+    }
+
+    struct SuiteEngine {
+        stdout: Result<String, String>,
+        calls: std::cell::RefCell<Vec<(Vec<String>, Option<String>)>>,
+    }
+
+    impl Engine for SuiteEngine {
+        fn check(&self) -> Result<(), String> {
+            Ok(())
+        }
+        fn create(&self, _name: &str, _image: &str, _ttl: u64) -> Result<Value, String> {
+            Err("unused".into())
+        }
+        fn get(&self, _name: &str) -> Result<Option<Value>, String> {
+            Ok(None)
+        }
+        fn remove(&self, _name: &str) -> Result<bool, String> {
+            Ok(true)
+        }
+        fn upload(&self, _name: &str, _source: &Path, _destination: &str) -> Result<(), String> {
+            Ok(())
+        }
+        fn exec(
+            &self,
+            _name: &str,
+            _cwd: &str,
+            argv: &[&str],
+            task: Option<&str>,
+        ) -> Result<String, String> {
+            self.calls.borrow_mut().push((
+                argv.iter().map(|part| (*part).to_string()).collect(),
+                task.map(str::to_owned),
+            ));
+            self.stdout.clone()
+        }
+    }
+
+    #[test]
+    fn uos_v08_complete_suite_failure_and_skip_are_parsed() {
+        let complete = r#"{"completed":2,"discovered":2,"status":0,"stopped":false,"suite":"unittest","tests":[{"id":"mod.Case.test_a","result":"pass"},{"id":"mod.Case.test_b","result":"pass"}]}"#;
+        let report = parse_suite_report(complete, 0).unwrap();
+        assert_eq!(report.completed, 2);
+        let failed = "noise\n{\"completed\":1,\"discovered\":1,\"status\":1,\"stopped\":false,\"suite\":\"unittest\",\"tests\":[{\"id\":\"mod.Case.test_a\",\"result\":\"fail\"}]}";
+        assert_eq!(
+            parse_suite_report(failed, 1).unwrap().tests[0].result,
+            "fail"
+        );
+        let skipped = r#"{"completed":1,"discovered":1,"status":0,"stopped":false,"suite":"unittest","tests":[{"id":"mod.Case.test_a","result":"skip"}]}"#;
+        assert_eq!(
+            parse_suite_report(skipped, 0).unwrap().tests[0].result,
+            "skip"
+        );
+        let command = workspace::verification_suite_command();
+        assert_eq!(&command[..4], ["python3", "-E", "-s", "-c"]);
+        assert!(command[4].contains("test.id()"));
+        assert!(!command[4].contains("input"));
+        assert!(!command[4].contains("oracle"));
+        let engine = SuiteEngine {
+            stdout: Ok(complete.into()),
+            calls: Default::default(),
+        };
+        assert_eq!(
+            collect_suite_report(&engine, "box", "/workspace", 0)
+                .unwrap()
+                .completed,
+            2
+        );
+        for (argv, stdin) in engine.calls.borrow().iter() {
+            assert_eq!(stdin.as_deref(), None);
+            assert!(!argv.iter().any(|part| part.contains("expect")));
+            assert!(!argv.iter().any(|part| part == "worker.py"));
+        }
+    }
+
+    #[test]
+    fn uos_v08_rejects_duplicates_truncation_zero_discovery_and_success_text() {
+        for (output, status) in [
+            (
+                r#"{"completed":2,"discovered":2,"status":0,"stopped":false,"suite":"unittest","tests":[{"id":"mod.Case.test_a","result":"pass"},{"id":"mod.Case.test_a","result":"pass"}]}"#,
+                0,
+            ),
+            (
+                r#"{"completed":1,"discovered":1,"status":0,"stopped":false,"suite":"unittest","tests":[{"id":"mod.Case.test_a""#,
+                0,
+            ),
+            (
+                r#"{"completed":0,"discovered":0,"status":0,"stopped":false,"suite":"unittest","tests":[]}"#,
+                0,
+            ),
+            ("OK", 0),
+            (
+                r#"{"completed":1,"discovered":1,"status":0,"stopped":false,"suite":"unittest","tests":[{"id":"mod.Case.test_a","result":"pass"}]}"#,
+                1,
+            ),
+            (
+                r#"{"completed":1,"discovered":2,"status":2,"stopped":true,"suite":"unittest","tests":[{"id":"mod.Case.test_a","result":"pass"}]}"#,
+                0,
+            ),
+        ] {
+            assert_eq!(
+                parse_suite_report(output, status).unwrap_err(),
+                "invalid_verification"
+            );
+        }
+        let engine = SuiteEngine {
+            stdout: Ok("OK".into()),
+            calls: Default::default(),
+        };
+        assert_eq!(
+            collect_suite_report(&engine, "box", "/workspace", 0).unwrap_err(),
+            "invalid_verification"
+        );
+        assert_eq!(engine.calls.borrow().len(), 1);
     }
 }
