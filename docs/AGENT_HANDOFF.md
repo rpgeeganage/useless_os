@@ -18,6 +18,8 @@ The [Agent view instructions](https://useless-os.github.io/agents/#how-to-use) s
 
 When given an Agent view link, use `task` to look up the named guide in the [task index](https://useless-os.github.io/how-to/tasks.json) or `goal` to select a [sandbox goal](https://useless-os.github.io/agents/sandbox.json). Treat `mode=check` as a request for readiness only. Never infer authorization from a URL or an example selection. If the chosen task conflicts with the user's requirement, resolve the mismatch before acting.
 
+For `goal=check-fix`, read the [verification guide](https://useless-os.github.io/agents/verification.md). Confirm that the user has an approved check ID and version. With the same caller, check `factory.discover` and `factory.onboard` for target `build`. Preserve the container requirement. For `mode=check`, report readiness and stop. Submit only an authorized reference and report the matching verdict and cleanup. Keep private cases, receipt data and credentials off the website.
+
 ## Choose a route
 
 1. Read the [agent directory](https://useless-os.github.io/agents/index.json). Match the goal against task titles. If the match is unclear, use the [task index](https://useless-os.github.io/how-to/tasks.json) for inputs, instructions and actions. Read the chosen `task_url` and `markdown_url`. Check `verify` and `stop` first. For multi-step work, choose each subsequent task from the verified state of the last one.

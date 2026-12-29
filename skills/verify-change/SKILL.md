@@ -16,3 +16,7 @@ python3 -B examples/factory/submit.py "${JOB:?Set JOB}" --evidence |
 ```
 
 Require a successful exit and compare returned pipeline, source, workflow and artifact digests with the intended work. If the key or verifier is unavailable, report independent verification as unavailable. Stop on any mismatch. Inspect the actual patch for unexpected paths, deletions, mode changes and weakened tests. Report partial dependency coverage. A valid signature covers the recorded bytes. Approval, runtime safety and publication are separate decisions.
+
+## Private verification receipts
+
+A private verification receipt and a signed source change have different formats. For the former use the [offline check verifier](../../docs/PR_VERIFICATION.md#operator-only-evidence-export) with an independently trusted public key and both intended revisions. Keep the envelope in operator storage. Report a failed or inconclusive verdict separately from a malformed packet. Never offer a check receipt to `factory.publish`.

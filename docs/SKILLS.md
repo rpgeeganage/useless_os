@@ -28,13 +28,13 @@ The catalog below links to the signed skill sources. The running device reads it
 | Skill file | What the guidance covers |
 | --- | --- |
 | [`repair-project`](../trusted/skills/repair-project/SKILL.md) | Use a device pipeline for a verified change or incident diagnosis |
-| [`operate-program`](../trusted/skills/operate-program/SKILL.md) | Coordinate an objective, check delivery and operate maintenance |
-| [`build-worker`](../trusted/skills/build-worker/SKILL.md) | Build and test an approved project |
+| [`operate-program`](../trusted/skills/operate-program/SKILL.md) | Coordinate an objective, check rollout evidence and inspect recovery |
+| [`build-worker`](../trusted/skills/build-worker/SKILL.md) | Build an approved project or run a private check by reference |
 | [`run-sandbox`](../trusted/skills/run-sandbox/SKILL.md) | Run supplied Python in a fresh sandbox |
 | [`solve-python`](../trusted/skills/solve-python/SKILL.md) | Generate a worker from a goal with tests and expected output |
 | [`inspect-patch`](../trusted/skills/inspect-patch/SKILL.md) | Review verified edits, dependency inventory and evidence limits |
-| [`diagnose-factory`](../trusted/skills/diagnose-factory/SKILL.md) | Explain job stages, blocked work and telemetry delays |
-| [`check-factory-job`](../trusted/skills/check-factory-job/SKILL.md) | Resume, verify, cancel or recover a job |
+| [`diagnose-factory`](../trusted/skills/diagnose-factory/SKILL.md) | Explain job stages, opt-in feedback and telemetry delays |
+| [`check-factory-job`](../trusted/skills/check-factory-job/SKILL.md) | Reconnect, check a private verdict, cancel or recover a job |
 
 ### Start a conversation
 

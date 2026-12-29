@@ -26,3 +26,7 @@ For inline jobs read `language`. With `test_only=true` expect tests without inst
 Compare similar workloads in `factory.jobs` under `analytics.runtimes` for up to 32 recent jobs. Include sample count, mean and p95 per timed job for execution milliseconds and per measured disposable sandbox for CPU microseconds and peak memory bytes. Missing counters are unknown. With `factory.metrics` report `objectives_accepted` over `objectives_finished`. Omit unavailable unit costs.
 
 For service targets check `factory.onboard` with `targets`. Read `factory.metrics` under the original identity once per minute. Inspect `releases_paused`, `schedules_blocked` and queue percentiles. Count each minute once. Treat missing or stale data as unknown. Report breaches separately. A paired client can run `python3 -B -m examples.factory.health sample --targets targets.json` for local history and alerts.
+
+## Private check feedback
+
+Only after a failed private verification with feedback enabled, request `factory.status` with the original job name and text `feedback`. Report the returned category only. A refusal ends the request. Exhausted attempts require the operator. Never request operator diagnostics or reveal expected answers, private inputs, timing or counts. A suggested proposal grants no retry or release permission.

@@ -43,6 +43,8 @@ On a paired client, `python3 -B -m examples.factory.onboard first-run` checks th
 
 An agent can [create a project from an approved requirement](https://useless-os.github.io/how-to/application/), [preview dependencies and costs](https://useless-os.github.io/how-to/planning/) and wait for a completion event. Choose [SQLite, PostgreSQL or MySQL](docs/FACTORY_APPLICATIONS.md#choose-storage) for service records. [Move a verified application](https://useless-os.github.io/how-to/transfer/) between prepared devices with fresh checks at the destination.
 
+For a proposed fix, an agent can [check an approved reference](docs/PR_VERIFICATION.md#paired-or-resident-agent) without receiving private cases. The operator prepares the [verifier host](docs/VERIFIER_HOST.md). The [trial worksheet](docs/PR_TRIAL.md) covers measuring missed defects and false alerts.
+
 [Browse the factory how-tos](https://useless-os.github.io/how-to/) or [read them in this checkout](docs/FACTORY_HOWTOS.md). Try the [local model trial](docs/FACTORY_HOWTOS.md#delegate-a-fix-to-a-local-model), verify the [worker and dependency inventory](docs/FACTORY_HOWTOS.md#inspect-the-signed-patch), [recover an interrupted check](docs/FACTORY_HOWTOS.md#recover-an-interrupted-job) or [prepare a GitHub draft](docs/FACTORY_HOWTOS.md#turn-an-issue-into-a-draft).
 
 **Before you start.** The latest release predates the experimental factory. Use a [prepared device built from main](docs/AGENT_SETUP.md#prepare-a-factory-device). An external agent requests pairing and the device owner approves locally. A resident agent uses its existing authorized session.

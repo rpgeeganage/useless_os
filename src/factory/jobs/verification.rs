@@ -1586,6 +1586,7 @@ pub(super) struct ManagedDriver<'a> {
     repo: String,
     base_revision: String,
     head_revision: String,
+    dependency_sha256: String,
     watched: Vec<String>,
     profile: String,
     cancel: bool,
@@ -1610,6 +1611,7 @@ impl<'a> ManagedDriver<'a> {
             repo: spec.base.repo.clone(),
             base_revision: spec.base.revision.clone(),
             head_revision: spec.head.revision.clone(),
+            dependency_sha256: spec.dependency_sha256.clone(),
             watched: spec.watched.clone(),
             profile,
             cancel: false,
@@ -1649,6 +1651,10 @@ impl IsolatedRun for ManagedDriver<'_> {
         if hash != digest {
             return Err("source_changed".into());
         }
+        crate::factory::managed::workspace::Workspace::open(
+            self.home, &self.dir, sandbox, &project,
+        )?
+        .verify_dependencies(&self.dependency_sha256)?;
         self.projects.insert(sandbox.to_string(), project);
         Ok(())
     }
@@ -1817,6 +1823,7 @@ pub(super) fn execute_check(
 ) -> Result<String, String> {
     let expected = job.report["verification_digest"].as_str();
     let (spec, digest) = load(home, request, expected)?;
+    crate::factory::managed::verify_wheels(home, &spec.dependency_sha256)?;
     job.report["verification_digest"] = json!(digest);
     let image = if spec.isolation == Isolation::Container {
         runtime_image(home)?
@@ -2665,7 +2672,7 @@ mod tests {
             "runner": "python_unittest",
             "entry": "app.py",
             "watched": ["tests/test_app.py"],
-            "dependency_sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "dependency_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
             "suite": "sales-fix",
             "cases": [
                 {"id": "fix-total", "kind": "fix", "input": "2 3", "expect": "42"}
@@ -3530,7 +3537,10 @@ mod tests {
 
     #[test]
     fn uos_v11_signed_receipts_bind_cleanup_and_stay_private() {
-        let spec = parse_spec(&sample_spec()).unwrap();
+        let mut spec = parse_spec(&sample_spec()).unwrap();
+        // Use markers that cannot occur inside a revision or dependency digest.
+        spec.cases[0].input = "private-input-2-3".into();
+        spec.cases[0].expect = "private-answer-42".into();
         let (_root, home) = receipt_home();
         let pass = sample_receipt(&spec, "pass", "clear");
         let (payload, signature, public_key) = persist_receipt(&home, &pass).unwrap();
@@ -3538,8 +3548,9 @@ mod tests {
             verify_receipt(&home, &payload, &signature, &public_key, &pass).unwrap(),
             SuiteDecision::Pass
         );
-        assert!(!payload.contains("2 3"));
-        assert!(!payload.contains("42"));
+        assert!(!payload.contains(&spec.cases[0].input));
+        assert!(!payload.contains(&spec.cases[0].expect));
+        assert!(!payload.contains("\"cases\""));
         let fail = sample_receipt(&spec, "fail", "clear");
         let (fail_payload, fail_sig, fail_key) = persist_receipt(
             &home,
@@ -4953,9 +4964,9 @@ while True:
             spec["change"] = json!(7);
             spec["dependency_sha256"] = json!("f".repeat(64));
         });
-        let changed = submit(&home, &bundle, &dir, "dependency", CHECK).unwrap();
-        assert_public_check(&changed, "completed", json!(true));
-        assert_eq!(creates(&engine), 15);
+        let changed = submit(&home, &bundle, &dir, "dependency", CHECK);
+        assert!(!changed.is_ok_and(|report| report["verified"] == true));
+        assert_eq!(creates(&engine), 11);
     }
 
     #[test]

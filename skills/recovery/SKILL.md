@@ -11,3 +11,7 @@ description: Reconnect a Useless OS profile after interruption or restart while 
 4. For a missing profile, changed identity, unsafe permissions or revoked access, stop. Have the operator verify the original private backup or revoke and explicitly authorize a fresh pairing. Never guess which computer is correct.
 
 For state damage use [backup and restore](../../docs/STATE.md#backup-and-restore). Preserve the original disk and trusted inputs for investigation.
+
+## Verifier recovery
+
+For an interrupted private check reconnect by original caller and job name as described in [private verification](../../docs/PR_VERIFICATION.md#paired-or-resident-agent). For operator recovery follow the [restore rehearsal](../../docs/VERIFIER_HOST.md#restore-rehearsal) on a disposable home. Preserve the ledger, signer pin and revoked identities. Never replay an uncertain external operation.

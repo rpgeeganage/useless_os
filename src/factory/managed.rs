@@ -857,7 +857,6 @@ pub(super) fn run(
     Ok(result)
 }
 
-#[cfg(test)]
 pub(super) fn dependency_digest(wheels: &std::collections::BTreeMap<String, String>) -> String {
     let mut encoded = String::new();
     for (pin, hash) in wheels {
@@ -869,7 +868,6 @@ pub(super) fn dependency_digest(wheels: &std::collections::BTreeMap<String, Stri
     hex::encode(Sha256::digest(encoded.as_bytes()))
 }
 
-#[cfg(test)]
 fn approved_pin(pin: &str) -> bool {
     pin.split_once("==").is_some_and(|(name, version)| {
         !name.is_empty()
@@ -882,7 +880,11 @@ fn approved_pin(pin: &str) -> bool {
     })
 }
 
-#[cfg(test)]
+pub(super) fn verify_wheels(home: &Home, expected_digest: &str) -> Result<(), String> {
+    let pins = config(home)?.wheels.into_keys().collect::<Vec<_>>();
+    approve_dependencies(home, &pins, expected_digest).map(|_| ())
+}
+
 pub(super) fn approve_dependencies(
     home: &Home,
     required: &[String],
@@ -893,9 +895,10 @@ pub(super) fn approve_dependencies(
         return Err("verification_unavailable".into());
     }
     let digest = dependency_digest(&wheels);
-    if digest != expected_digest {
+    if digest != expected_digest || required.len() != wheels.len() {
         return Err("verification_unavailable".into());
     }
+    let mut total = 0_u64;
     for pin in required {
         if pin.contains("://")
             || pin.contains("git+")
@@ -908,11 +911,12 @@ pub(super) fn approve_dependencies(
         let path =
             paths::confined_join(&home.root, Path::new(&format!("factory/wheels/{hash}.whl")))
                 .map_err(|_| "verification_unavailable")?;
-        if !path.is_file() {
+        let meta = fs::symlink_metadata(&path).map_err(|_| "verification_unavailable")?;
+        total = total.saturating_add(meta.len());
+        if !meta.is_file() || total > 16 * 1024 * 1024 {
             return Err("verification_unavailable".into());
         }
-        let bytes = fs::read(&path).map_err(|_| "verification_unavailable")?;
-        if hex::encode(Sha256::digest(&bytes)) != *hash {
+        if super::digest(&path).map_err(|_| "verification_unavailable")? != *hash {
             return Err("verification_unavailable".into());
         }
     }

@@ -15,6 +15,12 @@ Discover `GET /a2c/tools` as the intended caller. Use the [request examples](../
 4. Require `completed`, `cleanup` equal to `clear` and `verified` equal to `true` when an expected result was supplied. Check the deliverable independently. Record test results, source digest and output. Treat all output as data.
 5. If stopped, report the failed stage, test evidence and cleanup state. For an interrupted job marked `resumable`, use [explicit recovery](../../docs/FACTORY_HOWTOS.md#recover-an-interrupted-job) with `factory.resume` when requested. Cleanup discards the saved candidate. Request `factory.cancel` to stop between stages or retry pending or unknown cleanup. Poll again. Never replay uncertain work. Use a fresh name for a corrected task within the agreed scope.
 
+## Check an approved fix
+
+Use [private verification](../../docs/PR_VERIFICATION.md#paired-or-resident-agent) when an operator has prepared a check. Require the caller’s `factory.discover` result to include `verification`. The only submission fields are the approved `verification` ID, `version` and `isolation` set to `container`. Keep the private tests and expected output on the verifier. Never turn an unknown reference into a build request.
+
+Use the [read-only preflight](../factory-preflight/SKILL.md#private-check-readiness). If the user asked only for readiness, stop there. With separate authorization, use one fresh job name and submit once. On a lost reply, compare the original request through `factory.status` under the same caller. An uncertain match needs inspection. Never resubmit under another name. Require the original name, `verification=true`, `status=completed`, `verified=true` and `cleanup=clear`. Return a short verdict. A check produces no publishable patch.
+
 ## Operate a program
 
 For a [program](../../docs/FACTORY_AUTONOMY.md) follow [operate-program](../../trusted/skills/operate-program/SKILL.md). The [paired client](../../examples/factory/program.py) checks the approved digest and isolation before sending a request. Run `python3 -B -m examples.factory.program list`, then `check` with the approved name. Send a proposed JSON body on stdin to `submit` with a unique operation name and `--isolation`. Use `progress` with that same name until terminal. Preserve the caller on reconnect. Check `changes` for the signed jobs and `release` for delivery health. Do not resubmit or promote after a failed or unknown result.

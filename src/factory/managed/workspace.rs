@@ -162,7 +162,19 @@ impl<'a> Workspace<'a> {
     }
 
     pub(super) fn survey(&self, mode: &str, builder: Value) -> Result<Value, String> {
+        self.survey_with_config(mode, builder, config(self.home)?)
+    }
+
+    pub(in crate::factory) fn verify_dependencies(&self, expected: &str) -> Result<(), String> {
         let cfg = config(self.home)?;
+        if dependency_digest(&cfg.wheels) != expected {
+            return Err("verification_unavailable".into());
+        }
+        self.survey_with_config("verify", json!("python"), cfg)
+            .map(|_| ())
+    }
+
+    fn survey_with_config(&self, mode: &str, builder: Value, cfg: Config) -> Result<Value, String> {
         self.env.verify(&cfg)?;
         let client = self.env.client();
         let mut total = 0u64;
@@ -218,7 +230,7 @@ impl<'a> Workspace<'a> {
                 Some(&input),
             )
             .map_err(|_| "toolchain_or_dependency_check_failed")?;
-        if mode == "build" {
+        if matches!(mode, "build" | "verify") {
             Ok(Value::Null)
         } else {
             serde_json::from_str(&raw).map_err(|_| "invalid_preparation".into())

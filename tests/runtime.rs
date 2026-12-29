@@ -5173,7 +5173,6 @@ fn remote_turn_stays_within_provider_tool_limit() {
 }
 
 #[test]
-#[ignore = "flaky fixture engine in scripts/verification_smoke.py"]
 fn uos_v16_fixture_harness_and_protocol_reject_private_markers() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let output = Command::new("python3")
@@ -5243,60 +5242,14 @@ impl Drop for A03Engine {
     }
 }
 
-// Reuse the smoke harness engine, but wait for a complete archive upload so a
-// delayed stdin write cannot leave the head sandbox marked as the baseline.
+// Both fixtures use the same engine and EOF-delimited upload protocol.
 const A03_ENGINE: &str = r#"
 import importlib.util, sys
 spec = importlib.util.spec_from_file_location("smoke", sys.argv[1])
 mod = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(mod)
-src = mod.FAKE
-old = """            extra = b""
-            conn.settimeout(0.4)
-            try:
-                while True:
-                    chunk = conn.recv(65536)
-                    if not chunk:
-                        break
-                    extra += chunk
-            except Exception:
-                pass
-"""
-new = """            extra = body[clen:]
-            cmd = ((rec.get("exec") or {}).get("cmd") or [])
-            upload = any(str(part).startswith("of=") for part in cmd)
-            conn.settimeout(30 if upload else 0.4)
-            try:
-                while True:
-                    if upload and extra:
-                        try:
-                            gzip.decompress(extra)
-                            break
-                        except Exception:
-                            pass
-                    chunk = conn.recv(65536)
-                    if not chunk:
-                        break
-                    extra += chunk
-            except Exception:
-                pass
-            conn.settimeout(30)
-"""
-assert old in src
-src = src.replace(old, new)
-register = """            send(conn, 201, {"Id": eid})
-            if rec is not None:
-                rec["exec"] = {"out": out, "code": code, "cmd": cmd}
-                state["boxes"][eid] = rec
-"""
-assert register in src
-src = src.replace(register, """            if rec is not None:
-                rec["exec"] = {"out": out, "code": code, "cmd": cmd}
-                state["boxes"][eid] = rec
-            send(conn, 201, {"Id": eid})
-""")
 sys.argv = [sys.argv[0], sys.argv[2], sys.argv[3]]
-exec(compile(src, "a03-engine", "exec"), {})
+exec(compile(mod.FAKE, "a03-engine", "exec"), {})
 "#;
 
 fn a03_python() -> PathBuf {
@@ -5332,13 +5285,10 @@ fn a03_engine(sock: &Path) -> A03Engine {
     panic!("fixture engine did not start");
 }
 
-// Run the scenario in a child process that sees the fixture Docker CLI when
-// the host has none, without changing PATH for the other tests.
+// Keep the fixture CLI independent of host Docker and of other test processes.
 fn a03_with_fixture_docker() -> bool {
     let current = std::env::var_os("PATH").unwrap_or_default();
-    let found = std::env::split_paths(&current)
-        .any(|dir| dir.is_absolute() && dir.join("docker").is_file());
-    if found || std::env::var_os("UOS_A03_CHILD").is_some() {
+    if std::env::var_os("UOS_A03_CHILD").is_some() {
         return false;
     }
     let dir = std::env::temp_dir().join(format!("uos-a03-docker-{}", std::process::id()));
@@ -5478,7 +5428,7 @@ fn uos_a03_enrolled_caller_discovers_submits_and_reconnects() {
     )
     .unwrap();
     let spec = format!(
-        r#"{{"schema":1,"id":"change-17","version":"v3","repo_id":17,"change":4,"allowed_callers":["operator","{alice_id}"],"isolation":"container","max_attempts":3,"base":{{"repo":"local-app","revision":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","archive_sha256":"{base_hash}"}},"head":{{"repo":"local-app","revision":"cccccccccccccccccccccccccccccccccccccccc","archive_sha256":"{head_hash}"}},"runner":"python_unittest","entry":"app.py","watched":["tests/test_app.py"],"dependency_sha256":"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee","suite":"sales-fix","cases":[{{"id":"fix-total","kind":"fix","input":"2 3","expect":"42"}}]}}"#
+        r#"{{"schema":1,"id":"change-17","version":"v3","repo_id":17,"change":4,"allowed_callers":["operator","{alice_id}"],"isolation":"container","max_attempts":3,"base":{{"repo":"local-app","revision":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","archive_sha256":"{base_hash}"}},"head":{{"repo":"local-app","revision":"cccccccccccccccccccccccccccccccccccccccc","archive_sha256":"{head_hash}"}},"runner":"python_unittest","entry":"app.py","watched":["tests/test_app.py"],"dependency_sha256":"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855","suite":"sales-fix","cases":[{{"id":"fix-total","kind":"fix","input":"2 3","expect":"42"}}]}}"#
     );
     a03_write(
         &root.join("var/factory/verification/change-17.json"),

@@ -9,6 +9,8 @@ python3 -B examples/factory/submit.py --tasks
 python3 -B examples/factory/submit.py --preflight
 ```
 
+For a private verification reference follow [check a proposed fix](PR_VERIFICATION.md#paired-or-resident-agent). The special request uses `factory.onboard` with target `build`. Keep the reference and the ordinary project build payload separate. This route requires a prepared definition.
+
 For the published guides, follow the [agent handoff](AGENT_HANDOFF.md). Start at [For agents](https://useless-os.github.io/agents/) or read the [JSON directory](https://useless-os.github.io/agents/index.json). Follow a task's `task_url` for the inputs, skills, required actions, readiness options, verification and stop conditions. The matching `markdown_url` contains the full steps. This public site accepts no device credentials or work requests. Use the enrolled device for `GET /a2c/tools` and `factory.onboard`. Treat a public task as a proposal and check the current device policy before acting.
 
 The task index includes `onboard_scope`. For `program` supply the intended program and its isolation. For `pipeline` select the approved pipeline. For `incident` also choose the event. For `runtime` select the requested isolation. For `caller` use the default managed setting and omit runtime overrides. The device checks actual permissions and prerequisites. Stop if the task is absent, if the check reports blockers or if the caller, requested isolation or target differs.

@@ -4,6 +4,7 @@ import json
 import os
 import re
 import subprocess
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -246,12 +247,15 @@ def _write_journal(home, record):
     os.chmod(path.parent, 0o700)
     encoded = json.dumps(record, sort_keys=True, separators=(",", ":"))
     if path.exists():
-        if path.read_text() != encoded:
+        if path.is_symlink() or path.read_text() != encoded:
             raise Rejected("journal")
-        return
+        return False
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(fd, "w") as handle:
         handle.write(encoded)
+        handle.flush()
+        os.fsync(handle.fileno())
+    return True
 
 
 def _read_receipt(home, name):
@@ -293,24 +297,29 @@ def queue(device, home, binding, spec, pinned_key):
     _tools(device)
     name = job_name(binding)
     request = {"verification": spec.get("id"), "version": spec.get("version"), "isolation": "container"}
-    if request["verification"] != spec.get("id") or not request["version"]:
+    if not all(isinstance(v, str) and ALIAS.fullmatch(v) for v in request.values()):
         raise Rejected("request")
     if spec.get("base", {}).get("revision") != binding.get("base") or spec.get("head", {}).get("revision") != binding.get("head"):
         raise Rejected("binding")
     record = {"name": name, "binding": binding, "request": request}
-    _write_journal(home, record)
+    fresh = _write_journal(home, record)
     text = json.dumps(request, separators=(",", ":"), sort_keys=True)
-    try:
-        report = device.call("factory.submit", target=name, text=text)
-    except Exception:
+    if fresh:
+        try:
+            report = device.call("factory.submit", target=name, text=text)
+        except Exception:
+            fresh = False
+    if not fresh:
         try:
             report = device.call("factory.status", target=name, text=text)
         except Exception:
             raise Rejected("uncertain") from None
         if not isinstance(report, dict) or report.get("request_matches") is not True:
             raise Rejected("mismatch")
-    if not isinstance(report, dict) or report.get("name", name) != name:
+    if not isinstance(report, dict) or report.get("name") != name:
         raise Rejected("target")
+    if report.get("status") != "completed" or report.get("verified") is not True or report.get("cleanup") != "clear":
+        raise Rejected("incomplete")
     packet = _read_receipt(home, name)
     view = _verify_receipt(name, request["version"], binding["base"], binding["head"], pinned_key, packet)
     return {"name": name, "verified": True, "cleanup": view["cleanup"], "request": request}
@@ -320,7 +329,9 @@ PUBLIC_CHECK = ("external_id", "head", "status", "conclusion")
 
 
 def external_id(app_id, binding):
-    return "check-%s-%s-%s-%s" % (app_id, binding["repo_id"], binding["number"], binding["head"])
+    return "check-%s-%s-%s-%s-%s" % (
+        app_id, binding["repo_id"], binding["number"], binding["base"], binding["head"]
+    )
 
 
 def _conclusion(decision):
@@ -355,32 +366,42 @@ def publish_check(transport, approved, installation, app, binding, decision, rer
         raise Rejected("lookup")
     if len(found) > 1:
         raise Rejected("ambiguous")
-    if len(found) == 1:
-        saved = found[0]
-    else:
-        body = {
-            "external_id": identity,
-            "head": binding["head"],
-            "status": status,
-            "conclusion": conclusion,
-        }
+    body = {"external_id": identity, "head": binding["head"], "status": status, "conclusion": conclusion}
+    pending = {**body, "status": "pending", "conclusion": None}
+    def project(value):
+        if not isinstance(value, dict) or not set(PUBLIC_CHECK) <= value.keys():
+            raise Rejected("receipt")
+        return {key: value[key] for key in PUBLIC_CHECK}
+
+    saved = project(found[0]) if found else None
+    if not saved or (saved == pending and status == "completed"):
+        if saved and not hasattr(transport, "complete"):
+            raise Rejected("pending")
         try:
-            saved = transport.create(body)
+            saved = transport.complete(body) if saved else transport.create(body)
         except Exception:
             found = transport.lookup(identity)
             if not isinstance(found, list) or len(found) != 1:
                 raise Rejected("uncertain") from None
             saved = found[0]
-    if not isinstance(saved, dict) or saved.get("external_id") != identity or saved.get("head") != binding["head"]:
+    public = project(saved)
+    if public != body:
         raise Rejected("receipt")
-    public = {key: saved.get(key) for key in PUBLIC_CHECK}
     path = Path(home) / "factory" / "verification" / "checks" / (identity + ".json")
     path.parent.mkdir(parents=True, exist_ok=True)
     os.chmod(path.parent, 0o700)
     encoded = json.dumps(public, sort_keys=True, separators=(",", ":"))
+    if path.is_symlink():
+        raise Rejected("receipt")
     if path.exists():
-        if path.read_text() != encoded:
+        old = path.read_text()
+        if old == encoded:
+            return public
+        if status != "completed" or old != json.dumps(pending, sort_keys=True, separators=(",", ":")):
             raise Rejected("receipt")
+        with tempfile.NamedTemporaryFile("w", dir=path.parent, delete=False) as draft:
+            draft.write(encoded)
+        os.replace(draft.name, path)
     else:
         fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         with os.fdopen(fd, "w") as handle:
@@ -467,6 +488,13 @@ class RecordingChecks:
         self.saved[body["external_id"]] = dict(body)
         return dict(body)
 
+    def complete(self, body):
+        key = body["external_id"]
+        if self.saved[key]["status"] != "pending" or body["status"] != "completed":
+            raise Rejected("transition")
+        self.saved[key] = dict(body)
+        return dict(body)
+
 
 def _pull(base, head):
     repo = {
@@ -492,17 +520,26 @@ def rehearse(home):
     transport = RecordingChecks()
     failed_pull = _pull("a" * 40, "b" * 40)
     failed = normalize(approved, 55, failed_pull)
-    pending = publish_check(
+    identity = external_id(9, failed)
+    receipt = root / "factory/verification/checks" / (identity + ".json")
+    if receipt.exists():
+        transport.saved[identity] = json.loads(receipt.read_text())
+    else:
+        publish_check(
+            transport, approved, 55, {"id": 9}, failed,
+            {"authenticated": True, "verified": False, "verdict": "pending", "cleanup": "unknown"},
+            lambda: failed_pull, root,
+        )
+    # Reload from the durable receipt just as a second process would.
+    transport = RecordingChecks()
+    previous = json.loads(receipt.read_text())
+    transport.saved[identity] = previous
+    red = publish_check(
         transport, approved, 55, {"id": 9}, failed,
-        {"authenticated": True, "verified": False, "verdict": "pending", "cleanup": "unknown"},
+        {"authenticated": True, "verified": False, "verdict": "fail", "cleanup": "clear"},
         lambda: failed_pull, root,
     )
-    red = publish_check(
-        RecordingChecks(), approved, 55, {"id": 9}, failed,
-        {"authenticated": True, "verified": False, "verdict": "fail", "cleanup": "clear"},
-        lambda: failed_pull, root / "failed",
-    )
-    restarted = json.loads(journal.read_text()) if journal.exists() else {"failed": {"id": red["external_id"]}}
+    restarted = json.loads(journal.read_text()) if journal.exists() else {}
     stale_rejected = False
     try:
         publish_check(
@@ -523,9 +560,9 @@ def rehearse(home):
         "failed": {"head": failed["head"], "verdict": "fail", "id": red["external_id"]},
         "passed": {"head": repaired["head"], "verdict": "pass", "id": passed["external_id"]},
         "interventions": 2,
-        "restart_reused": restarted["failed"]["id"] == red["external_id"],
+        "restart_reused": previous["external_id"] == red["external_id"] and not transport.created,
         "stale_base_rejected": stale_rejected,
-        "delayed": pending["status"] == "pending",
+        "delayed": previous["status"] == "pending" or restarted.get("delayed") is True,
         "calls": 0,
     }
     journal.write_text(json.dumps(state, sort_keys=True))
@@ -681,14 +718,7 @@ def main(argv=None):
     if not args.report:
         print(json.dumps(dry_run(config), sort_keys=True))
         return 0
-    if not args.credential or not args.verifier_key or config.get("contract") != "reviewed":
-        raise SystemExit("reporting stays disabled")
-    key = Path(args.verifier_key)
-    cred = Path(args.credential)
-    if not key.is_file() or key.stat().st_mode & 0o077 or not cred.is_file() or cred.stat().st_mode & 0o077:
-        raise SystemExit("reporting stays disabled")
-    print(json.dumps({"mode": "report", "reporting": True, "host": API_HOST}, sort_keys=True))
-    return 0
+    raise SystemExit("reporting stays disabled: only an offline recording transport is available")
 
 
 if __name__ == "__main__":

@@ -242,6 +242,15 @@ if __name__ == "__main__":
         print(json.dumps([key for b in MANIFESTS if (key := pack_key(Path.cwd(), b))]))
     elif opts["mode"] == "survey":
         print(json.dumps(survey(Path.cwd(), opts["builder"], opts["cache"], opts.get("packs",{}),opts.get("managed",[]))))
+    elif opts["mode"] == "verify":
+        # Each revision must declare the same exact, approved environment.
+        # Never fall back to packages found in the image or a network installer.
+        requirements, errors = pins(Path.cwd())
+        if errors or [f"{name}=={version}" for name, version in requirements] != sorted(opts["cache"]):
+            raise SystemExit("dependency_unavailable")
+        _, errors = resolve(Path.cwd(), opts["cache"], True)
+        if errors:
+            raise SystemExit("dependency_unavailable")
     else:
         dependencies(Path.cwd(), opts["builder"], opts.get("packs",{}), opts.get("managed",[]))
         tools = CONTRACTS[opts["builder"]][1]

@@ -170,7 +170,42 @@ def onboard(device, task, isolation="managed", pipeline=None, event=None, progra
 
 def verification_job(job):
     return (isinstance(job, dict) and set(job) == {"verification", "version", "isolation"}
-            and job.get("isolation") == "container" and job.get("verification") and job.get("version"))
+            and job.get("isolation") == "container"
+            and all(isinstance(job[key], str) and 1 <= len(job[key]) <= 48
+                    and all(c in "abcdefghijklmnopqrstuvwxyz0123456789-" for c in job[key])
+                    for key in ("verification", "version")))
+
+
+def verification_preflight(device, reference, headroom=False):
+    """Inspect a reference without allocating a job or exposing the check definition."""
+    if not verification_job(reference):
+        raise ValueError("invalid verification reference")
+    tools = {item["name"] for item in device.request("/a2c/tools")["tools"]}
+    if {"factory.discover", "factory.onboard", "sandbox.status", "factory.submit", "factory.status"} - tools:
+        raise RuntimeError("missing factory permissions")
+    catalog = device.call("factory.discover")
+    if not isinstance(catalog, dict) or not isinstance(catalog.get("verification"), dict):
+        raise RuntimeError("verification unavailable")
+    options = {**reference, "headroom": True} if headroom else reference
+    ready = device.call("factory.onboard", target="build", text=json.dumps(options, separators=(",", ":")))
+    if (not isinstance(ready, dict) or ready.get("task") != "verification"
+            or ready.get("isolation") != "container" or ready.get("request", reference) != reference
+            or "cases" in ready or "expect" in str(ready) or ready.get("native_fallback")):
+        raise RuntimeError("verification preflight blocked")
+    allowed = (ready.get("ready") is True and ready.get("blocked") == []
+               and ready.get("missing_actions", []) == []
+               and (not headroom or isinstance(ready.get("headroom"), dict)))
+    public_reasons = {
+        "missing_isolation", "runtime_unavailable", "jobs_unavailable", "engine_unavailable",
+        "verification_profile_missing", "verification_profile_changed", "engine_cli_missing",
+        "architecture_unknown", "architecture_unsupported", "capacity_or_policy_limit",
+        "memory_insufficient", "cpu_insufficient", "disk_insufficient",
+        "memory_unknown", "cpu_unknown", "disk_unknown",
+    }
+    blocked = ready.get("blocked")
+    reasons = [reason for reason in blocked if isinstance(reason, str) and reason in public_reasons] if isinstance(blocked, list) else []
+    return {"task": "verification", "ready": allowed, "isolation": "container",
+            "blocked": [] if allowed else sorted(set(reasons)) or ["verification_unavailable"], "submitted": False}
 
 
 def route(job):
@@ -178,6 +213,8 @@ def route(job):
         raise ValueError("expected a JSON object on stdin")
     if verification_job(job):
         return "factory.submit", "verification"
+    if "verification" in job:
+        raise ValueError("invalid verification reference")
     if "pipeline" in job:
         if "event" in job:
             return "factory.event", "incidents"
@@ -192,33 +229,27 @@ def route(job):
 def run(device, name, job, timeout):
     if job is not None:
         tool, task = route(job)
-        available = {item["name"] for item in device.request("/a2c/tools")["tools"]}
-        needed = {"sandbox.status", tool, "factory.status"}
         if task == "verification":
-            needed.update({"factory.onboard", "factory.discover"})
-        if needed - available:
-            raise RuntimeError("missing factory permissions")
-        if task == "verification":
-            catalog = device.call("factory.discover")
-            if not isinstance(catalog, dict) or "verification" not in catalog:
-                raise RuntimeError("verification unavailable")
-            ready = device.call("factory.onboard", target="build", text=json.dumps(job, separators=(",", ":")))
-            if (not isinstance(ready, dict) or ready.get("ready") is not True or ready.get("blocked")
-                    or ready.get("isolation") != "container" or "cases" in ready or "expect" in str(ready)):
+            if not verification_preflight(device, job)["ready"]:
                 raise RuntimeError("verification preflight blocked")
             text = json.dumps(job, separators=(",", ":"), ensure_ascii=False)
             try:
                 report = device.call(tool, target=name, text=text)
             except (OSError, http.client.HTTPException, RuntimeError):
                 report = device.call("factory.status", target=name, text=text)
+                if not isinstance(report, dict) or report.get("request_matches") is not True:
+                    raise RuntimeError("cannot confirm the original verification request")
             deadline = time.monotonic() + timeout
             while True:
-                if not isinstance(report, dict) or report.get("name", name) != name or report.get("verification") is not True:
+                if not isinstance(report, dict) or report.get("name") != name or report.get("verification") is not True:
                     raise RuntimeError("unexpected job or runtime")
                 if report.get("status") not in ("queued", "running") or time.monotonic() >= deadline:
                     return report
                 time.sleep(1)
                 report = device.call("factory.status", target=name)
+        available = {item["name"] for item in device.request("/a2c/tools")["tools"]}
+        if {"sandbox.status", tool, "factory.status"} - available:
+            raise RuntimeError("missing factory permissions")
         if "candidates" in job and ("isolation" in job or not job["candidates"]):
             raise ValueError("supply either candidates or an exact isolation")
         if job.keys() & {"isolation", "code", "test_only", "session", "candidates", "min_free_mib", "min_ram_mib"}:
@@ -342,6 +373,11 @@ def completion(report, timeout, *, operation=False):
         return ("pending" if timeout == 0 else "timed_out", 2)
     if status not in ("completed", "failed", "cancelled"):
         return "unknown", 2
+    if report.get("verification") is True:
+        if report.get("cleanup") != "clear":
+            return "cleanup_required", 2
+        if status == "completed" and report.get("verified") is not True:
+            return "verification_failed", 1
     if (not operation and status == "completed" and report.get("cleanup") == "retained"
             and report.get("verified") is not False and isinstance(report.get("session"), dict)
             and report["session"].get("id")):
@@ -357,6 +393,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("name", nargs="?", help="unique lowercase job name")
     action = parser.add_mutually_exclusive_group()
+    action.add_argument("--verification-preflight", action="store_true",
+                        help="read a verification reference from stdin and check readiness only")
+    parser.add_argument("--headroom", action="store_true", help="check the approved capacity profile during verification preflight")
     action.add_argument("--tasks", nargs="?", const="all", metavar="TASK", help="print all tasks or one named task offline")
     action.add_argument("--preflight", action="store_true", help="check caller and runtime prerequisites without submitting work")
     action.add_argument("--discover", action="store_true", help="list approved pipelines and device limits")
@@ -372,7 +411,9 @@ def main():
     args = parser.parse_args()
     if args.wait < 0:
         parser.error("wait must be nonnegative")
-    inspect = args.runtime_history or args.discover or args.tasks is not None or args.preflight
+    if args.headroom and not args.verification_preflight:
+        parser.error("--headroom requires --verification-preflight")
+    inspect = args.runtime_history or args.discover or args.tasks is not None or args.preflight or args.verification_preflight
     if inspect == (args.name is not None):
         parser.error("supply a job name unless using --discover, --preflight or --tasks")
     if args.tasks is not None:
@@ -385,6 +426,10 @@ def main():
         return 0
     try:
         device = Device.from_env()
+        if args.verification_preflight:
+            result = verification_preflight(device, json.load(sys.stdin), args.headroom)
+            print(json.dumps(result))
+            return 0 if result["ready"] else 2
         if args.preflight:
             result = preflight(device)
             print(json.dumps(result))
@@ -423,7 +468,7 @@ def main():
         report = run(device, args.name, job, args.wait)
     except (OSError, http.client.HTTPException, ValueError, KeyError, RuntimeError) as exc:
         if inspect:
-            print(json.dumps({"error": str(exc)}), file=sys.stderr)
+            print(json.dumps({"error": "verification_unavailable" if args.verification_preflight else str(exc)}), file=sys.stderr)
             return 2
         print(json.dumps({"name": args.name, "outcome": "unknown", "error": str(exc), "next": "check factory.status before retrying"}),
               file=sys.stderr)

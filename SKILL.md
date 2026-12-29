@@ -47,6 +47,7 @@ Read [factory-preflight](skills/factory-preflight/SKILL.md) before a new job. Us
 | Enforce quality gates, queue across devices or activate a signed worker | [software-factory](skills/software-factory/SKILL.md#coordinate-approved-work) |
 | Verify an open issue or request an authorized draft | [github-issue](skills/github-issue/SKILL.md) |
 | Forward an authenticated alert once | [incident-intake](skills/incident-intake/SKILL.md) |
+| Check an approved fix against private cases or resume its verdict | [software-factory](skills/software-factory/SKILL.md#check-an-approved-fix) |
 | Independently check a signed change | [verify-change](skills/verify-change/SKILL.md) |
 | Diagnose delays, attempts and export failures | [factory-observability](skills/factory-observability/SKILL.md) |
 | Check separation with two disposable probes | [check-isolation](skills/check-isolation/SKILL.md) |

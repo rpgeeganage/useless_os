@@ -25,3 +25,7 @@ description: Coordinate a goal across approved projects, verify the release, ope
 - Check `factory.schedule` status and `factory.metrics`. A changed approval requires renegotiation before resuming. Use `prune` only with retention configured and explicit permission to delete expired snapshots.
 - For service records, check `factory.onboard` for `backup` with the approved program and isolation. Require `service_control_ready`, artifact access and advertised backup operations. Pass `backup.slot` on `service-backup` and `service-verify`. Save and compare `service.backup.sha256`. Replacement requires the old digest. Only send `service-restore` with an exact `backup.sha256` after explicit authorization and a confirmed stop. Check a known key after authorized restart.
 - Inspect `traffic.decision` before advancing. A paused candidate routes to stable. Never replay a committed POST to increase sample counts. Check `last_kind` and `last_status` for scheduled invokes, dependency changes and snapshot pruning. On `upstream_conflict` report disputed paths for review and stop.
+
+## Approval and recovery
+
+Read back the existing objective, operation and generation through the authorized program view. Report missing review, merge evidence, verification of the merged revision, rollout permission and current health separately. A private check alone cannot start a release. On an unknown transition preserve the operation and report the incident to the authorized operator. Never repeat a rollout, rollback or notification just because its response was lost.
