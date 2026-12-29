@@ -70,7 +70,10 @@ class Device:
                 or reply.get("tool_call_id") != call_id):
             raise RuntimeError(f"unmatched {action} response")
         if reply.get("status") != "success":
-            raise RuntimeError(f"{action} denied or unavailable")
+            error = RuntimeError(f"{action} denied or unavailable")
+            detail = reply.get("error")
+            error.reason = detail.get("message") if isinstance(detail, dict) else None
+            raise error
         return json.loads(reply["output"])
 
 

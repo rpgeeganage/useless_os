@@ -290,17 +290,23 @@ def _verify_receipt(name, version, base, head, pinned, packet):
     return view
 
 
-def queue(device, home, binding, spec, pinned_key):
-    """Submit one RequestRef, reconcile a lost reply, and accept only a current receipt."""
-    if not isinstance(binding, dict) or not isinstance(spec, dict):
-        raise Rejected("request")
-    _tools(device)
+def request_for(binding, spec):
+    """Return the stable job name and RequestRef for one bound check."""
     name = job_name(binding)
     request = {"verification": spec.get("id"), "version": spec.get("version"), "isolation": "container"}
     if not all(isinstance(v, str) and ALIAS.fullmatch(v) for v in request.values()):
         raise Rejected("request")
     if spec.get("base", {}).get("revision") != binding.get("base") or spec.get("head", {}).get("revision") != binding.get("head"):
         raise Rejected("binding")
+    return name, request
+
+
+def queue(device, home, binding, spec, pinned_key):
+    """Submit one RequestRef, reconcile a lost reply, and accept only a current receipt."""
+    if not isinstance(binding, dict) or not isinstance(spec, dict):
+        raise Rejected("request")
+    _tools(device)
+    name, request = request_for(binding, spec)
     record = {"name": name, "binding": binding, "request": request}
     fresh = _write_journal(home, record)
     text = json.dumps(request, separators=(",", ":"), sort_keys=True)
@@ -616,7 +622,7 @@ def _review_policy(approved, policy):
         raise Rejected("risk_policy_required")
 
 
-def _review_reasons(approved, installation, binding, policy, evidence, reread, now):
+def _review_reasons(approved, installation, binding, policy, evidence, reread, now, verifier=None):
     _review_policy(approved, policy)
     try:
         fresh = normalize(approved, installation, reread())
@@ -650,8 +656,8 @@ def _review_reasons(approved, installation, binding, policy, evidence, reread, n
         raise Rejected("verdict_required")
     _stamp(evidence["verified_at"], now, age)
     try:
-        view = _verify_receipt(name, policy["version"], binding["base"], binding["head"],
-                               policy["verifier_key"], receipt)
+        view = (verifier or _verify_receipt)(name, policy["version"], binding["base"], binding["head"],
+                                             policy["verifier_key"], receipt)
         signed = json.loads(json.loads(receipt)["payload"])
     except Exception:
         raise Rejected("verdict_required") from None
@@ -695,12 +701,12 @@ def _review_reasons(approved, installation, binding, policy, evidence, reread, n
         raise Rejected("stale_revision")
 
 
-def review_eligibility(approved, installation, binding, policy, evidence, reread, now):
+def review_eligibility(approved, installation, binding, policy, evidence, reread, now, verifier=None):
     """Read-only advisory decision. It grants no merge authority."""
     try:
         if not isinstance(evidence, dict) or set(evidence) != REVIEW_EVIDENCE or type(now) is not int:
             raise Rejected("uncertain_evidence")
-        _review_reasons(approved, installation, binding, policy, evidence, reread, now)
+        _review_reasons(approved, installation, binding, policy, evidence, reread, now, verifier)
     except Rejected as error:
         return {"decision": "not_ready", "reason": str(error), "merge_authority": False, "writes": 0}
     except Exception:

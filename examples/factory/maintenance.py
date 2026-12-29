@@ -157,7 +157,7 @@ def _scan(report, scanner):
     return findings
 
 
-def dependency_fix(root, profile, requirements, scanner, scan, finding, rescan=None, acceptance=None):
+def dependency_fix(root, profile, requirements, scanner, scan, finding, rescan=None, acceptance=None, audited=None):
     """Propose one approved dependency update and review its rescan. Never releases."""
     def blocked(reason, **extra):
         return {"status": "blocked", "reason": reason, "release": False, **extra}
@@ -178,7 +178,10 @@ def dependency_fix(root, profile, requirements, scanner, scan, finding, rescan=N
     if package not in lines:
         return blocked("unpinned_dependency")
     try:
-        cache(root, profile, None, "audit")
+        if audited is None:
+            cache(root, profile, None, "audit")
+        elif audited is not True:
+            raise ValueError("unapproved inputs")
         updates(profile, requirements)
         scoped = {"wheels": {pin: sha for pin, sha in profile.get("wheels", {}).items()
                              if re.fullmatch(r"[a-z0-9][a-z0-9._-]*==[0-9]+(?:\.[0-9]+){0,4}", pin)

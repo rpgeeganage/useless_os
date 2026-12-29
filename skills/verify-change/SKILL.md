@@ -30,3 +30,9 @@ Read ops: `status`. Write ops: `propose`, `request-review`, `decide`, `withdraw`
 ## Read back a private check receipt
 
 To verify a finished private check, send `factory.status` for the job with `{"receipt":{"version":"v3","base":"<40 hex>","head":"<40 hex>"}}`. The device checks the stored receipt against a public key the operator pinned for this caller. The response has exactly `job`, `version`, `base`, `head`, `outcome` and `cleanup`. `outcome` is `pass`, `fail` for a signed failure, `inconclusive`, `invalid` or `unavailable`. Only `pass` with `cleanup` `clear` succeeds. A missing pin or a changed definition gives `unavailable`. A stale revision, wrong issuer, renamed job or altered receipt gives `invalid`. Missing cleanup never passes. The receipt cannot be published, installed or read as a signed code change. Paired clients pipe `{"version":"v3","base":"<40 hex>","head":"<40 hex>"}` to `python3 -B examples/factory/submit.py JOB --receipt`.
+
+## Explain review eligibility
+
+Use the `review-eligibility` task. `status` takes `objective` and `revision`. The device evaluates stored CI, reviewer, path and receipt evidence. The strongest decision is `ready_for_review`, which only means a human reviewer can look. `merge_authority` and `deploy_authority` are always false. This decision is separate from the advisory check.
+
+Read ops: `status`. Write ops: none. This task is read-only. Repeat the same request after a disconnect. See the [how-to](../../docs/FACTORY_HOWTOS.md#explain-review-eligibility).

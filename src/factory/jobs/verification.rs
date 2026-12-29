@@ -2284,6 +2284,28 @@ pub(super) fn readback(
     Ok(view(outcome, cleanup))
 }
 
+/// Verify a stored receipt for an operator-configured review policy.
+pub(super) fn policy_receipt(
+    home: &Home,
+    job: &str,
+    version: &str,
+    base: &str,
+    head: &str,
+    pinned: &str,
+) -> Option<String> {
+    let raw = read_confined(
+        home,
+        &format!("factory/verification/receipts/{job}.json"),
+        64 * 1024,
+    )
+    .ok()?;
+    let packet: Value = serde_json::from_slice(&raw).ok()?;
+    match receipt::verify(&packet, job, version, base, head, pinned) {
+        Ok((receipt::Outcome::Pass, _)) => String::from_utf8(raw).ok(),
+        _ => None,
+    }
+}
+
 pub(super) fn recheck_existing(
     home: &Home,
     request: &RequestRef,

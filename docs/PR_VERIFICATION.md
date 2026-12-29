@@ -139,3 +139,15 @@ Run the live drill apart from the fixture, in a disposable lab with a real sandb
 Agents use the [`check-draft` task](FACTORY_HOWTOS.md#draft-and-review-a-private-check). An author proposes cases with `seconds` and either `cases` or `fixture` true. The author or builder calls `request-review`. A separate reviewer sends `decide` with the returned `binding` and `decision` approve or reject. The builder sees only the draft reference, state, editing time and rejection count. `withdraw` removes the approved check. Post-failure exceptions stay with the operator monitor and never change a verdict.
 
 Read ops: `status`. Write ops: `propose`, `request-review`, `decide`, `withdraw`. The operator stores `factory/native/check-draft/<ref>.json` with mode 0600. It holds `roles` for `author`, `reviewer` and `builder` and `data` with `template`, `ticket`, `review_seconds` and optional `fixture`.
+
+## Check a private pull request
+
+Agents use the [`pr-check` task](FACTORY_HOWTOS.md#check-a-private-pull-request). Every op takes only `number`. The default read `plan` is a dry run with no effects. `check` stages the approved archives and submits one check for the current base and head. `status` shows `pending` until the job ends, then the pinned receipt outcome. `report` records an advisory on the recording transport only, moving from pending to at most one final result. A changed base or head needs a new check. Live reporting stays unavailable.
+
+Read ops: `plan`, `status`. Write ops: `check`, `report`. The operator record holds `approved`, `template`, approved `archives` digests and `max_age` under role `checker`. Recorded remote metadata lives in `factory/native-remote/pr-check/<ref>.json` with archives beside it in `<ref>/`.
+
+## Explain review eligibility
+
+Agents use the [`review-eligibility` task](FACTORY_HOWTOS.md#explain-review-eligibility). `status` takes `objective` and `revision`. The device evaluates stored CI, reviewer, path and receipt evidence. The strongest decision is `ready_for_review`, which only means a human reviewer can look. `merge_authority` and `deploy_authority` are always false. This decision is separate from the advisory check.
+
+Read ops: `status`. Write ops: none. The operator record holds `objective`, `program`, `approved`, `binding` and `policy` under role `reader`. Observed `installation`, `pull` and `evidence` live in `factory/native-remote/review-eligibility/<ref>.json`.

@@ -28,23 +28,79 @@ struct Workflow {
     name: &'static str,
     reads: &'static [&'static str],
     writes: &'static [&'static str],
-    libraries: &'static [&'static str],
+    handler: &'static str,
 }
 
-const WORKFLOWS: &[Workflow] = &[Workflow {
-    name: "check-draft",
-    reads: &["status"],
-    writes: &["propose", "request-review", "decide", "withdraw"],
-    libraries: &["examples/factory/acceptance.py"],
-}];
+macro_rules! workflow {
+    ($name:literal, $file:literal, [$($r:literal),*], [$($w:literal),*]) => {
+        Workflow {
+            name: $name,
+            reads: &[$($r),*],
+            writes: &[$($w),*],
+            handler: include_str!(concat!("native/", $file, ".py")),
+        }
+    };
+}
 
-const LIBRARIES: &[(&str, &str)] = &[(
+macro_rules! libraries {
+    ($($path:literal),* $(,)?) => {
+        &[$(($path, include_str!(concat!("../../../", $path)))),*]
+    };
+}
+
+const WORKFLOWS: &[Workflow] = &[
+    workflow!(
+        "check-draft",
+        "check_draft",
+        ["status"],
+        ["propose", "request-review", "decide", "withdraw"]
+    ),
+    workflow!(
+        "pr-check",
+        "pr_check",
+        ["plan", "status"],
+        ["check", "report"]
+    ),
+    workflow!("issue-proposal", "issue_proposal", ["status"], ["propose"]),
+    workflow!(
+        "dependency-proposal",
+        "dependency_proposal",
+        ["status"],
+        ["propose", "recheck"]
+    ),
+    workflow!("review-eligibility", "review_eligibility", ["status"], []),
+];
+
+const LIBRARIES: &[(&str, &str)] = libraries![
     "examples/factory/acceptance.py",
-    include_str!("../../../examples/factory/acceptance.py"),
-)];
+    "examples/factory/application.py",
+    "examples/factory/events.py",
+    "examples/factory/health.py",
+    "examples/factory/infra_review.py",
+    "examples/factory/isolation.py",
+    "examples/factory/issue.py",
+    "examples/factory/maintenance.py",
+    "examples/factory/metrics.py",
+    "examples/factory/native.py",
+    "examples/factory/onboard.py",
+    "examples/factory/pool.py",
+    "examples/factory/pr_check.py",
+    "examples/factory/program.py",
+    "examples/factory/project.py",
+    "examples/factory/provision.py",
+    "examples/factory/regression.py",
+    "examples/factory/release.py",
+    "examples/factory/role.py",
+    "examples/factory/scaffold.py",
+    "examples/factory/submit.py",
+    "scripts/agent_docker.py",
+    "scripts/agent_setup.py",
+];
 
 const DRIVER: &str = include_str!("native/driver.py");
-const HANDLERS: &[(&str, &str)] = &[("check-draft", include_str!("native/check_draft.py"))];
+
+#[path = "native/effects.rs"]
+mod effects;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -151,6 +207,7 @@ fn save(path: &Path, value: &Value) -> Result<(), String> {
 struct Scope<'a> {
     home: &'a Home,
     bundle: &'a Bundle,
+    dir: &'a Path,
     workflow: &'static Workflow,
     reference: String,
     caller: String,
@@ -163,6 +220,7 @@ impl<'a> Scope<'a> {
     fn open(
         home: &'a Home,
         bundle: &'a Bundle,
+        dir: &'a Path,
         workflow: &'static Workflow,
         reference: &str,
     ) -> Result<Self, String> {
@@ -182,6 +240,7 @@ impl<'a> Scope<'a> {
         Ok(Self {
             home,
             bundle,
+            dir,
             workflow,
             reference: reference.into(),
             caller,
@@ -238,32 +297,7 @@ impl<'a> Scope<'a> {
             "policy": self.bundle.policy_hash,
             "extra": extra,
         });
-        evaluate(self.workflow, &context)
-    }
-
-    fn observe(
-        &self,
-        _op: &str,
-        _input: &Map<String, Value>,
-        _state: &Value,
-    ) -> Result<Value, String> {
-        Ok(json!({}))
-    }
-
-    fn apply(&self, effect: &Value) -> Result<(), String> {
-        match effect["kind"].as_str() {
-            Some("activate_check") => {
-                let lease = json!({"record": self.digest, "policy": self.bundle.policy_hash,
-                    "expires": effect["expires"]});
-                verification::activate(self.home, &effect["spec"], &self.owner(), &lease)
-            }
-            Some("withdraw_check") => verification::withdraw(
-                self.home,
-                effect["id"].as_str().ok_or(UNAVAILABLE)?,
-                &self.owner(),
-            ),
-            _ => Err(UNAVAILABLE.into()),
-        }
+        evaluate(self.workflow, &context, &self.files(op, input)?)
     }
 
     fn owner(&self) -> String {
@@ -271,7 +305,11 @@ impl<'a> Scope<'a> {
     }
 }
 
-fn evaluate(workflow: &Workflow, context: &Value) -> Result<Value, String> {
+fn evaluate(
+    workflow: &Workflow,
+    context: &Value,
+    files: &[(String, Vec<u8>)],
+) -> Result<Value, String> {
     let temp = tempfile::tempdir().map_err(|_| UNAVAILABLE)?;
     let root = temp.path();
     let put = |relative: &str, body: &str| -> Result<(), String> {
@@ -281,18 +319,17 @@ fn evaluate(workflow: &Workflow, context: &Value) -> Result<Value, String> {
         }
         fs::write(path, body).map_err(|_| UNAVAILABLE.into())
     };
-    for library in workflow.libraries {
-        let (_, body) = LIBRARIES
-            .iter()
-            .find(|(name, _)| name == library)
-            .ok_or(UNAVAILABLE)?;
+    for (library, body) in LIBRARIES {
         put(library, body)?;
     }
-    let (_, handler) = HANDLERS
-        .iter()
-        .find(|(name, _)| *name == workflow.name)
-        .ok_or(UNAVAILABLE)?;
-    put("handler.py", handler)?;
+    put("handler.py", workflow.handler)?;
+    for (relative, body) in files {
+        let path = root.join(relative);
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).map_err(|_| UNAVAILABLE)?;
+        }
+        fs::write(path, body).map_err(|_| UNAVAILABLE)?;
+    }
     put("driver.py", DRIVER)?;
     let mut input = tempfile::tempfile().map_err(|_| UNAVAILABLE)?;
     input
@@ -352,7 +389,7 @@ pub(super) fn execute(
         if !reference_ok(&request.reference) {
             return Err(INVALID.into());
         }
-        let scope = Scope::open(home, bundle, workflow, &request.reference)?;
+        let scope = Scope::open(home, bundle, dir, workflow, &request.reference)?;
         let state = read_json(&home.root, &scope.state_path())?;
         let result = scope.run("", "ready", &Map::new(), &state["state"])?;
         let blocked = result["view"]["blocked"].clone();
@@ -386,7 +423,7 @@ pub(super) fn execute(
     if !resume && !allowed.contains(&request.op.as_str()) {
         return Err(INVALID.into());
     }
-    let scope = Scope::open(home, bundle, workflow, &request.reference)?;
+    let scope = Scope::open(home, bundle, dir, workflow, &request.reference)?;
     let journal_rel = format!("native/{operation}.json");
     let journal_path: PathBuf = paths::confined_join(dir, Path::new(&journal_rel))?;
     let fingerprint = evidence::hash(
@@ -632,5 +669,142 @@ mod tests {
             device.call("factory.progress", "s", status).unwrap()["result"]["seconds"],
             3
         );
+    }
+
+    #[test]
+    fn uos_n06_pr_check_dry_run_and_single_remote_transition() {
+        let device = Device::new();
+        let approved = json!({"repo_id":17,"owner":"acme","name":"app","installation_id":55,"base_ref":"main","app_id":9});
+        let repo = json!({"id":17,"name":"app","full_name":"acme/app","private":true,"owner":{"login":"acme"}});
+        let (base, head) = ("a".repeat(40), "c".repeat(40));
+        device.put(
+            "native/pr-check/app.json",
+            &json!({"roles":{"checker":["operator"]},
+            "data":{"approved":approved,"template":{},"archives":{},"max_age":600}}),
+        );
+        let plan = json!({"workflow":"pr-check","ref":"app","op":"plan","input":{"number":4}});
+        assert_eq!(
+            device
+                .call("factory.onboard", "pr-check", json!({"ref":"app"}))
+                .unwrap()["ready"],
+            false
+        );
+        let mut remote = json!({"installation":55,"observed_at":now()/1000,"checks":{},
+            "pulls":{"4":{"number":4,"state":"open","base":{"ref":"main","sha":base,"repo":repo},"head":{"sha":head,"repo":repo}}}});
+        device.put("native-remote/pr-check/app.json", &remote);
+        let view = device.call("factory.progress", "p", plan.clone()).unwrap();
+        assert_eq!(view["result"]["mode"], "dry-run");
+        assert_eq!(view["result"]["archives_approved"], false);
+        let mut check = plan.clone();
+        check["op"] = json!("check");
+        assert!(device.call("factory.objective", "c", check).is_err());
+        assert!(!device
+            .home
+            .root
+            .join("factory/installed/operator/jobs")
+            .exists());
+
+        let dir = device.home.root.join("factory/installed/operator");
+        let scope = Scope::open(
+            &device.home,
+            &device.bundle,
+            &dir,
+            find("pr-check").unwrap(),
+            "app",
+        )
+        .unwrap();
+        let binding = json!({"repo_id":17,"installation_id":55,"number":4,"base_ref":"main","base":base,"head":head});
+        let post = |status: &str, conclusion: Value| {
+            scope.apply(&json!({"kind":"record_check","binding":binding,
+            "check":{"external_id":"x","head":head,"status":status,"conclusion":conclusion}}))
+        };
+        post("pending", Value::Null).unwrap();
+        post("completed", json!("failure")).unwrap();
+        post("completed", json!("failure")).unwrap();
+        assert_eq!(
+            post("completed", json!("success")).unwrap_err(),
+            "contradictory_remote"
+        );
+        remote["pulls"]["4"]["base"]["sha"] = json!("b".repeat(40));
+        device.put("native-remote/pr-check/app.json", &remote);
+        assert_eq!(post("pending", Value::Null).unwrap_err(), "stale_revision");
+    }
+
+    #[test]
+    fn uos_n07_proposals_never_start_work() {
+        let device = Device::new();
+        device.put(
+            "native/issue-proposal/app.json",
+            &json!({"roles":{"proposer":["operator"]},
+            "data":{"repo":"acme/app","program":"app","isolation":"container","max_seconds":600}}),
+        );
+        device.put(
+            "native-remote/issue-proposal/app.json",
+            &json!({"issues":{}}),
+        );
+        let ready = device
+            .call("factory.onboard", "issue-proposal", json!({"ref":"app"}))
+            .unwrap();
+        assert_eq!(ready["blocked"], json!(["program_unavailable"]));
+        let dir = device.home.root.join("factory/installed/operator");
+        let scope = Scope::open(
+            &device.home,
+            &device.bundle,
+            &dir,
+            find("issue-proposal").unwrap(),
+            "app",
+        )
+        .unwrap();
+        let deploy = json!({"kind":"simulate_objective","request":{"program":"app","deploy":true}});
+        assert_eq!(scope.apply(&deploy).unwrap_err(), UNAVAILABLE);
+
+        let locked = "alpha==1.0\n";
+        let wheel = evidence::hash(b"wheel");
+        fs::create_dir_all(device.home.root.join("factory/wheels")).unwrap();
+        fs::write(
+            device.home.root.join(format!("factory/wheels/{wheel}.whl")),
+            b"wheel",
+        )
+        .unwrap();
+        device.put("runtime.json", &json!({"backend":"docker","image":"builder","repositories":[],"wheels":{"alpha==2.0":wheel}}));
+        let scan = json!({"scanner":"s","rules_sha256":"c".repeat(64),"status":"completed","scanned_at":now()/1000-10,
+            "manifest_sha256":evidence::hash(locked.as_bytes()),"findings":[{"id":"A","package":"alpha==1.0","blocking":true}]});
+        device.put("native/dependency-proposal/deps.json", &json!({"roles":{"proposer":["operator"]},
+            "data":{"requirements":locked,"scanner":{"id":"s","rules_sha256":"c".repeat(64)},"scan":scan,"max_age":600}}));
+        let body = json!({"workflow":"dependency-proposal","ref":"deps","op":"propose","input":{"finding":"A"}});
+        let view = device.call("factory.objective", "d1", body).unwrap();
+        assert_eq!(view["result"]["reason"], "rescan_required");
+        assert_eq!(view["result"]["release"], false);
+        assert!(!dir.join("jobs").exists());
+    }
+
+    #[test]
+    fn uos_n08_eligibility_requires_an_existing_objective() {
+        let device = Device::new();
+        let approved = json!({"repo_id":17,"owner":"acme","name":"app","installation_id":55,"base_ref":"main","app_id":9});
+        let binding = json!({"repo_id":17,"installation_id":55,"number":4,"base_ref":"main","base":"a".repeat(40),"head":"c".repeat(40)});
+        let policy = json!({"repo_id":17,"verifier_key":"d".repeat(64),"version":"v3","required_ci":["unit"],
+            "classes":{"src/":[]},"sensitive":[],"reviewers":["owner"],"required_reviews":1,"max_age":600});
+        device.put("native/review-eligibility/app.json", &json!({"roles":{"reader":["operator"]},
+            "data":{"objective":"goal","program":"app","approved":approved,"binding":binding,"policy":policy}}));
+        let ask = json!({"workflow":"review-eligibility","ref":"app","op":"status","input":{"objective":"goal","revision":"c".repeat(40)}});
+        assert_eq!(
+            device
+                .call("factory.progress", "e", ask.clone())
+                .unwrap_err(),
+            "objective_unavailable"
+        );
+        assert_eq!(
+            device
+                .call("factory.objective", "e", ask.clone())
+                .unwrap_err(),
+            INVALID
+        );
+        device.put("installed/operator/operations/goal.json", &json!({"name":"goal","program":"app","action":"factory.objective","status":"completed"}));
+        let view = device.call("factory.progress", "e", ask).unwrap();
+        assert_eq!(view["result"]["decision"], "not_ready");
+        assert_eq!(view["result"]["merge_authority"], false);
+        assert_eq!(view["result"]["writes"], 0);
+        assert!(!device.home.root.join("factory/native-state").exists());
     }
 }

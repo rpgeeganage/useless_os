@@ -2,9 +2,13 @@
 import argparse
 import http.client
 import json
+import re
 import sys
 
 from .submit import Device, tasks
+
+
+DEFAULT_READ = {"pr-check": "plan"}
 
 
 def workflows():
@@ -27,17 +31,28 @@ def _check(reply, workflow, ref, operation):
     return reply
 
 
+def _call(device, action, **args):
+    try:
+        return device.call(action, **args)
+    except RuntimeError as error:
+        reason = getattr(error, "reason", None)
+        if isinstance(reason, str) and re.fullmatch(r"[a-z0-9_]{1,48}", reason):
+            raise RuntimeError(f"{action} refused: {reason}") from None
+        raise
+
+
 def ready(device, workflow, ref):
     if workflow not in workflows():
         raise ValueError("unknown workflow")
-    reply = device.call("factory.onboard", target=workflow, text=json.dumps({"ref": ref}))
+    reply = _call(device, "factory.onboard", target=workflow, text=json.dumps({"ref": ref}))
     if not isinstance(reply, dict) or reply.get("task") != workflow or reply.get("ref") != ref:
         raise RuntimeError("unexpected workflow response")
     return reply
 
 
-def read(device, workflow, ref, operation, op="status", given=None):
-    reply = device.call("factory.progress", target=operation, text=_body(workflow, ref, op, given))
+def read(device, workflow, ref, operation, op=None, given=None):
+    op = op or DEFAULT_READ.get(workflow, "status")
+    reply = _call(device, "factory.progress", target=operation, text=_body(workflow, ref, op, given))
     return _check(reply, workflow, ref, operation)
 
 
@@ -45,7 +60,7 @@ def write(device, workflow, ref, operation, op, given=None):
     """Send once. A lost reply is read back under the same operation name."""
     text = _body(workflow, ref, op, given)
     try:
-        reply = device.call("factory.objective", target=operation, text=text)
+        reply = _call(device, "factory.objective", target=operation, text=text)
     except (OSError, http.client.HTTPException):
         return read(device, workflow, ref, operation, "resume")
     return _check(reply, workflow, ref, operation)
@@ -70,7 +85,7 @@ def main():
         if args.mode == "resume":
             reply = read(device, args.workflow, args.ref, args.operation, "resume")
         elif args.mode == "read":
-            reply = read(device, args.workflow, args.ref, args.operation, args.op or "status", given)
+            reply = read(device, args.workflow, args.ref, args.operation, args.op, given)
         else:
             if not args.op or args.operation == "status":
                 parser.error("write needs --op and a fresh --operation")

@@ -1197,3 +1197,97 @@ do factory.progress sample-1 {"workflow":"check-draft","ref":"sample","op":"resu
 > Check that the state is `approved` before running the check.
 
 > Stop on `self_approval`, `stale_review` or `withdrawn`. Never review your own draft.
+
+## Check a private pull request
+
+The `pr-check` task. An approved project reference and a pull request number.
+
+Every op takes only `number`. The default read `plan` is a dry run with no effects. `check` stages the approved archives and submits one check for the current base and head. `status` shows `pending` until the job ends, then the pinned receipt outcome. `report` records an advisory on the recording transport only, moving from pending to at most one final result. A changed base or head needs a new check. Live reporting stays unavailable.
+
+Read ops: `plan`, `status`. Write ops: `check`, `report`. A lost reply is read back with op `resume` under the same operation name. `uncertain` means the effect is unconfirmed, so repeat only the identical request. Reusing an operation name with different input fails with `operation_conflict`. `workflow_unavailable` means the record is absent or this caller has no role. Ask the operator.
+
+```sh
+python3 -B -m examples.factory.native ready pr-check sample
+echo '{"number":4}' | python3 -B -m examples.factory.native read pr-check sample --operation sample-1 --op plan --input
+python3 -B -m examples.factory.native resume pr-check sample --operation sample-1
+```
+
+```text
+do factory.onboard pr-check {"ref":"sample"}
+do factory.progress sample-1 {"workflow":"pr-check","ref":"sample","op":"plan","input":{"number":4}}
+do factory.progress sample-1 {"workflow":"pr-check","ref":"sample","op":"resume"}
+```
+
+> Check that `base` and `head` match the intended change and that only a `pass` outcome is treated as verified.
+
+> Stop on `stale_revision`, `stale_metadata`, `contradictory_remote`, `receipt_invalid` or `receipt_unavailable`.
+
+## Propose an objective from an issue
+
+The `issue-proposal` task. An approved project reference, an issue number and its exact revision.
+
+`propose` takes `number` and `revision` and records one bounded, non-deploying objective that passed the program simulation. Issue text is treated as data. `status` takes the returned `objective` key. The proposal starts no worker. While `check_needed` is true, the returned `request` can be sent to `factory.objective` under that key as a separate decision.
+
+Read ops: `status`. Write ops: `propose`. A lost reply is read back with op `resume` under the same operation name. `uncertain` means the effect is unconfirmed, so repeat only the identical request. Reusing an operation name with different input fails with `operation_conflict`. `workflow_unavailable` means the record is absent or this caller has no role. Ask the operator.
+
+```sh
+python3 -B -m examples.factory.native ready issue-proposal sample
+echo '{"number":7,"revision":"2026-01-01T00:00:00Z"}' | python3 -B -m examples.factory.native write issue-proposal sample --operation sample-1 --op propose --input
+python3 -B -m examples.factory.native resume issue-proposal sample --operation sample-1
+```
+
+```text
+do factory.onboard issue-proposal {"ref":"sample"}
+do factory.objective sample-1 {"workflow":"issue-proposal","ref":"sample","op":"propose","input":{"number":7,"revision":"2026-01-01T00:00:00Z"}}
+do factory.progress sample-1 {"workflow":"issue-proposal","ref":"sample","op":"resume"}
+```
+
+> Check that the same issue revision returns the same `objective` key and that `deploy` and `publish` are false.
+
+> Stop on `issue_rejected`, `stale_revision`, `objective_binding_changed` or `objective_blocked`.
+
+## Propose a dependency fix
+
+The `dependency-proposal` task. An approved scan reference and one blocking finding ID.
+
+`propose` takes one `finding` and records a single approved dependency change. `recheck` takes the returned `candidate_sha256` and reads the independent rescan and acceptance stored for this reference. `review_only` is the strongest state. Nothing is released or activated.
+
+Read ops: `status`. Write ops: `propose`, `recheck`. A lost reply is read back with op `resume` under the same operation name. `uncertain` means the effect is unconfirmed, so repeat only the identical request. Reusing an operation name with different input fails with `operation_conflict`. `workflow_unavailable` means the record is absent or this caller has no role. Ask the operator.
+
+```sh
+python3 -B -m examples.factory.native ready dependency-proposal sample
+echo '{"finding":"ADV-1"}' | python3 -B -m examples.factory.native write dependency-proposal sample --operation sample-1 --op propose --input
+python3 -B -m examples.factory.native resume dependency-proposal sample --operation sample-1
+```
+
+```text
+do factory.onboard dependency-proposal {"ref":"sample"}
+do factory.objective sample-1 {"workflow":"dependency-proposal","ref":"sample","op":"propose","input":{"finding":"ADV-1"}}
+do factory.progress sample-1 {"workflow":"dependency-proposal","ref":"sample","op":"resume"}
+```
+
+> Check that `updates` holds one change and `release` is false.
+
+> Stop on `stale_scan`, `untrusted_scan`, `unrelated_change`, `stale_rescan`, `untrusted_rescan` or `new_blocking_finding`.
+
+## Explain review eligibility
+
+The `review-eligibility` task. An approved eligibility reference, an existing objective of this caller and the full head revision.
+
+`status` takes `objective` and `revision`. The device evaluates stored CI, reviewer, path and receipt evidence. The strongest decision is `ready_for_review`, which only means a human reviewer can look. `merge_authority` and `deploy_authority` are always false. This decision is separate from the advisory check.
+
+Read ops: `status`. Write ops: none. This task is read-only. Repeat the same request after a disconnect. `workflow_unavailable` means the record is absent or this caller has no role. Ask the operator.
+
+```sh
+python3 -B -m examples.factory.native ready review-eligibility sample
+echo '{"objective":"sample-objective","revision":"cccccccccccccccccccccccccccccccccccccccc"}' | python3 -B -m examples.factory.native read review-eligibility sample --operation sample-1 --op status --input
+```
+
+```text
+do factory.onboard review-eligibility {"ref":"sample"}
+do factory.progress sample-1 {"workflow":"review-eligibility","ref":"sample","op":"status","input":{"objective":"sample-objective","revision":"cccccccccccccccccccccccccccccccccccccccc"}}
+```
+
+> Check that `decision` is `ready_for_review` or `not_ready` and that `writes` is 0.
+
+> Stop on any `not_ready` reason and follow the returned `next` step.

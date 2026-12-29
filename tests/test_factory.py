@@ -63,7 +63,7 @@ class FactoryClientTests(unittest.TestCase):
             "caller": "roles evidence pool metrics targets observability recovery",
             "runtime": "first-run sandbox solve runtime prepare templates build delivery isolation",
             "verification": "private-check",
-            "workflow": "check-draft",
+            "workflow": "check-draft pr-check issue-proposal dependency-proposal review-eligibility",
         }
         self.assertEqual({name: scope for scope, names in expected.items() for name in names.split()},
                          {name: task["onboard_scope"] for name, task in catalog.items()})

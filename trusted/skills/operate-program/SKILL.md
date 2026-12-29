@@ -29,3 +29,7 @@ description: Coordinate a goal across approved projects, verify the release, ope
 ## Approval and recovery
 
 Read back the existing objective, operation and generation through the authorized program view. Report missing review, merge evidence, verification of the merged revision, rollout permission and current health separately. A private check alone cannot start a release. On an unknown transition preserve the operation and report the incident to the authorized operator. Never repeat a rollout, rollback or notification just because its response was lost.
+
+## Propose a dependency fix
+
+For the `dependency-proposal` task send `factory.onboard` with target `dependency-proposal` and JSON `ref`. Then send JSON with `workflow`, `ref`, `op` and optional `input` under an operation name. Read ops: `status`. Write ops: `propose`, `recheck`. Use `factory.progress` to read and `factory.objective` to write. `propose` takes one `finding` and records a single approved dependency change. `recheck` takes the returned `candidate_sha256` and reads the independent rescan and acceptance stored for this reference. `review_only` is the strongest state. Nothing is released or activated. A lost reply is read back with op `resume` under the same operation name. `uncertain` means the effect is unconfirmed, so repeat only the identical request. Reusing an operation name with different input fails with `operation_conflict`.
