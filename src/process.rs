@@ -17,6 +17,12 @@ pub(crate) fn curl_program() -> OsString {
 }
 
 #[cfg(test)]
+pub(crate) fn test_curl_lock() -> std::sync::MutexGuard<'static, ()> {
+    static LOCK: Mutex<()> = Mutex::new(());
+    LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+#[cfg(test)]
 pub(crate) fn set_test_curl(path: Option<OsString>) {
     *TEST_CURL.lock().unwrap() = path;
 }
