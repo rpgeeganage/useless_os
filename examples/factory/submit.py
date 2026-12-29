@@ -74,11 +74,16 @@ class Device:
         return json.loads(reply["output"])
 
 
-def verification_request(check_id, version):
+VERIFICATION_ISOLATION = ("container", "gvisor", "microvm")
+
+
+def verification_request(check_id, version, isolation="container"):
     """Return the disjoint verification submit body. The reference grants no access."""
     if not check_id or not version:
         raise ValueError("verification id and version are required")
-    return {"verification": check_id, "version": version, "isolation": "container"}
+    if isolation not in VERIFICATION_ISOLATION:
+        raise ValueError("unsupported verification isolation")
+    return {"verification": check_id, "version": version, "isolation": isolation}
 
 
 def tasks():
@@ -133,6 +138,8 @@ def onboard(device, task, isolation="managed", pipeline=None, event=None, progra
     """Check the exact route. Never retry using a less restrictive backend."""
     if not isinstance(isolation, str) or isolation not in ISOLATION or task not in tasks():
         raise ValueError("unsupported isolation or factory task")
+    if tasks()[task]["onboard_scope"] == "workflow":
+        raise ValueError("workflow tasks need an approved ref")
     if tasks()[task]["onboard_scope"] == "verification":
         raise ValueError("private-check needs an approved verification reference")
     if candidates is not None:
@@ -172,7 +179,7 @@ def onboard(device, task, isolation="managed", pipeline=None, event=None, progra
 
 def verification_job(job):
     return (isinstance(job, dict) and set(job) == {"verification", "version", "isolation"}
-            and job.get("isolation") == "container"
+            and job.get("isolation") in VERIFICATION_ISOLATION
             and all(isinstance(job[key], str) and 1 <= len(job[key]) <= 48
                     and all(c in "abcdefghijklmnopqrstuvwxyz0123456789-" for c in job[key])
                     for key in ("verification", "version")))
@@ -192,9 +199,13 @@ def verification_preflight(device, reference, headroom=False):
     # Older devices only accept the reference on the build target.
     target = "private-check" if catalog["verification"].get("task") == "private-check" else "build"
     expected = "private-check" if target == "private-check" else "verification"
+    isolation = reference["isolation"]
+    if isolation != "container" and (target != "private-check"
+                                     or isolation not in (catalog["verification"].get("isolations") or [])):
+        raise RuntimeError("verification isolation unavailable")
     ready = device.call("factory.onboard", target=target, text=json.dumps(options, separators=(",", ":")))
     if (not isinstance(ready, dict) or ready.get("task") != expected
-            or ready.get("isolation") != "container" or ready.get("request", reference) != reference
+            or ready.get("isolation") != isolation or ready.get("request", reference) != reference
             or "cases" in ready or "expect" in str(ready) or ready.get("native_fallback")):
         raise RuntimeError("verification preflight blocked")
     allowed = (ready.get("ready") is True and ready.get("blocked") == []
@@ -209,7 +220,7 @@ def verification_preflight(device, reference, headroom=False):
     }
     blocked = ready.get("blocked")
     reasons = [reason for reason in blocked if isinstance(reason, str) and reason in public_reasons] if isinstance(blocked, list) else []
-    return {"task": expected, "ready": allowed, "isolation": "container",
+    return {"task": expected, "ready": allowed, "isolation": isolation,
             "blocked": [] if allowed else sorted(set(reasons)) or ["verification_unavailable"], "submitted": False}
 
 
@@ -229,6 +240,44 @@ def verification_resume(device, name, reference, timeout):
             return report
         time.sleep(1)
         report = device.call("factory.status", target=name)
+
+
+FEEDBACK = ("public_project_failure", "unmet_acceptance", "unavailable_infrastructure", "exhausted_attempts")
+
+
+def verification_feedback(device, name):
+    """Return one coarse category for an eligible failed check."""
+    try:
+        view = device.call("factory.status", target=name, text="feedback")
+    except RuntimeError:
+        return {"category": "feedback_unavailable", "next": None}
+    if not isinstance(view, dict) or view.get("category") not in FEEDBACK:
+        raise RuntimeError("unexpected feedback")
+    result = {"category": view["category"], "next": "propose" if view.get("next") == "propose" else None}
+    if view.get("stability") in ("stable_failure", "unstable", "not_repeated", "repeat_unavailable"):
+        result["stability"] = view["stability"]
+    return result
+
+
+RECEIPT_OUTCOMES = ("pass", "fail", "inconclusive", "invalid", "unavailable")
+
+
+def verification_receipt(device, name, version, base, head):
+    """Read the device's verdict on a stored receipt checked with the operator's pinned key."""
+    expected = {"version": version, "base": base, "head": head}
+    if not all(isinstance(value, str) and value for value in expected.values()):
+        raise ValueError("supply version, base and head")
+    view = device.call("factory.status", target=name,
+                       text=json.dumps({"receipt": expected}, separators=(",", ":")))
+    if (not isinstance(view, dict) or view.get("job") != name
+            or any(view.get(key) != value for key, value in expected.items())
+            or view.get("outcome") not in RECEIPT_OUTCOMES):
+        raise RuntimeError("unexpected receipt")
+    cleanup = view.get("cleanup")
+    cleanup = cleanup if isinstance(cleanup, str) and len(cleanup) <= 32 else None
+    if view["outcome"] == "pass" and cleanup != "clear":
+        raise RuntimeError("unexpected receipt")
+    return {"job": name, **expected, "outcome": view["outcome"], "cleanup": cleanup}
 
 
 def route(job):
@@ -430,6 +479,9 @@ def main():
     action.add_argument("--close-session", action="store_true", help="close a retained session by job name")
     action.add_argument("--recover", action="store_true", help="recheck an interrupted candidate, if available")
     action.add_argument("--resume", action="store_true", help="read an existing job without submitting")
+    action.add_argument("--receipt", action="store_true",
+                        help="verify a stored private check receipt against version, base and head on stdin")
+    action.add_argument("--feedback", action="store_true", help="read coarse feedback for a failed private check")
     action.add_argument("--verification-resume", action="store_true",
                         help="read back a private check against its original reference on stdin")
     parser.add_argument("--wait", type=int, default=900, help="seconds to poll, zero returns immediately")
@@ -464,6 +516,16 @@ def main():
             return 0
         if args.runtime_history:
             print(json.dumps(runtime_history(device)))
+            return 0
+        if args.receipt:
+            expected = json.load(sys.stdin)
+            if not isinstance(expected, dict) or set(expected) != {"version", "base", "head"}:
+                raise ValueError("supply version, base and head")
+            result = verification_receipt(device, args.name, **expected)
+            print(json.dumps(result))
+            return 0 if result["outcome"] == "pass" else 2
+        if args.feedback:
+            print(json.dumps(verification_feedback(device, args.name)))
             return 0
         if args.summary:
             report = device.call("factory.status", target=args.name)

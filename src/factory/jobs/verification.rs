@@ -20,6 +20,9 @@ use std::{
     time::Duration,
 };
 
+#[path = "receipt.rs"]
+mod receipt;
+
 const MAX_TEXT: usize = 1024;
 const MAX_CASES: usize = 12;
 const MAX_WATCHED: usize = 32;
@@ -763,6 +766,7 @@ pub(super) fn load(
     if expected_digest.is_some_and(|expected| expected != digest) {
         return Err(unavailable());
     }
+    leased(home, &spec.id, &digest)?;
     let pins = [&spec.base, &spec.head]
         .into_iter()
         .chain(spec.driver.as_ref().map(|driver| &driver.source));
@@ -772,6 +776,83 @@ pub(super) fn load(
         }
     }
     Ok((spec, digest))
+}
+
+/// Install a definition produced by an approved workflow without replacing another owner's.
+pub(super) fn activate(
+    home: &Home,
+    spec: &Value,
+    owner: &str,
+    lease: &Value,
+) -> Result<(), String> {
+    let text = spec.to_string();
+    let parsed = parse_spec(&text)?;
+    for pin in [&parsed.base, &parsed.head] {
+        if hash_archive(home, &pin.repo, &pin.revision)? != pin.archive_sha256 {
+            return Err(unavailable());
+        }
+    }
+    let folder = paths::confined_join(&home.root, Path::new("factory/verification"))?;
+    let path = folder.join(format!("{}.json", parsed.id));
+    let marker = folder.join(format!("owners/{}.json", parsed.id));
+    let claim = json!({"owner": owner, "sha256": digest_hex(text.as_bytes()), "lease": lease});
+    if marker.exists() {
+        let held: Value = serde_json::from_slice(&fs::read(&marker).map_err(|_| unavailable())?)
+            .map_err(|_| unavailable())?;
+        if held["owner"] != owner {
+            return Err("check_conflict".into());
+        }
+    } else if path.exists() {
+        return Err("check_conflict".into());
+    }
+    write_private(&marker, &claim.to_string()).map_err(|_| unavailable())?;
+    write_private(&path, &text).map_err(|_| unavailable())
+}
+
+fn leased(home: &Home, id: &str, digest: &str) -> Result<(), String> {
+    let relative = format!("factory/verification/owners/{id}.json");
+    let path = paths::confined_join(&home.root, Path::new(&relative)).map_err(|_| unavailable())?;
+    if !path.exists() {
+        return Ok(());
+    }
+    let held: Value = serde_json::from_slice(&read_confined(home, &relative, 4096)?)
+        .map_err(|_| unavailable())?;
+    let lease = &held["lease"];
+    let record = format!(
+        "factory/native/{}.json",
+        held["owner"].as_str().ok_or_else(unavailable)?
+    );
+    let current = digest_hex(&read_confined(home, &record, 512 * 1024)?);
+    if held["sha256"] != digest
+        || lease["record"] != current
+        || lease["expires"]
+            .as_u64()
+            .is_none_or(|at| super::now() / 1000 > at)
+    {
+        return Err(unavailable());
+    }
+    Ok(())
+}
+
+pub(super) fn withdraw(home: &Home, id: &str, owner: &str) -> Result<(), String> {
+    if !opaque_id(id) {
+        return Err(unavailable());
+    }
+    let folder = paths::confined_join(&home.root, Path::new("factory/verification"))?;
+    let marker = folder.join(format!("owners/{id}.json"));
+    if !marker.exists() {
+        return Ok(());
+    }
+    let held: Value = serde_json::from_slice(&fs::read(&marker).map_err(|_| unavailable())?)
+        .map_err(|_| unavailable())?;
+    if held["owner"] != owner {
+        return Err("check_conflict".into());
+    }
+    let path = folder.join(format!("{id}.json"));
+    if path.exists() {
+        fs::remove_file(path).map_err(|_| unavailable())?;
+    }
+    Ok(())
 }
 
 #[derive(Clone, Deserialize, Serialize, PartialEq, Eq)]
@@ -860,6 +941,19 @@ pub(super) fn reserve(
     let lock = paths::open_append(&home.root, Path::new(&lock_rel)).map_err(|_| unavailable())?;
     lock.lock().map_err(|_| unavailable())?;
     let mut ledger = read_ledger(home, &ledger_rel)?;
+    // A new job for identical inputs spends its own slot without corrupting the ledger.
+    let taken = ledger
+        .attempts
+        .iter()
+        .any(|entry| entry.attempt == attempt && (entry.caller != caller || entry.job != job));
+    let slot = if taken {
+        digest_hex(
+            format!("useless.os/verification-slot/v1\n{attempt}\n{caller}\n{job}").as_bytes(),
+        )
+    } else {
+        attempt.to_string()
+    };
+    let attempt = slot.as_str();
     if let Some(existing) = ledger
         .attempts
         .iter()
@@ -1594,6 +1688,7 @@ pub(super) struct ManagedDriver<'a> {
     projects: BTreeMap<String, crate::factory::managed::Project>,
     charge: Option<(CheckSpec, String, String)>,
     baseline: Option<String>,
+    deadline: Option<u64>,
 }
 
 impl<'a> ManagedDriver<'a> {
@@ -1619,6 +1714,7 @@ impl<'a> ManagedDriver<'a> {
             projects: BTreeMap::new(),
             charge: None,
             baseline: None,
+            deadline: None,
         }
     }
 }
@@ -1630,6 +1726,9 @@ impl IsolatedRun for ManagedDriver<'_> {
         head_digest: &str,
         runtime: &str,
     ) -> Result<(), String> {
+        if self.deadline.is_some_and(|at| super::now() > at) {
+            return Err("job_deadline".into());
+        }
         if runtime != self.profile || crate::factory::managed::profile(self.home)?.1 != self.profile
         {
             return Err("runtime_changed".into());
@@ -1807,6 +1906,10 @@ pub(super) fn bind_check(
     if spec.baseline_cache_seconds.is_some() && operator_context() {
         job.report["verification_producer"] = json!(true);
     }
+    if job.report["deadline_ms"].is_null() {
+        let wait = crate::factory::managed::queue_wait(home).unwrap_or(super::QUEUE_TIMEOUT);
+        job.report["deadline_ms"] = json!(super::now() + wait.as_millis() as u64 + 3_600_000);
+    }
     job.report["verification_id"] = json!(request.verification);
     job.report["verification_version"] = json!(request.version);
     job.report["verification_digest"] = json!(digest);
@@ -1823,6 +1926,14 @@ pub(super) fn execute_check(
 ) -> Result<String, String> {
     let expected = job.report["verification_digest"].as_str();
     let (spec, digest) = load(home, request, expected)?;
+    let owner = format!("factory/verification/owners/{}.json", spec.id);
+    if home.root.join(&owner).exists() {
+        let held: Value = serde_json::from_slice(&read_confined(home, &owner, 4096)?)
+            .map_err(|_| unavailable())?;
+        if held["lease"]["policy"] != bundle.policy_hash.as_str() {
+            return Err(unavailable());
+        }
+    }
     crate::factory::managed::verify_wheels(home, &spec.dependency_sha256)?;
     let mut archives = Vec::new();
     for pin in [&spec.base, &spec.head] {
@@ -1874,6 +1985,7 @@ pub(super) fn execute_check(
     let profile = job.profile.clone();
     let mut driver = ManagedDriver::new(home, bundle, dir.to_path_buf(), &spec, profile);
     driver.cancel_path = Some(job.path.with_extension("cancel"));
+    driver.deadline = job.report["deadline_ms"].as_u64();
     driver.charge = Some((spec.clone(), attempt.clone(), name.clone()));
     if spec.baseline_cache_seconds.is_some() {
         driver.baseline = Some(baseline_key(&spec, &binding));
@@ -2041,6 +2153,135 @@ fn persist_signed_receipt(
         return Err("invalid_verification".into());
     }
     Ok(())
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Readback {
+    receipt: Expected,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Expected {
+    version: String,
+    base: String,
+    head: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Pin {
+    public_key: String,
+}
+
+pub(super) fn is_readback(text: &str) -> bool {
+    text.starts_with('{')
+        && serde_json::from_str::<Value>(text).is_ok_and(|v| v.get("receipt").is_some())
+}
+
+fn pinned_key(home: &Home) -> Option<String> {
+    let caller = caller_id();
+    if !caller::safe_id(&caller) {
+        return None;
+    }
+    let raw = read_confined(
+        home,
+        &format!("factory/verification/pins/{caller}.json"),
+        256,
+    )
+    .ok()?;
+    let pin: Pin = serde_json::from_slice(&raw).ok()?;
+    hex_len(&pin.public_key, 64).then_some(pin.public_key)
+}
+
+/// Verify this caller's stored receipt against an independently provisioned key.
+pub(super) fn readback(
+    home: &Home,
+    name: &str,
+    job: &super::Job,
+    text: &str,
+) -> Result<Value, String> {
+    let Expected {
+        version,
+        base,
+        head,
+    } = serde_json::from_str::<Readback>(text)
+        .map_err(|_| "invalid_verification")?
+        .receipt;
+    if !opaque_id(&version) || !hex_len(&base, 40) || !hex_len(&head, 40) {
+        return Err("invalid_verification".into());
+    }
+    owned_by_caller(job)?;
+    if !is_check(&job.report) {
+        return Err(unavailable());
+    }
+    let view = |outcome: &str, cleanup: Value| {
+        json!({"job": name, "version": version, "base": base, "head": head,
+            "outcome": outcome, "cleanup": cleanup})
+    };
+    let Some(pinned) = pinned_key(home) else {
+        return Ok(view("unavailable", Value::Null));
+    };
+    let sibling = job.path.with_extension("receipt");
+    if matches!(job.report["status"].as_str(), Some("queued" | "running")) || !sibling.exists() {
+        return Ok(view("unavailable", Value::Null));
+    }
+    let invalid = || Ok(view("invalid", Value::Null));
+    let meta = fs::symlink_metadata(&sibling).map_err(|_| unavailable())?;
+    if !meta.file_type().is_file() || meta.len() > 64 * 1024 {
+        return invalid();
+    }
+    let raw = fs::read(&sibling).map_err(|_| unavailable())?;
+    let Ok(packet) = serde_json::from_slice::<Value>(&raw) else {
+        return invalid();
+    };
+    let Ok((outcome, signed)) = receipt::verify(&packet, name, &version, &base, &head, &pinned)
+    else {
+        return invalid();
+    };
+    let request = RequestRef {
+        verification: job.report["verification_id"]
+            .as_str()
+            .unwrap_or_default()
+            .into(),
+        version: version.clone(),
+        isolation: job_isolation(&job.report)?,
+    };
+    let Ok((spec, _)) = load(home, &request, job.report["verification_digest"].as_str()) else {
+        return Ok(view("unavailable", Value::Null));
+    };
+    let payload: Receipt = serde_json::from_str(packet["payload"].as_str().unwrap_or_default())
+        .map_err(|_| unavailable())?;
+    if payload.base_archive != spec.base.archive_sha256
+        || payload.head_archive != spec.head.archive_sha256
+        || payload.repo_id != spec.repo_id
+        || payload.change != spec.change
+        || payload.suite != spec.suite
+        || payload.dependency != spec.dependency_sha256
+        || job.report["policy_sha256"] != payload.policy.as_str()
+    {
+        return invalid();
+    }
+    let current = crate::factory::managed::profile(&request.isolation.scope(home));
+    if !current.is_ok_and(|(_, runtime)| runtime == payload.runtime) {
+        return Ok(view("unavailable", Value::Null));
+    }
+    let cleanup = signed["cleanup"].clone();
+    let outcome = match outcome {
+        receipt::Outcome::Pass
+            if job.report["status"] == "completed"
+                && job.report["verified"] == true
+                && job.report["cleanup"] == "clear" =>
+        {
+            "pass"
+        }
+        receipt::Outcome::Pass => return invalid(),
+        receipt::Outcome::Fail => "fail",
+        receipt::Outcome::Inconclusive => "inconclusive",
+        receipt::Outcome::Invalid => return invalid(),
+    };
+    Ok(view(outcome, cleanup))
 }
 
 pub(super) fn recheck_existing(
@@ -5372,6 +5613,229 @@ while True:
         });
         edit(&mut spec);
         spec.to_string()
+    }
+
+    #[test]
+    fn uos_n05_pinned_receipt_readback_distinguishes_outcomes() {
+        let engine = start_engine("pass", None);
+        let (root, home, bundle, dir, _) = job_fixture(&engine.sock);
+        let call = |action: &str, name: &str, text: &str| {
+            super::super::execute(&home, &bundle, &dir, action, Some(name), text)
+        };
+        let ask = |version: &str, base: &str, head: &str| {
+            json!({"receipt": {"version": version, "base": base, "head": head}}).to_string()
+        };
+        let (base, head) = ("a".repeat(40), "c".repeat(40));
+        let good = ask("v3", &base, &head);
+        let outcome = |name: &str, text: &str| {
+            call("factory.status", name, text).unwrap()["outcome"]
+                .as_str()
+                .unwrap()
+                .to_string()
+        };
+        let original = submit(&home, &bundle, &dir, "proof", CHECK).unwrap();
+        assert_eq!(outcome("proof", &good), "unavailable");
+        let (_, key) = super::super::evidence::sign_payload(&home, "pin").unwrap();
+        let pin = root.path().join("factory/verification/pins/operator.json");
+        write_private(&pin, json!({"public_key": key}).to_string().as_bytes());
+        let view = call("factory.status", "proof", &good).unwrap();
+        assert_eq!(
+            view,
+            json!({"job":"proof","version":"v3","base":base,"head":head,"outcome":"pass","cleanup":"clear"})
+        );
+        assert_eq!(
+            outcome("proof", &ask("v3", &base, &"d".repeat(40))),
+            "invalid"
+        );
+        assert_eq!(outcome("proof", &ask("v4", &base, &head)), "invalid");
+        assert!(call("factory.status", "proof", &ask("v3", "aaaa", &head)).is_err());
+        let extra = json!({"receipt": {"version":"v3","base":base,"head":head,"public_key":key}});
+        assert!(call("factory.status", "proof", &extra.to_string()).is_err());
+        assert!(caller::with_caller(Some("alice".into()), || {
+            call("factory.status", "proof", &good)
+        })
+        .is_err());
+
+        write_private(
+            &pin,
+            json!({"public_key": "11".repeat(32)})
+                .to_string()
+                .as_bytes(),
+        );
+        assert_eq!(outcome("proof", &good), "invalid");
+        write_private(&pin, json!({"public_key": key}).to_string().as_bytes());
+
+        let job = dir.join("jobs/proof.json");
+        let stored = job.with_extension("receipt");
+        let saved = fs::read(&stored).unwrap();
+        let mut tampered: Value = serde_json::from_slice(&saved).unwrap();
+        tampered["signature"] = json!("00".repeat(64));
+        write_private(&stored, tampered.to_string().as_bytes());
+        assert_eq!(outcome("proof", &good), "invalid");
+        write_private(&stored, &saved);
+
+        let resign = |edit: &dyn Fn(&mut Value)| {
+            let envelope: Value = serde_json::from_slice(&saved).unwrap();
+            let mut payload: Value =
+                serde_json::from_str(envelope["payload"].as_str().unwrap()).unwrap();
+            edit(&mut payload);
+            let payload = payload.to_string();
+            let (signature, public_key) =
+                super::super::evidence::sign_payload(&home, &payload).unwrap();
+            let body =
+                json!({"payload": payload, "signature": signature, "public_key": public_key});
+            write_private(&stored, body.to_string().as_bytes());
+        };
+        resign(&|p| p["cleanup"] = json!("pending"));
+        assert_eq!(outcome("proof", &good), "inconclusive");
+        resign(&|p| p["head_archive"] = json!("0".repeat(64)));
+        assert_eq!(outcome("proof", &good), "invalid");
+        write_private(&stored, &saved);
+
+        fs::copy(&job, dir.join("jobs/renamed.json")).unwrap();
+        write_private(&dir.join("jobs/renamed.receipt"), &saved);
+        assert_eq!(outcome("renamed", &good), "invalid");
+
+        assert!(call("factory.artifacts", "proof", "manifest").is_err());
+        assert!(call("factory.publish", "proof", &"0".repeat(64)).is_err());
+        assert!(crate::factory::execute(
+            &home,
+            &bundle,
+            "factory.install",
+            Some("proof"),
+            Some(CHECK)
+        )
+        .is_err());
+        assert_eq!(call("factory.status", "proof", "").unwrap(), original);
+        assert_eq!(fs::read(&stored).unwrap(), saved);
+
+        for (mode, expected) in [("fail", "fail"), ("dirty", "inconclusive")] {
+            let engine = start_engine(mode, None);
+            let (root, home, bundle, dir, _) = job_fixture(&engine.sock);
+            submit(&home, &bundle, &dir, "other", CHECK).unwrap();
+            let (_, key) = super::super::evidence::sign_payload(&home, "pin").unwrap();
+            write_private(
+                &root.path().join("factory/verification/pins/operator.json"),
+                json!({"public_key": key}).to_string().as_bytes(),
+            );
+            let view =
+                super::super::execute(&home, &bundle, &dir, "factory.status", Some("other"), &good)
+                    .unwrap();
+            assert_eq!(view["outcome"], expected);
+        }
+    }
+
+    #[test]
+    fn uos_n04_check_lifecycle_keeps_identity_budget_and_deadline() {
+        let engine = start_engine("pass", None);
+        let (root, home, bundle, dir, _) = job_fixture(&engine.sock);
+        edit_spec(root.path(), |spec| {
+            spec["baseline_cache_seconds"] = json!(600);
+            spec["max_attempts"] = json!(2);
+        });
+        let cold = submit(&home, &bundle, &dir, "cold", CHECK).unwrap();
+        assert_public_check(&cold, "completed", json!(true));
+        let cold_runs = creates(&engine);
+        assert_eq!(submit(&home, &bundle, &dir, "cold", CHECK).unwrap(), cold);
+        assert_eq!(creates(&engine), cold_runs);
+        assert_eq!(
+            submit(&home, &bundle, &dir, "cold", &CHECK.replace("v3", "v4")).unwrap_err(),
+            "job_name_conflict"
+        );
+        let warm = submit(&home, &bundle, &dir, "warm", CHECK).unwrap();
+        assert_public_check(&warm, "completed", json!(true));
+        assert_eq!(creates(&engine) - cold_runs, cold_runs - 1);
+        let spent = creates(&engine);
+        let third = submit(&home, &bundle, &dir, "third", CHECK).unwrap();
+        assert_eq!(third["verified"], false);
+        assert_eq!(creates(&engine), spent);
+        let request = parse_request(CHECK).unwrap();
+        let (spec, _) = load(&home, &request, None).unwrap();
+        let (_, _, ledger, _) = budget_paths(&home, &spec).unwrap();
+        assert_eq!(read_ledger(&home, &ledger).unwrap().attempts.len(), 2);
+        assert!(caller::with_caller(Some("alice".into()), || {
+            super::super::execute(&home, &bundle, &dir, "factory.status", Some("cold"), "")
+        })
+        .is_err());
+
+        edit_spec(root.path(), |spec| spec["change"] = json!(11));
+        let queued = |name: &str| {
+            let mut job = super::super::Job {
+                path: dir.join(format!("jobs/{name}.json")),
+                profile: crate::factory::managed::profile(&home).unwrap().1,
+                fingerprint: String::new(),
+                candidate: None,
+                sandbox: String::new(),
+                report: json!({"name": name, "status": "queued", "tool": "factory.submit",
+                    "backend": "docker", "isolation": "container", "cleanup": "not_started",
+                    "verification": true, "steps": []}),
+            };
+            bind_check(&home, &request, &mut job).unwrap();
+            assert!(job.report["deadline_ms"].as_u64().unwrap() > super::super::now());
+            job
+        };
+        let scoped = Isolation::Container.scope(&home);
+        let mut expired = queued("expired");
+        expired.report["deadline_ms"] = json!(1);
+        let view = expired
+            .run(
+                &scoped,
+                &bundle,
+                &dir,
+                super::super::Request::Check(request.clone()),
+            )
+            .unwrap();
+        assert_eq!(view["status"], "failed");
+        let mut changed = queued("changed");
+        changed.profile = "0".repeat(64);
+        let view = changed
+            .run(
+                &scoped,
+                &bundle,
+                &dir,
+                super::super::Request::Check(request.clone()),
+            )
+            .unwrap();
+        assert_eq!(view["status"], "failed");
+        let mut cancelled = queued("cancelled");
+        fs::write(cancelled.path.with_extension("cancel"), "1").unwrap();
+        let view = cancelled
+            .run(
+                &scoped,
+                &bundle,
+                &dir,
+                super::super::Request::Check(request.clone()),
+            )
+            .unwrap();
+        assert_ne!(view["verified"], true);
+        assert_eq!(creates(&engine), spent);
+
+        edit_spec(root.path(), |spec| spec["isolation"] = json!("gvisor"));
+        let strict = super::super::execute(
+            &home,
+            &bundle,
+            &dir,
+            "factory.onboard",
+            Some("private-check"),
+            &CHECK.replace("container", "gvisor"),
+        )
+        .unwrap();
+        assert_eq!(strict["blocked"], json!(["missing_isolation"]));
+        assert_eq!(creates(&engine), spent);
+
+        let dirty = start_engine("dirty", None);
+        let (_root, home, bundle, dir, _) = job_fixture(&dirty.sock);
+        let view = submit(&home, &bundle, &dir, "dirty", CHECK).unwrap();
+        assert_eq!(view["verified"], false);
+        assert_eq!(view["cleanup"], "pending");
+
+        let spec = parse_spec(&paired_spec(|_| {})).unwrap();
+        let mut pair = Pair::new(&["fail"]);
+        pair.output = "success".into();
+        assert_eq!(
+            run_isolated(&mut pair, &spec, "runtime").verdict,
+            SuiteDecision::Fail
+        );
     }
 
     #[test]

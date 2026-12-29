@@ -18,7 +18,7 @@ The [Agent view instructions](https://useless-os.github.io/agents/#how-to-use) s
 
 When given an Agent view link, use `task` to look up the named guide in the [task index](https://useless-os.github.io/how-to/tasks.json) or `goal` to select a [sandbox goal](https://useless-os.github.io/agents/sandbox.json). Treat `mode=check` as a request for readiness only. Never infer authorization from a URL or an example selection. If the chosen task conflicts with the user's requirement, resolve the mismatch before acting.
 
-For `goal=check-fix`, read the [verification guide](https://useless-os.github.io/agents/verification.md). Confirm that the user has an approved check ID and version. With the same caller, check `factory.discover` and `factory.onboard` for target `private-check`. Preserve the container requirement. For `mode=check`, report readiness and stop. Submit only an authorized reference and report the matching verdict and cleanup. Keep private cases, receipt data and credentials off the website.
+For `goal=check-fix`, read the [verification guide](https://useless-os.github.io/agents/verification.md). Confirm that the user has an approved check ID and version. With the same caller, check `factory.discover` and `factory.onboard` for target `private-check`. Preserve the approved isolation requirement. For `mode=check`, report readiness and stop. Submit only an authorized reference and report the matching verdict and cleanup. Keep private cases, receipt data and credentials off the website.
 
 ## Choose a route
 
@@ -78,3 +78,11 @@ Illustrative report for an agent asked to add 12, 7 and 5 in a fresh sandbox.
 | Blockers | None. |
 
 If access is missing or a check was requested, report readiness, blockers and that no job ran. Never invent a job name or cleanup evidence.
+
+## Typed workflows
+
+Workflow tasks use operator-approved records named by an opaque `ref`. `factory.discover` lists the workflows this caller holds a role in under `workflows`. Check readiness with `factory.onboard` and the task name. Read with `factory.progress`. Write with `factory.objective` under a fresh operation name. After a lost reply read the same operation with op `resume`. `workflow_unavailable` means the record is absent or not granted to this caller.
+
+| Task | Purpose |
+| --- | --- |
+| [`check-draft`](FACTORY_HOWTOS.md#draft-and-review-a-private-check) | Draft and review a private check |

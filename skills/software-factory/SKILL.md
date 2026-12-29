@@ -21,6 +21,10 @@ Use the `private-check` task and [private verification](../../docs/PR_VERIFICATI
 
 Use the [read-only preflight](../factory-preflight/SKILL.md#private-check-readiness). If the user asked only for readiness, stop there. With separate authorization, use one fresh job name and submit once. On a lost reply, compare the original request through `factory.status` under the same caller. An uncertain match needs inspection. Never resubmit under another name. Require the original name, `verification=true`, `status=completed`, `verified=true` and `cleanup=clear`. Return a short verdict. A check produces no publishable patch.
 
+A check may use `gvisor` or `microvm` only when `factory.discover` lists that route under `verification.isolations` and `private-check` readiness confirms the same backend. Otherwise stop. Each new job name spends one attempt from the shared budget. After a failed check, `factory.status` with text `feedback` returns one coarse category when the operator consented. `exhausted_attempts` has no next step. An `unstable` stability leaves the outcome uncertain. Use `python3 -B examples/factory/submit.py JOB --feedback`.
+
+Paired clients pipe `{"version":"v3","base":"<40 hex>","head":"<40 hex>"}` to `python3 -B examples/factory/submit.py JOB --receipt`. See [verify-change](../verify-change/SKILL.md#read-back-a-private-check-receipt).
+
 ## Operate a program
 
 For a [program](../../docs/FACTORY_AUTONOMY.md) follow [operate-program](../../trusted/skills/operate-program/SKILL.md). The [paired client](../../examples/factory/program.py) checks the approved digest and isolation before sending a request. Run `python3 -B -m examples.factory.program list`, then `check` with the approved name. Send a proposed JSON body on stdin to `submit` with a unique operation name and `--isolation`. Use `progress` with that same name until terminal. Preserve the caller on reconnect. Check `changes` for the signed jobs and `release` for delivery health. Do not resubmit or promote after a failed or unknown result.

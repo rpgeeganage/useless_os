@@ -197,6 +197,38 @@ fn private_check(original: &Home, bundle: &Bundle, dir: &Path, raw: &str) -> Res
         return Err("verification_unavailable".into());
     }
     super::verification::load(original, &request, None)?;
+    let isolation = request.isolation();
+    if isolation != Isolation::Container {
+        let home = &isolation.scope(original);
+        let mut blocked = Vec::new();
+        if check.headroom.is_some() {
+            blocked.push("verification_profile_missing");
+        } else if managed::profile(home)
+            .and_then(|(_, profile)| managed::strict_route(home, &profile))
+            .is_err()
+        {
+            blocked.push("missing_isolation");
+        } else {
+            let runtime = status(home, bundle, dir);
+            let expected = if isolation == Isolation::Gvisor {
+                "gvisor"
+            } else {
+                "kata"
+            };
+            if runtime["status"] != "connected" || runtime["backend"] != expected {
+                blocked.push("runtime_unavailable");
+            } else if runtime["jobs_eligible"] != true {
+                blocked.push("jobs_unavailable");
+            }
+        }
+        let ready = blocked.is_empty();
+        return Ok(json!({
+            "task": "private-check", "ready": ready, "blocked": blocked, "missing_actions": [],
+            "isolation": isolation, "request": reference,
+            "next": if ready { "factory.submit" } else { "factory.onboard" },
+            "native_fallback": false,
+        }));
+    }
     let mut report = verification_preflight(original, bundle, dir, &Value::Object(fields))?;
     report["task"] = json!("private-check");
     Ok(report)

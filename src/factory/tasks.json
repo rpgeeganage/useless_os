@@ -248,8 +248,17 @@
     "title": "Check a proposed fix privately",
     "client": "software-factory",
     "device": "build-worker",
-    "inputs": "An approved verification ID, version and isolation container.",
+    "inputs": "An approved verification ID, version and a discovered isolation route.",
     "actions": ["factory.discover", "factory.onboard", "sandbox.status", "factory.submit", "factory.status"],
-    "instruction": "Send exactly verification, version and isolation to factory.onboard with target private-check. Only preflight accepts headroom true. Submit the three fields once and reconnect with the original request. Require completed, verified and clear cleanup."
+    "instruction": "Send exactly verification, version and isolation to factory.onboard with target private-check. Only preflight accepts headroom true. Submit the three fields once and reconnect with the original request. Require completed, verified and clear cleanup. Read feedback or a pinned receipt verdict through factory.status."
+  },
+  "check-draft": {
+    "onboard_scope": "workflow",
+    "title": "Draft and review a private check",
+    "client": "verify-change",
+    "device": "inspect-patch",
+    "inputs": "An approved draft reference and a role as author, reviewer or builder.",
+    "actions": ["factory.discover", "factory.onboard", "factory.progress", "factory.objective"],
+    "instruction": "An author proposes cases with `seconds` and either `cases` or `fixture` true. The author or builder calls `request-review`. A separate reviewer sends `decide` with the returned `binding` and `decision` approve or reject. The builder sees only the draft reference, state, editing time and rejection count. `withdraw` removes the approved check. Post-failure exceptions stay with the operator monitor and never change a verdict."
   }
 }

@@ -20,3 +20,13 @@ Require a successful exit and compare returned pipeline, source, workflow and ar
 ## Private verification receipts
 
 A private verification receipt and a signed source change have different formats. For the former use the [offline check verifier](../../docs/PR_VERIFICATION.md#operator-only-evidence-export) with an independently trusted public key and both intended revisions. Keep the envelope in operator storage. Report a failed or inconclusive verdict separately from a malformed packet. Never offer a check receipt to `factory.publish`.
+
+## Draft and review a private check
+
+Use the `check-draft` task. An author proposes cases with `seconds` and either `cases` or `fixture` true. The author or builder calls `request-review`. A separate reviewer sends `decide` with the returned `binding` and `decision` approve or reject. The builder sees only the draft reference, state, editing time and rejection count. `withdraw` removes the approved check. Post-failure exceptions stay with the operator monitor and never change a verdict.
+
+Read ops: `status`. Write ops: `propose`, `request-review`, `decide`, `withdraw`. A lost reply is read back with op `resume` under the same operation name. `uncertain` means the effect is unconfirmed, so repeat only the identical request. Reusing an operation name with different input fails with `operation_conflict`. See the [how-to](../../docs/FACTORY_HOWTOS.md#draft-and-review-a-private-check).
+
+## Read back a private check receipt
+
+To verify a finished private check, send `factory.status` for the job with `{"receipt":{"version":"v3","base":"<40 hex>","head":"<40 hex>"}}`. The device checks the stored receipt against a public key the operator pinned for this caller. The response has exactly `job`, `version`, `base`, `head`, `outcome` and `cleanup`. `outcome` is `pass`, `fail` for a signed failure, `inconclusive`, `invalid` or `unavailable`. Only `pass` with `cleanup` `clear` succeeds. A missing pin or a changed definition gives `unavailable`. A stale revision, wrong issuer, renamed job or altered receipt gives `invalid`. Missing cleanup never passes. The receipt cannot be published, installed or read as a signed code change. Paired clients pipe `{"version":"v3","base":"<40 hex>","head":"<40 hex>"}` to `python3 -B examples/factory/submit.py JOB --receipt`.

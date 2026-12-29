@@ -396,12 +396,33 @@ pub(super) fn discover(home: &Home, bundle: &Bundle) -> Result<Value, String> {
         catalog["verification"] = json!({
             "preflight": "factory.onboard",
             "task": "private-check",
+            "isolations": verification_routes(home),
             "submit": "factory.submit",
             "status": "factory.status",
             "request": {"verification": "id", "version": "version", "isolation": "container"},
         });
     }
+    let workflows = super::native::discover(home);
+    if !workflows.is_empty() {
+        catalog["workflows"] = json!(workflows);
+    }
     Ok(catalog)
+}
+
+fn verification_routes(home: &Home) -> Vec<&'static str> {
+    use crate::factory::Isolation;
+    let mut routes = vec!["container"];
+    for (name, isolation, backend) in [
+        ("gvisor", Isolation::Gvisor, "gvisor"),
+        ("microvm", Isolation::Microvm, "kata"),
+    ] {
+        if super::managed::engine_summary(&isolation.scope(home))
+            .is_ok_and(|engine| engine["backend"] == backend)
+        {
+            routes.push(name);
+        }
+    }
+    routes
 }
 
 fn verification_visible(home: &Home, bundle: &Bundle) -> bool {
@@ -440,13 +461,14 @@ fn verification_visible(home: &Home, bundle: &Bundle) -> bool {
         let Ok(spec) = serde_json::from_slice::<Value>(&raw) else {
             continue;
         };
-        if spec["isolation"] == "container"
-            && spec["allowed_callers"].as_array().is_some_and(|items| {
-                items
-                    .iter()
-                    .any(|item| item.as_str() == Some(caller.as_str()))
-            })
-        {
+        if matches!(
+            spec["isolation"].as_str(),
+            Some("container" | "gvisor" | "microvm")
+        ) && spec["allowed_callers"].as_array().is_some_and(|items| {
+            items
+                .iter()
+                .any(|item| item.as_str() == Some(caller.as_str()))
+        }) {
             return true;
         }
     }

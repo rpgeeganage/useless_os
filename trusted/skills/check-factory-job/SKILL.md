@@ -22,3 +22,9 @@ For a scheduled request, preserve the job name, selected device and original reg
 ## Private verification
 
 For a boolean `verification` report, preserve the original caller and name. After an uncertain submission send the same three-field reference as text to `factory.status` and require `request_matches` true. Stop if uncertain. Any later poll uses a fresh call ID. A pass requires the same job, completed status, verified true and clear cleanup. Report pending, denied and inconclusive states separately. Follow `diagnose-factory` for a failed check. Do not request patch artifacts, submit again or publish this receipt.
+
+A check may use `gvisor` or `microvm` only when `factory.discover` lists that route under `verification.isolations` and `private-check` readiness confirms the same backend. Otherwise stop. Each new job name spends one attempt from the shared budget. After a failed check, `factory.status` with text `feedback` returns one coarse category when the operator consented. `exhausted_attempts` has no next step. An `unstable` stability leaves the outcome uncertain.
+
+## Read back a private check receipt
+
+To verify a finished private check, send `factory.status` for the job with `{"receipt":{"version":"v3","base":"<40 hex>","head":"<40 hex>"}}`. The device checks the stored receipt against a public key the operator pinned for this caller. The response has exactly `job`, `version`, `base`, `head`, `outcome` and `cleanup`. `outcome` is `pass`, `fail` for a signed failure, `inconclusive`, `invalid` or `unavailable`. Only `pass` with `cleanup` `clear` succeeds. A missing pin or a changed definition gives `unavailable`. A stale revision, wrong issuer, renamed job or altered receipt gives `invalid`. Missing cleanup never passes. The receipt cannot be published, installed or read as a signed code change.

@@ -116,3 +116,19 @@ class NativeCase(unittest.TestCase):
             if report.get("status") not in ("queued", "running") or time.monotonic() > deadline:
                 return report
             time.sleep(0.2)
+
+    def record(self, workflow, ref, roles, data):
+        members = {role: [self.ids.get(name, name) for name in names] for role, names in roles.items()}
+        self.write(f"native/{workflow}/{ref}.json", {"roles": members, "data": data})
+
+    def local(self, workflow, ref, operation, op, given=None, write=False):
+        body = {"workflow": workflow, "ref": ref, "op": op}
+        if given:
+            body["input"] = given
+        action = "factory.objective" if write else "factory.progress"
+        return self.resident(action, operation, body)["result"]
+
+    def remote(self, who, workflow, ref, operation, op, given=None, write=False):
+        from examples.factory import native
+        call = native.write if write else native.read
+        return call(self.paired(who), workflow, ref, operation, op, given)["result"]

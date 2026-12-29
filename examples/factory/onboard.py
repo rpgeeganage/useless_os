@@ -57,11 +57,19 @@ def main():
     parser.add_argument("--test-only", action="store_true")
     parser.add_argument("--min-ram-mib", type=int)
     parser.add_argument("--min-free-mib", type=int)
+    parser.add_argument("--ref", help="approved workflow reference")
     parser.add_argument("--headroom", action="store_true", help="check the private-check capacity profile")
     parser.add_argument("--demo", metavar="JOB", help="run the fixed arithmetic check with this fresh job name")
     args = parser.parse_args()
     if args.demo is not None and (args.task != "first-run" or not args.demo):
         parser.error("--demo needs a job name and the first-run task")
+    workflow = tasks()[args.task]["onboard_scope"] == "workflow"
+    if workflow != (args.ref is not None):
+        parser.error("--ref is required for workflow tasks only")
+    if workflow and (args.isolation != "managed" or args.candidate or args.pipeline or args.program or args.event
+                     or args.language or args.session or args.test_only or args.min_ram_mib is not None
+                     or args.min_free_mib is not None):
+        parser.error("workflow tasks take only --ref")
     if args.headroom and args.task != "private-check":
         parser.error("--headroom requires the private-check task")
     if args.task == "private-check" and (args.isolation != "managed" or args.candidate or args.pipeline
@@ -74,6 +82,11 @@ def main():
         if pending:
             print(json.dumps(pending))
             return 2
+        if workflow:
+            from .native import ready
+            check = ready(device, args.task, args.ref)
+            print(json.dumps(check))
+            return 0 if check.get("ready") is True else 2
         if args.task == "private-check":
             check = verification_preflight(device, json.load(sys.stdin), args.headroom)
             print(json.dumps(check))

@@ -29,4 +29,8 @@ For a starter, check `factory.onboard` with `templates` and the requested isolat
 
 ## Private check readiness
 
-For the `private-check` task (`onboard_scope` `verification`) use `python3 -B -m examples.factory.onboard private-check < reference.json` or `python3 -B examples/factory/submit.py --verification-preflight < reference.json` in the paired profile. The file contains only the approved ID, version and container isolation described in [private verification](../../docs/PR_VERIFICATION.md#paired-or-resident-agent). Add `--headroom` only if the operator prepared a capacity profile. Neither option creates a job. Missing rights, absent references, mismatched isolation or unknown capacity require a report back to the caller. Stop here for an access check.
+For the `private-check` task (`onboard_scope` `verification`) use `python3 -B -m examples.factory.onboard private-check < reference.json` or `python3 -B examples/factory/submit.py --verification-preflight < reference.json` in the paired profile. The file contains only the approved ID, version and discovered isolation route described in [private verification](../../docs/PR_VERIFICATION.md#paired-or-resident-agent). Add `--headroom` only if the operator prepared a capacity profile. Neither option creates a job. Missing rights, absent references, mismatched isolation or unknown capacity require a report back to the caller. Stop here for an access check.
+
+## Typed workflows
+
+For entries with `onboard_scope` set to `workflow` run `python3 -B -m examples.factory.onboard TASK --ref REF`. The device resolves the operator-approved record. Never supply host paths or credentials. Use `python3 -B -m examples.factory.native` for reads and writes. After an uncertain write run `resume` with the same `--operation`.
