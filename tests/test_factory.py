@@ -62,6 +62,7 @@ class FactoryClientTests(unittest.TestCase):
             "incident": "incidents",
             "caller": "roles evidence pool metrics targets observability recovery",
             "runtime": "first-run sandbox solve runtime prepare templates build delivery isolation",
+            "verification": "private-check",
         }
         self.assertEqual({name: scope for scope, names in expected.items() for name in names.split()},
                          {name: task["onboard_scope"] for name, task in catalog.items()})
@@ -490,3 +491,28 @@ class FactoryClientTests(unittest.TestCase):
         denied = Fixture()
         with patch.object(denied, "call", side_effect=AssertionError("no call")), self.assertRaisesRegex(RuntimeError, "permissions"):
             submit.run(denied, "check-17", job, 0)
+
+    def test_uos_n01_verification_reconnect_requires_the_original_request(self):
+        job = submit.verification_request("change-17", "v3")
+        device = Fixture()
+        device.tools.extend(["factory.onboard", "factory.discover"])
+        calls = []
+
+        def call(action, **args):
+            calls.append(action)
+            if action == "factory.discover":
+                return {"verification": {"submit": "factory.submit"}}
+            if action == "factory.onboard":
+                return {"task": "verification", "ready": True, "blocked": [], "isolation": "container"}
+            if action == "factory.submit":
+                raise TimeoutError("lost")
+            return {"name": "check-17", "status": "completed", "verified": True, "cleanup": "clear",
+                    "verification": True, "request_matches": False}
+
+        with patch.object(device, "call", side_effect=call), self.assertRaisesRegex(RuntimeError, "original"):
+            submit.run(device, "check-17", job, 0)
+        self.assertEqual(calls.count("factory.submit"), 1)
+        with self.assertRaises(ValueError):
+            submit.route({**job, "headroom": True})
+        report = {"status": "completed", "verified": True, "verification": True, "cleanup": "pending"}
+        self.assertEqual(submit.completion(report, 0), ("cleanup_required", 2))

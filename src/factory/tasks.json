@@ -242,5 +242,14 @@
     "inputs": "Provisioning access to two approved devices, the trusted sender key and independent package digest.",
     "actions": ["factory.negotiate", "factory.artifacts", "factory.objective", "factory.rollout", "factory.progress"],
     "instruction": "Use a provisioning agent for package export and verification. Rebuild against the destination policy and compare test evidence. Restore data only to a stopped compatible service with explicit approval. Check the readback."
+  },
+  "private-check": {
+    "onboard_scope": "verification",
+    "title": "Check a proposed fix privately",
+    "client": "software-factory",
+    "device": "build-worker",
+    "inputs": "An approved verification ID, version and isolation container.",
+    "actions": ["factory.discover", "factory.onboard", "sandbox.status", "factory.submit", "factory.status"],
+    "instruction": "Send exactly verification, version and isolation to factory.onboard with target private-check. Only preflight accepts headroom true. Submit the three fields once and reconnect with the original request. Require completed, verified and clear cleanup."
   }
 }

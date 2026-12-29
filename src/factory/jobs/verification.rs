@@ -1824,6 +1824,17 @@ pub(super) fn execute_check(
     let expected = job.report["verification_digest"].as_str();
     let (spec, digest) = load(home, request, expected)?;
     crate::factory::managed::verify_wheels(home, &spec.dependency_sha256)?;
+    let mut archives = Vec::new();
+    for pin in [&spec.base, &spec.head] {
+        if hash_archive(home, &pin.repo, &pin.revision)? != pin.archive_sha256 {
+            return Err("source_changed".into());
+        }
+        let relative = format!("factory/sources/{}/{}.tar.gz", pin.repo, pin.revision);
+        archives.push(
+            paths::confined_join(&home.root, Path::new(&relative)).map_err(|_| unavailable())?,
+        );
+    }
+    crate::factory::managed::verify_declared_dependencies(home, &archives)?;
     job.report["verification_digest"] = json!(digest);
     let image = if spec.isolation == Isolation::Container {
         runtime_image(home)?
@@ -3663,6 +3674,23 @@ def suite(ok=True):
         "suite": "unittest", "tests": [{"id": "mod.Case.test_one", "result": result}],
     })
 
+def survey(rec, script, task):
+    import io, subprocess, tarfile, tempfile
+    from pathlib import Path
+    with tempfile.TemporaryDirectory() as folder:
+        root = Path(folder) / "workspace"
+        root.mkdir()
+        with tarfile.open(fileobj=io.BytesIO(rec["archive"]), mode="r:gz") as src:
+            for member in src:
+                dest = root.joinpath(*member.name.split("/")[1:])
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                dest.write_bytes(src.extractfile(member).read())
+        for name, data in rec.get("wheels", {}).items():
+            (Path(folder) / name.rsplit("/", 1)[1]).write_bytes(data)
+        script = script.replace('"/tmp/uos-"', repr(folder + "/uos-"))
+        return subprocess.run([sys.executable, "-I", "-c", script], input=task, cwd=root,
+                              capture_output=True, timeout=10).returncode
+
 def handle(conn):
     data = b""
     conn.settimeout(3)
@@ -3764,7 +3792,10 @@ def handle(conn):
             except Exception:
                 pass
             cmd = ((rec.get("exec") or {}).get("cmd") or [])
-            if any(str(part).startswith("of=") for part in cmd) and extra:
+            wheel = [part[3:] for part in cmd if str(part).startswith("of=/tmp/uos-")]
+            if wheel:
+                rec.setdefault("wheels", {})[wheel[0]] = extra
+            elif any(str(part).startswith("of=") for part in cmd) and extra:
                 rec["archive"] = extra
                 parent = state["boxes"].get(rec.get("id"))
                 if parent is not None:
@@ -3773,6 +3804,8 @@ def handle(conn):
                     rec["head"] = b"HEADMARK" in gzip.decompress(extra)
                 except Exception:
                     rec["head"] = b"HEADMARK" in extra
+            if mode == "wheels" and cmd and "dependency_unavailable" in cmd[-1]:
+                rec["exec"]["code"] = survey(rec, cmd[-1], extra)
             out = (rec.get("exec") or {}).get("out", b"")
             if out:
                 conn.sendall(bytes([1, 0, 0, 0]) + len(out).to_bytes(4, "big") + out)
@@ -4967,6 +5000,154 @@ while True:
         let changed = submit(&home, &bundle, &dir, "dependency", CHECK);
         assert!(!changed.is_ok_and(|report| report["verified"] == true));
         assert_eq!(creates(&engine), 11);
+    }
+
+    fn declare(root: &Path, side: &str, requirements: &str) {
+        let (revision, marker) = if side == "base" {
+            ("a".repeat(40), "BASEMARK")
+        } else {
+            ("c".repeat(40), "HEADMARK")
+        };
+        let path = root.join(format!("factory/sources/local-app/{revision}.tar.gz"));
+        let status = std::process::Command::new("python3")
+            .args([
+                "-c",
+                "import io,sys,tarfile\npath,marker,pins=sys.argv[1:4]\nfiles=[('src/app.py',(marker+'\\n').encode()),('src/tests/test_app.py',b'same-watch\\n')]\nif pins: files.append(('src/requirements.txt',pins.encode()))\nwith tarfile.open(path,'w:gz') as tar:\n    for name,data in files:\n        info=tarfile.TarInfo(name); info.size=len(data); tar.addfile(info,io.BytesIO(data))\n",
+                path.to_str().unwrap(),
+                marker,
+                requirements,
+            ])
+            .status()
+            .unwrap();
+        assert!(status.success());
+        let digest = digest_hex(&fs::read(&path).unwrap());
+        edit_spec(root, |spec| spec[side]["archive_sha256"] = json!(digest));
+    }
+
+    #[test]
+    fn uos_n01_job_handler_requires_exact_approved_dependencies_on_both_archives() {
+        let engine = start_engine("wheels", None);
+        let (root, home, bundle, dir, _) = job_fixture(&engine.sock);
+        edit_spec(root.path(), |spec| {
+            spec["baseline_cache_seconds"] = json!(600)
+        });
+        let runtime = root.path().join("factory/runtime.json");
+        let original: Value = serde_json::from_slice(&fs::read(&runtime).unwrap()).unwrap();
+        let wheels = root.path().join("factory/wheels");
+        fs::create_dir_all(&wheels).unwrap();
+        let wheel = wheels.join("draft");
+        let status = std::process::Command::new("python3")
+            .args([
+                "-c",
+                "import sys,zipfile\nwith zipfile.ZipFile(sys.argv[1],'w') as z:\n    z.writestr('demo-1.0.dist-info/METADATA','Name: demo\\nVersion: 1.0\\n')\n    z.writestr('demo-1.0.dist-info/WHEEL','Wheel-Version: 1.0\\nRoot-Is-Purelib: true\\nTag: py3-none-any\\n')\n    z.writestr('demo.py','VALUE=1\\n')\n",
+                wheel.to_str().unwrap(),
+            ])
+            .status()
+            .unwrap();
+        assert!(status.success());
+        let bytes = fs::read(&wheel).unwrap();
+        fs::remove_file(&wheel).unwrap();
+        let hash = digest_hex(&bytes);
+        let wheel = wheels.join(format!("{hash}.whl"));
+        fs::write(&wheel, &bytes).unwrap();
+        let pins = BTreeMap::from([("demo==1.0".to_string(), hash.clone())]);
+        let mut config = original.clone();
+        config["wheels"] = json!(pins);
+        fs::write(&runtime, config.to_string()).unwrap();
+        edit_spec(root.path(), |spec| {
+            spec["dependency_sha256"] = json!(crate::factory::managed::dependency_digest(&pins));
+        });
+        declare(root.path(), "base", "demo==1.0\n");
+        declare(root.path(), "head", "demo==1.0\n");
+
+        let refused = |name: &str| {
+            let result = submit(&home, &bundle, &dir, name, CHECK);
+            assert!(!result.is_ok_and(|view| view["verified"] == true), "{name}");
+            assert_eq!(creates(&engine), 0, "{name}");
+            assert!(cached_files(root.path()).is_empty(), "{name}");
+        };
+        for side in ["base", "head"] {
+            for (label, declared) in [
+                ("missing", ""),
+                ("altered", "demo==2.0\n"),
+                ("extra", "demo==1.0\nother==1.0\n"),
+                ("unpinned", "demo>=1.0\n"),
+            ] {
+                declare(root.path(), side, declared);
+                refused(&format!("{side}-{label}"));
+            }
+            declare(root.path(), side, "demo==1.0\n");
+        }
+        fs::write(&wheel, b"altered").unwrap();
+        refused("altered-wheel");
+        fs::remove_file(&wheel).unwrap();
+        refused("missing-wheel");
+        fs::write(&wheel, &bytes).unwrap();
+        let passed = submit(&home, &bundle, &dir, "approved", CHECK).unwrap();
+        assert_public_check(&passed, "completed", json!(true));
+        assert_eq!(cached_files(root.path()).len(), 1);
+
+        let before = creates(&engine);
+        declare(root.path(), "head", "demo==2.0\n");
+        let warm = submit(&home, &bundle, &dir, "warm-mismatch", CHECK);
+        assert!(!warm.is_ok_and(|view| view["verified"] == true));
+        assert_eq!(creates(&engine), before);
+
+        fs::write(&runtime, original.to_string()).unwrap();
+        edit_spec(root.path(), |spec| {
+            spec["change"] = json!(9);
+            spec["dependency_sha256"] = json!(digest_hex(b""));
+        });
+        declare(root.path(), "base", "");
+        let undeclared = submit(&home, &bundle, &dir, "undeclared", CHECK);
+        assert!(!undeclared.is_ok_and(|view| view["verified"] == true));
+        assert_eq!(creates(&engine), before);
+        declare(root.path(), "head", "");
+        let empty = submit(&home, &bundle, &dir, "empty", CHECK).unwrap();
+        assert_public_check(&empty, "completed", json!(true));
+    }
+
+    #[test]
+    fn uos_n02_private_check_is_strict_and_read_only() {
+        let engine = start_engine("pass", None);
+        let (root, home, bundle, dir, _) = job_fixture(&engine.sock);
+        let ask = |text: &str| {
+            super::super::execute(
+                &home,
+                &bundle,
+                &dir,
+                "factory.onboard",
+                Some("private-check"),
+                text,
+            )
+        };
+        let view = ask(CHECK).unwrap();
+        assert_eq!(view["task"], "private-check");
+        assert_eq!(view["ready"], true, "{view}");
+        for bad in [
+            String::new(),
+            r#"{"isolation":"container"}"#.into(),
+            CHECK.replace('}', r#","test_only":true}"#),
+            CHECK.replace('}', r#","headroom":false}"#),
+            CHECK.replace("container", "gateway"),
+            CHECK.replace("change-17", "-bad"),
+        ] {
+            assert_eq!(ask(&bad).unwrap_err(), "invalid_private_check", "{bad}");
+        }
+        let hidden = caller::with_caller(Some("mallory".into()), || ask(CHECK));
+        assert_eq!(hidden.unwrap_err(), "verification_unavailable");
+        assert_eq!(
+            ask(&CHECK.replace("v3", "v4")).unwrap_err(),
+            "verification_unavailable"
+        );
+        fs::remove_file(root.path().join(format!(
+            "factory/sources/local-app/{}.tar.gz",
+            "c".repeat(40)
+        )))
+        .unwrap();
+        assert_eq!(ask(CHECK).unwrap_err(), "verification_unavailable");
+        assert_eq!(creates(&engine), 0);
+        assert!(!root.path().join("factory/verification/ledger").exists());
     }
 
     #[test]

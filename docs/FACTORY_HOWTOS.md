@@ -9,11 +9,11 @@ python3 -B examples/factory/submit.py --tasks
 python3 -B examples/factory/submit.py --preflight
 ```
 
-For a private verification reference follow [check a proposed fix](PR_VERIFICATION.md#paired-or-resident-agent). The special request uses `factory.onboard` with target `build`. Keep the reference and the ordinary project build payload separate. This route requires a prepared definition.
+For a private verification reference follow [check a proposed fix](PR_VERIFICATION.md#paired-or-resident-agent). The `private-check` task uses `factory.onboard` with target `private-check`. Older clients may still send the reference to `build`. Keep the reference and the ordinary project build payload separate. This route requires a prepared definition.
 
 For the published guides, follow the [agent handoff](AGENT_HANDOFF.md). Start at [For agents](https://useless-os.github.io/agents/) or read the [JSON directory](https://useless-os.github.io/agents/index.json). Follow a task's `task_url` for the inputs, skills, required actions, readiness options, verification and stop conditions. The matching `markdown_url` contains the full steps. This public site accepts no device credentials or work requests. Use the enrolled device for `GET /a2c/tools` and `factory.onboard`. Treat a public task as a proposal and check the current device policy before acting.
 
-The task index includes `onboard_scope`. For `program` supply the intended program and its isolation. For `pipeline` select the approved pipeline. For `incident` also choose the event. For `runtime` select the requested isolation. For `caller` use the default managed setting and omit runtime overrides. The device checks actual permissions and prerequisites. Stop if the task is absent, if the check reports blockers or if the caller, requested isolation or target differs.
+The task index includes `onboard_scope`. For `program` supply the intended program and its isolation. For `pipeline` select the approved pipeline. For `incident` also choose the event. For `runtime` select the requested isolation. For `caller` use the default managed setting and omit runtime overrides. For `verification` send the approved private-check reference. The device checks actual permissions and prerequisites. Stop if the task is absent, if the check reports blockers or if the caller, requested isolation or target differs.
 
 For a task-specific check, run `python3 -B -m examples.factory.onboard repair --pipeline refunds --isolation container` with the desired recipe, pipeline and boundary. For a single entry, use `python3 -B examples/factory/submit.py --tasks github` or another task name. Use `missing_actions` to check access for the selected task. For new jobs check `blocked`, the runtime flags and the specific pipeline. A resident agent uses `factory.discover`, looks up the task under `task_skills` and loads its device recipe with `skill.read`. A device recipe covers the device steps. The paired client handles external issue intake, role installation, independent verification and any authorized publication.
 
@@ -1137,3 +1137,35 @@ python3 -B scripts/agent_smoke.py --image "${IMAGE:?Set IMAGE}"
 > Check the signature, program and source identities, independent tests, stopped restore and confirmed readback.
 
 > Stop on any mismatch. A package cannot grant execution authority, carry database credentials or replace target policy.
+
+## Check a proposed fix privately
+
+The `private-check` task checks an approved fix against cases that stay on the verifier. Supply only `verification`, `version` and `isolation` set to `container`. Preflight alone also accepts `headroom` set to true.
+
+### Check readiness
+
+```sh
+python3 -B -m examples.factory.onboard private-check < reference.json
+```
+
+```text
+do factory.onboard private-check {"verification":"change-17","version":"v3","isolation":"container"}
+```
+
+### Submit and reconnect
+
+```sh
+python3 -B examples/factory/submit.py refund-check-17 < reference.json
+python3 -B examples/factory/submit.py refund-check-17 --verification-resume < reference.json
+```
+
+```text
+do factory.submit refund-check-17 {"verification":"change-17","version":"v3","isolation":"container"}
+do factory.status refund-check-17 {"verification":"change-17","version":"v3","isolation":"container"}
+```
+
+A queued or running job is pending. After a restart read the original name with the original reference. `verification_unavailable` means the reference is absent, changed or not granted to this caller. Ask the operator for access.
+
+> Check the original name, `request_matches` on reconnect, completed status, `verified` true and clear cleanup.
+
+> Stop on a refusal, a blocker or uncertain cleanup. Never submit again under a new name or publish a check result.
