@@ -854,8 +854,7 @@ mod tests {
     }
 
     fn curl_lock() -> std::sync::MutexGuard<'static, ()> {
-        static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-        LOCK.lock().unwrap()
+        crate::process::test_curl_lock()
     }
 
     fn temp_home() -> (tempfile::TempDir, crate::state::Home) {
