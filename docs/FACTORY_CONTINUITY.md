@@ -107,3 +107,19 @@ python3 -B scripts/maturity_smoke.py --backend docker --image "$IMAGE"
 ```
 
 These tests leave external GitHub writes, real incidents, gateway and guest validation, independent onboarding and physical hardware to the [validation register](VALIDATION.md).
+
+## Rehearse a rollout
+
+Agents use the [`rollout-rehearsal` task](FACTORY_HOWTOS.md#rehearse-a-rollout). `status` reports review eligibility, observed merge, merged bytes, revision verification, rollout authorization, health and rollback target as separate states. `rehearse` takes `generation`, `revision` and `archive_sha256` and starts a simulated canary in disposable state. `observe` takes the rehearsal `generation` and applies the stored sample. The live release is never changed.
+
+Read ops: `status`. Write ops: `rehearse`, `observe`. The operator record holds `program`, `max_age` and optional `eligibility`, `objective` and `proposed` under role `rehearser`. The rehearsal `sample` lives in `factory/native-remote/rollout-rehearsal/<ref>.json`.
+
+## Recovery and incident status
+
+Send `factory.progress` with text `recovery` for an operation to read `operation`, `generation`, `effects`, `blockers` and `readback_required`. `effects` is `settled`, `pending` or `unknown`. Never replay an unknown effect. Send `factory.progress` with text `incident` for a program to read this caller's incident delivery. Only `delivered` counts as received. Paired clients use `python3 -B -m examples.factory.program recovery OPERATION` and `python3 -B -m examples.factory.program incident PROGRAM`.
+
+## Rehearse recovery end to end
+
+Agents use the [`recovery-rehearsal` task](FACTORY_HOWTOS.md#rehearse-recovery-end-to-end). `run` drives the scripted repair, refused premature release, observed merge, unhealthy canary, rollback and incident readback in a disposable folder. Every stage is marked simulated. Owner actions are listed and never performed by the agent.
+
+Read ops: `status`. Write ops: `run`. The operator record holds `scenario` as `recovery` or `missing-check` under role `rehearser`.

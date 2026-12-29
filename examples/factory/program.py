@@ -78,6 +78,23 @@ def objective_once(device, journal, key, binding, body, isolation, max_seconds):
     return wait(device, name, result, 0, body["program"])
 
 
+def recovery(device, name):
+    """Read whether a durable operation settled. Never replays it."""
+    view = device.call("factory.progress", target=name, text="recovery")
+    if (not isinstance(view, dict) or view.get("operation") != name
+            or view.get("effects") not in ("settled", "pending", "unknown")):
+        raise RuntimeError("unexpected recovery status")
+    return view
+
+
+def incident(device, program_name):
+    """Read the delivery state of this caller's incident."""
+    view = device.call("factory.progress", target=program_name, text="incident")
+    if not isinstance(view, dict) or view.get("program") != program_name or not isinstance(view.get("incident"), str):
+        raise RuntimeError("unexpected incident status")
+    return {**view, "received": view.get("delivery") == "delivered"}
+
+
 def wait(device, name, result, timeout, program=None):
     deadline = time.monotonic() + timeout
     while True:
@@ -97,7 +114,7 @@ def wait(device, name, result, timeout, program=None):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("documentation", "knowledge", "watch", "plan", "history","list", "check", "submit", "progress", "cancel", "schedule", "memory"))
+    parser.add_argument("command", choices=("documentation", "knowledge", "watch", "plan", "history","list", "check", "submit", "progress", "cancel", "schedule", "memory", "recovery", "incident"))
     parser.add_argument("target", nargs="?")
     parser.add_argument("--isolation", choices=ISOLATION)
     parser.add_argument("--schedule", choices=("start", "stop", "status", "prune"), default="status")
@@ -114,6 +131,10 @@ def main():
         result=device.call("factory.progress",target=args.target,text="documentation")
         if result.get("operation")!=args.target or not result.get("markdown"):
             raise RuntimeError("verified documentation unavailable")
+    elif args.command == "recovery":
+        result = recovery(device, args.target)
+    elif args.command == "incident":
+        result = incident(device, args.target)
     elif args.command == "knowledge":
         result=device.call("factory.memory",target=args.target,text='{"program":true}')
     elif args.command == "watch":

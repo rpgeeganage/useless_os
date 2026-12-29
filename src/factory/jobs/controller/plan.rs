@@ -313,6 +313,50 @@ fn observed_merge(
     Ok(Some((evidence::hash(&raw), m.archive_sha256)))
 }
 
+/// Report each merge prerequisite separately without changing state.
+pub(super) fn merge_states(home: &Home, bundle: &Bundle, name: &str, p: &Program) -> Value {
+    let Some(guard) = p.merged_source.as_ref() else {
+        return json!({"observed_merge":"not_configured","merged_bytes":"not_configured",
+            "revision_verified":"not_configured","rollout_authorized":"not_configured"});
+    };
+    let record = operator_file(home, &format!("factory/merges/{name}.json"))
+        .ok()
+        .and_then(|raw| serde_json::from_slice::<MergedSource>(&raw).ok());
+    let Some(m) = record else {
+        return json!({"observed_merge":"missing","merged_bytes":"missing",
+            "revision_verified":"missing","rollout_authorized":"missing"});
+    };
+    let fresh = now()
+        .checked_sub(m.observed_ms)
+        .is_some_and(|age| age <= guard.max_age_seconds * 1000);
+    let observed = m.state == "merged" && m.repo_id == guard.repo_id && m.change > 0;
+    let bytes = workflow::definition(home, &p.pipelines[0]).is_ok_and(|(spec, _, _)| {
+        m.revision == spec.source.revision
+            && spec.source.archive_sha256.as_deref() == Some(m.archive_sha256.as_str())
+    });
+    let authorized = m.approval.as_ref().is_some_and(|a| {
+        a.program == name
+            && a.environment == p.environment
+            && a.isolation == p.isolation
+            && a.archive_sha256 == m.archive_sha256
+    });
+    let verified = match observed_merge(home, bundle, name, p) {
+        Ok(Some(_)) => "verified",
+        Err(e) if e.starts_with("merge_verdict") => "invalid",
+        Err(e) if e == "merge_evidence_missing" => "missing",
+        _ => "unchecked",
+    };
+    let flag = |ok: bool| if ok { "present" } else { "mismatch" };
+    json!({
+        "observed_merge": if !observed { "missing" } else if fresh { "present" } else { "expired" },
+        "merged_bytes": flag(bytes),
+        "revision_verified": verified,
+        "rollout_authorized": if m.approval.is_none() { "missing" } else { flag(authorized) },
+        "revision": m.revision,
+        "archive_sha256": m.archive_sha256,
+    })
+}
+
 /// The signed deployable change must come from exactly the merged bytes.
 pub(super) fn merged_change(op: &Operation<'_>, pinned: &Value, set: &Value) -> Result<(), String> {
     let (spec_name, p) = (op.request.program.as_str(), &op.program);

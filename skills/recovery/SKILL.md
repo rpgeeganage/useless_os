@@ -15,3 +15,19 @@ For state damage use [backup and restore](../../docs/STATE.md#backup-and-restore
 ## Verifier recovery
 
 For an interrupted private check reconnect by original caller and job name as described in [private verification](../../docs/PR_VERIFICATION.md#paired-or-resident-agent). For operator recovery follow the [restore rehearsal](../../docs/VERIFIER_HOST.md#restore-rehearsal) on a disposable home. Preserve the ledger, signer pin and revoked identities. Never replay an uncertain external operation.
+
+## Recovery and incident status
+
+Send `factory.progress` with text `recovery` for an operation to read `operation`, `generation`, `effects`, `blockers` and `readback_required`. `effects` is `settled`, `pending` or `unknown`. Never replay an unknown effect. Send `factory.progress` with text `incident` for a program to read this caller's incident delivery. Only `delivered` counts as received. Paired clients use `python3 -B -m examples.factory.program recovery OPERATION` and `python3 -B -m examples.factory.program incident PROGRAM`.
+
+## Rehearse recovery end to end
+
+Use the `recovery-rehearsal` task. `run` drives the scripted repair, refused premature release, observed merge, unhealthy canary, rollback and incident readback in a disposable folder. Every stage is marked simulated. Owner actions are listed and never performed by the agent.
+
+Read ops: `status`. Write ops: `run`. A lost reply is read back with op `resume` under the same operation name. `uncertain` means the effect is unconfirmed, so repeat only the identical request. Reusing an operation name with different input fails with `operation_conflict`. See the [how-to](../../docs/FACTORY_HOWTOS.md#rehearse-recovery-end-to-end).
+
+## Rehearse a verifier restore
+
+Use the `restore-rehearsal` task. `run` builds a disposable synthetic home, backs it up with the signing key held by a separate custodian and restores it into a new folder. It checks the signer against an independent pin, the ledger, permissions and revoked access. Pending work is listed and never reissued. The request accepts no home path and leaves the real home unchanged.
+
+Read ops: `status`. Write ops: `run`. A lost reply is read back with op `resume` under the same operation name. `uncertain` means the effect is unconfirmed, so repeat only the identical request. Reusing an operation name with different input fails with `operation_conflict`. See the [how-to](../../docs/FACTORY_HOWTOS.md#rehearse-a-verifier-restore).

@@ -69,3 +69,13 @@ Read ops: `plan`, `status`. Write ops: `check`, `report`. A lost reply is read b
 Use the `dependency-proposal` task. `propose` takes one `finding` and records a single approved dependency change. `recheck` takes the returned `candidate_sha256` and reads the independent rescan and acceptance stored for this reference. `review_only` is the strongest state. Nothing is released or activated.
 
 Read ops: `status`. Write ops: `propose`, `recheck`. A lost reply is read back with op `resume` under the same operation name. `uncertain` means the effect is unconfirmed, so repeat only the identical request. Reusing an operation name with different input fails with `operation_conflict`. See the [how-to](../../docs/FACTORY_HOWTOS.md#propose-a-dependency-fix).
+
+## Rehearse a rollout
+
+Use the `rollout-rehearsal` task. `status` reports review eligibility, observed merge, merged bytes, revision verification, rollout authorization, health and rollback target as separate states. `rehearse` takes `generation`, `revision` and `archive_sha256` and starts a simulated canary in disposable state. `observe` takes the rehearsal `generation` and applies the stored sample. The live release is never changed.
+
+Read ops: `status`. Write ops: `rehearse`, `observe`. A lost reply is read back with op `resume` under the same operation name. `uncertain` means the effect is unconfirmed, so repeat only the identical request. Reusing an operation name with different input fails with `operation_conflict`. See the [how-to](../../docs/FACTORY_HOWTOS.md#rehearse-a-rollout).
+
+## Recovery and incident status
+
+Use `python3 -B -m examples.factory.program recovery OPERATION` after an interruption and `python3 -B -m examples.factory.program incident PROGRAM` for incident delivery. See [recovery](../recovery/SKILL.md#recovery-and-incident-status).

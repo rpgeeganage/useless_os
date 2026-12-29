@@ -87,3 +87,15 @@ To roll back, stop the drill instance and restore the pre-drill backup. To tear 
 Agents use the [`host-evidence` task](FACTORY_HOWTOS.md#inspect-stored-host-evidence). `status` reads a stored run and image inventory. An inspector sees `evidence` as `simulated`, `format_validated`, `observed` or `blocked`, with `missing` evidence and the next owner step. A regular caller sees only `ready`. Nothing on the host is probed or changed.
 
 Read ops: `status`. Write ops: none. The operator record holds `run`, `manifest`, `inventory`, `runtime` and an optional independent `observation`, with roles `inspector` and `caller`. `runtime` is the device runtime fingerprint.
+
+## Rehearse a verifier restore
+
+Agents use the [`restore-rehearsal` task](FACTORY_HOWTOS.md#rehearse-a-verifier-restore). `run` builds a disposable synthetic home, backs it up with the signing key held by a separate custodian and restores it into a new folder. It checks the signer against an independent pin, the ledger, permissions and revoked access. Pending work is listed and never reissued. The request accepts no home path and leaves the real home unchanged.
+
+Read ops: `status`. Write ops: `run`. The operator record holds `scenario` as `restore`, `partial-backup`, `wrong-signer`, `missing-approval` or `occupied-home` under role `rehearser`.
+
+## Report device continuity
+
+Agents use the [`device-continuity` task](FACTORY_HOWTOS.md#report-device-continuity). `capacity` compares measured headroom with the exact approved verification profile and returns the approved `request`. `edge` summarizes the saved edge exercise and reports `architecture`, `restart`, `cleanup`, `signature_readback` and `evidence_source` separately. Unmeasured values are `unknown`. Neither op starts work, reboots, flashes, provisions, changes networking or moves a job.
+
+Read ops: `capacity`, `edge`. Write ops: none. The operator record holds `request`, `profile_sha256` of the exact profile file, `device`, `runtime_sha256` and optional `verifier_key` under role `reader`. The caller must also be allowed by that verification. Save `edge` and an optional `receipt` with `base`, `head` and `packet` in `factory/native-remote/device-continuity/<ref>.json`.

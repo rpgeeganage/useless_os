@@ -323,5 +323,41 @@
     "inputs": "An approved host evidence reference.",
     "actions": ["factory.discover", "factory.onboard", "factory.progress"],
     "instruction": "`status` reads a stored run and image inventory. An inspector sees `evidence` as `simulated`, `format_validated`, `observed` or `blocked`, with `missing` evidence and the next owner step. A regular caller sees only `ready`. Nothing on the host is probed or changed."
+  },
+  "rollout-rehearsal": {
+    "onboard_scope": "workflow",
+    "title": "Rehearse a rollout",
+    "client": "software-factory",
+    "device": "operate-program",
+    "inputs": "An approved rehearsal reference, the expected generation and the merged revision and archive digest.",
+    "actions": ["factory.discover", "factory.onboard", "factory.progress", "factory.objective"],
+    "instruction": "`status` reports review eligibility, observed merge, merged bytes, revision verification, rollout authorization, health and rollback target as separate states. `rehearse` takes `generation`, `revision` and `archive_sha256` and starts a simulated canary in disposable state. `observe` takes the rehearsal `generation` and applies the stored sample. The live release is never changed."
+  },
+  "recovery-rehearsal": {
+    "onboard_scope": "workflow",
+    "title": "Rehearse recovery end to end",
+    "client": "recovery",
+    "device": "operate-program",
+    "inputs": "An approved recovery rehearsal reference.",
+    "actions": ["factory.discover", "factory.onboard", "factory.progress", "factory.objective"],
+    "instruction": "`run` drives the scripted repair, refused premature release, observed merge, unhealthy canary, rollback and incident readback in a disposable folder. Every stage is marked simulated. Owner actions are listed and never performed by the agent."
+  },
+  "restore-rehearsal": {
+    "onboard_scope": "workflow",
+    "title": "Rehearse a verifier restore",
+    "client": "recovery",
+    "device": "backup-workspace",
+    "inputs": "An approved restore rehearsal reference.",
+    "actions": ["factory.discover", "factory.onboard", "factory.progress", "factory.objective"],
+    "instruction": "`run` builds a disposable synthetic home, backs it up with the signing key held by a separate custodian and restores it into a new folder. It checks the signer against an independent pin, the ledger, permissions and revoked access. Pending work is listed and never reissued. The request accepts no home path and leaves the real home unchanged."
+  },
+  "device-continuity": {
+    "onboard_scope": "workflow",
+    "title": "Report device continuity",
+    "client": "factory-preflight",
+    "device": "capacity-notice",
+    "inputs": "An approved device continuity reference.",
+    "actions": ["factory.discover", "factory.onboard", "factory.progress"],
+    "instruction": "`capacity` compares measured headroom with the exact approved verification profile and returns the approved `request`. `edge` summarizes the saved edge exercise and reports `architecture`, `restart`, `cleanup`, `signature_readback` and `evidence_source` separately. Unmeasured values are `unknown`. Neither op starts work, reboots, flashes, provisions, changes networking or moves a job."
   }
 }

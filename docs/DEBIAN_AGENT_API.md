@@ -97,6 +97,14 @@ Workflow tasks share one request shape. `factory.onboard` with the task name and
 | `study` | `status`, `replay-status` | `blind`, `freeze`, `replay`, `score` |
 | `comparison` | `reviewer`, `agents`, `pilot` | none |
 | `host-evidence` | `status` | none |
+| `rollout-rehearsal` | `status` | `rehearse`, `observe` |
+| `recovery-rehearsal` | `status` | `run` |
+| `restore-rehearsal` | `status` | `run` |
+| `device-continuity` | `capacity`, `edge` | none |
+
+## Recovery status
+
+Send `factory.progress` with text `recovery` for an operation to read `operation`, `generation`, `effects`, `blockers` and `readback_required`. `effects` is `settled`, `pending` or `unknown`. Never replay an unknown effect. Send `factory.progress` with text `incident` for a program to read this caller's incident delivery. Only `delivered` counts as received.
 
 ## Policy rule
 

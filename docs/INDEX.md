@@ -40,6 +40,10 @@ The work can stay next to the equipment and data. A client can disconnect and la
 | Run a blinded study | [`study`](FACTORY_HOWTOS.md#run-a-blinded-study) | An approved study reference, a caller-chosen study ID and one role as author, replayer or scorer. |
 | Compare recorded results and costs | [`comparison`](FACTORY_HOWTOS.md#compare-recorded-results-and-costs) | An approved comparison reference and one of reviewer, agents or pilot. |
 | Inspect stored host evidence | [`host-evidence`](FACTORY_HOWTOS.md#inspect-stored-host-evidence) | An approved host evidence reference. |
+| Rehearse a rollout | [`rollout-rehearsal`](FACTORY_HOWTOS.md#rehearse-a-rollout) | An approved rehearsal reference, the expected generation and the merged revision and archive digest. |
+| Rehearse recovery end to end | [`recovery-rehearsal`](FACTORY_HOWTOS.md#rehearse-recovery-end-to-end) | An approved recovery rehearsal reference. |
+| Rehearse a verifier restore | [`restore-rehearsal`](FACTORY_HOWTOS.md#rehearse-a-verifier-restore) | An approved restore rehearsal reference. |
+| Report device continuity | [`device-continuity`](FACTORY_HOWTOS.md#report-device-continuity) | An approved device continuity reference. |
 | Use a typed workflow | [Typed workflows](AGENT_HANDOFF.md#typed-workflows) | Run approved checks, reviews and rehearsals by reference. |
 | Choose a factory task | [Task index](../src/factory/tasks.json) · [Preflight](../skills/factory-preflight/SKILL.md) | Find the agent skills, required inputs and callable actions. Check the paired device. |
 | Start and operate an application | [Templates and maintenance](FACTORY_MATURITY.md) | Draft a program, reconcile upstream edits, schedule work, verify a backup and evaluate service targets. |

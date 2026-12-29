@@ -82,6 +82,30 @@ const WORKFLOWS: &[Workflow] = &[
         []
     ),
     workflow!("host-evidence", "host_evidence", ["status"], []),
+    workflow!(
+        "rollout-rehearsal",
+        "rollout_rehearsal",
+        ["status"],
+        ["rehearse", "observe"]
+    ),
+    workflow!(
+        "recovery-rehearsal",
+        "recovery_rehearsal",
+        ["status"],
+        ["run"]
+    ),
+    workflow!(
+        "restore-rehearsal",
+        "restore_rehearsal",
+        ["status"],
+        ["run"]
+    ),
+    workflow!(
+        "device-continuity",
+        "device_continuity",
+        ["capacity", "edge"],
+        []
+    ),
 ];
 
 const LIBRARIES: &[(&str, &str)] = libraries![
@@ -115,6 +139,11 @@ const LIBRARIES: &[(&str, &str)] = libraries![
     "scripts/check_verification_run.py",
     "scripts/check_verifier_image.py",
     "image/Dockerfile.verifier",
+    "scripts/controller_smoke.py",
+    "scripts/language_smoke.py",
+    "src/factory/tasks.json",
+    "scripts/verification_smoke.py",
+    "scripts/runtime_conformance.py",
 ];
 
 const DRIVER: &str = include_str!("native/driver.py");
@@ -896,5 +925,123 @@ mod tests {
             .as_array()
             .unwrap()
             .contains(&json!("runtime_changed")));
+    }
+
+    #[test]
+    fn uos_n14_restore_rehearsal_and_continuity_stay_disposable() {
+        let device = Device::new();
+        let factory = device.home.root.join("factory");
+        for (scenario, refusal) in [
+            ("restore", Value::Null),
+            ("partial-backup", json!("partial_backup")),
+            ("wrong-signer", json!("wrong_identity")),
+            ("missing-approval", json!("missing_approval")),
+            ("occupied-home", json!("occupied_home")),
+        ] {
+            device.put(
+                &format!("native/restore-rehearsal/{scenario}.json"),
+                &json!({"roles":{"rehearser":["operator"]},"data":{"scenario":scenario}}),
+            );
+            let ask = json!({"workflow":"restore-rehearsal","ref":scenario,"op":"run"});
+            let view = device
+                .call("factory.objective", scenario, ask.clone())
+                .unwrap();
+            assert_eq!(view["result"]["refusal"], refusal, "{view}");
+            assert_eq!(view["result"]["reissued"], 0);
+            if refusal.is_null() {
+                for key in [
+                    "signer_preserved",
+                    "signature_readback",
+                    "ledger_preserved",
+                    "permissions_preserved",
+                    "revoked_access_preserved",
+                    "worker_storage_empty",
+                ] {
+                    assert_eq!(view["result"][key], true, "{key}");
+                }
+                assert_eq!(view["result"]["pending"], json!(["pending"]));
+            }
+            let mut path = ask;
+            path["input"] = json!({"home":"/tmp"});
+            assert_eq!(
+                device.call("factory.objective", "path", path).unwrap_err(),
+                INVALID
+            );
+        }
+        assert!(!factory.join("provenance.key").exists());
+        assert!(!factory.join("verification").exists());
+
+        let (base, head) = ("a".repeat(40), "c".repeat(40));
+        for (rev, bytes) in [(&base, "base"), (&head, "head")] {
+            write_private(
+                &factory.join(format!("sources/local-app/{rev}.tar.gz")),
+                bytes,
+            )
+            .unwrap();
+        }
+        let spec = json!({"schema":1,"id":"change-17","version":"v3","repo_id":17,"change":4,
+            "allowed_callers":["operator"],"isolation":"container","max_attempts":1,
+            "base":{"repo":"local-app","revision":base,"archive_sha256":evidence::hash(b"base")},
+            "head":{"repo":"local-app","revision":head,"archive_sha256":evidence::hash(b"head")},
+            "runner":"python_unittest","entry":"app.py","watched":["tests/test_app.py"],
+            "dependency_sha256":evidence::hash(b""),"suite":"s",
+            "cases":[{"id":"fix","kind":"fix","input":"1","expect":"PRIVATE"}]});
+        device.put("verification/change-17.json", &spec);
+        let floor = json!({"id":"change-17","version":"v3","spec_sha256":evidence::hash(spec.to_string().as_bytes()),
+            "engine":"container","architectures":["aarch64"],"memory_mib":1024,"cpus":1,"disk_mib":2048});
+        device.put("verification-profiles/change-17.json", &floor);
+        device.put(
+            "runtime.json",
+            &json!({"backend":"docker","image":"builder","repositories":[]}),
+        );
+        let request = json!({"verification":"change-17","version":"v3","isolation":"container"});
+        let data = json!({"request":request,"profile_sha256":evidence::hash(floor.to_string().as_bytes()),
+            "device":"edge-1","runtime_sha256":"d".repeat(64)});
+        device.put(
+            "native/device-continuity/one.json",
+            &json!({"roles":{"reader":["operator"]},"data":data}),
+        );
+        let ask = |op: &str| {
+            device.call(
+                "factory.progress",
+                "c",
+                json!({"workflow":"device-continuity","ref":"one","op":op}),
+            )
+        };
+        let stub = crate::capacity::stub_path(&device.home);
+        fs::write(
+            &stub,
+            "arch aarch64\nram_kb 16777216\ncpu_count 8\ndisk_free_bytes 1073741824\n",
+        )
+        .unwrap();
+        let view = ask("capacity").unwrap();
+        assert!(!view.to_string().contains("PRIVATE"));
+        let view = &view["result"];
+        assert_eq!(view["request"], request);
+        assert_eq!(view["profile"]["disk_mib"], 2048);
+        assert_eq!(view["disk"]["state"], "insufficient");
+        assert_eq!(view["worker_starts"], 0);
+        fs::write(&stub, "").unwrap();
+        let view = ask("capacity").unwrap();
+        assert_eq!(view["result"]["measured"]["memory_mib"], "unknown");
+        assert_eq!(view["result"]["memory"]["state"], "unknown");
+        assert_eq!(ask("edge").unwrap()["result"]["state"], "missing");
+        device.put(
+            "native-remote/device-continuity/one.json",
+            &json!({"edge":{"schema":1,"source":"recorded",
+            "identity":{"device":"other","arch":"aarch64","runtime_sha256":"d".repeat(64)}}}),
+        );
+        let view = ask("edge").unwrap();
+        assert_eq!(view["result"]["state"], "blocked");
+        assert_eq!(view["result"]["blocked"][0], "device_mismatch");
+        assert_eq!(view["result"]["architecture"], "unknown");
+        let mut changed = floor;
+        changed["disk_mib"] = json!(1);
+        device.put("verification-profiles/change-17.json", &changed);
+        let view = ask("capacity").unwrap();
+        assert!(view["result"]["profile"].is_null());
+        assert_eq!(view["result"]["blocked"][0], "verification_profile_changed");
+        assert!(!factory.join("installed/operator/jobs").exists());
+        assert!(!factory.join("native-state/device-continuity").exists());
     }
 }
