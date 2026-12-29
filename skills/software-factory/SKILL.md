@@ -17,7 +17,7 @@ Discover `GET /a2c/tools` as the intended caller. Use the [request examples](../
 
 ## Check an approved fix
 
-Use the `private-check` task and [private verification](../../docs/PR_VERIFICATION.md#paired-or-resident-agent) when an operator has prepared a check. Require the caller’s `factory.discover` result to include `verification`. The only submission fields are the approved `verification` ID, `version` and `isolation` set to `container`. Keep the private tests and expected output on the verifier. Never turn an unknown reference into a build request.
+Use the `private-check` task and [private verification](../../docs/PR_VERIFICATION.md#paired-or-resident-agent) when an operator has prepared a check. Require the caller’s `factory.discover` result to include `verification`. The only submission fields are the approved `verification` ID, `version` and `isolation`, normally `container`. Keep the private tests and expected output on the verifier. Never turn an unknown reference into a build request.
 
 Use the [read-only preflight](../factory-preflight/SKILL.md#private-check-readiness). If the user asked only for readiness, stop there. With separate authorization, use one fresh job name and submit once. On a lost reply, compare the original request through `factory.status` under the same caller. An uncertain match needs inspection. Never resubmit under another name. Require the original name, `verification=true`, `status=completed`, `verified=true` and `cleanup=clear`. Return a short verdict. A check produces no publishable patch.
 
@@ -60,19 +60,19 @@ Use [application templates](../../docs/FACTORY_MATURITY.md#start-a-project) for 
 
 ## Check a private pull request
 
-Use the `pr-check` task. Every op takes only `number`. The default read `plan` is a dry run with no effects. `check` stages the approved archives and submits one check for the current base and head. `status` shows `pending` until the job ends, then the pinned receipt outcome. `report` records an advisory on the recording transport only, moving from pending to at most one final result. A changed base or head needs a new check. Live reporting stays unavailable.
+Use the `pr-check` task with actions `factory.discover`, `factory.onboard`, `factory.progress`, `factory.objective` through `python3 -B -m examples.factory.native`. Every op takes only `number`. The default read `plan` is a dry run with no effects. `check` stages the approved archives and submits one check for the current base and head. `status` shows `pending` until the job ends, then the pinned receipt outcome. `report` records an advisory on the recording transport only, moving from pending to at most one final result. A changed base or head needs a new check. Live reporting stays unavailable.
 
 Read ops: `plan`, `status`. Write ops: `check`, `report`. A lost reply is read back with op `resume` under the same operation name. `uncertain` means the effect is unconfirmed, so repeat only the identical request. Reusing an operation name with different input fails with `operation_conflict`. See the [how-to](../../docs/FACTORY_HOWTOS.md#check-a-private-pull-request).
 
 ## Propose a dependency fix
 
-Use the `dependency-proposal` task. `propose` takes one `finding` and records a single approved dependency change. `recheck` takes the returned `candidate_sha256` and reads the independent rescan and acceptance stored for this reference. `review_only` is the strongest state. Nothing is released or activated.
+Use the `dependency-proposal` task with actions `factory.discover`, `factory.onboard`, `factory.progress`, `factory.objective` through `python3 -B -m examples.factory.native`. `propose` takes one `finding` and records a single approved dependency change. `recheck` takes the returned `candidate_sha256` and reads the independent rescan and acceptance stored for this reference. `review_only` is the strongest state. Nothing is released or activated.
 
 Read ops: `status`. Write ops: `propose`, `recheck`. A lost reply is read back with op `resume` under the same operation name. `uncertain` means the effect is unconfirmed, so repeat only the identical request. Reusing an operation name with different input fails with `operation_conflict`. See the [how-to](../../docs/FACTORY_HOWTOS.md#propose-a-dependency-fix).
 
 ## Rehearse a rollout
 
-Use the `rollout-rehearsal` task. `status` reports review eligibility, observed merge, merged bytes, revision verification, rollout authorization, health and rollback target as separate states. `rehearse` takes `generation`, `revision` and `archive_sha256` and starts a simulated canary in disposable state. `observe` takes the rehearsal `generation` and applies the stored sample. The live release is never changed.
+Use the `rollout-rehearsal` task with actions `factory.discover`, `factory.onboard`, `factory.progress`, `factory.objective` through `python3 -B -m examples.factory.native`. `status` reports review eligibility, observed merge, merged bytes, revision verification, rollout authorization, health and rollback target as separate states. `rehearse` takes `generation`, `revision` and `archive_sha256` and starts a simulated canary in disposable state. `observe` takes the rehearsal `generation` and applies the stored sample. The live release is never changed.
 
 Read ops: `status`. Write ops: `rehearse`, `observe`. A lost reply is read back with op `resume` under the same operation name. `uncertain` means the effect is unconfirmed, so repeat only the identical request. Reusing an operation name with different input fails with `operation_conflict`. See the [how-to](../../docs/FACTORY_HOWTOS.md#rehearse-a-rollout).
 

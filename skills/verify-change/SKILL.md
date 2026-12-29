@@ -23,7 +23,7 @@ A private verification receipt and a signed source change have different formats
 
 ## Draft and review a private check
 
-Use the `check-draft` task. An author proposes cases with `seconds` and either `cases` or `fixture` true. The author or builder calls `request-review`. A separate reviewer sends `decide` with the returned `binding` and `decision` approve or reject. The builder sees only the draft reference, state, editing time and rejection count. `withdraw` removes the approved check. Post-failure exceptions stay with the operator monitor and never change a verdict.
+Use the `check-draft` task with actions `factory.discover`, `factory.onboard`, `factory.progress`, `factory.objective` through `python3 -B -m examples.factory.native`. An author proposes cases with `seconds` and either `cases` or `fixture` true. The author or builder calls `request-review`. A separate reviewer sends `decide` with the returned `binding` and `decision` approve or reject. The builder sees only the draft reference, state, editing time and rejection count. `withdraw` removes the approved check. Post-failure exceptions stay with the operator monitor and never change a verdict.
 
 Read ops: `status`. Write ops: `propose`, `request-review`, `decide`, `withdraw`. A lost reply is read back with op `resume` under the same operation name. `uncertain` means the effect is unconfirmed, so repeat only the identical request. Reusing an operation name with different input fails with `operation_conflict`. See the [how-to](../../docs/FACTORY_HOWTOS.md#draft-and-review-a-private-check).
 
@@ -33,6 +33,6 @@ To verify a finished private check, send `factory.status` for the job with `{"re
 
 ## Explain review eligibility
 
-Use the `review-eligibility` task. `status` takes `objective` and `revision`. The device evaluates stored CI, reviewer, path and receipt evidence. The strongest decision is `ready_for_review`, which only means a human reviewer can look. `merge_authority` and `deploy_authority` are always false. This decision is separate from the advisory check.
+Use the `review-eligibility` task with actions `factory.discover`, `factory.onboard`, `factory.progress` through `python3 -B -m examples.factory.native`. `status` takes `objective` and `revision`. The device evaluates stored CI, reviewer, path and receipt evidence. The strongest decision is `ready_for_review`, which only means a human reviewer can look. `merge_authority` and `deploy_authority` are always false. This decision is separate from the advisory check.
 
 Read ops: `status`. Write ops: none. This task is read-only. Repeat the same request after a disconnect. See the [how-to](../../docs/FACTORY_HOWTOS.md#explain-review-eligibility).

@@ -40,6 +40,7 @@ class StudyTests(NativeCase):
         with self.assertRaisesRegex(RuntimeError, "duplicate_id"):
             self.remote("alice", w, "dup", "x", "blind", s, True)
         self.assertTrue(native.ready(self.paired(), w, "trial")["ready"])
+        self.discovered(w, "trial")
         with self.assertRaisesRegex(RuntimeError, "role_required"):
             self.remote("bob", w, "trial", "x", "blind", s, True)
         blind = self.remote("alice", w, "trial", "b1", "blind", s, True)
@@ -120,6 +121,7 @@ class ComparisonTests(NativeCase):
             first, first, {**first, "adjudication": "clean", "adjudicated_at": 20, "accepted": False},
             check("secret-c2", "2026-W02", accepted=False)]}
         self.record(w, "set", {"analyst": ["alice", "operator"]}, {"reviewer": reviewer, "agents": agents, "pilot": pilot})
+        self.discovered(w, "set")
         results = {}
         for kind in ("reviewer", "agents", "pilot"):
             results[kind] = self.remote("alice", w, "set", "look", kind)
@@ -185,6 +187,7 @@ class HostTests(NativeCase):
                 "cleanup": "clear", "host_separation": True}
         self.assertEqual(look("obs", manifest=real, observation=seen)["evidence"], "observed")
         self.assertEqual(self.remote("bob", w, "obs", "look", "status"), {"ready": True})
+        self.discovered(w, "obs")
         cases = [
             ({"run": {**run, "image_id": "sha256:other"}}, "changed_image"),
             ({"manifest": {**manifest, "architecture": "aarch64"}}, "unsupported_host"),

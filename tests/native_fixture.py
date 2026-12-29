@@ -133,6 +133,16 @@ class NativeCase(unittest.TestCase):
         call = native.write if write else native.read
         return call(self.paired(who), workflow, ref, operation, op, given)["result"]
 
+    def discovered(self, workflow, ref):
+        from examples.factory import native
+        alice = self.paired()
+        self.assertIn(workflow, alice.call("factory.discover")["workflows"])
+        self.assertIn(workflow, self.resident("factory.discover")["workflows"])
+        ready = native.ready(alice, workflow, ref)
+        self.assertTrue(ready["ready"], ready)
+        local = self.resident("factory.onboard", workflow, {"ref": ref})
+        self.assertEqual({**local, "roles": ready["roles"]}, ready)
+
     def program(self, name="app", repo="local:local-app", builder=True, **extra):
         runtime = json.loads((self.factory / "runtime.json").read_text())
         if repo not in runtime["repositories"]:

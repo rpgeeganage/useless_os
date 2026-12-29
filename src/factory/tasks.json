@@ -359,5 +359,14 @@
     "inputs": "An approved device continuity reference.",
     "actions": ["factory.discover", "factory.onboard", "factory.progress"],
     "instruction": "`capacity` compares measured headroom with the exact approved verification profile and returns the approved `request`. `edge` summarizes the saved edge exercise and reports `architecture`, `restart`, `cleanup`, `signature_readback` and `evidence_source` separately. Unmeasured values are `unknown`. Neither op starts work, reboots, flashes, provisions, changes networking or moves a job."
+  },
+  "infra-review": {
+    "onboard_scope": "workflow",
+    "title": "Review a rendered infrastructure plan",
+    "client": "factory-preflight",
+    "device": "inspect-patch",
+    "inputs": "An approved infrastructure review reference.",
+    "actions": ["factory.discover", "factory.onboard", "factory.progress"],
+    "instruction": "`review` compares the pinned baseline and candidate rendered plans with the pinned manifest as data. It returns `decision`, `write_authority` false, `changes`, `unresolved`, bounded `reasons` under opaque resource aliases and the next reviewer action. Identical plans give `unchanged`. A capacity increase inside the manifest limits gives `within_manifest`. An unapproved removal gives `blocked` with `unexpected_removal`. Duplicate resources, unsupported formats and ambiguous ownership give `refused`. A favorable review cannot authorize any change."
   }
 }

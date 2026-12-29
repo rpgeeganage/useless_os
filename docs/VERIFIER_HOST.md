@@ -52,7 +52,7 @@ Wheel imports copy only blobs whose digests the target host already approves. Th
 
 ## Edge preflight and recovery exercise
 
-To check whether this device has room for one approved verification, send the usual verification preflight to `factory.onboard` with `"headroom": true`. The operator first writes a private profile to `factory/verification-profiles/<id>.json` with `id`, `version`, `spec_sha256` of the exact verification file, `engine` set to `container`, `architectures` (`aarch64` or `x86_64`), `memory_mib`, `cpus` and `disk_mib`.
+To check whether this device has room for one approved verification, send the verification reference to `factory.onboard` with target `private-check` and `"headroom": true`. The operator first writes a private profile to `factory/verification-profiles/<id>.json` with `id`, `version`, `spec_sha256` of the exact verification file, `engine` set to `container`, `architectures` (`aarch64` or `x86_64`), `memory_mib`, `cpus` and `disk_mib`.
 
 The reply shows each measurement against its requirement, or `unknown` when the device cannot measure it. A blocked reply names the memory, CPU, disk or runtime reason. The preflight allocates nothing and leaves resubmission to the agent that owns the work. A passing reply only permits the next submission request.
 

@@ -44,6 +44,8 @@ The work can stay next to the equipment and data. A client can disconnect and la
 | Rehearse recovery end to end | [`recovery-rehearsal`](FACTORY_HOWTOS.md#rehearse-recovery-end-to-end) | An approved recovery rehearsal reference. |
 | Rehearse a verifier restore | [`restore-rehearsal`](FACTORY_HOWTOS.md#rehearse-a-verifier-restore) | An approved restore rehearsal reference. |
 | Report device continuity | [`device-continuity`](FACTORY_HOWTOS.md#report-device-continuity) | An approved device continuity reference. |
+| Review a rendered infrastructure plan | [`infra-review`](FACTORY_HOWTOS.md#review-a-rendered-infrastructure-plan) | An approved infrastructure review reference. |
+| Read recovery or incident status | [Recovery and incident status](FACTORY_CONTINUITY.md#recovery-and-incident-status) | Inspect an interrupted operation or incident delivery. |
 | Use a typed workflow | [Typed workflows](AGENT_HANDOFF.md#typed-workflows) | Run approved checks, reviews and rehearsals by reference. |
 | Choose a factory task | [Task index](../src/factory/tasks.json) · [Preflight](../skills/factory-preflight/SKILL.md) | Find the agent skills, required inputs and callable actions. Check the paired device. |
 | Start and operate an application | [Templates and maintenance](FACTORY_MATURITY.md) | Draft a program, reconcile upstream edits, schedule work, verify a backup and evaluate service targets. |

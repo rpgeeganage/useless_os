@@ -106,6 +106,7 @@ const WORKFLOWS: &[Workflow] = &[
         ["capacity", "edge"],
         []
     ),
+    workflow!("infra-review", "infra_review", ["review"], []),
 ];
 
 const LIBRARIES: &[(&str, &str)] = libraries![
@@ -1043,5 +1044,80 @@ mod tests {
         assert_eq!(view["result"]["blocked"][0], "verification_profile_changed");
         assert!(!factory.join("installed/operator/jobs").exists());
         assert!(!factory.join("native-state/device-continuity").exists());
+    }
+
+    #[test]
+    fn uos_n15_infra_review_is_pinned_and_read_only() {
+        let device = Device::new();
+        let item = json!({"name":"private-db","kind":"service","capacity":{"cpu_millis":1,"memory_mib":1,"replicas":1},
+            "privileges":["storage:read"],"exposure":"internal"});
+        let plan = json!({"format":"useless.os/rendered-plan/v1","resources":[item]});
+        let mut limit = item.clone();
+        limit.as_object_mut().unwrap().remove("name");
+        let pin = |v: &Value| evidence::hash(v.to_string().as_bytes());
+        let manifest = json!({"schema":1,"baseline_sha256":pin(&plan),"resources":{"private-db":limit},"removals":[]});
+        let setup = |candidate: &Value, owners: Value| {
+            for (part, body) in [
+                ("baseline", &plan),
+                ("candidate", candidate),
+                ("manifest", &manifest),
+            ] {
+                device.put(&format!("native/infra-review/one/{part}.json"), body);
+            }
+            device.put("native/infra-review/one.json", &json!({"roles":{"reviewer":["operator"]},"data":{
+                "baseline_sha256":pin(&plan),"candidate_sha256":pin(candidate),"manifest_sha256":pin(&manifest),"owners":owners}}));
+        };
+        let ask = json!({"workflow":"infra-review","ref":"one","op":"review"});
+        let read = || device.call("factory.progress", "r", ask.clone());
+        setup(&plan, json!({"private-db":"team"}));
+        assert_eq!(read().unwrap()["result"]["decision"], "unchanged");
+        assert_eq!(
+            device
+                .call("factory.objective", "r", ask.clone())
+                .unwrap_err(),
+            INVALID
+        );
+        setup(
+            &json!({"format":"useless.os/rendered-plan/v1","resources":[]}),
+            json!({"private-db":"team"}),
+        );
+        let view = read().unwrap();
+        assert_eq!(view["result"]["decision"], "blocked");
+        assert_eq!(view["result"]["reasons"][0]["resource"], "resource-1");
+        assert!(!view.to_string().contains("private-db"));
+        setup(&plan, json!({"private-db":["a","b"]}));
+        assert_eq!(read().unwrap()["result"]["refusal"], "ambiguous_ownership");
+        device.put("native/infra-review/one/candidate.json", &json!({}));
+        assert_eq!(read().unwrap_err(), "stale_record");
+        assert!(!device.home.root.join("factory/native-state").exists());
+    }
+
+    #[test]
+    fn uos_n16_workflow_table_matches_the_task_catalog() {
+        let tasks: BTreeMap<String, Value> =
+            serde_json::from_str(include_str!("../tasks.json")).unwrap();
+        let listed: Vec<&str> = tasks
+            .iter()
+            .filter(|(_, t)| t["onboard_scope"] == "workflow")
+            .map(|(n, _)| n.as_str())
+            .collect();
+        let mut table: Vec<&str> = WORKFLOWS.iter().map(|w| w.name).collect();
+        table.sort_unstable();
+        assert_eq!(listed, table);
+        for w in WORKFLOWS {
+            let actions = tasks[w.name]["actions"].as_array().unwrap();
+            assert_eq!(
+                actions.contains(&json!("factory.objective")),
+                !w.writes.is_empty(),
+                "{}",
+                w.name
+            );
+            assert!(!w.reads.is_empty());
+            for op in w.reads {
+                assert!(!w.writes.contains(op) && *op != "resume" && *op != "ready");
+                let body = json!({"workflow":w.name,"ref":"x","op":op}).to_string();
+                assert!(handles("factory.progress", Some("o"), &body));
+            }
+        }
     }
 }

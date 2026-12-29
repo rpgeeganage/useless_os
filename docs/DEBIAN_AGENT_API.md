@@ -85,7 +85,7 @@ The target scope is part of every discovery response. A Docker deployment normal
 
 ## Typed workflows
 
-Workflow tasks share one request shape. `factory.onboard` with the task name and `{"ref":"name"}` checks readiness. `factory.progress` reads and `factory.objective` writes `{"workflow":"task","ref":"name","op":"name","input":{}}` under an operation name. Op `resume` on `factory.progress` reads back an earlier write. The response carries `workflow`, `ref`, `operation`, `roles` and `result`.
+Workflow tasks share one request shape. `factory.onboard` with the task name and `{"ref":"name"}` checks readiness. `factory.progress` reads and `factory.objective` writes `{"workflow":"task","ref":"name","op":"name","input":{}}` under an operation name. Op `resume` on `factory.progress` reads back an earlier write. The response carries `workflow`, `ref`, `operation`, `roles` and `result`. The operator stores each record as owner-only `factory/native/<task>/<ref>.json` with `roles` mapping role names to caller IDs and `data`. Observed external state lives in owner-only `factory/native-remote/<task>/<ref>.json`.
 
 | Task | Read ops | Write ops |
 | --- | --- | --- |
@@ -101,6 +101,7 @@ Workflow tasks share one request shape. `factory.onboard` with the task name and
 | `recovery-rehearsal` | `status` | `run` |
 | `restore-rehearsal` | `status` | `run` |
 | `device-continuity` | `capacity`, `edge` | none |
+| `infra-review` | `review` | none |
 
 ## Recovery status
 
