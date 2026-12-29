@@ -154,6 +154,54 @@ fn verification_preflight(
     Ok(report)
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PrivateCheck {
+    verification: String,
+    version: String,
+    isolation: String,
+    headroom: Option<bool>,
+}
+
+/// Strict readiness for the private-check task. Shape errors precede any file access.
+fn private_check(original: &Home, bundle: &Bundle, dir: &Path, raw: &str) -> Result<Value, String> {
+    let invalid = || "invalid_private_check".to_string();
+    if raw.len() > 512 {
+        return Err(invalid());
+    }
+    let fields: serde_json::Map<String, Value> =
+        serde_json::from_str(raw).map_err(|_| invalid())?;
+    let check: PrivateCheck = serde_json::from_str(raw).map_err(|_| invalid())?;
+    if fields.contains_key("headroom") && check.headroom != Some(true) {
+        return Err(invalid());
+    }
+    let reference = json!({"verification":check.verification,"version":check.version,"isolation":check.isolation});
+    let request =
+        super::verification::parse_request(&reference.to_string()).map_err(|_| invalid())?;
+    let origin = caller::current_origin().unwrap_or(Origin::Direct);
+    let actor = rights::actor_for(
+        original,
+        origin == Origin::A2c,
+        matches!(origin, Origin::A2A | Origin::Acp),
+    );
+    let allowed = rights::advertised(original, &bundle.policy, actor, origin);
+    if [
+        "factory.onboard",
+        "factory.submit",
+        "factory.status",
+        "sandbox.status",
+    ]
+    .iter()
+    .any(|action| !allowed.iter().any(|name| name == action))
+    {
+        return Err("verification_unavailable".into());
+    }
+    super::verification::load(original, &request, None)?;
+    let mut report = verification_preflight(original, bundle, dir, &Value::Object(fields))?;
+    report["task"] = json!("private-check");
+    Ok(report)
+}
+
 fn status(home: &Home, bundle: &Bundle, dir: &Path) -> Value {
     #[cfg(test)]
     if let Some(view) = tests::status() {
@@ -310,6 +358,9 @@ pub(super) fn inspect(
     target: Option<&str>,
     raw: &str,
 ) -> Result<Value, String> {
+    if target == Some("private-check") {
+        return private_check(original, bundle, dir, raw);
+    }
     if !raw.is_empty() {
         if let Ok(value) = serde_json::from_str::<Value>(raw) {
             if value.get("verification").is_some() {

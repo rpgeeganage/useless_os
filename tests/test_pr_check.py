@@ -724,3 +724,61 @@ class ReviewEligibilityTests(unittest.TestCase):
         for reason, change in cases:
             self.assertEqual(self.decide(**change)["reason"], reason, change)
         self.assertEqual(self.decide(policy={"repo_id": 101})["reason"], "risk_policy_required")
+
+
+class PrRepairTests(unittest.TestCase):
+    def test_uos_n01_reopened_journal_submits_once_and_old_success_expires(self):
+        helper = PrQueueTests()
+        binding = helper.binding()
+        name = pr_check.job_name(binding)
+        with tempfile.TemporaryDirectory() as home:
+            packet, public = sign_receipt(home, receipt_payload(name, BASE, HEAD))
+            helper.place(home, name, packet)
+            first = ScriptedDevice()
+            self.assertTrue(pr_check.queue(first, home, binding, helper.spec(binding), public)["verified"])
+            again = ScriptedDevice()
+            self.assertTrue(pr_check.queue(again, home, binding, helper.spec(binding), public)["verified"])
+            self.assertEqual(len(first.submits) + len(again.submits), 1)
+            for moved in (helper.binding(base="9" * 40), helper.binding(head="8" * 40)):
+                other = pr_check.job_name(moved)
+                self.assertNotEqual(other, name)
+                helper.place(home, other, packet)
+                with self.assertRaisesRegex(pr_check.Rejected, "receipt"):
+                    pr_check.queue(ScriptedDevice(), home, moved, helper.spec(moved), public)
+                stale = ScriptedDevice()
+                with self.assertRaisesRegex(pr_check.Rejected, "binding"):
+                    pr_check.queue(stale, home, moved, helper.spec(binding), public)
+                self.assertEqual(stale.submits, [])
+
+    def test_uos_n01_pending_check_completes_once_and_cli_reporting_stays_off(self):
+        approved = {**APPROVED, "app_id": 9}
+        binding = pr_check.normalize(approved, 55, pull())
+        transport = pr_check.RecordingChecks()
+        completed = []
+        original = transport.complete
+        transport.complete = lambda body: completed.append(body) or original(body)
+        pending = {"authenticated": True, "verified": False, "verdict": "pending", "cleanup": "unknown"}
+        done = {**pending, "verified": True, "verdict": "pass", "cleanup": "clear"}
+        with tempfile.TemporaryDirectory() as home:
+            def publish(decision, target=binding, current=None):
+                return pr_check.publish_check(transport, approved, 55, {"id": 9}, target, decision,
+                                              lambda: current or pull(), home)
+            publish(pending)
+            publish(done)
+            publish(done)
+            self.assertEqual((len(transport.created), len(completed)), (1, 1))
+            for side in ("base", "head"):
+                moved = pull()
+                moved[side] = {**moved[side], "sha": "7" * 40}
+                with self.assertRaisesRegex(pr_check.Rejected, "changed"):
+                    publish(done, current=moved)
+                fresh = pr_check.normalize(approved, 55, moved)
+                self.assertEqual(publish(pending, fresh, moved)["status"], "pending")
+            config = Path(home) / "operator.json"
+            config.write_text(json.dumps({"host": pr_check.API_HOST, "repo_id": 101, "number": 7,
+                                          "head": HEAD, "reporting": True}))
+            proc = subprocess.run([sys.executable, "-B", pr_check.__file__, "--config", str(config), "--report"],
+                                  capture_output=True, text=True, env={"PATH": os.environ.get("PATH", "")})
+            self.assertNotEqual(proc.returncode, 0)
+            self.assertIn("reporting stays disabled", proc.stderr)
+            self.assertEqual(proc.stdout, "")

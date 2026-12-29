@@ -34,10 +34,10 @@ Require a ready verification task, no blockers and the requested isolation. **St
 
 ```sh
 python3 -B examples/factory/submit.py refund-check-17 --wait 0 < reference.json
-python3 -B examples/factory/submit.py refund-check-17 --resume
+python3 -B examples/factory/submit.py refund-check-17 --verification-resume < reference.json
 ```
 
-A resident caller sends the reference as JSON text to `factory.onboard` with target `build`. Only this preflight may include `headroom` set to true. For authorized execution send the original three fields as text to `factory.submit` and the fresh job name as target. Read `factory.status` under that name. After a lost reply supply the original JSON in the status request and require `request_matches=true`. An unknown outcome requires inspection. Never retry by inventing a new name.
+A resident caller sends the reference as JSON text to `factory.onboard` with target `private-check`. The device rejects missing, mixed or extra fields before reading any definition. Older clients may still use target `build`. Only this preflight may include `headroom` set to true. For authorized execution send the original three fields as text to `factory.submit` and the fresh job name as target. Read `factory.status` under that name. After a lost reply supply the original JSON in the status request and require `request_matches=true`. An unknown outcome requires inspection. Never retry by inventing a new name.
 
 A pass requires the same name, `verification=true`, `status=completed`, `verified=true` and `cleanup=clear`. A pending response means work is unfinished. A failed job may be a mismatch or an infrastructure failure. With opt-in feedback, request status with text `feedback` and report the coarse category only. Leave private cases, diagnostics and signed packets with the operator.
 

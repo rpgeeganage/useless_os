@@ -885,6 +885,52 @@ pub(super) fn verify_wheels(home: &Home, expected_digest: &str) -> Result<(), St
     approve_dependencies(home, &pins, expected_digest).map(|_| ())
 }
 
+/// Check the pins declared by every archive before any sandbox runs project tests.
+pub(super) fn verify_declared_dependencies(
+    home: &Home,
+    archives: &[std::path::PathBuf],
+) -> Result<(), String> {
+    let pins = config(home)?.wheels.into_keys().collect::<Vec<_>>();
+    let pins = serde_json::to_string(&pins).map_err(|_| "verification_unavailable")?;
+    let script = concat!(
+        "import json,sys,tarfile,tempfile\nfrom pathlib import Path\n",
+        "scope={'__name__':'survey'}\nexec(",
+        "open(sys.argv[1],encoding='utf8').read(),scope)\n",
+        "expected=sorted(json.loads(sys.argv[2]))\n",
+        "for archive in sys.argv[3:]:\n",
+        "    with tempfile.TemporaryDirectory() as folder, tarfile.open(archive,'r:gz') as src:\n",
+        "        root=Path(folder)\n",
+        "        for index,member in enumerate(src):\n",
+        "            if index>=10000: raise SystemExit(2)\n",
+        "            parts=member.name.rstrip('/').split('/')\n",
+        "            if parts[1:]!=['requirements.txt']: continue\n",
+        "            if not member.isfile() or member.size>65536: raise SystemExit(2)\n",
+        "            with (root/'requirements.txt').open('xb') as out: out.write(src.extractfile(member).read())\n",
+        "        found,errors=scope['pins'](root)\n",
+        "        if errors or [f'{n}=={v}' for n,v in found]!=expected: raise SystemExit(2)\n",
+        "print('declared')\n",
+    );
+    let mut survey = tempfile::NamedTempFile::new().map_err(|_| "verification_unavailable")?;
+    std::io::Write::write_all(&mut survey, include_bytes!("managed/survey.py"))
+        .map_err(|_| "verification_unavailable")?;
+    let mut cmd = std::process::Command::new("python3");
+    cmd.args(["-I", "-S", "-c", script])
+        .arg(survey.path())
+        .arg(pins)
+        .args(archives);
+    let output = crate::process::run_with_input(
+        cmd,
+        std::time::Duration::from_secs(10),
+        64,
+        std::process::Stdio::null(),
+    )
+    .map_err(|_| "verification_unavailable")?;
+    if output.trim() != "declared" {
+        return Err("verification_unavailable".into());
+    }
+    Ok(())
+}
+
 pub(super) fn approve_dependencies(
     home: &Home,
     required: &[String],

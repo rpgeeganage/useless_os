@@ -21,6 +21,6 @@ For a starter, check `factory.onboard` with `templates` and the requested isolat
 
 ## Check a proposed fix
 
-For an approved private check, require `verification` in `factory.discover`. Send `factory.onboard` to target `build` with JSON text containing exactly the approved `verification` ID, `version` and `isolation` set to `container`. Add `headroom` set to true only in preflight when a capacity check is requested. Require the verification task, readiness, no blockers and the requested isolation. Stop for an access-only request.
+For an approved private check, require `verification` in `factory.discover`. Send `factory.onboard` to target `private-check` with JSON text containing exactly the approved `verification` ID, `version` and `isolation` set to `container`. Add `headroom` set to true only in preflight when a capacity check is requested. Require task `private-check`, readiness, no blockers and the requested isolation. Stop for an access-only request.
 
 For authorized work submit only the three reference fields to `factory.submit` once with a fresh target. Follow `check-factory-job`. Never ask for private cases, run a host command, change the requested isolation or select a new name after a lost response.

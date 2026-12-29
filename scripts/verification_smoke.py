@@ -173,13 +173,17 @@ def handle(conn):
                     raise ValueError("oversized fixture input")
             cmd = ((rec.get("exec") or {}).get("cmd") or [])
             if "of=/workspace/source.tar.gz" in cmd:
-                plain = gzip.decompress(bytes(extra))
-                mark, = [key for key in ("GOOD", "BAD", "REGRESS", "BASE")
-                         if ("# " + key + "\n").encode() in plain]
-                rec["mark"] = mark
-                parent = state["boxes"].get(rec.get("id"))
-                if parent is not None:
-                    parent["mark"] = mark
+                try:
+                    plain = gzip.decompress(bytes(extra))
+                    mark, = [key for key in ("GOOD", "BAD", "REGRESS", "BASE")
+                             if ("# " + key + "\n").encode() in plain]
+                except Exception:
+                    rec["exec"]["code"] = 1
+                else:
+                    rec["mark"] = mark
+                    parent = state["boxes"].get(rec.get("id"))
+                    if parent is not None:
+                        parent["mark"] = mark
             out = (rec.get("exec") or {}).get("out", b"")
             if out:
                 conn.sendall(bytes([1, 0, 0, 0]) + len(out).to_bytes(4, "big") + out)
@@ -450,9 +454,11 @@ def exercise(mode: str) -> dict:
                     second_caller_denied = (
                         reply.get("type") == "TOOL_RESULT" and reply.get("tool_call_id") == "v16"
                         and reply.get("session_id") == "v16" and reply.get("status") == "error"
+                        and "verification_unavailable" in json.dumps(reply)
+                        and not any((home / "factory/installed").glob("*/jobs/refund-other.json"))
                     )
                 except urllib.error.HTTPError as exc:
-                    second_caller_denied = exc.code in (401, 403)
+                    exc.close()
         finally:
             server.kill()
             server.wait(timeout=5)

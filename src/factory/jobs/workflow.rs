@@ -395,6 +395,7 @@ pub(super) fn discover(home: &Home, bundle: &Bundle) -> Result<Value, String> {
     if verification_visible(home, bundle) {
         catalog["verification"] = json!({
             "preflight": "factory.onboard",
+            "task": "private-check",
             "submit": "factory.submit",
             "status": "factory.status",
             "request": {"verification": "id", "version": "version", "isolation": "container"},

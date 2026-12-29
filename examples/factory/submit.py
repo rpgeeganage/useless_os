@@ -133,6 +133,8 @@ def onboard(device, task, isolation="managed", pipeline=None, event=None, progra
     """Check the exact route. Never retry using a less restrictive backend."""
     if not isinstance(isolation, str) or isolation not in ISOLATION or task not in tasks():
         raise ValueError("unsupported isolation or factory task")
+    if tasks()[task]["onboard_scope"] == "verification":
+        raise ValueError("private-check needs an approved verification reference")
     if candidates is not None:
         if (isolation != "managed" or not isinstance(candidates, list) or not 1 <= len(candidates) <= 4
                 or any(not isinstance(c, str) or c not in ISOLATION or not ISOLATION[c] for c in candidates)
@@ -187,8 +189,11 @@ def verification_preflight(device, reference, headroom=False):
     if not isinstance(catalog, dict) or not isinstance(catalog.get("verification"), dict):
         raise RuntimeError("verification unavailable")
     options = {**reference, "headroom": True} if headroom else reference
-    ready = device.call("factory.onboard", target="build", text=json.dumps(options, separators=(",", ":")))
-    if (not isinstance(ready, dict) or ready.get("task") != "verification"
+    # Older devices only accept the reference on the build target.
+    target = "private-check" if catalog["verification"].get("task") == "private-check" else "build"
+    expected = "private-check" if target == "private-check" else "verification"
+    ready = device.call("factory.onboard", target=target, text=json.dumps(options, separators=(",", ":")))
+    if (not isinstance(ready, dict) or ready.get("task") != expected
             or ready.get("isolation") != "container" or ready.get("request", reference) != reference
             or "cases" in ready or "expect" in str(ready) or ready.get("native_fallback")):
         raise RuntimeError("verification preflight blocked")
@@ -204,8 +209,26 @@ def verification_preflight(device, reference, headroom=False):
     }
     blocked = ready.get("blocked")
     reasons = [reason for reason in blocked if isinstance(reason, str) and reason in public_reasons] if isinstance(blocked, list) else []
-    return {"task": "verification", "ready": allowed, "isolation": "container",
+    return {"task": expected, "ready": allowed, "isolation": "container",
             "blocked": [] if allowed else sorted(set(reasons)) or ["verification_unavailable"], "submitted": False}
+
+
+def verification_resume(device, name, reference, timeout):
+    """Read back the original check without submitting."""
+    if not verification_job(reference):
+        raise ValueError("invalid verification reference")
+    text = json.dumps(reference, separators=(",", ":"), ensure_ascii=False)
+    report = device.call("factory.status", target=name, text=text)
+    if not isinstance(report, dict) or report.get("request_matches") is not True:
+        raise RuntimeError("cannot confirm the original verification request")
+    deadline = time.monotonic() + timeout
+    while True:
+        if not isinstance(report, dict) or report.get("name") != name or report.get("verification") is not True:
+            raise RuntimeError("unexpected job or runtime")
+        if report.get("status") not in ("queued", "running") or time.monotonic() >= deadline:
+            return report
+        time.sleep(1)
+        report = device.call("factory.status", target=name)
 
 
 def route(job):
@@ -407,6 +430,8 @@ def main():
     action.add_argument("--close-session", action="store_true", help="close a retained session by job name")
     action.add_argument("--recover", action="store_true", help="recheck an interrupted candidate, if available")
     action.add_argument("--resume", action="store_true", help="read an existing job without submitting")
+    action.add_argument("--verification-resume", action="store_true",
+                        help="read back a private check against its original reference on stdin")
     parser.add_argument("--wait", type=int, default=900, help="seconds to poll, zero returns immediately")
     args = parser.parse_args()
     if args.wait < 0:
@@ -465,7 +490,10 @@ def main():
         job = None if args.resume or args.recover else json.load(sys.stdin)
         if job is None and not (args.resume or args.recover):
             raise ValueError("expected a JSON object")
-        report = run(device, args.name, job, args.wait)
+        if args.verification_resume:
+            report = verification_resume(device, args.name, job, args.wait)
+        else:
+            report = run(device, args.name, job, args.wait)
     except (OSError, http.client.HTTPException, ValueError, KeyError, RuntimeError) as exc:
         if inspect:
             print(json.dumps({"error": "verification_unavailable" if args.verification_preflight else str(exc)}), file=sys.stderr)

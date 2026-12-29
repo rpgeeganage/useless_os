@@ -333,8 +333,7 @@ mod tests {
     use std::path::{Path, PathBuf};
 
     fn curl_lock() -> std::sync::MutexGuard<'static, ()> {
-        static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-        LOCK.lock().unwrap()
+        crate::process::test_curl_lock()
     }
 
     fn install_fake_curl(dir: &Path, reply: &str, fail: bool) -> PathBuf {
