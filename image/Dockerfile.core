@@ -9,6 +9,7 @@ COPY web ./web
 COPY trusted/policy.json ./trusted/policy.json
 COPY examples/factory ./examples/factory
 COPY scripts ./scripts
+COPY image/Dockerfile.verifier ./image/Dockerfile.verifier
 COPY src ./src
 RUN cargo build --release --bin useless
 

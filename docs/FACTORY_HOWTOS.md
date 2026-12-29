@@ -1291,3 +1291,71 @@ do factory.progress sample-1 {"workflow":"review-eligibility","ref":"sample","op
 > Check that `decision` is `ready_for_review` or `not_ready` and that `writes` is 0.
 
 > Stop on any `not_ready` reason and follow the returned `next` step.
+
+## Run a blinded study
+
+The `study` task. An approved study reference, a caller-chosen study ID and one role as author, replayer or scorer.
+
+Every op takes `study`. The author calls `blind` and then `freeze` with `cases`, and sees only ticket IDs and text. The replayer calls `replay` with `digest` and reads `replay-status`. Only the fixed synthetic refund control runs; other replays stay unrun. The scorer calls `score` with `digest` and receives aggregates. `field_validation` is always false and a historical study stays pending.
+
+Read ops: `status`, `replay-status`. Write ops: `blind`, `freeze`, `replay`, `score`. A lost reply is read back with op `resume` under the same operation name. `uncertain` means the effect is unconfirmed, so repeat only the identical request. Reusing an operation name with different input fails with `operation_conflict`. `workflow_unavailable` means the record is absent or this caller has no role. Ask the operator.
+
+```sh
+python3 -B -m examples.factory.native ready study sample
+echo '{"study":"s1"}' | python3 -B -m examples.factory.native write study sample --operation sample-1 --op blind --input
+python3 -B -m examples.factory.native resume study sample --operation sample-1
+```
+
+```text
+do factory.onboard study {"ref":"sample"}
+do factory.objective sample-1 {"workflow":"study","ref":"sample","op":"blind","input":{"study":"s1"}}
+do factory.progress sample-1 {"workflow":"study","ref":"sample","op":"resume"}
+```
+
+> Check that declined, unknown and unrun counts remain in the score.
+
+> Stop on `digest_conflict`, `missing_arm`, `study_changed`, `study_owned` or `labels_required`.
+
+## Compare recorded results and costs
+
+The `comparison` task. An approved comparison reference and one of reviewer, agents or pilot.
+
+Choose `reviewer`, `agents` or `pilot` with no input. The device scores the stored records once and returns `sample`, `denominator`, `uncertainty` and aggregate counts. Identifiers are removed and a missing cost stays null. No result enables a model or overrides a failed check.
+
+Read ops: `reviewer`, `agents`, `pilot`. Write ops: none. This task is read-only. Repeat the same request after a disconnect. `workflow_unavailable` means the record is absent or this caller has no role. Ask the operator.
+
+```sh
+python3 -B -m examples.factory.native ready comparison sample
+python3 -B -m examples.factory.native read comparison sample --operation sample-1 --op reviewer
+```
+
+```text
+do factory.onboard comparison {"ref":"sample"}
+do factory.progress sample-1 {"workflow":"comparison","ref":"sample","op":"reviewer"}
+```
+
+> Check that `enables_model` and `overrides_checks` are false.
+
+> Stop on `comparison_unavailable` or `invalid_comparison`.
+
+## Inspect stored host evidence
+
+The `host-evidence` task. An approved host evidence reference.
+
+`status` reads a stored run and image inventory. An inspector sees `evidence` as `simulated`, `format_validated`, `observed` or `blocked`, with `missing` evidence and the next owner step. A regular caller sees only `ready`. Nothing on the host is probed or changed.
+
+Read ops: `status`. Write ops: none. This task is read-only. Repeat the same request after a disconnect. `workflow_unavailable` means the record is absent or this caller has no role. Ask the operator.
+
+```sh
+python3 -B -m examples.factory.native ready host-evidence sample
+python3 -B -m examples.factory.native read host-evidence sample --operation sample-1 --op status
+```
+
+```text
+do factory.onboard host-evidence {"ref":"sample"}
+do factory.progress sample-1 {"workflow":"host-evidence","ref":"sample","op":"status"}
+```
+
+> Check that only `observed` evidence is ready.
+
+> Stop when `missing` lists evidence and pass that list to the owner.

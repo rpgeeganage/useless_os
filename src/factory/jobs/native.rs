@@ -69,6 +69,19 @@ const WORKFLOWS: &[Workflow] = &[
         ["propose", "recheck"]
     ),
     workflow!("review-eligibility", "review_eligibility", ["status"], []),
+    workflow!(
+        "study",
+        "study",
+        ["status", "replay-status"],
+        ["blind", "freeze", "replay", "score"]
+    ),
+    workflow!(
+        "comparison",
+        "comparison",
+        ["reviewer", "agents", "pilot"],
+        []
+    ),
+    workflow!("host-evidence", "host_evidence", ["status"], []),
 ];
 
 const LIBRARIES: &[(&str, &str)] = libraries![
@@ -95,6 +108,13 @@ const LIBRARIES: &[(&str, &str)] = libraries![
     "examples/factory/submit.py",
     "scripts/agent_docker.py",
     "scripts/agent_setup.py",
+    "scripts/pr_trial.py",
+    "scripts/trial_replay.py",
+    "scripts/agent_comparison.py",
+    "scripts/pilot_summary.py",
+    "scripts/check_verification_run.py",
+    "scripts/check_verifier_image.py",
+    "image/Dockerfile.verifier",
 ];
 
 const DRIVER: &str = include_str!("native/driver.py");
@@ -806,5 +826,75 @@ mod tests {
         assert_eq!(view["result"]["merge_authority"], false);
         assert_eq!(view["result"]["writes"], 0);
         assert!(!device.home.root.join("factory/native-state").exists());
+    }
+
+    #[test]
+    fn uos_n09_study_roles_are_separate_and_seals_immutable() {
+        let device = Device::new();
+        let roster = json!([{"id":"t0","repo":"r","base":"a".repeat(40),"head":"b".repeat(40),"ticket":"T"}]);
+        device.put(
+            "native/study/one.json",
+            &json!({"roles":{"author":["operator"]},
+            "data":{"evidence":"synthetic","roster":roster,"replays":{}}}),
+        );
+        let blind = json!({"workflow":"study","ref":"one","op":"blind","input":{"study":"s1"}});
+        device.call("factory.objective", "b", blind).unwrap();
+        let freeze = json!({"workflow":"study","ref":"one","op":"freeze","input":{"study":"s1",
+            "cases":[{"id":"t0","status":"cannot_author","seconds":1,"pairs":[]}]}});
+        let frozen = device.call("factory.objective", "f", freeze).unwrap();
+        let score = json!({"workflow":"study","ref":"one","op":"score","input":{"study":"s1","digest":frozen["result"]["digest"]}});
+        assert_eq!(
+            device.call("factory.objective", "s", score).unwrap_err(),
+            "role_required"
+        );
+        let dir = device.home.root.join("factory/installed/operator");
+        let scope = Scope::open(
+            &device.home,
+            &device.bundle,
+            &dir,
+            find("study").unwrap(),
+            "one",
+        )
+        .unwrap();
+        let other = json!({"kind":"seal","name":"frozen-s1","value":{}});
+        assert_eq!(scope.apply(&other).unwrap_err(), "sealed_conflict");
+    }
+
+    #[test]
+    fn uos_n10_comparison_is_read_only_and_bounded() {
+        let device = Device::new();
+        device.put("native/comparison/set.json", &json!({"roles":{"analyst":["operator"]},
+            "data":{"agents":{"schema":1,"evidence":"fixture","agents":["left","right"],"attempts":[]}}}));
+        let ask = json!({"workflow":"comparison","ref":"set","op":"agents"});
+        let view = device.call("factory.progress", "c", ask.clone()).unwrap();
+        assert_eq!(view["result"]["sample"], 0);
+        assert!(!view.to_string().contains("left"));
+        assert_eq!(
+            device.call("factory.objective", "c", ask).unwrap_err(),
+            INVALID
+        );
+        let missing = json!({"workflow":"comparison","ref":"set","op":"pilot"});
+        assert_eq!(
+            device.call("factory.progress", "c", missing).unwrap_err(),
+            "comparison_unavailable"
+        );
+    }
+
+    #[test]
+    fn uos_n11_host_evidence_without_runtime_is_blocked() {
+        let device = Device::new();
+        device.put(
+            "native/host-evidence/host.json",
+            &json!({"roles":{"inspector":["operator"]},
+            "data":{"run":{},"manifest":{},"inventory":{},"runtime":"x"}}),
+        );
+        let ask = json!({"workflow":"host-evidence","ref":"host","op":"status"});
+        let view = device.call("factory.progress", "h", ask).unwrap();
+        assert_eq!(view["result"]["evidence"], "blocked");
+        assert_eq!(view["result"]["live_operations"], 0);
+        assert!(view["result"]["missing"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("runtime_changed")));
     }
 }

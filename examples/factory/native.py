@@ -8,7 +8,7 @@ import sys
 from .submit import Device, tasks
 
 
-DEFAULT_READ = {"pr-check": "plan"}
+DEFAULT_READ = {"pr-check": "plan", "comparison": "reviewer"}
 
 
 def workflows():

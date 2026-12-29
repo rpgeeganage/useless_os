@@ -22,6 +22,29 @@ impl Scope<'_> {
         )
     }
 
+    fn sealed_dir(&self) -> String {
+        format!(
+            "factory/native-sealed/{}/{}",
+            self.workflow.name, self.reference
+        )
+    }
+
+    fn sealed(&self) -> Result<Value, String> {
+        let folder = self.sealed_dir();
+        let path = paths::confined_join(&self.home.root, Path::new(&folder))?;
+        let mut held = Map::new();
+        for entry in fs::read_dir(path).into_iter().flatten().flatten().take(128) {
+            let file = entry.file_name().to_string_lossy().into_owned();
+            if let Some(name) = file.strip_suffix(".json") {
+                held.insert(
+                    name.into(),
+                    read_json(&self.home.root, &format!("{folder}/{file}"))?,
+                );
+            }
+        }
+        Ok(Value::Object(held))
+    }
+
     fn remote(&self) -> Result<Value, String> {
         read_json(&self.home.root, &self.remote_path())
     }
@@ -206,6 +229,13 @@ impl Scope<'_> {
                     "receipt": receipt, "job": job}),
                 )
             }
+            "study" => Ok(json!({"remote": self.remote()?, "sealed": self.sealed()?})),
+            "host-evidence" => {
+                let runtime = crate::factory::managed::profile(self.home)
+                    .map(|(_, id)| id)
+                    .ok();
+                Ok(json!({"runtime": runtime}))
+            }
             _ => Ok(json!({})),
         }
     }
@@ -218,6 +248,18 @@ impl Scope<'_> {
             }
             Some("submit_check") => self.submit_check(effect),
             Some("record_check") => self.record_check(effect),
+            Some("seal") => {
+                let name = name_of(effect["name"].as_str())?;
+                let relative = format!("{}/{name}.json", self.sealed_dir());
+                match read_json(&self.home.root, &relative)? {
+                    Value::Null => save(
+                        &paths::confined_join(&self.home.root, Path::new(&relative))?,
+                        &effect["value"],
+                    ),
+                    held if held == effect["value"] => Ok(()),
+                    _ => Err("sealed_conflict".into()),
+                }
+            }
             Some("simulate_objective") => {
                 let request = &effect["request"];
                 let program = text(request, "program")?;

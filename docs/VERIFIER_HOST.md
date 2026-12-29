@@ -81,3 +81,9 @@ python3 -B scripts/runtime_conformance.py --edge --record edge.json --device "$P
 A nonzero exit lists the `blocked` reasons. Fix or recollect that evidence and rerun the same command. A consistent recorded result still needs independent review and does not qualify or claim support for any hardware.
 
 To roll back, stop the drill instance and restore the pre-drill backup. To tear down, remove the disposable job and its sandbox, revoke the drill enrollment, delete temporary credentials, and confirm that no sandbox environments remain.
+
+## Inspect stored host evidence
+
+Agents use the [`host-evidence` task](FACTORY_HOWTOS.md#inspect-stored-host-evidence). `status` reads a stored run and image inventory. An inspector sees `evidence` as `simulated`, `format_validated`, `observed` or `blocked`, with `missing` evidence and the next owner step. A regular caller sees only `ready`. Nothing on the host is probed or changed.
+
+Read ops: `status`. Write ops: none. The operator record holds `run`, `manifest`, `inventory`, `runtime` and an optional independent `observation`, with roles `inspector` and `caller`. `runtime` is the device runtime fingerprint.
