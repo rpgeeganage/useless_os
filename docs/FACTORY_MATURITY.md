@@ -92,3 +92,9 @@ Use [the paired health client](FACTORY_HOWTOS.md#check-service-targets) with the
 For each gauge, choose `min` or `max`, `minutes` from 1 to 1,440 and `passPercent` from 1 to 100. A ten-minute target at 90 percent requires at least nine passing readings in ten complete consecutive minute slots ending at the latest reading. Missing readings are unknown. Data older than two minutes is stale. Collection rejects time reversal and a device clock more than five seconds ahead. Monitor the export timestamp separately if the collector stops.
 
 Use `alerts` for breaches, `unknown` for gaps or stale data and `ready` for a complete passing set. A target on `queue_p95_ms` measures sampled rolling percentiles. It cannot establish individual request latency or uptime. Alert on `releases_paused`, `schedules_blocked` and `probes_blocked` for unattended delivery. A collector can expose the numeric Prometheus textfile without exporting job names, credentials or raw requests. This client evaluates targets. The calling agent decides how to notify or gate further work.
+
+## Propose a dependency fix
+
+Agents use the [`dependency-proposal` task](FACTORY_HOWTOS.md#propose-a-dependency-fix). `propose` takes one `finding` and records a single approved dependency change. `recheck` takes the returned `candidate_sha256` and reads the independent rescan and acceptance stored for this reference. `review_only` is the strongest state. Nothing is released or activated.
+
+Read ops: `status`. Write ops: `propose`, `recheck`. The operator record holds `requirements`, `scanner`, `scan` and `max_age` under role `proposer`. The independent `rescan` and `acceptance` live in `factory/native-remote/dependency-proposal/<ref>.json`.

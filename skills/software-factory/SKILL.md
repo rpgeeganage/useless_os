@@ -57,3 +57,15 @@ For a public regression, generate tests with `examples.factory.regression`. Keep
 - Inspect `traffic.decision` before advancing. A paused candidate routes to stable. Never replay a committed POST to increase sample counts. Check `last_kind` and `last_status` for scheduled invokes, dependency changes and snapshot pruning. On `upstream_conflict` report disputed paths for review and stop.
 
 Use [application templates](../../docs/FACTORY_MATURITY.md#start-a-project) for a new project. Generate a separate proposal with `examples.factory.scaffold` and keep approved cases outside the project. For a pool, require explicit permission for duplicate execution before using `--failover-after`. Check `previous_owners` and reconcile cleanup on each device. Keep writes on the original device.
+
+## Check a private pull request
+
+Use the `pr-check` task. Every op takes only `number`. The default read `plan` is a dry run with no effects. `check` stages the approved archives and submits one check for the current base and head. `status` shows `pending` until the job ends, then the pinned receipt outcome. `report` records an advisory on the recording transport only, moving from pending to at most one final result. A changed base or head needs a new check. Live reporting stays unavailable.
+
+Read ops: `plan`, `status`. Write ops: `check`, `report`. A lost reply is read back with op `resume` under the same operation name. `uncertain` means the effect is unconfirmed, so repeat only the identical request. Reusing an operation name with different input fails with `operation_conflict`. See the [how-to](../../docs/FACTORY_HOWTOS.md#check-a-private-pull-request).
+
+## Propose a dependency fix
+
+Use the `dependency-proposal` task. `propose` takes one `finding` and records a single approved dependency change. `recheck` takes the returned `candidate_sha256` and reads the independent rescan and acceptance stored for this reference. `review_only` is the strongest state. Nothing is released or activated.
+
+Read ops: `status`. Write ops: `propose`, `recheck`. A lost reply is read back with op `resume` under the same operation name. `uncertain` means the effect is unconfirmed, so repeat only the identical request. Reusing an operation name with different input fails with `operation_conflict`. See the [how-to](../../docs/FACTORY_HOWTOS.md#propose-a-dependency-fix).

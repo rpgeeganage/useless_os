@@ -260,5 +260,41 @@
     "inputs": "An approved draft reference and a role as author, reviewer or builder.",
     "actions": ["factory.discover", "factory.onboard", "factory.progress", "factory.objective"],
     "instruction": "An author proposes cases with `seconds` and either `cases` or `fixture` true. The author or builder calls `request-review`. A separate reviewer sends `decide` with the returned `binding` and `decision` approve or reject. The builder sees only the draft reference, state, editing time and rejection count. `withdraw` removes the approved check. Post-failure exceptions stay with the operator monitor and never change a verdict."
+  },
+  "pr-check": {
+    "onboard_scope": "workflow",
+    "title": "Check a private pull request",
+    "client": "software-factory",
+    "device": "build-worker",
+    "inputs": "An approved project reference and a pull request number.",
+    "actions": ["factory.discover", "factory.onboard", "factory.progress", "factory.objective"],
+    "instruction": "Every op takes only `number`. The default read `plan` is a dry run with no effects. `check` stages the approved archives and submits one check for the current base and head. `status` shows `pending` until the job ends, then the pinned receipt outcome. `report` records an advisory on the recording transport only, moving from pending to at most one final result. A changed base or head needs a new check. Live reporting stays unavailable."
+  },
+  "issue-proposal": {
+    "onboard_scope": "workflow",
+    "title": "Propose an objective from an issue",
+    "client": "github-issue",
+    "device": "repair-project",
+    "inputs": "An approved project reference, an issue number and its exact revision.",
+    "actions": ["factory.discover", "factory.onboard", "factory.progress", "factory.objective"],
+    "instruction": "`propose` takes `number` and `revision` and records one bounded, non-deploying objective that passed the program simulation. Issue text is treated as data. `status` takes the returned `objective` key. The proposal starts no worker. While `check_needed` is true, the returned `request` can be sent to `factory.objective` under that key as a separate decision."
+  },
+  "dependency-proposal": {
+    "onboard_scope": "workflow",
+    "title": "Propose a dependency fix",
+    "client": "software-factory",
+    "device": "operate-program",
+    "inputs": "An approved scan reference and one blocking finding ID.",
+    "actions": ["factory.discover", "factory.onboard", "factory.progress", "factory.objective"],
+    "instruction": "`propose` takes one `finding` and records a single approved dependency change. `recheck` takes the returned `candidate_sha256` and reads the independent rescan and acceptance stored for this reference. `review_only` is the strongest state. Nothing is released or activated."
+  },
+  "review-eligibility": {
+    "onboard_scope": "workflow",
+    "title": "Explain review eligibility",
+    "client": "verify-change",
+    "device": "inspect-patch",
+    "inputs": "An approved eligibility reference, an existing objective of this caller and the full head revision.",
+    "actions": ["factory.discover", "factory.onboard", "factory.progress"],
+    "instruction": "`status` takes `objective` and `revision`. The device evaluates stored CI, reviewer, path and receipt evidence. The strongest decision is `ready_for_review`, which only means a human reviewer can look. `merge_authority` and `deploy_authority` are always false. This decision is separate from the advisory check."
   }
 }

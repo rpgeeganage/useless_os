@@ -132,3 +132,20 @@ class NativeCase(unittest.TestCase):
         from examples.factory import native
         call = native.write if write else native.read
         return call(self.paired(who), workflow, ref, operation, op, given)["result"]
+
+    def program(self, name="app", repo="local:local-app", builder=True, **extra):
+        runtime = json.loads((self.factory / "runtime.json").read_text())
+        if repo not in runtime["repositories"]:
+            runtime["repositories"].append(repo)
+            self.write("runtime.json", runtime)
+        source = {"repo": repo, "backend": "docker", "revision": smoke.BASE, "build": "python",
+                  "archive_sha256": smoke.digest(self.base)}
+        case = {"input": "2 3", "expect": "50"}
+        spec = {"source": source, "editable": ["app.py"], "holdouts": [case]}
+        if builder:
+            spec["agents"] = {"builder": "resident"}
+        self.write(f"pipelines/{name}/factory.yaml",
+                   {"apiVersion": "useless.os/v1alpha1", "kind": "SoftwareFactory", "spec": spec})
+        self.write(f"programs/{name}.json", {"isolation": "container", "pipelines": [name],
+                                             "health": {name: case}, **extra})
+        return name

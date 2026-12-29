@@ -86,3 +86,7 @@ Workflow tasks use operator-approved records named by an opaque `ref`. `factory.
 | Task | Purpose |
 | --- | --- |
 | [`check-draft`](FACTORY_HOWTOS.md#draft-and-review-a-private-check) | Draft and review a private check |
+| [`pr-check`](FACTORY_HOWTOS.md#check-a-private-pull-request) | Check a private pull request |
+| [`issue-proposal`](FACTORY_HOWTOS.md#propose-an-objective-from-an-issue) | Propose an objective from an issue |
+| [`dependency-proposal`](FACTORY_HOWTOS.md#propose-a-dependency-fix) | Propose a dependency fix |
+| [`review-eligibility`](FACTORY_HOWTOS.md#explain-review-eligibility) | Explain review eligibility |

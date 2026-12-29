@@ -33,6 +33,10 @@ The work can stay next to the equipment and data. A client can disconnect and la
 | Set device limits | [Hardware and feature flags](FEATURES.md) | Inspect eligibility, container quotas, queue limits and feature overrides. |
 | Check a proposed fix privately | [Private check](FACTORY_HOWTOS.md#check-a-proposed-fix-privately) | Check readiness with the `private-check` task and read back the original verdict or its pinned receipt outcome. |
 | Draft and review a private check | [`check-draft`](FACTORY_HOWTOS.md#draft-and-review-a-private-check) | An approved draft reference and a role as author, reviewer or builder. |
+| Check a private pull request | [`pr-check`](FACTORY_HOWTOS.md#check-a-private-pull-request) | An approved project reference and a pull request number. |
+| Propose an objective from an issue | [`issue-proposal`](FACTORY_HOWTOS.md#propose-an-objective-from-an-issue) | An approved project reference, an issue number and its exact revision. |
+| Propose a dependency fix | [`dependency-proposal`](FACTORY_HOWTOS.md#propose-a-dependency-fix) | An approved scan reference and one blocking finding ID. |
+| Explain review eligibility | [`review-eligibility`](FACTORY_HOWTOS.md#explain-review-eligibility) | An approved eligibility reference, an existing objective of this caller and the full head revision. |
 | Use a typed workflow | [Typed workflows](AGENT_HANDOFF.md#typed-workflows) | Run approved checks, reviews and rehearsals by reference. |
 | Choose a factory task | [Task index](../src/factory/tasks.json) · [Preflight](../skills/factory-preflight/SKILL.md) | Find the agent skills, required inputs and callable actions. Check the paired device. |
 | Start and operate an application | [Templates and maintenance](FACTORY_MATURITY.md) | Draft a program, reconcile upstream edits, schedule work, verify a backup and evaluate service targets. |

@@ -90,6 +90,10 @@ Workflow tasks share one request shape. `factory.onboard` with the task name and
 | Task | Read ops | Write ops |
 | --- | --- | --- |
 | `check-draft` | `status` | `propose`, `request-review`, `decide`, `withdraw` |
+| `pr-check` | `plan`, `status` | `check`, `report` |
+| `issue-proposal` | `status` | `propose` |
+| `dependency-proposal` | `status` | `propose`, `recheck` |
+| `review-eligibility` | `status` | none |
 
 ## Policy rule
 

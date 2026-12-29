@@ -158,3 +158,9 @@ python3 -B -m examples.factory.pool simulate
 ```
 
 Local validation does not establish reliability on separate hosts, a live gateway, a microVM or a physical board. Track these cases in the [validation register](VALIDATION.md).
+
+## Propose an objective from an issue
+
+Agents use the [`issue-proposal` task](FACTORY_HOWTOS.md#propose-an-objective-from-an-issue). `propose` takes `number` and `revision` and records one bounded, non-deploying objective that passed the program simulation. Issue text is treated as data. `status` takes the returned `objective` key. The proposal starts no worker. While `check_needed` is true, the returned `request` can be sent to `factory.objective` under that key as a separate decision.
+
+Read ops: `status`. Write ops: `propose`. The operator record holds `repo`, `program`, `isolation` and `max_seconds` under role `proposer`. Observed issues live under `issues` in `factory/native-remote/issue-proposal/<ref>.json`.
