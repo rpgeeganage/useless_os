@@ -54,6 +54,79 @@ class FactoryClientTests(unittest.TestCase):
             self.assertTrue(task["inputs"] and task["instruction"] and task["actions"])
             self.assertFalse(set(task["actions"]) - actions)
 
+    def test_uos_n16_tasks_guides_and_skills_agree(self):
+        root = Path(__file__).resolve().parents[1]
+        read = lambda path: (root / path).read_text()
+        catalog = submit.tasks()
+        actions = set(json.loads(read("trusted/policy.json"))["actions"])
+        guides = dict(re.findall(r"^## (.*)\n((?:(?!^## ).*(?:\n|$))*)", read("docs/FACTORY_HOWTOS.md"), re.M))
+        source = read("src/factory/jobs/native.rs").split("const WORKFLOWS", 1)[1].split("\n];", 1)[0]
+        workflows = {name: (re.findall(r'"([^"]+)"', r), re.findall(r'"([^"]+)"', w))
+                     for name, r, w in re.findall(r'workflow!\(\s*"([^"]+)",\s*"[^"]+",\s*\[([^\]]*)\],\s*\[([^\]]*)\]', source)}
+        self.assertEqual(list(workflows), [n for n, t in catalog.items() if t["onboard_scope"] == "workflow"])
+        api = {name: (re.findall(r"`([^`]+)`", r), re.findall(r"`([^`]+)`", w))
+               for name, r, w in re.findall(r"^\| `([^`]+)` \| (.*) \| (.*) \|$", read("docs/DEBIAN_AGENT_API.md")
+                                            .split("## Typed workflows", 1)[1].split("\n## ", 1)[0], re.M)}
+        self.assertEqual(api, workflows)
+        handoff, index = read("docs/AGENT_HANDOFF.md"), read("docs/INDEX.md")
+        read_only = {"factory.discover", "factory.onboard", "factory.status", "factory.jobs", "factory.metrics",
+                     "factory.progress", "factory.artifacts", "sandbox.status"}
+        for name, task in catalog.items():
+            guide = guides[task["title"]]
+            self.assertIn("> Check", guide, name)
+            self.assertIn("> Stop", guide, name)
+            self.assertFalse(set(task["actions"]) - actions, name)
+            named = set(re.findall(r"`((?:factory|sandbox)\.[a-z]+)`", guide + task["instruction"]))
+            self.assertFalse(named - actions, name)
+            if name in ("runtime", "pool", "evidence", "metrics", "targets", "observability"):
+                self.assertLessEqual(set(task["actions"]), read_only, name)
+            if name not in workflows:
+                continue
+            reads, writes = workflows[name]
+            self.assertEqual("factory.objective" in task["actions"], bool(writes), name)
+            if not writes:
+                self.assertLessEqual(set(task["actions"]), read_only, name)
+                self.assertNotIn("do factory.objective", guide)
+            listed = lambda ops: ", ".join(f"`{op}`" for op in ops) or "none"
+            ops = f"Read ops: {listed(reads)}. Write ops: {listed(writes)}."
+            client = read(f"skills/{task['client']}/SKILL.md")
+            device = read(f"trusted/skills/{task['device']}/SKILL.md")
+            for page in (guide, client, device):
+                self.assertIn(f"`{name}` task", page, name)
+                self.assertIn(ops, page, name)
+            for action in task["actions"]:
+                self.assertIn(f"`{action}`", client, name)
+                self.assertIn(f"`{action}`", device, name)
+            self.assertIn(f"[`{name}`](FACTORY_HOWTOS.md#", handoff)
+            self.assertIn(f"[`{name}`](FACTORY_HOWTOS.md#", index)
+            for action, body in re.findall(r"^do (factory\.[a-z]+) \S+ (\{.*\})$", guide, re.M):
+                body = json.loads(body)
+                if action == "factory.onboard":
+                    self.assertEqual(set(body), {"ref"})
+                    continue
+                self.assertEqual(body["workflow"], name)
+                allowed = writes if action == "factory.objective" else [*reads, "resume"]
+                self.assertIn(body["op"], allowed, name)
+
+    def test_uos_n16_private_check_examples_stay_current(self):
+        root = Path(__file__).resolve().parents[1]
+        pages = [root / "SKILL.md", *root.glob("docs/*.md"), *root.glob("skills/*/SKILL.md"),
+                 *root.glob("trusted/skills/*/SKILL.md")]
+        seen = 0
+        for page in pages:
+            text = page.read_text()
+            for action, target, body in re.findall(r"(factory\.[a-z]+) (\S+) (\{\"verification\":[^}]*\})", text):
+                seen += 1
+                fields = set(json.loads(body))
+                if action == "factory.onboard":
+                    self.assertEqual(target, "private-check", page)
+                    fields.discard("headroom")
+                self.assertEqual(fields, {"verification", "version", "isolation"}, page)
+            for target in re.findall(r"examples\.factory\.onboard (\S+) < reference\.json", text):
+                self.assertEqual(target, "private-check", page)
+            self.assertNotIn("isolation` set to `container`", text, page)
+        self.assertGreaterEqual(seen, 3)
+
     def test_onboard_scopes_match_the_supported_task_inputs(self):
         catalog = submit.tasks()
         expected = {
@@ -63,7 +136,7 @@ class FactoryClientTests(unittest.TestCase):
             "caller": "roles evidence pool metrics targets observability recovery",
             "runtime": "first-run sandbox solve runtime prepare templates build delivery isolation",
             "verification": "private-check",
-            "workflow": "check-draft pr-check issue-proposal dependency-proposal review-eligibility study comparison host-evidence rollout-rehearsal recovery-rehearsal restore-rehearsal device-continuity",
+            "workflow": "check-draft pr-check issue-proposal dependency-proposal review-eligibility study comparison host-evidence rollout-rehearsal recovery-rehearsal restore-rehearsal device-continuity infra-review",
         }
         self.assertEqual({name: scope for scope, names in expected.items() for name in names.split()},
                          {name: task["onboard_scope"] for name, task in catalog.items()})

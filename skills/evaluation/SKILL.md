@@ -23,12 +23,12 @@ When asked to compare runs, follow [offline reviews](../../docs/PR_VERIFICATION.
 
 ## Run a blinded study
 
-Use the `study` task. Every op takes `study`. The author calls `blind` and then `freeze` with `cases`, and sees only ticket IDs and text. The replayer calls `replay` with `digest` and reads `replay-status`. Only the fixed synthetic refund control runs; other replays stay unrun. The scorer calls `score` with `digest` and receives aggregates. `field_validation` is always false and a historical study stays pending.
+Use the `study` task with actions `factory.discover`, `factory.onboard`, `factory.progress`, `factory.objective` through `python3 -B -m examples.factory.native`. Every op takes `study`. The author calls `blind` and then `freeze` with `cases`, and sees only ticket IDs and text. The replayer calls `replay` with `digest` and reads `replay-status`. Only the fixed synthetic refund control runs; other replays stay unrun. The scorer calls `score` with `digest` and receives aggregates. `field_validation` is always false and a historical study stays pending.
 
 Read ops: `status`, `replay-status`. Write ops: `blind`, `freeze`, `replay`, `score`. A lost reply is read back with op `resume` under the same operation name. `uncertain` means the effect is unconfirmed, so repeat only the identical request. Reusing an operation name with different input fails with `operation_conflict`. See the [how-to](../../docs/FACTORY_HOWTOS.md#run-a-blinded-study).
 
 ## Compare recorded results and costs
 
-Use the `comparison` task. Choose `reviewer`, `agents` or `pilot` with no input. The device scores the stored records once and returns `sample`, `denominator`, `uncertainty` and aggregate counts. Identifiers are removed and a missing cost stays null. No result enables a model or overrides a failed check.
+Use the `comparison` task with actions `factory.discover`, `factory.onboard`, `factory.progress` through `python3 -B -m examples.factory.native`. Choose `reviewer`, `agents` or `pilot` with no input. The device scores the stored records once and returns `sample`, `denominator`, `uncertainty` and aggregate counts. Identifiers are removed and a missing cost stays null. No result enables a model or overrides a failed check.
 
 Read ops: `reviewer`, `agents`, `pilot`. Write ops: none. This task is read-only. Repeat the same request after a disconnect. See the [how-to](../../docs/FACTORY_HOWTOS.md#compare-recorded-results-and-costs).

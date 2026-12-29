@@ -59,6 +59,7 @@ class PullRequestTests(NativeCase):
         n = {"number": 4}
         alice = self.paired()
         self.assertTrue(native.ready(alice, self.W, "app")["ready"])
+        self.discovered(self.W, "app")
         plan = native.read(alice, self.W, "app", "look", given=n)["result"]
         self.assertEqual((plan["mode"], plan["state"], plan["calls"]), ("dry-run", "unchecked", 0))
         self.assertEqual(self.jobs(), [])
@@ -165,6 +166,7 @@ class ProposalTests(NativeCase):
         self.record(w, "app", {"proposer": ["alice", "operator"]},
                     {"repo": "acme/app", "program": "app", "isolation": "container", "max_seconds": 1800})
         self.ticket()
+        self.discovered(w, "app")
         self.assertTrue(native.ready(self.paired(), w, "app")["ready"])
         given = {"number": 7, "revision": "t1"}
         first = self.remote("alice", w, "app", "i1", "propose", given, True)
@@ -219,6 +221,7 @@ class ProposalTests(NativeCase):
         with self.assertRaisesRegex(RuntimeError, "stale_scan"):
             self.remote("alice", w, "old", "d0", "propose", {"finding": "ADV-1"}, True)
         self.record(w, "deps", roles, data)
+        self.discovered(w, "deps")
         with self.assertRaises(RuntimeError):
             self.remote("alice", w, "deps", "d0", "propose", {"finding": "ADV-1", "files": {}}, True)
         proposal = self.remote("alice", w, "deps", "d1", "propose", {"finding": "ADV-1"}, True)
@@ -278,6 +281,7 @@ class EligibilityTests(NativeCase):
         ask = lambda body=given: self.remote("alice", w, "app", "look", "status", body)
         store()
         self.assertEqual(ask()["reason"], "verdict_required")
+        self.discovered(w, "app")
         submit.run(alice, name, REFERENCE, 60)
         self.wait(lambda: alice.call("factory.progress", target="goal-1"))
         before = {p: p.read_bytes() for p in self.factory.rglob("*.json")}

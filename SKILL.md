@@ -50,7 +50,7 @@ Read [factory-preflight](skills/factory-preflight/SKILL.md) before a new job. Us
 | Check an approved fix against private cases with the `private-check` task or resume its verdict | [software-factory](skills/software-factory/SKILL.md#check-an-approved-fix) |
 | Independently check a signed change | [verify-change](skills/verify-change/SKILL.md) |
 | Diagnose delays, attempts and export failures | [factory-observability](skills/factory-observability/SKILL.md) |
-| Use a typed workflow task such as `check-draft` | [factory-preflight](skills/factory-preflight/SKILL.md#typed-workflows) |
+| Use a typed workflow task such as `check-draft`, `pr-check`, `study`, `restore-rehearsal` or `infra-review` | [factory-preflight](skills/factory-preflight/SKILL.md#typed-workflows) |
 | Check separation with two disposable probes | [check-isolation](skills/check-isolation/SKILL.md) |
 
 ## Deploy an agent runtime

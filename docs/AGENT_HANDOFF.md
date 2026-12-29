@@ -79,9 +79,13 @@ Illustrative report for an agent asked to add 12, 7 and 5 in a fresh sandbox.
 
 If access is missing or a check was requested, report readiness, blockers and that no job ran. Never invent a job name or cleanup evidence.
 
+After an interrupted program operation, read [recovery and incident status](FACTORY_CONTINUITY.md#recovery-and-incident-status) before any retry.
+
 ## Typed workflows
 
-Workflow tasks use operator-approved records named by an opaque `ref`. `factory.discover` lists the workflows this caller holds a role in under `workflows`. Check readiness with `factory.onboard` and the task name. Read with `factory.progress`. Write with `factory.objective` under a fresh operation name. After a lost reply read the same operation with op `resume`. `workflow_unavailable` means the record is absent or not granted to this caller.
+Workflow tasks use operator-approved records named by an opaque `ref`. `factory.discover` lists the workflows this caller holds a role in under `workflows`. Check readiness with `factory.onboard` and the task name. Read with `factory.progress`. Write with `factory.objective` under a fresh operation name. After a lost reply read the same operation with op `resume`. `workflow_unavailable` means the record is absent or not granted to this caller. Tasks without write ops are read-only. Rehearsals leave live state unchanged, so rollback means discarding the rehearsal record. A `pending` or `uncertain` result needs inspection before any retry.
+
+To see the routes work offline, run `python3 -B scripts/native_demo.py` after `cargo build --locked`. It pairs two disposable profiles with a temporary device and a fixture engine, checks readiness without submitting, reconnects after a lost reply, confirms a second caller is denied and compares the resident result.
 
 | Task | Purpose |
 | --- | --- |
@@ -97,3 +101,4 @@ Workflow tasks use operator-approved records named by an opaque `ref`. `factory.
 | [`recovery-rehearsal`](FACTORY_HOWTOS.md#rehearse-recovery-end-to-end) | Rehearse recovery end to end |
 | [`restore-rehearsal`](FACTORY_HOWTOS.md#rehearse-a-verifier-restore) | Rehearse a verifier restore |
 | [`device-continuity`](FACTORY_HOWTOS.md#report-device-continuity) | Report device continuity |
+| [`infra-review`](FACTORY_HOWTOS.md#review-a-rendered-infrastructure-plan) | Review a rendered infrastructure plan |

@@ -1142,7 +1142,7 @@ python3 -B scripts/agent_smoke.py --image "${IMAGE:?Set IMAGE}"
 
 ## Check a proposed fix privately
 
-The `private-check` task checks an approved fix against cases that stay on the verifier. Supply only `verification`, `version` and `isolation` set to `container`. Preflight alone also accepts `headroom` set to true.
+The `private-check` task checks an approved fix against cases that stay on the verifier. Supply only `verification`, `version` and `isolation`, normally `container`. Preflight alone also accepts `headroom` set to true.
 
 ### Check readiness
 
@@ -1455,3 +1455,25 @@ do factory.progress sample-1 {"workflow":"device-continuity","ref":"sample","op"
 > Check that `request` and `profile` match the approved verification and that `blocked` is empty.
 
 > Stop if `blocked` is not empty or a value is `unknown`. The physical drill stays with the owner.
+
+## Review a rendered infrastructure plan
+
+The `infra-review` task. An approved infrastructure review reference.
+
+`review` compares the pinned baseline and candidate rendered plans with the pinned manifest as data. It returns `decision`, `write_authority` false, `changes`, `unresolved`, bounded `reasons` under opaque resource aliases and the next reviewer action. Identical plans give `unchanged`. A capacity increase inside the manifest limits gives `within_manifest`. An unapproved removal gives `blocked` with `unexpected_removal`. Duplicate resources, unsupported formats and ambiguous ownership give `refused`. A favorable review cannot authorize any change.
+
+Read ops: `review`. Write ops: none. This task is read-only. Repeat the same request after a disconnect. `workflow_unavailable` means the record is absent or this caller has no role. Ask the operator.
+
+```sh
+python3 -B -m examples.factory.native ready infra-review sample
+python3 -B -m examples.factory.native read infra-review sample --operation sample-1 --op review
+```
+
+```text
+do factory.onboard infra-review {"ref":"sample"}
+do factory.progress sample-1 {"workflow":"infra-review","ref":"sample","op":"review"}
+```
+
+> Check that `write_authority` is false and `effects` is 0, then pass `decision` to the reviewer.
+
+> Stop if `decision` is `refused` or `blocked`. Never apply a plan from this result.

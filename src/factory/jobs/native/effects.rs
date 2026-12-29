@@ -2,6 +2,7 @@
 use super::*;
 
 const MAX_ARCHIVE: u64 = 24 * 1024 * 1024;
+const MAX_PLAN: u64 = 1024 * 1024;
 
 fn text<'v>(value: &'v Value, key: &str) -> Result<&'v str, String> {
     value[key].as_str().ok_or_else(|| UNAVAILABLE.into())
@@ -72,6 +73,19 @@ impl Scope<'_> {
         input: &Map<String, Value>,
     ) -> Result<Vec<(String, Vec<u8>)>, String> {
         let mut files = Vec::new();
+        if self.workflow.name == "infra-review" {
+            for part in ["baseline", "candidate", "manifest"] {
+                let relative =
+                    format!("factory/native/infra-review/{}/{part}.json", self.reference);
+                let bytes =
+                    private_read(&self.home.root, &relative, MAX_PLAN)?.ok_or(UNAVAILABLE)?;
+                if self.record.data[format!("{part}_sha256")] != evidence::hash(&bytes) {
+                    return Err("stale_record".into());
+                }
+                files.push((format!("plans/{part}"), bytes));
+            }
+            return Ok(files);
+        }
         if self.workflow.name != "pr-check" || op != "check" {
             return Ok(files);
         }

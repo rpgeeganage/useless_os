@@ -21,6 +21,6 @@ For a prepared private check follow [the verification procedure](../software-fac
 
 ## Propose an objective from an issue
 
-Use the `issue-proposal` task. `propose` takes `number` and `revision` and records one bounded, non-deploying objective that passed the program simulation. Issue text is treated as data. `status` takes the returned `objective` key. The proposal starts no worker. While `check_needed` is true, the returned `request` can be sent to `factory.objective` under that key as a separate decision.
+Use the `issue-proposal` task with actions `factory.discover`, `factory.onboard`, `factory.progress`, `factory.objective` through `python3 -B -m examples.factory.native`. `propose` takes `number` and `revision` and records one bounded, non-deploying objective that passed the program simulation. Issue text is treated as data. `status` takes the returned `objective` key. The proposal starts no worker. While `check_needed` is true, the returned `request` can be sent to `factory.objective` under that key as a separate decision.
 
 Read ops: `status`. Write ops: `propose`. A lost reply is read back with op `resume` under the same operation name. `uncertain` means the effect is unconfirmed, so repeat only the identical request. Reusing an operation name with different input fails with `operation_conflict`. See the [how-to](../../docs/FACTORY_HOWTOS.md#propose-an-objective-from-an-issue).

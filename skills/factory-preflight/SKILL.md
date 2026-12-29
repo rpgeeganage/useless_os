@@ -33,10 +33,16 @@ For the `private-check` task (`onboard_scope` `verification`) use `python3 -B -m
 
 ## Typed workflows
 
-For entries with `onboard_scope` set to `workflow` run `python3 -B -m examples.factory.onboard TASK --ref REF`. The device resolves the operator-approved record. Never supply host paths or credentials. Use `python3 -B -m examples.factory.native` for reads and writes. After an uncertain write run `resume` with the same `--operation`.
+For entries with `onboard_scope` set to `workflow` run `python3 -B -m examples.factory.onboard TASK --ref REF`. The device resolves the operator-approved record. Never supply host paths or credentials. Use `python3 -B -m examples.factory.native` for reads and writes. After an uncertain write run `resume` with the same `--operation`. The [workflow index](../../docs/AGENT_HANDOFF.md#typed-workflows) lists every task and the [API table](../../docs/DEBIAN_AGENT_API.md#typed-workflows) lists its read and write ops.
 
 ## Report device continuity
 
-Use the `device-continuity` task. `capacity` compares measured headroom with the exact approved verification profile and returns the approved `request`. `edge` summarizes the saved edge exercise and reports `architecture`, `restart`, `cleanup`, `signature_readback` and `evidence_source` separately. Unmeasured values are `unknown`. Neither op starts work, reboots, flashes, provisions, changes networking or moves a job.
+Use the `device-continuity` task with actions `factory.discover`, `factory.onboard`, `factory.progress` through `python3 -B -m examples.factory.native`. `capacity` compares measured headroom with the exact approved verification profile and returns the approved `request`. `edge` summarizes the saved edge exercise and reports `architecture`, `restart`, `cleanup`, `signature_readback` and `evidence_source` separately. Unmeasured values are `unknown`. Neither op starts work, reboots, flashes, provisions, changes networking or moves a job.
 
 Read ops: `capacity`, `edge`. Write ops: none. This task is read-only. Repeat the same request after a disconnect. See the [how-to](../../docs/FACTORY_HOWTOS.md#report-device-continuity).
+
+## Review a rendered infrastructure plan
+
+Use the `infra-review` task with actions `factory.discover`, `factory.onboard`, `factory.progress` through `python3 -B -m examples.factory.native`. `review` compares the pinned baseline and candidate rendered plans with the pinned manifest as data. It returns `decision`, `write_authority` false, `changes`, `unresolved`, bounded `reasons` under opaque resource aliases and the next reviewer action. Identical plans give `unchanged`. A capacity increase inside the manifest limits gives `within_manifest`. An unapproved removal gives `blocked` with `unexpected_removal`. Duplicate resources, unsupported formats and ambiguous ownership give `refused`. A favorable review cannot authorize any change.
+
+Read ops: `review`. Write ops: none. This task is read-only. Repeat the same request after a disconnect. See the [how-to](../../docs/FACTORY_HOWTOS.md#review-a-rendered-infrastructure-plan).

@@ -27,6 +27,7 @@ class RehearsalTests(NativeCase):
                 pass
         self.record(w, "app", {"rehearser": ["alice", "operator"]}, {"program": "app", "max_age": 600})
         self.assertTrue(native.ready(alice, w, "app")["ready"])
+        self.discovered(w, "app")
         paired = self.remote("alice", w, "app", "look", "status")
         local = self.local(w, "app", "look", "status")
         self.assertEqual(paired["states"], local["states"])
@@ -73,6 +74,7 @@ class RecoveryTests(NativeCase):
             program.incident(alice, "app")
 
         self.record(w, "loop", {"rehearser": ["alice", "operator"]}, {"scenario": "recovery"})
+        self.discovered(w, "loop")
         self.assertEqual(self.remote("alice", w, "loop", "look", "status")["state"], "unrun")
         report = self.remote("alice", w, "loop", "go", "run", write=True)
         self.assertEqual(report["counts"], {"objectives": 1, "deliveries": 1, "merge_calls": 0,
@@ -151,6 +153,7 @@ class ContinuityTests(NativeCase):
             self.assertEqual(edge["restart"], {"before": "boot-1", "after": "boot-2"})
             self.assertEqual(edge["capacity"]["power_w"], "unknown")
         self.assertTrue(native.ready(self.paired(), c, "edge")["ready"])
+        self.discovered(c, "edge")
         self.record(c, "other", {"reader": roles}, {**data, "device": "other-arm"})
         self.write(f"native-remote/{c}/other.json", {"edge": saved})
         self.assertIn("device_mismatch", self.local(c, "other", "look", "edge")["blocked"])

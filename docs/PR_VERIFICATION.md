@@ -151,3 +151,9 @@ Read ops: `plan`, `status`. Write ops: `check`, `report`. The operator record ho
 Agents use the [`review-eligibility` task](FACTORY_HOWTOS.md#explain-review-eligibility). `status` takes `objective` and `revision`. The device evaluates stored CI, reviewer, path and receipt evidence. The strongest decision is `ready_for_review`, which only means a human reviewer can look. `merge_authority` and `deploy_authority` are always false. This decision is separate from the advisory check.
 
 Read ops: `status`. Write ops: none. The operator record holds `objective`, `program`, `approved`, `binding` and `policy` under role `reader`. Observed `installation`, `pull` and `evidence` live in `factory/native-remote/review-eligibility/<ref>.json`.
+
+## Review a rendered infrastructure plan
+
+Agents use the [`infra-review` task](FACTORY_HOWTOS.md#review-a-rendered-infrastructure-plan). `review` compares the pinned baseline and candidate rendered plans with the pinned manifest as data. It returns `decision`, `write_authority` false, `changes`, `unresolved`, bounded `reasons` under opaque resource aliases and the next reviewer action. Identical plans give `unchanged`. A capacity increase inside the manifest limits gives `within_manifest`. An unapproved removal gives `blocked` with `unexpected_removal`. Duplicate resources, unsupported formats and ambiguous ownership give `refused`. A favorable review cannot authorize any change.
+
+Read ops: `review`. Write ops: none. The operator stores `baseline.json`, `candidate.json` and `manifest.json` as private files of at most 1 MiB in `factory/native/infra-review/<ref>/`. The record holds `baseline_sha256`, `candidate_sha256`, `manifest_sha256` and `owners` mapping each resource to one owner under role `reviewer`.
