@@ -296,5 +296,32 @@
     "inputs": "An approved eligibility reference, an existing objective of this caller and the full head revision.",
     "actions": ["factory.discover", "factory.onboard", "factory.progress"],
     "instruction": "`status` takes `objective` and `revision`. The device evaluates stored CI, reviewer, path and receipt evidence. The strongest decision is `ready_for_review`, which only means a human reviewer can look. `merge_authority` and `deploy_authority` are always false. This decision is separate from the advisory check."
+  },
+  "study": {
+    "onboard_scope": "workflow",
+    "title": "Run a blinded study",
+    "client": "evaluation",
+    "device": "diagnose-factory",
+    "inputs": "An approved study reference, a caller-chosen study ID and one role as author, replayer or scorer.",
+    "actions": ["factory.discover", "factory.onboard", "factory.progress", "factory.objective"],
+    "instruction": "Every op takes `study`. The author calls `blind` and then `freeze` with `cases`, and sees only ticket IDs and text. The replayer calls `replay` with `digest` and reads `replay-status`. Only the fixed synthetic refund control runs; other replays stay unrun. The scorer calls `score` with `digest` and receives aggregates. `field_validation` is always false and a historical study stays pending."
+  },
+  "comparison": {
+    "onboard_scope": "workflow",
+    "title": "Compare recorded results and costs",
+    "client": "evaluation",
+    "device": "diagnose-factory",
+    "inputs": "An approved comparison reference and one of reviewer, agents or pilot.",
+    "actions": ["factory.discover", "factory.onboard", "factory.progress"],
+    "instruction": "Choose `reviewer`, `agents` or `pilot` with no input. The device scores the stored records once and returns `sample`, `denominator`, `uncertainty` and aggregate counts. Identifiers are removed and a missing cost stays null. No result enables a model or overrides a failed check."
+  },
+  "host-evidence": {
+    "onboard_scope": "workflow",
+    "title": "Inspect stored host evidence",
+    "client": "check-isolation",
+    "device": "run-sandbox",
+    "inputs": "An approved host evidence reference.",
+    "actions": ["factory.discover", "factory.onboard", "factory.progress"],
+    "instruction": "`status` reads a stored run and image inventory. An inspector sees `evidence` as `simulated`, `format_validated`, `observed` or `blocked`, with `missing` evidence and the next owner step. A regular caller sees only `ready`. Nothing on the host is probed or changed."
   }
 }

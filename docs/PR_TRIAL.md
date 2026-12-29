@@ -99,3 +99,15 @@ This walkthrough uses the public refund example as training only. It needs no fa
 8. Run the paired command on a separate prospective file. Historical replay leaves `secrecy_effect` null.
 
 Redact expected answers, freeze paths and later-fix text from any packet the author or coding agent can read.
+
+## Run a blinded study
+
+Agents use the [`study` task](FACTORY_HOWTOS.md#run-a-blinded-study). Every op takes `study`. The author calls `blind` and then `freeze` with `cases`, and sees only ticket IDs and text. The replayer calls `replay` with `digest` and reads `replay-status`. Only the fixed synthetic refund control runs; other replays stay unrun. The scorer calls `score` with `digest` and receives aggregates. `field_validation` is always false and a historical study stays pending.
+
+Read ops: `status`, `replay-status`. Write ops: `blind`, `freeze`, `replay`, `score`. The operator record holds `evidence`, `roster` and `replays`. Frozen cases are sealed apart from the blinded projection. Labels and remaining arm runs are stored per study in `factory/native-remote/study/<ref>.json`.
+
+## Compare recorded results and costs
+
+Agents use the [`comparison` task](FACTORY_HOWTOS.md#compare-recorded-results-and-costs). Choose `reviewer`, `agents` or `pilot` with no input. The device scores the stored records once and returns `sample`, `denominator`, `uncertainty` and aggregate counts. Identifiers are removed and a missing cost stays null. No result enables a model or overrides a failed check.
+
+Read ops: `reviewer`, `agents`, `pilot`. Write ops: none. The operator record holds any of `reviewer`, `agents` and `pilot` under role `analyst`.

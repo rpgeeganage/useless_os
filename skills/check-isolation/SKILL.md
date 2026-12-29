@@ -15,3 +15,9 @@ python3 -B -m examples.factory.isolation
 The probe chooses fresh job names, checks a non-root identity, a missing daemon socket and an initially absent temporary marker. Both jobs write the same marker path in separate sandboxes. Docker, gVisor and Kata additionally check active network interfaces and IPv4 routes. Require both verified results and clear cleanup. Keep the returned job names for follow-up. On failure inspect those jobs and stop. Do not switch runtimes or run the code natively.
 
 Report only the properties actually checked. Inspect gateway policy and VM isolation separately where applicable. The [maintainer test](../../scripts/isolation_smoke.py) uses a disposable device and also checks an inherited environment sentinel.
+
+## Inspect stored host evidence
+
+Use the `host-evidence` task. `status` reads a stored run and image inventory. An inspector sees `evidence` as `simulated`, `format_validated`, `observed` or `blocked`, with `missing` evidence and the next owner step. A regular caller sees only `ready`. Nothing on the host is probed or changed.
+
+Read ops: `status`. Write ops: none. This task is read-only. Repeat the same request after a disconnect. See the [how-to](../../docs/FACTORY_HOWTOS.md#inspect-stored-host-evidence).

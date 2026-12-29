@@ -37,6 +37,9 @@ The work can stay next to the equipment and data. A client can disconnect and la
 | Propose an objective from an issue | [`issue-proposal`](FACTORY_HOWTOS.md#propose-an-objective-from-an-issue) | An approved project reference, an issue number and its exact revision. |
 | Propose a dependency fix | [`dependency-proposal`](FACTORY_HOWTOS.md#propose-a-dependency-fix) | An approved scan reference and one blocking finding ID. |
 | Explain review eligibility | [`review-eligibility`](FACTORY_HOWTOS.md#explain-review-eligibility) | An approved eligibility reference, an existing objective of this caller and the full head revision. |
+| Run a blinded study | [`study`](FACTORY_HOWTOS.md#run-a-blinded-study) | An approved study reference, a caller-chosen study ID and one role as author, replayer or scorer. |
+| Compare recorded results and costs | [`comparison`](FACTORY_HOWTOS.md#compare-recorded-results-and-costs) | An approved comparison reference and one of reviewer, agents or pilot. |
+| Inspect stored host evidence | [`host-evidence`](FACTORY_HOWTOS.md#inspect-stored-host-evidence) | An approved host evidence reference. |
 | Use a typed workflow | [Typed workflows](AGENT_HANDOFF.md#typed-workflows) | Run approved checks, reviews and rehearsals by reference. |
 | Choose a factory task | [Task index](../src/factory/tasks.json) · [Preflight](../skills/factory-preflight/SKILL.md) | Find the agent skills, required inputs and callable actions. Check the paired device. |
 | Start and operate an application | [Templates and maintenance](FACTORY_MATURITY.md) | Draft a program, reconcile upstream edits, schedule work, verify a backup and evaluate service targets. |

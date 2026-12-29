@@ -90,3 +90,6 @@ Workflow tasks use operator-approved records named by an opaque `ref`. `factory.
 | [`issue-proposal`](FACTORY_HOWTOS.md#propose-an-objective-from-an-issue) | Propose an objective from an issue |
 | [`dependency-proposal`](FACTORY_HOWTOS.md#propose-a-dependency-fix) | Propose a dependency fix |
 | [`review-eligibility`](FACTORY_HOWTOS.md#explain-review-eligibility) | Explain review eligibility |
+| [`study`](FACTORY_HOWTOS.md#run-a-blinded-study) | Run a blinded study |
+| [`comparison`](FACTORY_HOWTOS.md#compare-recorded-results-and-costs) | Compare recorded results and costs |
+| [`host-evidence`](FACTORY_HOWTOS.md#inspect-stored-host-evidence) | Inspect stored host evidence |

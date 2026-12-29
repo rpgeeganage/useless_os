@@ -10,6 +10,7 @@ COPY trusted/policy.json ./trusted/policy.json
 COPY examples/verify_check.rs ./examples/verify_check.rs
 COPY examples/factory ./examples/factory
 COPY scripts ./scripts
+COPY image/Dockerfile.verifier ./image/Dockerfile.verifier
 COPY src ./src
 RUN cargo build --locked --release --bin useless --example verify_check
 

@@ -94,6 +94,9 @@ Workflow tasks share one request shape. `factory.onboard` with the task name and
 | `issue-proposal` | `status` | `propose` |
 | `dependency-proposal` | `status` | `propose`, `recheck` |
 | `review-eligibility` | `status` | none |
+| `study` | `status`, `replay-status` | `blind`, `freeze`, `replay`, `score` |
+| `comparison` | `reviewer`, `agents`, `pilot` | none |
+| `host-evidence` | `status` | none |
 
 ## Policy rule
 

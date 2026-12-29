@@ -176,6 +176,32 @@ def refund_spec():
     }
 
 
+class RefundControl:
+    """Fixed synthetic control. It evaluates only the refund arithmetic."""
+
+    FIXES = {"absolute": lambda items: sum(abs(v) for v in items), "signed": sum}
+
+    def __init__(self, fix):
+        self.total = self.FIXES[fix]
+        self.count = 0
+
+    def create(self, env):
+        self.count += 1
+        return f"control-{self.count}"
+
+    def isolation_ok(self, env_id):
+        return True
+
+    def run(self, env_id, command, raw, timeout, limit):
+        return {"stdout": str(self.total([int(part) for part in raw.split()])) + "\n"}
+
+    def destroy(self, env_id):
+        pass
+
+    def cleaned(self, env_id):
+        return True
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dry-run", action="store_true", default=True)
