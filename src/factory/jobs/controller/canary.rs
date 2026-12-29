@@ -225,6 +225,20 @@ pub(super) fn observe(
     save(path, &live)
 }
 
+/// Read-only view of the canary gate for the current generation.
+pub(super) fn readiness(r: &Value, gate: Option<&Gate>) -> &'static str {
+    let Some(gate) = gate else {
+        return "no_gate";
+    };
+    if r["candidate"].is_null() {
+        return "no_canary";
+    }
+    if r["traffic"]["step"].is_null() || (gate.guarded() && !bound(r)) {
+        return "generation_changed";
+    }
+    gate.verdict(&r["traffic"], now())
+}
+
 pub(super) fn evaluate(r: &mut Value, gate: Option<&Gate>) -> Result<(), String> {
     if let Some(gate) = gate.filter(|_| !r["candidate"].is_null()) {
         if r["traffic"]["step"].is_null() {

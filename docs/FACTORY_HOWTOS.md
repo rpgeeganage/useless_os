@@ -418,6 +418,8 @@ printf '%s' '{"program":"refunds","op":"check"}' | python3 -B -m examples.factor
 
 > Stop if a check fails. Inspect whether the device restored the previous release or blocked invocation. Never direct traffic to an unchecked fallback.
 
+After an interruption read [recovery and incident status](FACTORY_CONTINUITY.md#recovery-and-incident-status) with `factory.progress` text `recovery` or `incident`.
+
 ## Run a stateful service
 
 Keep a counter across requests while each worker runs in a fresh sandbox. The device stores the data and accepts calls through the authenticated agent API.
@@ -1359,3 +1361,97 @@ do factory.progress sample-1 {"workflow":"host-evidence","ref":"sample","op":"st
 > Check that only `observed` evidence is ready.
 
 > Stop when `missing` lists evidence and pass that list to the owner.
+
+## Rehearse a rollout
+
+The `rollout-rehearsal` task. An approved rehearsal reference, the expected generation and the merged revision and archive digest.
+
+`status` reports review eligibility, observed merge, merged bytes, revision verification, rollout authorization, health and rollback target as separate states. `rehearse` takes `generation`, `revision` and `archive_sha256` and starts a simulated canary in disposable state. `observe` takes the rehearsal `generation` and applies the stored sample. The live release is never changed.
+
+Read ops: `status`. Write ops: `rehearse`, `observe`. A lost reply is read back with op `resume` under the same operation name. `uncertain` means the effect is unconfirmed, so repeat only the identical request. Reusing an operation name with different input fails with `operation_conflict`. `workflow_unavailable` means the record is absent or this caller has no role. Ask the operator.
+
+```sh
+python3 -B -m examples.factory.native ready rollout-rehearsal sample
+echo '{"generation":"base","revision":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","archive_sha256":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}' | python3 -B -m examples.factory.native write rollout-rehearsal sample --operation sample-1 --op rehearse --input
+python3 -B -m examples.factory.native resume rollout-rehearsal sample --operation sample-1
+```
+
+```text
+do factory.onboard rollout-rehearsal {"ref":"sample"}
+do factory.objective sample-1 {"workflow":"rollout-rehearsal","ref":"sample","op":"rehearse","input":{"generation":"base","revision":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","archive_sha256":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}}
+do factory.progress sample-1 {"workflow":"rollout-rehearsal","ref":"sample","op":"resume"}
+```
+
+> Check that `rehearsal.simulated` is true and `external_effects` is 0.
+
+> Stop on `release_changed`, `content_changed`, `sample_required` or any `blocked_` reason.
+
+## Rehearse recovery end to end
+
+The `recovery-rehearsal` task. An approved recovery rehearsal reference.
+
+`run` drives the scripted repair, refused premature release, observed merge, unhealthy canary, rollback and incident readback in a disposable folder. Every stage is marked simulated. Owner actions are listed and never performed by the agent.
+
+Read ops: `status`. Write ops: `run`. A lost reply is read back with op `resume` under the same operation name. `uncertain` means the effect is unconfirmed, so repeat only the identical request. Reusing an operation name with different input fails with `operation_conflict`. `workflow_unavailable` means the record is absent or this caller has no role. Ask the operator.
+
+```sh
+python3 -B -m examples.factory.native ready recovery-rehearsal sample
+python3 -B -m examples.factory.native write recovery-rehearsal sample --operation sample-1 --op run
+python3 -B -m examples.factory.native resume recovery-rehearsal sample --operation sample-1
+```
+
+```text
+do factory.onboard recovery-rehearsal {"ref":"sample"}
+do factory.objective sample-1 {"workflow":"recovery-rehearsal","ref":"sample","op":"run"}
+do factory.progress sample-1 {"workflow":"recovery-rehearsal","ref":"sample","op":"resume"}
+```
+
+> Check that `simulated` is true and `live_releases` is 0.
+
+> Stop on `invalid_scenario` or `role_required`.
+
+## Rehearse a verifier restore
+
+The `restore-rehearsal` task. An approved restore rehearsal reference.
+
+`run` builds a disposable synthetic home, backs it up with the signing key held by a separate custodian and restores it into a new folder. It checks the signer against an independent pin, the ledger, permissions and revoked access. Pending work is listed and never reissued. The request accepts no home path and leaves the real home unchanged.
+
+Read ops: `status`. Write ops: `run`. A lost reply is read back with op `resume` under the same operation name. `uncertain` means the effect is unconfirmed, so repeat only the identical request. Reusing an operation name with different input fails with `operation_conflict`. `workflow_unavailable` means the record is absent or this caller has no role. Ask the operator.
+
+```sh
+python3 -B -m examples.factory.native ready restore-rehearsal sample
+python3 -B -m examples.factory.native write restore-rehearsal sample --operation sample-1 --op run
+python3 -B -m examples.factory.native resume restore-rehearsal sample --operation sample-1
+```
+
+```text
+do factory.onboard restore-rehearsal {"ref":"sample"}
+do factory.objective sample-1 {"workflow":"restore-rehearsal","ref":"sample","op":"run"}
+do factory.progress sample-1 {"workflow":"restore-rehearsal","ref":"sample","op":"resume"}
+```
+
+> Check that `state` is `restored`, `signer_preserved` is true and `reissued` is 0.
+
+> Stop if `state` is `refused`. Report `refusal` to the operator. A physical restore drill is an owner action.
+
+## Report device continuity
+
+The `device-continuity` task. An approved device continuity reference.
+
+`capacity` compares measured headroom with the exact approved verification profile and returns the approved `request`. `edge` summarizes the saved edge exercise and reports `architecture`, `restart`, `cleanup`, `signature_readback` and `evidence_source` separately. Unmeasured values are `unknown`. Neither op starts work, reboots, flashes, provisions, changes networking or moves a job.
+
+Read ops: `capacity`, `edge`. Write ops: none. This task is read-only. Repeat the same request after a disconnect. `workflow_unavailable` means the record is absent or this caller has no role. Ask the operator.
+
+```sh
+python3 -B -m examples.factory.native ready device-continuity sample
+python3 -B -m examples.factory.native read device-continuity sample --operation sample-1 --op capacity
+```
+
+```text
+do factory.onboard device-continuity {"ref":"sample"}
+do factory.progress sample-1 {"workflow":"device-continuity","ref":"sample","op":"capacity"}
+```
+
+> Check that `request` and `profile` match the approved verification and that `blocked` is empty.
+
+> Stop if `blocked` is not empty or a value is `unknown`. The physical drill stays with the owner.

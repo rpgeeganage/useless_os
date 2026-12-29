@@ -119,7 +119,7 @@ impl Scope<'_> {
 
     pub(super) fn observe(
         &self,
-        _op: &str,
+        op: &str,
         input: &Map<String, Value>,
         state: &Value,
     ) -> Result<Value, String> {
@@ -235,6 +235,51 @@ impl Scope<'_> {
                     .map(|(_, id)| id)
                     .ok();
                 Ok(json!({"runtime": runtime}))
+            }
+            "rollout-rehearsal" => {
+                let data = &self.record.data;
+                let program = text(data, "program")?;
+                let live = super::super::controller::continuity::readiness(
+                    self.home,
+                    self.bundle,
+                    self.dir,
+                    program,
+                )
+                .map_err(|_| UNAVAILABLE)?;
+                let review = match data["eligibility"].as_str() {
+                    Some(reference) if reference_ok(reference) => {
+                        let body = json!({"workflow":"review-eligibility","ref":reference,"op":"status",
+                            "input":{"objective":data["objective"],"revision":data["proposed"]}});
+                        super::execute(
+                            self.home,
+                            self.bundle,
+                            self.dir,
+                            "factory.progress",
+                            Some("eligibility"),
+                            &body.to_string(),
+                        )
+                        .map(|v| v["result"]["decision"].clone())
+                        .unwrap_or(json!("unavailable"))
+                    }
+                    _ => json!("not_configured"),
+                };
+                Ok(json!({"live": live, "review": review, "remote": self.remote()?}))
+            }
+            "restore-rehearsal" if op == "run" && state[self.caller.as_str()].is_null() => {
+                Ok(synthetic_signer())
+            }
+            "device-continuity" => {
+                let data = &self.record.data;
+                let capacity = super::super::onboard::continuity(
+                    self.home,
+                    self.bundle,
+                    &data["request"],
+                    text(data, "profile_sha256")?,
+                )
+                .map_err(|_| UNAVAILABLE)?;
+                let remote = self.remote()?;
+                let signature = edge_signature(data, &remote);
+                Ok(json!({"capacity": capacity, "edge": remote["edge"], "signature": signature}))
             }
             _ => Ok(json!({})),
         }
@@ -390,5 +435,48 @@ impl Scope<'_> {
         checks.insert(identity.into(), json!([body]));
         let path = paths::confined_join(&self.home.root, Path::new(&self.remote_path()))?;
         save(&path, &remote)
+    }
+}
+
+/// A throwaway signer and one receipt it signed. The device key is never read.
+fn synthetic_signer() -> Value {
+    use ed25519_dalek::{Signer, SigningKey};
+    let key = SigningKey::generate(&mut rand::rngs::OsRng);
+    let pin = hex::encode(key.verifying_key().as_bytes());
+    let (base, head) = ("a".repeat(40), "c".repeat(40));
+    let fill = "e".repeat(64);
+    let payload = json!({"kind": verification::receipt::KIND, "job": "rehearsal", "attempt": fill,
+        "repo_id": 1, "change": 1, "base_revision": base, "base_archive": fill,
+        "head_revision": head, "head_archive": fill, "suite": "rehearsal", "version": "v1",
+        "policy": fill, "dependency": fill, "runtime": fill, "requested_engine": "container",
+        "observed_engine": "container", "attempt_number": 1, "verdict": "pass",
+        "cleanup": "clear", "completed": 1})
+    .to_string();
+    let packet = json!({"signature": hex::encode(key.sign(payload.as_bytes()).to_bytes()),
+        "payload": payload, "public_key": pin});
+    let verified =
+        verification::receipt::verify(&packet, "rehearsal", "v1", &base, &head, &pin).is_ok();
+    json!({"seed": hex::encode(key.to_bytes()), "pin": pin, "receipt": packet, "verified": verified})
+}
+
+/// Verify a saved edge receipt against the operator's independent pin.
+fn edge_signature(data: &Value, remote: &Value) -> &'static str {
+    let saved = &remote["receipt"];
+    if saved.is_null() {
+        return "unknown";
+    }
+    let (Some(pin), Some(job), Some(version), Some(base), Some(head)) = (
+        data["verifier_key"].as_str(),
+        remote["edge"]["job"]["name"].as_str(),
+        data["request"]["version"].as_str(),
+        saved["base"].as_str(),
+        saved["head"].as_str(),
+    ) else {
+        return "unknown";
+    };
+    match verification::receipt::verify(&saved["packet"], job, version, base, head, pin) {
+        Ok((verification::receipt::Outcome::Pass, _)) => "verified",
+        Ok(_) => "not_passed",
+        Err(_) => "invalid",
     }
 }

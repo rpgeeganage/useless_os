@@ -375,6 +375,65 @@ fn assess(
     (view, reasons)
 }
 
+/// Read-only capacity for one approved verification and its exact profile.
+/// The engine is never contacted.
+pub(super) fn continuity(
+    original: &Home,
+    bundle: &Bundle,
+    reference: &Value,
+    pinned: &str,
+) -> Result<Value, String> {
+    let unavailable = || "verification_unavailable".to_string();
+    let request =
+        super::verification::parse_request(&reference.to_string()).map_err(|_| unavailable())?;
+    if request.isolation() != Isolation::Container {
+        return Err(unavailable());
+    }
+    let origin = caller::current_origin().unwrap_or(Origin::Direct);
+    let actor = rights::actor_for(
+        original,
+        origin == Origin::A2c,
+        matches!(origin, Origin::A2A | Origin::Acp),
+    );
+    let allowed = rights::advertised(original, &bundle.policy, actor, origin);
+    let has = |action: &str| allowed.iter().any(|name| name == action);
+    if !has("factory.onboard") || !has("factory.status") || !has("sandbox.status") {
+        return Err(unavailable());
+    }
+    super::verification::load(original, &request, None)?;
+    let id = reference["verification"].as_str().ok_or_else(unavailable)?;
+    let version = reference["version"].as_str().ok_or_else(unavailable)?;
+    let spec = workflow::device_file(
+        original,
+        &format!("factory/verification/{id}.json"),
+        64 * 1024,
+    )
+    .map_err(|_| unavailable())?;
+    let home = &Isolation::Container.scope(original);
+    let (mut headroom, mut blocked) = assess(home, bundle, &spec, id, version, &has);
+    let mut floor = Value::Null;
+    if let Ok(found) = profile(home, id) {
+        let raw = workflow::device_file(
+            home,
+            &format!("factory/verification-profiles/{id}.json"),
+            4096,
+        )
+        .map_err(|_| unavailable())?;
+        let digest = super::evidence::hash(&raw);
+        if digest != pinned {
+            blocked.retain(|r| *r != "verification_profile_changed");
+            blocked.insert(0, "verification_profile_changed");
+            headroom = json!({"measured": headroom["measured"], "runtime": {"engine":"container","status":"unchecked"},
+                "allocations":0,"resubmission":"owning_agent","off_device_transfer":false,"hardware_qualified":false});
+        } else if !blocked.contains(&"verification_profile_changed") {
+            floor = json!({"sha256":digest,"id":found.id,"version":found.version,"spec_sha256":found.spec_sha256,
+                "engine":found.engine,"architectures":found.architectures,"memory_mib":found.memory_mib,
+                "cpus":found.cpus,"disk_mib":found.disk_mib});
+        }
+    }
+    Ok(json!({"request":reference,"profile":floor,"headroom":headroom,"blocked":blocked}))
+}
+
 fn inference_ready(home: &Home, bundle: &Bundle) -> bool {
     match provider::active_mode(home, bundle).as_str() {
         "local" => true,

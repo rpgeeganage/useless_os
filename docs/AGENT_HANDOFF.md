@@ -93,3 +93,7 @@ Workflow tasks use operator-approved records named by an opaque `ref`. `factory.
 | [`study`](FACTORY_HOWTOS.md#run-a-blinded-study) | Run a blinded study |
 | [`comparison`](FACTORY_HOWTOS.md#compare-recorded-results-and-costs) | Compare recorded results and costs |
 | [`host-evidence`](FACTORY_HOWTOS.md#inspect-stored-host-evidence) | Inspect stored host evidence |
+| [`rollout-rehearsal`](FACTORY_HOWTOS.md#rehearse-a-rollout) | Rehearse a rollout |
+| [`recovery-rehearsal`](FACTORY_HOWTOS.md#rehearse-recovery-end-to-end) | Rehearse recovery end to end |
+| [`restore-rehearsal`](FACTORY_HOWTOS.md#rehearse-a-verifier-restore) | Rehearse a verifier restore |
+| [`device-continuity`](FACTORY_HOWTOS.md#report-device-continuity) | Report device continuity |

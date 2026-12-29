@@ -3,6 +3,7 @@
 mod automation;
 mod budget;
 mod canary;
+pub(super) mod continuity;
 mod incidents;
 mod lifecycle;
 mod plan;
@@ -1812,6 +1813,8 @@ pub(super) fn execute(
             }
             remember(dir, name, json!({"note":text}))
         }
+        "factory.progress" if text == "recovery" => continuity::recovery(dir, name),
+        "factory.progress" if text == "incident" => continuity::incident(home, dir, name),
         "factory.progress" if text == "documentation" => {
             lifecycle::documentation(home, bundle, dir, name)
         }

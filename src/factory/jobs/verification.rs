@@ -21,7 +21,7 @@ use std::{
 };
 
 #[path = "receipt.rs"]
-mod receipt;
+pub(super) mod receipt;
 
 const MAX_TEXT: usize = 1024;
 const MAX_CASES: usize = 12;

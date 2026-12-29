@@ -33,3 +33,15 @@ Read back the existing objective, operation and generation through the authorize
 ## Propose a dependency fix
 
 For the `dependency-proposal` task send `factory.onboard` with target `dependency-proposal` and JSON `ref`. Then send JSON with `workflow`, `ref`, `op` and optional `input` under an operation name. Read ops: `status`. Write ops: `propose`, `recheck`. Use `factory.progress` to read and `factory.objective` to write. `propose` takes one `finding` and records a single approved dependency change. `recheck` takes the returned `candidate_sha256` and reads the independent rescan and acceptance stored for this reference. `review_only` is the strongest state. Nothing is released or activated. A lost reply is read back with op `resume` under the same operation name. `uncertain` means the effect is unconfirmed, so repeat only the identical request. Reusing an operation name with different input fails with `operation_conflict`.
+
+## Rehearse a rollout
+
+For the `rollout-rehearsal` task send `factory.onboard` with target `rollout-rehearsal` and JSON `ref`. Then send JSON with `workflow`, `ref`, `op` and optional `input` under an operation name. Read ops: `status`. Write ops: `rehearse`, `observe`. Use `factory.progress` to read and `factory.objective` to write. `status` reports review eligibility, observed merge, merged bytes, revision verification, rollout authorization, health and rollback target as separate states. `rehearse` takes `generation`, `revision` and `archive_sha256` and starts a simulated canary in disposable state. `observe` takes the rehearsal `generation` and applies the stored sample. The live release is never changed. A lost reply is read back with op `resume` under the same operation name. `uncertain` means the effect is unconfirmed, so repeat only the identical request. Reusing an operation name with different input fails with `operation_conflict`.
+
+## Recovery and incident status
+
+Send `factory.progress` with text `recovery` for an operation to read `operation`, `generation`, `effects`, `blockers` and `readback_required`. `effects` is `settled`, `pending` or `unknown`. Never replay an unknown effect. Send `factory.progress` with text `incident` for a program to read this caller's incident delivery. Only `delivered` counts as received.
+
+## Rehearse recovery end to end
+
+For the `recovery-rehearsal` task send `factory.onboard` with target `recovery-rehearsal` and JSON `ref`. Then send JSON with `workflow`, `ref`, `op` and optional `input` under an operation name. Read ops: `status`. Write ops: `run`. Use `factory.progress` to read and `factory.objective` to write. `run` drives the scripted repair, refused premature release, observed merge, unhealthy canary, rollback and incident readback in a disposable folder. Every stage is marked simulated. Owner actions are listed and never performed by the agent. A lost reply is read back with op `resume` under the same operation name. `uncertain` means the effect is unconfirmed, so repeat only the identical request. Reusing an operation name with different input fails with `operation_conflict`.
