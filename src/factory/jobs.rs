@@ -1160,7 +1160,11 @@ pub(super) fn execute(
         }
         verification::owned_by_caller(&job)?;
         if verification::is_check(&job.report) {
-            return Ok(verification::public_view(name, &job.report));
+            let mut view = verification::public_view(name, &job.report);
+            if !text.is_empty() && view["verification"] == true {
+                view["request_matches"] = json!(true);
+            }
+            return Ok(view);
         }
         return Ok(job.report);
     }

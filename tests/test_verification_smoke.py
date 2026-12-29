@@ -15,7 +15,6 @@ SPEC.loader.exec_module(smoke)
 
 
 class VerificationSmokeTests(unittest.TestCase):
-    @unittest.skip("flaky fixture engine in scripts/verification_smoke.py")
     def test_uos_v16_fixture_harness_accepts_42_and_rejects_50_58_and_tamper(self):
         proc = subprocess.run(
             [sys.executable, "-B", str(ROOT / "scripts/verification_smoke.py"), "--fixture"],
@@ -28,8 +27,10 @@ class VerificationSmokeTests(unittest.TestCase):
         self.assertEqual(result["mode"], "fixture")
         self.assertFalse(result["live"])
         self.assertTrue(result["good"]["verified"])
-        self.assertNotEqual(result["bad"]["verified"], True)
-        self.assertNotEqual(result["regression"]["verified"], True)
+        self.assertFalse(result["fifty_or_fifty_eight_passed"])
+        for variant in ("bad", "unchanged", "regression"):
+            self.assertIs(result[variant]["verified"], False)
+        self.assertIsNot(result["lost"].get("verified"), True)
         self.assertTrue(result["receipt_ok"])
         self.assertTrue(result["tamper_rejected"])
         self.assertTrue(result["refused_retry"])

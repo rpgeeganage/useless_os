@@ -14,3 +14,7 @@ python3 -B -m examples.factory.issue "${PIPELINE:?Set PIPELINE}" "${ISSUE:?Set I
 
 3. On HTTP 404 check the repository, issue and `gh auth status`. A missing or inaccessible issue is not a reason to broaden access. Reuse the returned job for [verification](../verify-change/SKILL.md).
 4. When the task authorizes publication of that verified patch and `draft_eligible` is true, use `python3 -B examples/factory/submit.py "${JOB:?Set JOB}" --publish "${PATCH_SHA256:?Set PATCH_SHA256}"` with the exact digest. For a preauthorized issue-to-draft request, the issue client also accepts `--draft`. Issue or pipeline edits can select a different job. Report the receipt. Never merge, force-push or retry uncertain publication without reconciling the branch and draft first.
+
+## Private pull request checks
+
+For a prepared private check follow [the verification procedure](../software-factory/SKILL.md#check-an-approved-fix). Require the current base and head. A changed revision invalidates earlier results. The local advisory reporter uses fixtures only. Never send a live check, infer merge permission or borrow draft credentials. An issue objective and its approval are separate from a private check.

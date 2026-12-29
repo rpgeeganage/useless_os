@@ -8,6 +8,8 @@
 
 [Agent handoff](AGENT_HANDOFF.md) · [Sandbox jobs](SANDBOX_JOBS.md) · [For agents](https://useless-os.github.io/agents/) · [JSON directory](https://useless-os.github.io/agents/index.json) · [Markdown guide list](https://useless-os.github.io/llms.txt)
 
+[Check a proposed fix](PR_VERIFICATION.md) · [Prepare a verifier host](VERIFIER_HOST.md) · [Run a blinded trial](PR_TRIAL.md)
+
 ## What is Useless OS?
 
 Useless OS gives a resident AI agent a Debian computer. It keeps files and memory on the device, works with a local or remote model, and serves other agents. You set the policy that limits what each request can do.

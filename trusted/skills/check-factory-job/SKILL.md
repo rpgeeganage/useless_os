@@ -18,3 +18,7 @@ For an interrupted pipeline reporting `resumable: true`, request `factory.resume
 On failure, report the stage and failed check. On a cancellation request use `factory.cancel` with the same target. Cancellation occurs between stages. For pending or unknown cleanup use the same action to retry removal. Recheck status. Never report success from an acknowledgment or replay interrupted work automatically.
 
 For a scheduled request, preserve the job name, selected device and original registration. Report an uncertain response to the controller. Never redispatch to another device. The controller may retry verification once when authorized and marked resumable.
+
+## Private verification
+
+For a boolean `verification` report, preserve the original caller and name. After an uncertain submission send the same three-field reference as text to `factory.status` and require `request_matches` true. Stop if uncertain. Any later poll uses a fresh call ID. A pass requires the same job, completed status, verified true and clear cleanup. Report pending, denied and inconclusive states separately. Follow `diagnose-factory` for a failed check. Do not request patch artifacts, submit again or publish this receipt.

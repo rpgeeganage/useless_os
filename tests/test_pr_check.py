@@ -361,6 +361,10 @@ class PrQueueTests(unittest.TestCase):
             journal = Path(home) / "factory/verification/journal" / (name + ".json")
             self.assertTrue(journal.is_file())
             self.assertNotIn(MARKER, journal.read_text())
+            restarted = ScriptedDevice()
+            self.assertEqual(pr_check.queue(restarted, home, binding, self.spec(binding), public), result)
+            self.assertEqual(restarted.submits, [])
+            self.assertEqual(restarted.statuses, device.statuses)
 
     def test_uos_g03_rejects_mismatch_cleanup_revoked_token_stale_receipt_and_old_green(self):
         binding = self.binding()
@@ -460,6 +464,24 @@ class PrAdvisoryTests(unittest.TestCase):
             with tempfile.TemporaryDirectory() as home:
                 result = self.publish(CheckTransport(), decision, home)
                 self.assertEqual(result[field], expected)
+
+    def test_uos_g04_pending_completes_once_and_new_base_never_inherits_success(self):
+        transport = pr_check.RecordingChecks()
+        with tempfile.TemporaryDirectory() as home:
+            decision = {"authenticated": True, "verified": False, "verdict": "pending", "cleanup": "unknown"}
+            pending = self.publish(transport, decision, home)
+            green = self.publish(transport, {**decision, "verified": True, "verdict": "pass", "cleanup": "clear"}, home)
+            self.assertEqual(green["external_id"], pending["external_id"])
+            self.assertEqual(green["conclusion"], "success")
+            self.assertEqual(len(transport.created), 1)
+            moved = pull()
+            moved["base"] = {**moved["base"], "sha": "9" * 40}
+            binding = pr_check.normalize(self.approved, 55, moved)
+            red = pr_check.publish_check(transport, self.approved, 55, self.app, binding,
+                                         {**decision, "verdict": "fail", "cleanup": "clear"}, lambda: moved, home)
+            self.assertNotEqual(green["external_id"], red["external_id"])
+            self.assertEqual(red["conclusion"], "failure")
+            self.assertEqual(len(transport.created), 2)
 
     def test_uos_g04_reconciles_lost_create_and_refuses_ambiguous_or_moved_head(self):
         with tempfile.TemporaryDirectory() as home:

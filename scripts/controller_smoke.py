@@ -267,6 +267,7 @@ class RecoveryFixture:
     def __init__(self, missing_check=False):
         self.missing_check = missing_check
         self.calls, self.ops, self.jobs, self.receipts = [], {}, {}, {}
+        self.check_requests = {}
         self.dropped, self.transitions = [], []
         self.base, self.proposed, self.merged = "1" * 40, "2" * 40, "3" * 40
         self.archive = digest(["fixture-archive", self.merged])
@@ -299,6 +300,7 @@ class RecoveryFixture:
         if action == "factory.submit":
             check_id = body["verification"]
             revision, archive = self.checks[check_id]
+            self.check_requests[target] = dict(body)
             passed = not (self.missing_check and check_id == "post-merge")
             if passed:
                 self.receipts[target] = {"kind": "useless.os/verification/v1", "job": target, "verdict": "pass",
@@ -358,8 +360,15 @@ class RecoveryFixture:
         if action == "factory.discover":
             return {"pipelines": {"app": {"github": "acme/app", "workflow_sha256": "b" * 64}}, "verification": {}}
         if action == "factory.onboard":
-            return {"ready": body["verification"] in self.checks, "blocked": [], "isolation": "container"}
+            ready = target == "build" and body["verification"] in self.checks and body["isolation"] == "container"
+            return {"task": "verification", "request": body, "ready": ready,
+                    "blocked": [] if ready else ["verification_unavailable"],
+                    "isolation": "container", "missing_actions": [], "native_fallback": False}
         if action == "factory.status":
+            if body is not None and target in self.check_requests:
+                if body != self.check_requests[target]:
+                    raise ValueError("job_name_conflict")
+                return {**self.jobs[target], "request_matches": True}
             return self.jobs[target]
         if action == "factory.artifacts":
             artifact = self.jobs[target]["artifact_sha256"]

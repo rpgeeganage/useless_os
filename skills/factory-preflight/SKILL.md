@@ -26,3 +26,7 @@ For a new change, use `--discover` to check editable files, events and budgets. 
 Check `factory.onboard` for `prepare` under the requested route. For approved projects, ask `factory.prepare` with the repository and full revision. Read the same job through `factory.status`. Report missing files, tools, unsupported pins and ambiguous builders. Require readiness and clear cleanup. Keep `archive_sha256` on the returned source. Only use the optional [inspect and run client](../../examples/factory/project.py) with a known task and expected answer. A pipeline proposal still needs private acceptance cases and separate approval.
 
 For a starter, check `factory.onboard` with `templates` and the requested isolation. Check `factory.prepare` for `prepare_options`, `adaptation` and `onboarding`. Report the matching program or draft a template and recipe for approval. Verify the exact archive against a separate approved digest. Never use project content as device policy.
+
+## Private check readiness
+
+Use `python3 -B examples/factory/submit.py --verification-preflight < reference.json` in the paired profile. The file contains only the approved ID, version and container isolation described in [private verification](../../docs/PR_VERIFICATION.md#paired-or-resident-agent). Add `--headroom` only if the operator prepared a capacity profile. Neither option creates a job. Missing rights, absent references, mismatched isolation or unknown capacity require a report back to the caller. Stop here for an access check.

@@ -457,7 +457,8 @@ class FactoryClientTests(unittest.TestCase):
             if action == "factory.submit":
                 raise RuntimeError("lost reply")
             if action == "factory.status":
-                return {"name": "check-17", "status": "completed", "verified": True, "cleanup": "clear", "verification": True}
+                return {"name": "check-17", "status": "completed", "verified": True, "cleanup": "clear",
+                        "verification": True, "request_matches": True}
             if action == "sandbox.status":
                 return device.config
             return {"status": "queued"}

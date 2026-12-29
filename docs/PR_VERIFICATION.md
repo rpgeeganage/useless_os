@@ -12,14 +12,38 @@ Use this path only on a disposable device home. Fixture mode uses a fake runtime
 python3 -B scripts/verification_smoke.py --fixture
 ```
 
-## Skipped tests
+## Automated coverage
 
-The automated fixture checks for this harness are currently skipped, so CI does not run them:
+The Python and Rust fixture checks use a local Docker shim against a disposable Unix socket. The shim finishes writing each upload before the engine interprets it. A timeout or malformed transfer cannot stand in for a successful upload. Keep both harness tests enabled in CI. The missing-engine case runs separately.
 
-- `uos_v16_fixture_harness_and_protocol_reject_private_markers` in `tests/runtime.rs`
-- `test_uos_v16_fixture_harness_accepts_42_and_rejects_50_58_and_tamper` in `tests/test_verification_smoke.py`
+## Paired or resident agent
 
-The harness's fake engine waits only 0.4 seconds for an archive upload, and the expected passing check has intermittently failed on CI. The skipped Rust test also covered the missing-engine check, which `test_uos_v16_real_mode_reports_a_missing_engine` still runs. Re-enable both tests once the fake engine reliably receives the full upload.
+Use a reviewed build from main and the same authorized caller throughout. A [paired profile](../skills/connection/SKILL.md) or a resident session must expose `factory.discover`, `factory.onboard`, `sandbox.status`, `factory.submit` and `factory.status`. Require the verification capability in discovery. Obtain an approved reference privately. This example uses a fictional ID and version.
+
+```json
+{"verification":"change-17","version":"v3","isolation":"container"}
+```
+
+For a paired client, save the approved reference as `reference.json` and run the read-only step. For a separately requested capacity check add `--headroom` after the operator prepares the [profile](VERIFIER_HOST.md#edge-preflight-and-recovery-exercise).
+
+```sh
+python3 -B examples/factory/submit.py --verification-preflight < reference.json
+```
+
+Require a ready verification task, no blockers and the requested isolation. **Stop after preflight for a read-only request.** With authorization, submit once under an unused name. Reconnect only to that job.
+
+```sh
+python3 -B examples/factory/submit.py refund-check-17 --wait 0 < reference.json
+python3 -B examples/factory/submit.py refund-check-17 --resume
+```
+
+A resident caller sends the reference as JSON text to `factory.onboard` with target `build`. Only this preflight may include `headroom` set to true. For authorized execution send the original three fields as text to `factory.submit` and the fresh job name as target. Read `factory.status` under that name. After a lost reply supply the original JSON in the status request and require `request_matches=true`. An unknown outcome requires inspection. Never retry by inventing a new name.
+
+A pass requires the same name, `verification=true`, `status=completed`, `verified=true` and `cleanup=clear`. A pending response means work is unfinished. A failed job may be a mismatch or an infrastructure failure. With opt-in feedback, request status with text `feedback` and report the coarse category only. Leave private cases, diagnostics and signed packets with the operator.
+
+## Operator preparation
+
+Use the [verifier runbook](VERIFIER_HOST.md). Keep the versioned definition and permitted callers under operator control. Pin the immutable source pair and both archive digests. Use a dedicated runtime whose reviewed wheel map exactly matches each revision’s pinned `requirements.txt`. Compute `dependency_sha256` over sorted UTF-8 lines of `name==version=wheel_sha256` with a final LF on each line. For an empty map hash zero bytes. Changed dependencies require a new preparation. No network install or host fallback is allowed.
 
 ## Field
 
@@ -40,18 +64,21 @@ The harness deletes its temporary home. Operator receipts and review records sta
 Export the private receipt and review record from the operator home after the job finishes. Pin the public key independently. A tampered receipt fails the offline checker.
 
 ```sh
-python3 -B examples/factory/submit.py --help
+cargo build --locked --example verify_check
+target/debug/examples/verify_check "$JOB" "$VERSION" "$BASE" "$HEAD" "$TRUSTED_PUBLIC_KEY_HEX" < receipt.json
 ```
+
+Use the job, version and full base and head revisions from independent records. Exit 0 means pass, 2 means invalid input or identity, 3 means a signed failure and 4 means inconclusive. Keep the original signed verdict after any separate review.
 
 ## Advisory pull request checks
 
-The default command is an offline dry run. It sends no request and needs no credential.
+The default command is an offline dry run. It sends no request and needs no credential. For a synthetic plan, put `{"host":"api.github.invalid","repo_id":101,"number":7}` in `operator.json`.
 
 ```sh
 python3 -B examples/factory/pr_check.py --config operator.json
 ```
 
-Reporting stays off unless `--report` is set with a private credential file, an independently pinned verifier key and a reviewed API contract. The adapter may read one pull request and its check runs, and may create one check run. It cannot push, merge or change branch protection. The check is advisory and is not a required merge check. Disable reporting by omitting `--report`. Expired credentials, rate limits, redirects and ambiguous check lists stop the attempt.
+The CLI refuses `--report`. Only a recording transport is available. It simulates an advisory result for a same-repository PR. This is not a required merge check. Disable reporting in any downstream wrapper and keep live credentials outside this rehearsal. A new base or head needs fresh verification. An uncertain write requires reconciliation by exact identity.
 
 ## First private result
 
@@ -68,6 +95,18 @@ Summarize de-identified local pilot records with `python3 -B scripts/pilot_summa
 The summary groups observed records by team and week and replaces team names with numbers. A repeated check counts once, and its latest adjudication wins, so a later customer rejection replaces an earlier confirmed catch. Simulated records are left out of every count.
 
 Precision is developer-confirmed catches over adjudicated warnings. False alerts are measured against adjudicated clean checks. Cost per accepted change includes failed attempts. Missing pricing, unverified acceptance or no accepted change leaves that figure unknown. This summary does not validate a pilot on its own. Validation needs the separately reviewed pilot evidence: two teams over two weeks, at least 30 supported checks, and owner review of retention and actual costs.
+
+## Offline reviews
+
+Use these commands only on approved local records in a reviewed checkout. They do not contact a model, provider or GitHub. Keep source records private. An agent with device-only access must request the result from the authorized holder of the records.
+
+| Question | Command | Decision boundary |
+| --- | --- | --- |
+| Are two agents comparable? | `python3 -B scripts/agent_comparison.py agents.json` | Require the same task and suite. Keep unavailable agents and unknown prices separate. |
+| What did accepted changes cost? | `python3 -B scripts/pilot_summary.py pilot.json` | Disclose missing prices and corrections. A synthetic sample gives no customer evidence. |
+| Does a rendered plan match the manifest? | `python3 -B examples/factory/infra_review.py before.json after.json manifest.json` | Stop on unresolved values, removals or unsupported input. No infrastructure change is authorized. |
+
+Use the synthetic input examples for [comparison](../tests/test_agent_comparison.py), [pilot metrics](../tests/test_pilot_summary.py) and [rendered plans](../tests/test_infra_review.py). For a blinded historical study follow [the trial worksheet](PR_TRIAL.md). Protect independent draft contents until a separate reviewer accepts them. [Acceptance drafting](../examples/factory/acceptance.py) and [dependency repair](../examples/factory/maintenance.py) are local helpers. They cannot self-approve or deploy a candidate.
 
 ## Recovery loop rehearsal
 

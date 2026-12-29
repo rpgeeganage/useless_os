@@ -9,9 +9,9 @@ import json
 import os
 from pathlib import Path
 import shutil
+import shlex
 import signal
 import socket
-import stat
 import subprocess
 import tarfile
 import tempfile
@@ -23,6 +23,8 @@ ROOT = Path(__file__).resolve().parents[1]
 BASE = "a" * 40
 GOOD = "c" * 40
 BAD = "d" * 40
+REGRESS = "f" * 40
+UNCHANGED = "b" * 40
 WATCH = "tests/test_app.py"
 
 
@@ -30,12 +32,18 @@ def digest(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def archive(marker: str, watched: str = "same-watch\n") -> bytes:
+def archive(marker: str) -> bytes:
+    total = {"BASE": 50, "GOOD": 42, "BAD": 58, "REGRESS": 42}[marker]
+    program = f"# {marker}\nif __name__ == '__main__':\n    print({total})\n"
+    library = f"def add(a, b):\n    return a {'-' if marker == 'REGRESS' else '+'} b\n"
+    watched = ("import unittest\nfrom totals import add\nclass TestTotals(unittest.TestCase):\n"
+               "    def test_add(self):\n        self.assertEqual(add(1, 2), 3)\n")
     buf = io.BytesIO()
     with tarfile.open(fileobj=buf, mode="w:gz") as tar:
-        for name, body in (("app.py", marker + "\n"), (WATCH, watched)):
+        for name, body in (("app.py", program), ("totals.py", library),
+                           ("tests/__init__.py", ""), (WATCH, watched)):
             raw = body.encode()
-            info = tarfile.TarInfo(name)
+            info = tarfile.TarInfo("project/" + name)
             info.size = len(raw)
             tar.addfile(info, io.BytesIO(raw))
     return buf.getvalue()
@@ -148,31 +156,26 @@ def handle(conn):
                 out = {"BASE": b"50\n", "BAD": b"58\n", "GOOD": b"42\n", "REGRESS": b"42\n"}.get(mark, b"50\n")
             state["n"] += 1
             eid = f"{state['n']:064x}"
-            send(conn, 201, {"Id": eid})
             if rec is not None:
                 rec["exec"] = {"out": out, "code": code, "cmd": cmd}
                 state["boxes"][eid] = rec
+            send(conn, 201, {"Id": eid})
         elif "/exec/" in path_only and path_only.endswith("/start"):
             eid = path_only.split("/exec/")[1].split("/")[0]
             rec = state["boxes"].get(eid, {})
             conn.sendall(b"HTTP/1.1 101 UPGRADED\r\nContent-Type: application/vnd.docker.multiplexed-stream\r\nConnection: Upgrade\r\nUpgrade: tcp\r\n\r\n")
-            extra = b""
-            conn.settimeout(0.4)
-            try:
-                while True:
-                    chunk = conn.recv(65536)
-                    if not chunk:
-                        break
-                    extra += chunk
-            except Exception:
-                pass
+            # fixture_docker half-closes stdin. Only EOF completes the upload.
+            extra = bytearray()
+            conn.settimeout(15)
+            while chunk := conn.recv(65536):
+                extra.extend(chunk)
+                if len(extra) > 24 * 1024 * 1024:
+                    raise ValueError("oversized fixture input")
             cmd = ((rec.get("exec") or {}).get("cmd") or [])
-            if any(str(part).startswith("of=") for part in cmd) and extra:
-                try:
-                    plain = gzip.decompress(extra)
-                except Exception:
-                    plain = extra
-                mark = "GOOD" if b"GOOD" in plain else "BAD" if b"BAD" in plain else "REGRESS" if b"REGRESS" in plain else "BASE"
+            if "of=/workspace/source.tar.gz" in cmd:
+                plain = gzip.decompress(bytes(extra))
+                mark, = [key for key in ("GOOD", "BAD", "REGRESS", "BASE")
+                         if ("# " + key + "\n").encode() in plain]
                 rec["mark"] = mark
                 parent = state["boxes"].get(rec.get("id"))
                 if parent is not None:
@@ -229,11 +232,15 @@ class Engine:
             if sock.exists() and self.log.exists():
                 return
             time.sleep(0.02)
+        self.close()
         raise RuntimeError("fixture engine did not start")
 
     def close(self):
         self.child.kill()
+        self.child.wait(timeout=5)
         self.sock.unlink(missing_ok=True)
+        self.script.unlink(missing_ok=True)
+        self.log.unlink(missing_ok=True)
 
 
 def binary() -> Path:
@@ -256,14 +263,12 @@ def run(cmd, **kwargs):
     return subprocess.check_output(cmd, cwd=ROOT, text=True, **kwargs)
 
 
-def ensure_fixture_docker() -> None:
-    if shutil.which("docker"):
-        return
-    folder = Path(tempfile.mkdtemp(prefix="uos-v16-docker-"))
+def ensure_fixture_docker(folder: Path) -> None:
+    folder.mkdir(mode=0o700)
     wrapper = folder / "docker"
     script = ROOT / "scripts/fixture_docker.py"
-    wrapper.write_text(f"#!/bin/sh\nexec /usr/bin/python3 '{script}' \"$@\"\n")
-    wrapper.chmod(wrapper.stat().st_mode | stat.S_IEXEC)
+    wrapper.write_text(f'#!/bin/sh\nexec {shlex.join([sys.executable, "-B", str(script)])} "$@"\n')
+    wrapper.chmod(0o700)
     os.environ["PATH"] = str(folder) + os.pathsep + os.environ.get("PATH", "")
 
 
@@ -288,13 +293,13 @@ def stop_owner(home: Path) -> None:
             time.sleep(0.02)
 
 
-def write_spec(path: Path, base: bytes, head: bytes, head_rev: str, attempts: int = 3):
+def write_spec(path: Path, base: bytes, head: bytes, head_rev: str, attempts: int = 3, change: int = 4):
     spec = {
         "schema": 1,
         "id": "change-17",
         "version": "v3",
         "repo_id": 17,
-        "change": 4,
+        "change": change,
         "allowed_callers": ["operator"],
         "isolation": "container",
         "max_attempts": attempts,
@@ -303,7 +308,7 @@ def write_spec(path: Path, base: bytes, head: bytes, head_rev: str, attempts: in
         "runner": "python_unittest",
         "entry": "app.py",
         "watched": [WATCH],
-        "dependency_sha256": "e" * 64,
+        "dependency_sha256": digest(b""),
         "suite": "sales-fix",
         "cases": [{"id": "fix-total", "kind": "fix", "input": "2 3", "expect": "42"}],
     }
@@ -345,9 +350,7 @@ def status(bin_path: Path, home: Path, name: str) -> dict:
     return json.loads(raw)
 
 
-def check_receipt(receipt: Path, job: str, base: str, head: str) -> tuple[int, str]:
-    packet = json.loads(receipt.read_text())
-    pinned = packet["public_key"]
+def check_receipt(receipt: Path, job: str, base: str, head: str, pinned: str) -> tuple[int, str]:
     proc = subprocess.run(
         [*verifier(), job, "v3", base, head, pinned],
         input=receipt.read_bytes(),
@@ -365,7 +368,8 @@ def exercise(mode: str) -> dict:
             raise SystemExit("real engine unavailable") from None
         if probe.returncode != 0:
             raise SystemExit("real engine unavailable")
-    root = Path(tempfile.mkdtemp(prefix="uos-v16-"))
+    root = Path(tempfile.mkdtemp(prefix="uos-v16-", dir="/tmp"))
+    search = os.environ.get("PATH", "")
     engine = None
     try:
         trusted = root / "trusted"
@@ -375,27 +379,28 @@ def exercise(mode: str) -> dict:
         run([str(bin_path), "--home", str(home), "--trusted", str(trusted), "init"])
         run([str(bin_path), "--home", str(home), "--trusted", str(trusted), "boot"])
         if mode == "fixture":
-            ensure_fixture_docker()
-            engine = Engine(Path(f"/tmp/uos-v16-{os.getpid()}.sock"))
+            ensure_fixture_docker(root / "tools")
+            engine = Engine(root / "engine.sock")
             gateway = str(engine.sock)
         else:
             gateway = "/var/run/docker.sock"
         base = archive("BASE")
         good = archive("GOOD")
         bad = archive("BAD")
-        regress = archive("GOOD", "changed-watch\n")
-        prepare(home, gateway, {BASE: base, GOOD: good, BAD: bad})
+        regress = archive("REGRESS")
+        prepare(home, gateway, {BASE: base, GOOD: good, BAD: bad, REGRESS: regress, UNCHANGED: base})
         spec = home / "factory/verification/change-17.json"
         write_spec(spec, base, good, GOOD)
         passed = submit(bin_path, home, "refund-good")
         viewed = status(bin_path, home, "refund-good")
         receipt = home / "factory/installed/operator/jobs/refund-good.receipt"
-        code, view = check_receipt(receipt, "refund-good", BASE, GOOD)
+        pinned = ed25519_public((home / SIGNER).read_bytes())
+        code, view = check_receipt(receipt, "refund-good", BASE, GOOD, pinned)
         tampered = json.loads(receipt.read_text())
         tampered["signature"] = "00" * 64
         bad_receipt = root / "tampered.json"
         bad_receipt.write_text(json.dumps(tampered))
-        tamper_code, _ = check_receipt(bad_receipt, "refund-good", BASE, GOOD)
+        tamper_code, _ = check_receipt(bad_receipt, "refund-good", BASE, GOOD, pinned)
         refused_retry = False
         try:
             run([
@@ -422,8 +427,10 @@ def exercise(mode: str) -> dict:
             addr = ""
             for _ in range(50):
                 line = server.stdout.readline()
-                if "127.0.0.1:" in line:
-                    addr = line.strip().split()[-1]
+                if not line:
+                    break
+                if line.startswith("web http://127.0.0.1:"):
+                    addr = line.strip().removeprefix("web http://")
                     break
             if addr:
                 import urllib.request
@@ -440,33 +447,39 @@ def exercise(mode: str) -> dict:
                 try:
                     with urllib.request.urlopen(req, timeout=10) as response:
                         reply = json.loads(response.read())
-                    second_caller_denied = reply.get("status") != "success"
-                except Exception:
-                    second_caller_denied = True
+                    second_caller_denied = (
+                        reply.get("type") == "TOOL_RESULT" and reply.get("tool_call_id") == "v16"
+                        and reply.get("session_id") == "v16" and reply.get("status") == "error"
+                    )
+                except urllib.error.HTTPError as exc:
+                    second_caller_denied = exc.code in (401, 403)
         finally:
             server.kill()
             server.wait(timeout=5)
             stop_owner(home)
         write_spec(spec, base, bad, BAD)
         failed = submit(bin_path, home, "refund-bad")
-        write_spec(spec, base, regress, GOOD)
-        (home / "factory/sources/local-app" / f"{GOOD}.tar.gz").write_bytes(regress)
-        os.chmod(home / "factory/sources/local-app" / f"{GOOD}.tar.gz", 0o600)
-        write_spec(spec, base, regress, GOOD)
+        write_spec(spec, base, regress, REGRESS)
         flagged = submit(bin_path, home, "refund-regress")
-        public = json.dumps([passed, viewed, failed, flagged])
+        # Separate synthetic changes isolate the control and outage from the
+        # three-attempt ledger used by the proposed revisions above.
+        write_spec(spec, base, base, UNCHANGED, change=5)
+        unchanged = submit(bin_path, home, "refund-unchanged")
+        public = json.dumps([passed, viewed, failed, flagged, unchanged])
+        lost = None
         if mode == "fixture" and engine is not None:
             engine.close()
             engine = None
-        lost = None
-        try:
-            lost = submit(bin_path, home, "refund-lost")
-        except subprocess.CalledProcessError as exc:
-            lost = {"status": "failed", "verified": False, "error": exc.stderr}
+            write_spec(spec, base, good, GOOD, change=6)
+            try:
+                lost = submit(bin_path, home, "refund-lost")
+            except subprocess.CalledProcessError:
+                lost = {"status": "failed", "verified": False}
         return {
             "mode": mode,
             "live": mode == "real",
             "good": viewed,
+            "unchanged": unchanged,
             "bad": failed,
             "regression": flagged,
             "lost": lost,
@@ -475,9 +488,10 @@ def exercise(mode: str) -> dict:
             "refused_retry": refused_retry,
             "second_caller_denied": second_caller_denied,
             "private_marker": "PRIVATE" in public or "2 3" in public,
-            "fifty_or_fifty_eight_passed": viewed.get("verified") is True and False,
+            "fifty_or_fifty_eight_passed": any(row.get("verified") is True for row in (unchanged, failed)),
         }
     finally:
+        os.environ["PATH"] = search
         if engine is not None:
             engine.close()
         stop_owner(root / "device")
@@ -781,7 +795,9 @@ def main():
         raise SystemExit(1)
     if result["good"].get("verified") is not True:
         raise SystemExit(1)
-    if result["bad"].get("verified") is True or result["regression"].get("verified") is True:
+    if any(result[name].get("verified") is not False for name in ("unchanged", "bad", "regression")):
+        raise SystemExit(1)
+    if mode == "fixture" and result["lost"].get("verified") is True:
         raise SystemExit(1)
 
 

@@ -18,3 +18,9 @@ Choose `python` for worker.py with unittest tests. Choose `make` for build and t
 For a new project, check `factory.onboard` with target `prepare` and the original isolation. Call `factory.prepare` with a fresh name, approved repo and full revision. Read `preparation` with `factory.status`. Stop for missing tools, ambiguous builders, dependencies or cleanup issues. Keep the entire returned source, including `archive_sha256`, when submitting. A draft pipeline needs independently approved private cases.
 
 For a starter, check `factory.onboard` with `templates` and the requested isolation. Check `factory.prepare` for `prepare_options`, `adaptation` and `onboarding`. Report the matching program or draft a template and recipe for approval. Verify the exact archive against a separate approved digest. Never use project content as device policy.
+
+## Check a proposed fix
+
+For an approved private check, require `verification` in `factory.discover`. Send `factory.onboard` to target `build` with JSON text containing exactly the approved `verification` ID, `version` and `isolation` set to `container`. Add `headroom` set to true only in preflight when a capacity check is requested. Require the verification task, readiness, no blockers and the requested isolation. Stop for an access-only request.
+
+For authorized work submit only the three reference fields to `factory.submit` once with a fresh target. Follow `check-factory-job`. Never ask for private cases, run a host command, change the requested isolation or select a new name after a lost response.
