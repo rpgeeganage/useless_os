@@ -325,6 +325,22 @@ def queue(device, home, binding, spec, pinned_key):
     return {"name": name, "verified": True, "cleanup": view["cleanup"], "request": request}
 
 
+def accept(device, binding, version):
+    """Accept a finished check with the device's pinned readback without operator files."""
+    try:
+        from . import submit
+    except ImportError:
+        import submit
+    name = job_name(binding)
+    try:
+        view = submit.verification_receipt(device, name, version, binding["base"], binding["head"])
+    except (RuntimeError, ValueError):
+        raise Rejected("receipt") from None
+    if view["outcome"] != "pass":
+        raise Rejected(view["outcome"])
+    return {"name": name, "verified": True, "cleanup": view["cleanup"]}
+
+
 PUBLIC_CHECK = ("external_id", "head", "status", "conclusion")
 
 

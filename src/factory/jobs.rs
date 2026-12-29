@@ -8,6 +8,7 @@ mod evidence;
 mod integrations;
 pub(in crate::factory) mod metrics;
 pub(super) mod monitor;
+mod native;
 mod onboard;
 mod recipes;
 mod replay;
@@ -1101,6 +1102,9 @@ pub(super) fn execute(
     text: &str,
 ) -> Result<Value, String> {
     let root = paths::confined_join(dir, Path::new("jobs"))?;
+    if native::handles(action, target, text) {
+        return native::execute(home, bundle, dir, action, target, text);
+    }
     if controller::ACTIONS.contains(&action) {
         return controller::execute(home, bundle, dir, action, target, text);
     }
@@ -1147,6 +1151,9 @@ pub(super) fn execute(
         }
         if text == "review" {
             return verification::read_review(home, name);
+        }
+        if verification::is_readback(text) {
+            return verification::readback(home, name, &job, text);
         }
         if text == "feedback" {
             return verification::read_feedback(home, &job);

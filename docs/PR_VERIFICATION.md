@@ -41,6 +41,14 @@ A resident caller sends the reference as JSON text to `factory.onboard` with tar
 
 A pass requires the same name, `verification=true`, `status=completed`, `verified=true` and `cleanup=clear`. A pending response means work is unfinished. A failed job may be a mismatch or an infrastructure failure. With opt-in feedback, request status with text `feedback` and report the coarse category only. Leave private cases, diagnostics and signed packets with the operator.
 
+## Routes, budget and feedback
+
+A check may use `gvisor` or `microvm` only when `factory.discover` lists that route under `verification.isolations` and `private-check` readiness confirms the same backend. Otherwise stop. Each new job name spends one attempt from the shared budget. After a failed check, `factory.status` with text `feedback` returns one coarse category when the operator consented. `exhausted_attempts` has no next step. An `unstable` stability leaves the outcome uncertain. Paired clients use `python3 -B examples/factory/submit.py JOB --feedback`. A missing or withdrawn consent is reported as `feedback_unavailable`. The device keeps the original caller, request and deadline for the job.
+
+## Agent receipt readback
+
+To verify a finished private check, send `factory.status` for the job with `{"receipt":{"version":"v3","base":"<40 hex>","head":"<40 hex>"}}`. The device checks the stored receipt against a public key the operator pinned for this caller. The response has exactly `job`, `version`, `base`, `head`, `outcome` and `cleanup`. `outcome` is `pass`, `fail` for a signed failure, `inconclusive`, `invalid` or `unavailable`. Only `pass` with `cleanup` `clear` succeeds. A missing pin or a changed definition gives `unavailable`. A stale revision, wrong issuer, renamed job or altered receipt gives `invalid`. Missing cleanup never passes. The receipt cannot be published, installed or read as a signed code change. Paired clients pipe `{"version":"v3","base":"<40 hex>","head":"<40 hex>"}` to `python3 -B examples/factory/submit.py JOB --receipt`. The operator provisions the pin in owner-only `factory/verification/pins/<caller-id>.json` as `{"public_key":"<64 hex>"}`. The resident agent uses caller ID `operator`. The envelope stays in operator storage.
+
 ## Operator preparation
 
 Use the [verifier runbook](VERIFIER_HOST.md). Keep the versioned definition and permitted callers under operator control. Pin the immutable source pair and both archive digests. Use a dedicated runtime whose reviewed wheel map exactly matches each revision’s pinned `requirements.txt`. Compute `dependency_sha256` over sorted UTF-8 lines of `name==version=wheel_sha256` with a final LF on each line. For an empty map hash zero bytes. Changed dependencies require a new preparation. No network install or host fallback is allowed.
@@ -125,3 +133,9 @@ A merge record contains `state` (`merged`), `repo_id`, `change`, `method` (`merg
 ### Separate live lab drill
 
 Run the live drill apart from the fixture, in a disposable lab with a real sandbox backend and an operator present. Start from the live [controller smoke](FACTORY_AUTONOMY.md) setup, then enable the opt-in settings above for a staging program. Record the actual interventions, elapsed time, cost and generation changes. Do not merge results with fixture output or point the drill at production.
+
+## Draft and review a private check
+
+Agents use the [`check-draft` task](FACTORY_HOWTOS.md#draft-and-review-a-private-check). An author proposes cases with `seconds` and either `cases` or `fixture` true. The author or builder calls `request-review`. A separate reviewer sends `decide` with the returned `binding` and `decision` approve or reject. The builder sees only the draft reference, state, editing time and rejection count. `withdraw` removes the approved check. Post-failure exceptions stay with the operator monitor and never change a verdict.
+
+Read ops: `status`. Write ops: `propose`, `request-review`, `decide`, `withdraw`. The operator stores `factory/native/check-draft/<ref>.json` with mode 0600. It holds `roles` for `author`, `reviewer` and `builder` and `data` with `template`, `ticket`, `review_seconds` and optional `fixture`.

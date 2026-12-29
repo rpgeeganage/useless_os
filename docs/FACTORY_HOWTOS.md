@@ -13,7 +13,7 @@ For a private verification reference follow [check a proposed fix](PR_VERIFICATI
 
 For the published guides, follow the [agent handoff](AGENT_HANDOFF.md). Start at [For agents](https://useless-os.github.io/agents/) or read the [JSON directory](https://useless-os.github.io/agents/index.json). Follow a task's `task_url` for the inputs, skills, required actions, readiness options, verification and stop conditions. The matching `markdown_url` contains the full steps. This public site accepts no device credentials or work requests. Use the enrolled device for `GET /a2c/tools` and `factory.onboard`. Treat a public task as a proposal and check the current device policy before acting.
 
-The task index includes `onboard_scope`. For `program` supply the intended program and its isolation. For `pipeline` select the approved pipeline. For `incident` also choose the event. For `runtime` select the requested isolation. For `caller` use the default managed setting and omit runtime overrides. For `verification` send the approved private-check reference. The device checks actual permissions and prerequisites. Stop if the task is absent, if the check reports blockers or if the caller, requested isolation or target differs.
+The task index includes `onboard_scope`. For `program` supply the intended program and its isolation. For `pipeline` select the approved pipeline. For `incident` also choose the event. For `runtime` select the requested isolation. For `caller` use the default managed setting and omit runtime overrides. For `verification` send the approved private-check reference. For `workflow` send an approved `ref`. The device checks actual permissions and prerequisites. Stop if the task is absent, if the check reports blockers or if the caller, requested isolation or target differs.
 
 For a task-specific check, run `python3 -B -m examples.factory.onboard repair --pipeline refunds --isolation container` with the desired recipe, pipeline and boundary. For a single entry, use `python3 -B examples/factory/submit.py --tasks github` or another task name. Use `missing_actions` to check access for the selected task. For new jobs check `blocked`, the runtime flags and the specific pipeline. A resident agent uses `factory.discover`, looks up the task under `task_skills` and loads its device recipe with `skill.read`. A device recipe covers the device steps. The paired client handles external issue intake, role installation, independent verification and any authorized publication.
 
@@ -1166,6 +1166,34 @@ do factory.status refund-check-17 {"verification":"change-17","version":"v3","is
 
 A queued or running job is pending. After a restart read the original name with the original reference. `verification_unavailable` means the reference is absent, changed or not granted to this caller. Ask the operator for access.
 
+A check may use `gvisor` or `microvm` only when `factory.discover` lists that route under `verification.isolations` and `private-check` readiness confirms the same backend. Otherwise stop. Each new job name spends one attempt from the shared budget. After a failed check, `factory.status` with text `feedback` returns one coarse category when the operator consented. `exhausted_attempts` has no next step. An `unstable` stability leaves the outcome uncertain.
+
+To verify a finished private check, send `factory.status` for the job with `{"receipt":{"version":"v3","base":"<40 hex>","head":"<40 hex>"}}`. The device checks the stored receipt against a public key the operator pinned for this caller. The response has exactly `job`, `version`, `base`, `head`, `outcome` and `cleanup`. `outcome` is `pass`, `fail` for a signed failure, `inconclusive`, `invalid` or `unavailable`. Only `pass` with `cleanup` `clear` succeeds. A missing pin or a changed definition gives `unavailable`. A stale revision, wrong issuer, renamed job or altered receipt gives `invalid`. Missing cleanup never passes. The receipt cannot be published, installed or read as a signed code change. Paired clients pipe `{"version":"v3","base":"<40 hex>","head":"<40 hex>"}` to `python3 -B examples/factory/submit.py JOB --receipt`.
+
 > Check the original name, `request_matches` on reconnect, completed status, `verified` true and clear cleanup.
 
 > Stop on a refusal, a blocker or uncertain cleanup. Never submit again under a new name or publish a check result.
+
+## Draft and review a private check
+
+The `check-draft` task. An approved draft reference and a role as author, reviewer or builder.
+
+An author proposes cases with `seconds` and either `cases` or `fixture` true. The author or builder calls `request-review`. A separate reviewer sends `decide` with the returned `binding` and `decision` approve or reject. The builder sees only the draft reference, state, editing time and rejection count. `withdraw` removes the approved check. Post-failure exceptions stay with the operator monitor and never change a verdict.
+
+Read ops: `status`. Write ops: `propose`, `request-review`, `decide`, `withdraw`. A lost reply is read back with op `resume` under the same operation name. `uncertain` means the effect is unconfirmed, so repeat only the identical request. Reusing an operation name with different input fails with `operation_conflict`. `workflow_unavailable` means the record is absent or this caller has no role. Ask the operator.
+
+```sh
+python3 -B -m examples.factory.native ready check-draft sample
+python3 -B -m examples.factory.native write check-draft sample --operation sample-1 --op request-review
+python3 -B -m examples.factory.native resume check-draft sample --operation sample-1
+```
+
+```text
+do factory.onboard check-draft {"ref":"sample"}
+do factory.objective sample-1 {"workflow":"check-draft","ref":"sample","op":"request-review"}
+do factory.progress sample-1 {"workflow":"check-draft","ref":"sample","op":"resume"}
+```
+
+> Check that the state is `approved` before running the check.
+
+> Stop on `self_approval`, `stale_review` or `withdrawn`. Never review your own draft.

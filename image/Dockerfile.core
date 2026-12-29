@@ -7,6 +7,8 @@ RUN mkdir -p src \
     && rm -rf src target/release/useless target/release/deps/useless* target/release/deps/libuseless*
 COPY web ./web
 COPY trusted/policy.json ./trusted/policy.json
+COPY examples/factory ./examples/factory
+COPY scripts ./scripts
 COPY src ./src
 RUN cargo build --release --bin useless
 
