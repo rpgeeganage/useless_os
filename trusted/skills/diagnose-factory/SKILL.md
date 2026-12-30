@@ -1,9 +1,11 @@
 ---
 name: diagnose-factory
-description: Explain a blocked pipeline, failed check, stuck job or telemetry delay using the caller’s factory history and runtime status.
+description: Explain a failed or blocked job, pipeline or export. Use for blinded studies and aggregate comparisons of recorded agent, reviewer or cost evidence.
 ---
 
 # Diagnose a factory job
+
+For `study` or `comparison`, use the matching workflow below. Report only the result visible to the assigned role. Keep study labels, raw source and private records out of the response.
 
 For a blocked submission, inspect `factory.onboard` with the original task, isolation and pipeline. For an existing job compare `factory.status` against that requirement. Preserve the identity and never retry on a weaker runtime.
 
@@ -33,8 +35,8 @@ Only after a failed private verification with feedback enabled, request `factory
 
 ## Run a blinded study
 
-For the `study` task require it in `factory.discover` under `workflows` and send `factory.onboard` with target `study` and JSON `ref`. Then send JSON with `workflow`, `ref`, `op` and optional `input` under an operation name. Read ops: `status`, `replay-status`. Write ops: `blind`, `freeze`, `replay`, `score`. Use `factory.progress` to read and `factory.objective` to write. Every op takes `study`. The author calls `blind` and then `freeze` with `cases`, and sees only ticket IDs and text. The replayer calls `replay` with `digest` and reads `replay-status`. Only the fixed synthetic refund control runs; other replays stay unrun. The scorer calls `score` with `digest` and receives aggregates. `field_validation` is always false and a historical study stays pending. A lost reply is read back with op `resume` under the same operation name. `uncertain` means the effect is unconfirmed, so repeat only the identical request. Reusing an operation name with different input fails with `operation_conflict`.
+For the `study` task require it in `factory.discover` under `workflows` and send `factory.onboard` with target `study` and only `{"ref":"<approved-ref>"}` as JSON text. Check the returned task, reference, role, `ready=true`, empty blockers and `submitted=false`. Stop for access-only requests. For permitted work send JSON with `workflow`, `ref`, `op` and optional `input` under an operation name. Read ops: `status`, `replay-status`. Write ops: `blind`, `freeze`, `replay`, `score`. Use `factory.progress` to read and `factory.objective` to write. Every op takes `study`. The author calls `blind` and then `freeze` with `cases`, and sees only ticket IDs and text. The replayer calls `replay` with `digest` and reads `replay-status`. Only the fixed synthetic refund control runs; other replays stay unrun. The scorer calls `score` with `digest` and receives aggregates. `field_validation` is always false and a historical study stays pending. After a lost write reply, read `factory.progress` with op `resume` under the original name, caller and reference. Stop on `uncertain` and reconcile before any retry. Reusing an operation name with different input fails with `operation_conflict`.
 
 ## Compare recorded results and costs
 
-For the `comparison` task require it in `factory.discover` under `workflows` and send `factory.onboard` with target `comparison` and JSON `ref`. Then send JSON with `workflow`, `ref`, `op` and optional `input` under an operation name. Read ops: `reviewer`, `agents`, `pilot`. Write ops: none. Use `factory.progress` to read. Choose `reviewer`, `agents` or `pilot` with no input. The device scores the stored records once and returns `sample`, `denominator`, `uncertainty` and aggregate counts. Identifiers are removed and a missing cost stays null. No result enables a model or overrides a failed check. This task is read-only. Repeat the same request after a disconnect.
+For the `comparison` task require it in `factory.discover` under `workflows` and send `factory.onboard` with target `comparison` and only `{"ref":"<approved-ref>"}` as JSON text. Check the returned task, reference, role, `ready=true`, empty blockers and `submitted=false`. Stop for access-only requests. For permitted work send JSON with `workflow`, `ref`, `op` and optional `input` under an operation name. Read ops: `reviewer`, `agents`, `pilot`. Write ops: none. Use `factory.progress` to read. Choose `reviewer`, `agents` or `pilot` with no input. The device scores the stored records once and returns `sample`, `denominator`, `uncertainty` and aggregate counts. Identifiers are removed and a missing cost stays null. No result enables a model or overrides a failed check. This task is read-only. Repeat the same request after a disconnect.

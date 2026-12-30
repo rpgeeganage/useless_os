@@ -1,9 +1,11 @@
 ---
 name: check-factory-job
-description: Inspect, verify, cancel or recover a software factory job. Use after submission or reconnection, including failed tests and incomplete cleanup.
+description: Inspect, verify, cancel or recover a factory job. Use for reconnecting, checking cleanup or reading a pinned private receipt and consented feedback.
 ---
 
 # Follow a job
+
+For a private check, go directly to the private verification section. Its receipt grants no access to a source patch.
 
 Use `factory.jobs` to find recent jobs under the same caller. Request `factory.status` with the exact job name. If queued or running, wait between checks. Report progress and the name for resumption when the turn ends. Never submit another copy to check progress.
 

@@ -1,9 +1,11 @@
 ---
 name: software-factory
-description: Schedule work across paired devices, verify changes, promote or roll back workers and diagnose incidents with Useless OS. Use to implement a Python goal, test supplied Python, build a pinned worker, resume a job or recover its sandbox.
+description: Build, test and recover jobs on paired devices. Use for supplied code, private checks and receipts, recorded PR checks, dependency proposals, rollout rehearsals or authorized worker delivery.
 ---
 
 # Delegate a software job
+
+For a PR check, dependency proposal or rollout rehearsal, start with [workflow readiness](../factory-preflight/SKILL.md#typed-workflows). Use the matching section below. A rehearsal cannot authorize a live rollout.
 
 Start with [preflight](../factory-preflight/SKILL.md). For an approved source use [issue intake](../github-issue/SKILL.md) or [incident intake](../incident-intake/SKILL.md) as appropriate. Follow [observation](../factory-observability/SKILL.md), [independent evidence verification](../verify-change/SKILL.md) and [runtime checks](../check-isolation/SKILL.md) when requested.
 
@@ -62,19 +64,19 @@ Use [application templates](../../docs/FACTORY_MATURITY.md#start-a-project) for 
 
 Use the `pr-check` task with actions `factory.discover`, `factory.onboard`, `factory.progress`, `factory.objective` through `python3 -B -m examples.factory.native`. Every op takes only `number`. The default read `plan` is a dry run with no effects. `check` stages the approved archives and submits one check for the current base and head. `status` shows `pending` until the job ends, then the pinned receipt outcome. `report` records an advisory on the recording transport only, moving from pending to at most one final result. A changed base or head needs a new check. Live reporting stays unavailable.
 
-Read ops: `plan`, `status`. Write ops: `check`, `report`. A lost reply is read back with op `resume` under the same operation name. `uncertain` means the effect is unconfirmed, so repeat only the identical request. Reusing an operation name with different input fails with `operation_conflict`. See the [how-to](../../docs/FACTORY_HOWTOS.md#check-a-private-pull-request).
+Read ops: `plan`, `status`. Write ops: `check`, `report`. After a lost write reply, use `resume` under the original name, caller and reference. Stop on `uncertain` and reconcile before any retry. Reusing an operation name with different input fails with `operation_conflict`. See the [how-to](../../docs/FACTORY_HOWTOS.md#check-a-private-pull-request).
 
 ## Propose a dependency fix
 
 Use the `dependency-proposal` task with actions `factory.discover`, `factory.onboard`, `factory.progress`, `factory.objective` through `python3 -B -m examples.factory.native`. `propose` takes one `finding` and records a single approved dependency change. `recheck` takes the returned `candidate_sha256` and reads the independent rescan and acceptance stored for this reference. `review_only` is the strongest state. Nothing is released or activated.
 
-Read ops: `status`. Write ops: `propose`, `recheck`. A lost reply is read back with op `resume` under the same operation name. `uncertain` means the effect is unconfirmed, so repeat only the identical request. Reusing an operation name with different input fails with `operation_conflict`. See the [how-to](../../docs/FACTORY_HOWTOS.md#propose-a-dependency-fix).
+Read ops: `status`. Write ops: `propose`, `recheck`. After a lost write reply, use `resume` under the original name, caller and reference. Stop on `uncertain` and reconcile before any retry. Reusing an operation name with different input fails with `operation_conflict`. See the [how-to](../../docs/FACTORY_HOWTOS.md#propose-a-dependency-fix).
 
 ## Rehearse a rollout
 
 Use the `rollout-rehearsal` task with actions `factory.discover`, `factory.onboard`, `factory.progress`, `factory.objective` through `python3 -B -m examples.factory.native`. `status` reports review eligibility, observed merge, merged bytes, revision verification, rollout authorization, health and rollback target as separate states. `rehearse` takes `generation`, `revision` and `archive_sha256` and starts a simulated canary in disposable state. `observe` takes the rehearsal `generation` and applies the stored sample. The live release is never changed.
 
-Read ops: `status`. Write ops: `rehearse`, `observe`. A lost reply is read back with op `resume` under the same operation name. `uncertain` means the effect is unconfirmed, so repeat only the identical request. Reusing an operation name with different input fails with `operation_conflict`. See the [how-to](../../docs/FACTORY_HOWTOS.md#rehearse-a-rollout).
+Read ops: `status`. Write ops: `rehearse`, `observe`. After a lost write reply, use `resume` under the original name, caller and reference. Stop on `uncertain` and reconcile before any retry. Reusing an operation name with different input fails with `operation_conflict`. See the [how-to](../../docs/FACTORY_HOWTOS.md#rehearse-a-rollout).
 
 ## Recovery and incident status
 

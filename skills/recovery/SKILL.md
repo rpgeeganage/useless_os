@@ -1,9 +1,11 @@
 ---
 name: recovery
-description: Reconnect a Useless OS profile after interruption or restart while preserving the device, workspace and credentials.
+description: Reconnect an existing profile, inspect interrupted operations and incident delivery, or rehearse recovery and verifier restore with disposable state.
 ---
 
 # Recover access without resetting state
+
+For a rehearsal, use [workflow readiness](../factory-preflight/SKILL.md#typed-workflows) and the matching rehearsal section. Skip container restart and real backup recovery. To check a live interruption, start with [status](#recovery-and-incident-status).
 
 1. Confirm the original endpoint, profile, image revision and paired volume names from the installation record. A missing container with existing volumes requires operator review. Never create a fresh home over that pair.
 2. If a matching managed container is stopped, verify its image, loopback bind and both mounts with the operator. With restart authorization, start only that same container using `docker start useless-scout` for the example profile.
@@ -24,10 +26,10 @@ Send `factory.progress` with text `recovery` for an operation to read `operation
 
 Use the `recovery-rehearsal` task with actions `factory.discover`, `factory.onboard`, `factory.progress`, `factory.objective` through `python3 -B -m examples.factory.native`. `run` drives the scripted repair, refused premature release, observed merge, unhealthy canary, rollback and incident readback in a disposable folder. Every stage is marked simulated. Owner actions are listed and never performed by the agent.
 
-Read ops: `status`. Write ops: `run`. A lost reply is read back with op `resume` under the same operation name. `uncertain` means the effect is unconfirmed, so repeat only the identical request. Reusing an operation name with different input fails with `operation_conflict`. See the [how-to](../../docs/FACTORY_HOWTOS.md#rehearse-recovery-end-to-end).
+Read ops: `status`. Write ops: `run`. After a lost write reply, use `resume` under the original name, caller and reference. Stop on `uncertain` and reconcile before any retry. Reusing an operation name with different input fails with `operation_conflict`. See the [how-to](../../docs/FACTORY_HOWTOS.md#rehearse-recovery-end-to-end).
 
 ## Rehearse a verifier restore
 
 Use the `restore-rehearsal` task with actions `factory.discover`, `factory.onboard`, `factory.progress`, `factory.objective` through `python3 -B -m examples.factory.native`. `run` builds a disposable synthetic home, backs it up with the signing key held by a separate custodian and restores it into a new folder. It checks the signer against an independent pin, the ledger, permissions and revoked access. Pending work is listed and never reissued. The request accepts no home path and leaves the real home unchanged.
 
-Read ops: `status`. Write ops: `run`. A lost reply is read back with op `resume` under the same operation name. `uncertain` means the effect is unconfirmed, so repeat only the identical request. Reusing an operation name with different input fails with `operation_conflict`. See the [how-to](../../docs/FACTORY_HOWTOS.md#rehearse-a-verifier-restore).
+Read ops: `status`. Write ops: `run`. After a lost write reply, use `resume` under the original name, caller and reference. Stop on `uncertain` and reconcile before any retry. Reusing an operation name with different input fails with `operation_conflict`. See the [how-to](../../docs/FACTORY_HOWTOS.md#rehearse-a-verifier-restore).

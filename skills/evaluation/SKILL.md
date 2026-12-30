@@ -1,9 +1,11 @@
 ---
 name: evaluation
-description: Read scoped Useless OS evaluation reports and resume event extraction with a separate evaluator credential.
+description: Read evaluation reports, resume event extraction, run blinded study controls or compare recorded reviewer, agent and pilot outcomes and costs.
 ---
 
 # Read evaluation evidence
+
+For a study or comparison, use [workflow readiness](../factory-preflight/SKILL.md#typed-workflows) under the approved role. Skip event export and evaluator setup. Only the synthetic control can run a replay.
 
 For your own work add `--evaluation` to [connect](../connection/SKILL.md). This requests self read and export only. For an existing reviewer with only `UOS_EVAL_TOKEN` use `--from-env --url "$UOS_URL"` on each command and skip caller setup. Check `permissions` and `enabled` first. Do not enable collection or widen a grant yourself.
 
@@ -25,7 +27,7 @@ When asked to compare runs, follow [offline reviews](../../docs/PR_VERIFICATION.
 
 Use the `study` task with actions `factory.discover`, `factory.onboard`, `factory.progress`, `factory.objective` through `python3 -B -m examples.factory.native`. Every op takes `study`. The author calls `blind` and then `freeze` with `cases`, and sees only ticket IDs and text. The replayer calls `replay` with `digest` and reads `replay-status`. Only the fixed synthetic refund control runs; other replays stay unrun. The scorer calls `score` with `digest` and receives aggregates. `field_validation` is always false and a historical study stays pending.
 
-Read ops: `status`, `replay-status`. Write ops: `blind`, `freeze`, `replay`, `score`. A lost reply is read back with op `resume` under the same operation name. `uncertain` means the effect is unconfirmed, so repeat only the identical request. Reusing an operation name with different input fails with `operation_conflict`. See the [how-to](../../docs/FACTORY_HOWTOS.md#run-a-blinded-study).
+Read ops: `status`, `replay-status`. Write ops: `blind`, `freeze`, `replay`, `score`. After a lost write reply, use `resume` under the original name, caller and reference. Stop on `uncertain` and reconcile before any retry. Reusing an operation name with different input fails with `operation_conflict`. See the [how-to](../../docs/FACTORY_HOWTOS.md#run-a-blinded-study).
 
 ## Compare recorded results and costs
 

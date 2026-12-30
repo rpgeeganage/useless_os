@@ -1,9 +1,11 @@
 ---
 name: build-worker
-description: Build and test an approved repository for one task. Use for a pinned Python, Make, Rust, Go or Node.js worker.
+description: Build a pinned Python, Make, Rust, Go or Node.js worker. Also use for approved private checks and recorded pull request checks.
 ---
 
 # Build a worker
+
+For private checks use `private-check` or `pr-check` below. Keep private test cases on the verifier and skip ordinary project submission.
 
 Ask `factory.onboard` before submission. Use target `build`. Include any required `isolation` in JSON text and repeat it on the job. Require readiness and the matching backend. Never downgrade a request. `sandbox.status` describes the default only.
 
@@ -27,4 +29,4 @@ For authorized work submit only the three reference fields to `factory.submit` o
 
 ## Check a private pull request
 
-For the `pr-check` task require it in `factory.discover` under `workflows` and send `factory.onboard` with target `pr-check` and JSON `ref`. Then send JSON with `workflow`, `ref`, `op` and optional `input` under an operation name. Read ops: `plan`, `status`. Write ops: `check`, `report`. Use `factory.progress` to read and `factory.objective` to write. Every op takes only `number`. The default read `plan` is a dry run with no effects. `check` stages the approved archives and submits one check for the current base and head. `status` shows `pending` until the job ends, then the pinned receipt outcome. `report` records an advisory on the recording transport only, moving from pending to at most one final result. A changed base or head needs a new check. Live reporting stays unavailable. A lost reply is read back with op `resume` under the same operation name. `uncertain` means the effect is unconfirmed, so repeat only the identical request. Reusing an operation name with different input fails with `operation_conflict`.
+For the `pr-check` task require it in `factory.discover` under `workflows` and send `factory.onboard` with target `pr-check` and only `{"ref":"<approved-ref>"}` as JSON text. Check the returned task, reference, role, `ready=true`, empty blockers and `submitted=false`. Stop for access-only requests. For permitted work send JSON with `workflow`, `ref`, `op` and optional `input` under an operation name. Read ops: `plan`, `status`. Write ops: `check`, `report`. Use `factory.progress` to read and `factory.objective` to write. Every op takes only `number`. The default read `plan` is a dry run with no effects. `check` stages the approved archives and submits one check for the current base and head. `status` shows `pending` until the job ends, then the pinned receipt outcome. `report` records an advisory on the recording transport only, moving from pending to at most one final result. A changed base or head needs a new check. Live reporting stays unavailable. After a lost write reply, read `factory.progress` with op `resume` under the original name, caller and reference. Stop on `uncertain` and reconcile before any retry. Reusing an operation name with different input fails with `operation_conflict`.

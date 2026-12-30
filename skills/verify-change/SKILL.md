@@ -1,9 +1,11 @@
 ---
 name: verify-change
-description: Verify a factory patch, Ed25519 manifest, file edits and CycloneDX SBOM against an independently pinned key before handing off a change.
+description: Verify signed changes and private receipts. Use for independent draft review, review eligibility, file edits, dependency evidence and Ed25519 manifests.
 ---
 
 # Verify a change outside the device
+
+For a draft or an eligibility question, use [workflow readiness](../factory-preflight/SKILL.md#typed-workflows) and the matching section below. For a private receipt, use [receipt readback](#read-back-a-private-check-receipt). Only use the patch procedure below for a signed source change.
 
 Use the submitting enrollment. Require `completed`, `verified: true`, `verification: passed` and `cleanup: clear`. Collect the exact job name from the original submission. Obtain the device’s public provenance key in hex through an independently trusted channel. An authorized local agent can read `provenance_public_key` with `useless do factory.discover` after the first signed change. Compare the scope, submission time and request fingerprint when known to detect stale receipts. Never derive trust from the response being checked.
 
@@ -25,7 +27,7 @@ A private verification receipt and a signed source change have different formats
 
 Use the `check-draft` task with actions `factory.discover`, `factory.onboard`, `factory.progress`, `factory.objective` through `python3 -B -m examples.factory.native`. An author proposes cases with `seconds` and either `cases` or `fixture` true. The author or builder calls `request-review`. A separate reviewer sends `decide` with the returned `binding` and `decision` approve or reject. The builder sees only the draft reference, state, editing time and rejection count. `withdraw` removes the approved check. Post-failure exceptions stay with the operator monitor and never change a verdict.
 
-Read ops: `status`. Write ops: `propose`, `request-review`, `decide`, `withdraw`. A lost reply is read back with op `resume` under the same operation name. `uncertain` means the effect is unconfirmed, so repeat only the identical request. Reusing an operation name with different input fails with `operation_conflict`. See the [how-to](../../docs/FACTORY_HOWTOS.md#draft-and-review-a-private-check).
+Read ops: `status`. Write ops: `propose`, `request-review`, `decide`, `withdraw`. After a lost write reply, use `resume` under the original name, caller and reference. Stop on `uncertain` and reconcile before any retry. Reusing an operation name with different input fails with `operation_conflict`. See the [how-to](../../docs/FACTORY_HOWTOS.md#draft-and-review-a-private-check).
 
 ## Read back a private check receipt
 

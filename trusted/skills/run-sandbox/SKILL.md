@@ -1,9 +1,11 @@
 ---
 name: run-sandbox
-description: Run supplied Python, Node.js, Go or Rust in a managed sandbox. Use when the caller has code and wants its tests or output.
+description: Run supplied Python, Node.js, Go or Rust and inspect test output. Use host-evidence for a read-only check of stored host records.
 ---
 
 # Run supplied code
+
+For `host-evidence`, use only the stored evidence workflow below. Do not run code or start a sandbox to fill in missing evidence.
 
 Ask `factory.onboard` before submission. Use target `sandbox`. Include any required `isolation` in JSON text and repeat it on the job. Require readiness and the matching backend. Never downgrade a request. `sandbox.status` describes the default only.
 
@@ -25,4 +27,4 @@ For an approved on-demand delivery, the paired controller verifies the source si
 
 ## Inspect stored host evidence
 
-For the `host-evidence` task require it in `factory.discover` under `workflows` and send `factory.onboard` with target `host-evidence` and JSON `ref`. Then send JSON with `workflow`, `ref`, `op` and optional `input` under an operation name. Read ops: `status`. Write ops: none. Use `factory.progress` to read. `status` reads a stored run and image inventory. An inspector sees `evidence` as `simulated`, `format_validated`, `observed` or `blocked`, with `missing` evidence and the next owner step. A regular caller sees only `ready`. Nothing on the host is probed or changed. This task is read-only. Repeat the same request after a disconnect.
+For the `host-evidence` task require it in `factory.discover` under `workflows` and send `factory.onboard` with target `host-evidence` and only `{"ref":"<approved-ref>"}` as JSON text. Check the returned task, reference, role, `ready=true`, empty blockers and `submitted=false`. Stop for access-only requests. For permitted work send JSON with `workflow`, `ref`, `op` and optional `input` under an operation name. Read ops: `status`. Write ops: none. Use `factory.progress` to read. `status` reads a stored run and image inventory. An inspector sees `evidence` as `simulated`, `format_validated`, `observed` or `blocked`, with `missing` evidence and the next owner step. A regular caller sees only `ready`. Nothing on the host is probed or changed. This task is read-only. Repeat the same request after a disconnect.

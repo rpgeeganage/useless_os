@@ -1,6 +1,6 @@
 ---
 name: factory-preflight
-description: Inspect an approved repository, its tools and offline dependencies. Check which jobs, builders, sandbox runtime and GitHub pipelines a paired agent can use before submitting work.
+description: Check access to jobs, workflows, builders and offline dependencies. Read device continuity evidence or compare rendered infrastructure plans without applying changes.
 ---
 
 # Check factory access
@@ -33,7 +33,7 @@ For the `private-check` task (`onboard_scope` `verification`) use `python3 -B -m
 
 ## Typed workflows
 
-For entries with `onboard_scope` set to `workflow` run `python3 -B -m examples.factory.onboard TASK --ref REF`. The device resolves the operator-approved record. Never supply host paths or credentials. Use `python3 -B -m examples.factory.native` for reads and writes. After an uncertain write run `resume` with the same `--operation`. The [workflow index](../../docs/AGENT_HANDOFF.md#typed-workflows) lists every task and the [API table](../../docs/DEBIAN_AGENT_API.md#typed-workflows) lists its read and write ops.
+For entries with `onboard_scope` set to `workflow` run `python3 -B -m examples.factory.onboard TASK --ref REF`. Use the same caller as discovery. Check the returned task and reference, `ready=true`, an empty blocker list, the role, the requested operation in `reads` or `writes`, and `submitted=false`. Stop here for a readiness-only request. The device resolves the operator-approved record. Never supply host paths or credentials. Use `python3 -B -m examples.factory.native` for reads and writes. After an uncertain write run `resume` with the same `--operation`. The [workflow index](../../docs/AGENT_HANDOFF.md#typed-workflows) lists every task and the [API table](../../docs/DEBIAN_AGENT_API.md#typed-workflows) lists its read and write ops.
 
 ## Report device continuity
 

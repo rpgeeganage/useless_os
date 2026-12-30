@@ -1,9 +1,11 @@
 ---
 name: check-isolation
-description: Probe a prepared Docker, gVisor, Kata or OpenShell sandbox with two disposable jobs. Use when checking non-root identity, temporary files and cleanup.
+description: Inspect stored host evidence without probing the device, or run two authorized disposable sandbox checks for non-root identity, temporary files and cleanup.
 ---
 
 # Probe the selected runtime
+
+For existing run records use [workflow readiness](../factory-preflight/SKILL.md#typed-workflows) and [host-evidence](#inspect-stored-host-evidence). Stop after readback. The two-job probe below needs a separate request.
 
 Require authorization to run test code and a [paired caller](../factory-preflight/SKILL.md) with `sandbox.run` and `inline_python` enabled. Check `factory.onboard` for `isolation`. Use the default or append the requested `--isolation container`, `--isolation gateway` or `--isolation microvm` to both commands. No host shell, local Docker client or operator access is needed for the paired probe.
 

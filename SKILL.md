@@ -1,6 +1,6 @@
 ---
 name: useless-os
-description: Set up a Useless OS computer or prepare its images. Use for agent tasks, sandbox jobs, project verification, Docker builds, GHCR pulls, ISO, VM or Raspberry Pi images, verified release downloads, pairing, software factory roles, worker deployment, evaluation, recovery and upgrades.
+description: Set up a Useless OS computer or prepare its images. Use for agent tasks, sandbox jobs, private checks, workflow rehearsals, project verification, Docker builds, GHCR pulls, ISO, VM or Raspberry Pi images, verified release downloads, pairing, software factory roles, worker deployment, evaluation, recovery and upgrades.
 ---
 
 # Get a computer for this agent
@@ -50,8 +50,30 @@ Read [factory-preflight](skills/factory-preflight/SKILL.md) before a new job. Us
 | Check an approved fix against private cases with the `private-check` task or resume its verdict | [software-factory](skills/software-factory/SKILL.md#check-an-approved-fix) |
 | Independently check a signed change | [verify-change](skills/verify-change/SKILL.md) |
 | Diagnose delays, attempts and export failures | [factory-observability](skills/factory-observability/SKILL.md) |
-| Use a typed workflow task such as `check-draft`, `pr-check`, `study`, `restore-rehearsal` or `infra-review` | [factory-preflight](skills/factory-preflight/SKILL.md#typed-workflows) |
+| Check access to a workflow before acting | [factory-preflight](skills/factory-preflight/SKILL.md#typed-workflows) |
 | Check separation with two disposable probes | [check-isolation](skills/check-isolation/SKILL.md) |
+
+## Choose a workflow
+
+Match the task to the caller's `factory.discover` response. For `private-check`, require `verification.task` and the approved isolation. For the workflows below require the name in `workflows` and send only the approved `ref` to `factory.onboard`. For access checks, report blockers and stop. Follow the paired skill on the client or load the resident skill with `skill.read` on the device.
+
+| Task | Paired skill | Resident skill |
+| --- | --- | --- |
+| [`check-draft`](docs/FACTORY_HOWTOS.md#draft-and-review-a-private-check) | [verify-change](skills/verify-change/SKILL.md#draft-and-review-a-private-check) | `inspect-patch` |
+| [`pr-check`](docs/FACTORY_HOWTOS.md#check-a-private-pull-request) | [software-factory](skills/software-factory/SKILL.md#check-a-private-pull-request) | `build-worker` |
+| [`issue-proposal`](docs/FACTORY_HOWTOS.md#propose-an-objective-from-an-issue) | [github-issue](skills/github-issue/SKILL.md#propose-an-objective-from-an-issue) | `repair-project` |
+| [`dependency-proposal`](docs/FACTORY_HOWTOS.md#propose-a-dependency-fix) | [software-factory](skills/software-factory/SKILL.md#propose-a-dependency-fix) | `operate-program` |
+| [`review-eligibility`](docs/FACTORY_HOWTOS.md#explain-review-eligibility) | [verify-change](skills/verify-change/SKILL.md#explain-review-eligibility) | `inspect-patch` |
+| [`study`](docs/FACTORY_HOWTOS.md#run-a-blinded-study) | [evaluation](skills/evaluation/SKILL.md#run-a-blinded-study) | `diagnose-factory` |
+| [`comparison`](docs/FACTORY_HOWTOS.md#compare-recorded-results-and-costs) | [evaluation](skills/evaluation/SKILL.md#compare-recorded-results-and-costs) | `diagnose-factory` |
+| [`host-evidence`](docs/FACTORY_HOWTOS.md#inspect-stored-host-evidence) | [check-isolation](skills/check-isolation/SKILL.md#inspect-stored-host-evidence) | `run-sandbox` |
+| [`rollout-rehearsal`](docs/FACTORY_HOWTOS.md#rehearse-a-rollout) | [software-factory](skills/software-factory/SKILL.md#rehearse-a-rollout) | `operate-program` |
+| [`recovery-rehearsal`](docs/FACTORY_HOWTOS.md#rehearse-recovery-end-to-end) | [recovery](skills/recovery/SKILL.md#rehearse-recovery-end-to-end) | `operate-program` |
+| [`restore-rehearsal`](docs/FACTORY_HOWTOS.md#rehearse-a-verifier-restore) | [recovery](skills/recovery/SKILL.md#rehearse-a-verifier-restore) | `backup-workspace` |
+| [`device-continuity`](docs/FACTORY_HOWTOS.md#report-device-continuity) | [factory-preflight](skills/factory-preflight/SKILL.md#report-device-continuity) | `capacity-notice` |
+| [`infra-review`](docs/FACTORY_HOWTOS.md#review-a-rendered-infrastructure-plan) | [factory-preflight](skills/factory-preflight/SKILL.md#review-a-rendered-infrastructure-plan) | `inspect-patch` |
+
+Use `factory.progress` for workflow reads. A write needs its own authorization and a fresh operation name. After a lost write reply, use `resume` with the same name, identity and reference. Keep unknown effects unresolved until you can confirm the outcome. Recorded PR checks, synthetic studies and rehearsals grant no live publishing or deployment authority.
 
 ## Deploy an agent runtime
 
