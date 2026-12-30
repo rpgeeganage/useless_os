@@ -36,7 +36,7 @@ Give a new agent the address of a prepared device. Check its permissions, run on
 
 ### Request a profile
 
-Use a device and client built from reviewed main sources. The latest release predates the experimental software factory. If you need a device, start with [factory setup](AGENT_SETUP.md#prepare-a-factory-device).
+Use a device and client from v0.2.0 or later reviewed sources. Earlier releases predate the experimental software factory. If you need a device, start with [factory setup](AGENT_SETUP.md#prepare-a-factory-device).
 
 Start in a reviewed checkout with a fresh client profile. Set `USELESS_OS_URL` to the trusted HTTPS or loopback device address. Use this profile throughout and leave any separate token file unset.
 

@@ -21,7 +21,7 @@
 
 Give each external agent its own enrollment for separate files, history and task access. The current implementation provides [workspace isolation](docs/LIMITS.md#isolation-between-agents). Programs launched locally share the service account. Only run code you trust.
 
-On current `main`, agents can [discover the target and its capabilities](docs/DEBIAN_AGENT_API.md) before acting. The response identifies the host or container and lists the actions available to that caller. The [current status](docs/CURRENT_STATUS.md) separates this work from the published release.
+From v0.2.0, agents can [discover the target and its capabilities](docs/DEBIAN_AGENT_API.md) before acting. The response identifies the host or container and lists the actions available to that caller. The [current status](docs/CURRENT_STATUS.md) lists what has been tested and what is still open.
 
 **[Agent software factory](docs/SOFTWARE_FACTORY.md) · Experimental on main.** A resident or paired agent can give the computer [one objective](docs/FACTORY_AUTONOMY.md) across approved projects. Check `factory.negotiate`, submit `factory.objective` and return to `factory.progress`. Useless OS can select specialists, test a fix, sign the change and roll out the verified workers together when authorized.
 
@@ -47,7 +47,7 @@ For a proposed fix, an agent can [check an approved reference](docs/PR_VERIFICAT
 
 [Browse the factory how-tos](https://useless-os.github.io/how-to/) or [read them in this checkout](docs/FACTORY_HOWTOS.md). Try the [local model trial](docs/FACTORY_HOWTOS.md#delegate-a-fix-to-a-local-model), verify the [worker and dependency inventory](docs/FACTORY_HOWTOS.md#inspect-the-signed-patch), [recover an interrupted check](docs/FACTORY_HOWTOS.md#recover-an-interrupted-job) or [prepare a GitHub draft](docs/FACTORY_HOWTOS.md#turn-an-issue-into-a-draft).
 
-**Before you start.** The latest release predates the experimental factory. Use a [prepared device built from main](docs/AGENT_SETUP.md#prepare-a-factory-device). An external agent requests pairing and the device owner approves locally. A resident agent uses its existing authorized session.
+**Before you start.** The experimental factory needs v0.2.0 or later. Use a [prepared device](docs/AGENT_SETUP.md#prepare-a-factory-device). An external agent requests pairing and the device owner approves locally. A resident agent uses its existing authorized session.
 
 **Give the task to an agent.** On the website, select [Agent view](https://useless-os.github.io/agents/#how-to-use) beside GitHub. Opening it from a how-to selects that guide. Choose **Check access only** or **Complete the task**, select **Copy brief** and paste it into your agent’s chat with the outcome you want. [Try a read-only check](https://useless-os.github.io/agents/?task=first-run&mode=check#brief) or open [Sandbox](https://useless-os.github.io/#factory-request) for code examples.
 
@@ -72,19 +72,19 @@ A signed policy limits the available actions. The runtime also checks the caller
 
 ## Give your agent its own computer
 
-Useless OS is agent-native. Give your agent the [setup skill](SKILL.md) in a trusted v0.1.2 checkout. It can plan a local Docker build or connect to an existing computer, request its own workspace and check its work after you approve. [Try the guided console demo](https://useless-os.github.io/#demo).
+Useless OS is agent-native. Give your agent the [setup skill](SKILL.md) in a trusted v0.2.0 checkout. It can plan a local Docker build or connect to an existing computer, request its own workspace and check its work after you approve. [Try the guided console demo](https://useless-os.github.io/#demo).
 
-Try this prompt with a running v0.1.2 device on loopback.
+Try this prompt with a running v0.2.0 device on loopback.
 
 > Read SKILL.md. Connect to http://127.0.0.1:8787 as scout. Send me the pairing request and wait for approval. Then write a test file, read it back and tell me what you verified.
 
 You [approve the request on the device](docs/AGENT_SETUP.md#approve-on-the-device). The agent keeps its credentials on its own machine. It can also [review its own work](skills/evaluation/SKILL.md) if you opt in.
 
-**Need the image first?** In this checkout, [ask your agent to prepare one](docs/AGENT_SETUP.md#prepare-an-image). It can [download and verify a Core release](skills/download-release/SKILL.md), [pull from GHCR](skills/pull-core/SKILL.md), [build a Docker image](skills/build-docker/SKILL.md) or [package an ISO, VM or Pi disk](skills/build-images/SKILL.md). These client guides were added after v0.1.2. You decide when to run the image.
+**Need the image first?** In this checkout, [ask your agent to prepare one](docs/AGENT_SETUP.md#prepare-an-image). It can [download and verify a Core release](skills/download-release/SKILL.md), [pull from GHCR](skills/pull-core/SKILL.md), [build a Docker image](skills/build-docker/SKILL.md) or [package an ISO, VM or Pi disk](skills/build-images/SKILL.md). These client guides ship with v0.2.0. You decide when to run the image.
 
 ## Quickstart
 
-Clone the project and use a reviewed checkout. The published release and current `main` work have different feature sets. Both examples run from the repository root without a model or API key.
+Clone the project and use a reviewed checkout. Current `main` can contain work that is newer than the published release. Both examples run from the repository root without a model or API key.
 
 ```sh
 git clone https://github.com/rpgeeganage/useless_os.git

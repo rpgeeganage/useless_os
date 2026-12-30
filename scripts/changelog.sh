@@ -12,7 +12,7 @@ if [ -z "$TAG" ]; then
   TAG="unreleased"
 fi
 
-PREV=$(git describe --tags --abbrev=0 "${TAG}^" 2>/dev/null || true)
+PREV=$(git describe --tags --abbrev=0 --exclude "$TAG" "$TAG" 2>/dev/null || true)
 RANGE="HEAD"
 if [ -n "$PREV" ]; then
   RANGE="${PREV}..HEAD"

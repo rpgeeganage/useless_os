@@ -581,3 +581,24 @@ jobs:
           test "$(gh release view "$RELEASE_TAG" --json isDraft --jq .isDraft)" = true
           gh release upload "$RELEASE_TAG" dist-check/SHA256SUMS
           gh release edit "$RELEASE_TAG" --draft=false
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Tag the released Core images
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          IMAGE="ghcr.io/$(echo "${GITHUB_REPOSITORY}" | tr '[:upper:]' '[:lower:]')"
+          tags=(-t "${IMAGE}:${RELEASE_TAG}")
+          if [ "$(gh release view --json tagName --jq .tagName)" = "$RELEASE_TAG" ]; then
+            tags+=(-t "${IMAGE}:latest")
+          fi
+          docker buildx imagetools create "${tags[@]}" \
+            "${IMAGE}:core-${BUILD_REVISION}-amd64" "${IMAGE}:core-${BUILD_REVISION}-arm64"
+          docker buildx imagetools inspect "${IMAGE}:${RELEASE_TAG}"

@@ -12,7 +12,7 @@ For a new computer, explicitly authorize the [local Docker build](../skills/inst
 
 ## Prepare a factory device
 
-The latest release predates the experimental software factory. Use a reviewed build from main for the device and the matching client. If a device is already prepared, skip installation. A resident agent uses its existing authorized session.
+The experimental software factory needs v0.2.0 or later. Use a reviewed build for the device and the matching client. If a device is already prepared, skip installation. A resident agent uses its existing authorized session.
 
 1. With permission, [start a development host](../README.md#try-the-development-host) or [build from source](DOCKER.md#build-core). For jobs that run code, have the maintainer [prepare the runtime](OPENSHELL.md#prepare-the-device) and approve only the capabilities needed.
 2. For an external agent, [request a workspace](#request-a-workspace) at the independently verified device address. The [first job guide](FACTORY_HOWTOS.md#verify-your-first-job) gives the equivalent factory client steps. Keep the same caller and profile.
@@ -21,7 +21,7 @@ The latest release predates the experimental software factory. Use a reviewed bu
 
 ## Prepare an image
 
-Use the [top-level skill](../SKILL.md) from a reviewed checkout containing the guides below. They were added to the client after v0.1.2 and can prepare an older Core release. Keep the client revision and the requested release commit separate. The [device skill pack](SKILLS.md) stays unchanged.
+Use the [top-level skill](../SKILL.md) from a reviewed checkout containing the guides below. They ship with the client from v0.2.0 and can prepare an older Core release. Keep the client revision and the requested release commit separate. The [device skill pack](SKILLS.md) stays unchanged.
 
 | Ask for | The agent follows | What you get |
 | --- | --- | --- |

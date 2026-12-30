@@ -2,7 +2,7 @@
 
 [Useless OS](../README.md) · [Docs](INDEX.md) · [Current status](CURRENT_STATUS.md) · [Tests](TEST.md) · [Open work](DEVELOPMENT_PLAN.md) · [Pilot](PILOT.md)
 
-> **Read this page as an evidence ledger, not a blanket release certification.** The published release is `v0.1.2` at [`27e9463`](https://github.com/rpgeeganage/useless_os/commit/27e94634ea52e6bbce4450ea54895198a9dcc119). Current `main` contains later capability and OpenClaw work. Results below belong to the revision, profile and environment named in each row. Run [CURRENT_STATUS.md](CURRENT_STATUS.md), [TEST.md](TEST.md) and [EVALUATION.md](EVALUATION.md) for a claim about a different checkout.
+> **Read this page as an evidence ledger, not a blanket release certification.** The published release is [`v0.2.0`](https://github.com/rpgeeganage/useless_os/releases/tag/v0.2.0). Most results below were recorded on earlier revisions. Results below belong to the revision, profile and environment named in each row. Run [CURRENT_STATUS.md](CURRENT_STATUS.md), [TEST.md](TEST.md) and [EVALUATION.md](EVALUATION.md) for a claim about a different checkout.
 
 **What has been tested?** Each result belongs to the listed build, profile and environment. Use the [evaluation guide](EVALUATION.md) to run a check when it suits you. Start with [host checks](#code), [model trials](#live-model) or [device and OpenClaw tests](#device).
 
@@ -10,8 +10,8 @@
 
 | Track | Truth to use |
 | --- | --- |
-| Published release | `v0.1.2`, released from `27e9463` |
-| Current `main` | Adds the Debian capability contract, experimental OpenClaw bridge, local deployment and updated [operator console](GUIDE.md#web-console). See [current status](CURRENT_STATUS.md) for the limits. |
+| Published release | `v0.2.0`. The release manifests record its commit. The previous release was `v0.1.2` from `27e9463`. |
+| Added in `v0.2.0` | The software factory, private verification, the Debian capability contract, experimental OpenClaw bridge, local deployment and updated [operator console](GUIDE.md#web-console). See [current status](CURRENT_STATUS.md) for the limits. |
 | Live OpenClaw | No blanket certification. Follow `OPENCLAW.md` on the target configuration and retain the trace and readback |
 | Physical Raspberry Pi | Unverified |
 | Model quality | Must be measured with the evaluation guide. Runtime and capability tests do not establish model quality |
@@ -22,7 +22,7 @@
 | --- | --- |
 | Review date | 2026-12-24 |
 | Source | [`v0.1.0` branch](https://github.com/rpgeeganage/useless_os/tree/v0.1.0) at [`c2f101c`](https://github.com/rpgeeganage/useless_os/commit/c2f101ce96c37856e848b585637a36801486ec37). Named Docker images remain [`015c90d`](https://github.com/rpgeeganage/useless_os/commit/015c90df12c0dfab8a30280cce5d2de8a364565b). The rebuilt Core ARM ISO payload binary matched that Core image. The previous review commit was [`3abfa0e`](https://github.com/rpgeeganage/useless_os/commit/3abfa0e848cccec9db042782588be6259f16cc23). |
-| Package | The baseline used 0.1.1. The [current package](../Cargo.toml) is 0.1.2. Match the release manifest revision to the tag before using any recorded results. |
+| Package | The baseline used 0.1.1. The [current package](../Cargo.toml) is 0.2.0. Match the release manifest revision to the tag before using any recorded results. |
 | Local environment | macOS, development inputs, stub driver, disposable home for CLI checks |
 | Supported profile and hardware | None claimed. Naming a QEMU or physical target is a later stage. |
 
