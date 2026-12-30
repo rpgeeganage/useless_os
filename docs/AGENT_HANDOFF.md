@@ -4,7 +4,7 @@
 
 ## Before you start
 
-The latest release predates the experimental software factory. Use a [prepared device built from main](https://github.com/rpgeeganage/useless_os/blob/main/docs/AGENT_SETUP.md#prepare-a-factory-device) and the matching client. Use an authorized resident session or an existing verified profile. For a new external caller, [request pairing](https://github.com/rpgeeganage/useless_os/blob/main/docs/AGENT_SETUP.md#request-a-workspace) on the independently trusted device when authorized. The [device owner approves locally](https://github.com/rpgeeganage/useless_os/blob/main/docs/AGENT_SETUP.md#approve-on-the-device). Reconnect as the same caller. If `factory.onboard` is missing, report the missing capability and have the owner check the build and policy.
+The experimental software factory needs v0.2.0 or later. Use a [prepared device](https://github.com/rpgeeganage/useless_os/blob/main/docs/AGENT_SETUP.md#prepare-a-factory-device) and the matching client. Use an authorized resident session or an existing verified profile. For a new external caller, [request pairing](https://github.com/rpgeeganage/useless_os/blob/main/docs/AGENT_SETUP.md#request-a-workspace) on the independently trusted device when authorized. The [device owner approves locally](https://github.com/rpgeeganage/useless_os/blob/main/docs/AGENT_SETUP.md#approve-on-the-device). Reconnect as the same caller. If `factory.onboard` is missing, report the missing capability and have the owner check the build and policy.
 
 ## Recover the goal
 

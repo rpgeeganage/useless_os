@@ -8,13 +8,13 @@ This page is the short answer to “what can I rely on today?” Keep it beside 
 
 | Item | Current fact |
 | --- | --- |
-| Published version | `v0.1.2` |
-| Release commit | [`27e9463`](https://github.com/rpgeeganage/useless_os/commit/27e94634ea52e6bbce4450ea54895198a9dcc119) |
-| Release focus | Agent-guided setup, verified Core packaging and the documented Docker, ISO, VM and Pi-image workflows |
+| Published version | `v0.2.0` |
+| Release source | [`v0.2.0` tag](https://github.com/rpgeeganage/useless_os/tree/v0.2.0). The release manifests record the exact commit. |
+| Release focus | The experimental software factory, private verification, typed agent workflows, the Debian capability contract and the OpenClaw bridge |
 | Supported OS direction | Debian-first |
 | Evaluation | Experimental. Run the evaluation guide for evidence from the build you are using. |
 
-Use a current `main` checkout to try the [software factory](SOFTWARE_FACTORY.md), Debian capability contract, OpenClaw MCP bridge, local deployment workflow and updated [operator console](GUIDE.md#web-console). These changes came after the published release.
+Use v0.2.0 or later to try the [software factory](SOFTWARE_FACTORY.md), Debian capability contract, OpenClaw MCP bridge, local deployment workflow and updated [operator console](GUIDE.md#web-console). They first shipped in v0.2.0 and remain experimental.
 
 ## Current main work
 

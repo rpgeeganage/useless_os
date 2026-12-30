@@ -1551,6 +1551,17 @@ mod tests {
         );
     }
 
+    // Another test's child process can hold a copy of a dropped lock until exec.
+    fn released<T>(mut take: impl FnMut() -> Result<Option<T>, String>) -> T {
+        for _ in 0..200 {
+            if let Some(lock) = take().unwrap() {
+                return lock;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        panic!("the released lock stayed busy");
+    }
+
     #[test]
     fn replay_can_serve_during_build_without_bypassing_device_limits() {
         let temp = tempfile::tempdir().unwrap();
@@ -1562,17 +1573,17 @@ mod tests {
         let one = worker(&home, &a, 2).unwrap().unwrap();
         assert!(worker(&home, &a, 2).unwrap().is_none());
         assert!(worker_lane(&home, &a, 1, true).unwrap().is_none());
-        let serving = worker_lane(&home, &a, 2, true).unwrap().unwrap();
+        let serving = released(|| worker_lane(&home, &a, 2, true));
         assert!(worker(&home, &b, 2).unwrap().is_none());
         drop(serving);
-        let two = worker(&home, &b, 2).unwrap().unwrap();
+        let two = released(|| worker(&home, &b, 2));
         assert!(worker(&home, &c, 2).unwrap().is_none());
         assert!(lease(&home.root.join("factory.lock")).unwrap().is_none());
         drop(one);
         assert!(worker(&home, &c, 1).unwrap().is_none());
         drop(two);
-        assert!(worker(&home, &c, 1).unwrap().is_some());
-        let _manual = lease(&home.root.join("factory.lock")).unwrap().unwrap();
+        drop(released(|| worker(&home, &c, 1)));
+        let _manual = released(|| lease(&home.root.join("factory.lock")));
         assert!(worker(&home, &b, 4).unwrap().is_none());
     }
 

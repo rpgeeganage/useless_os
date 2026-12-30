@@ -1,6 +1,6 @@
 # OpenClaw on Debian Useless OS
 
-**Status:** experimental integration on current `main`. It is not included in the published `v0.1.2` release.
+**Status:** experimental integration, first included in `v0.2.0`.
 
 This is the OpenClaw integration path. OpenClaw remains the agent runtime.
 Useless OS remains the Debian computer and policy boundary. The generic agent
