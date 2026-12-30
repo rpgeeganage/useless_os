@@ -12,7 +12,7 @@ For a new computer, explicitly authorize the [local Docker build](../skills/inst
 
 ## Prepare a factory device
 
-The experimental software factory needs v0.2.0 or later. Use a reviewed build for the device and the matching client. If a device is already prepared, skip installation. A resident agent uses its existing authorized session.
+For the experimental software factory, take the latest release or use `main`. Use a reviewed build for the device and the matching client. If a device is already prepared, skip installation. A resident agent uses its existing authorized session.
 
 1. With permission, [start a development host](../README.md#try-the-development-host) or [build from source](DOCKER.md#build-core). For jobs that run code, have the maintainer [prepare the runtime](OPENSHELL.md#prepare-the-device) and approve only the capabilities needed.
 2. For an external agent, [request a workspace](#request-a-workspace) at the independently verified device address. The [first job guide](FACTORY_HOWTOS.md#verify-your-first-job) gives the equivalent factory client steps. Keep the same caller and profile.
@@ -21,7 +21,7 @@ The experimental software factory needs v0.2.0 or later. Use a reviewed build fo
 
 ## Prepare an image
 
-Use the [top-level skill](../SKILL.md) from a reviewed checkout containing the guides below. They ship with the client from v0.2.0 and can prepare an older Core release. Keep the client revision and the requested release commit separate. The [device skill pack](SKILLS.md) stays unchanged.
+Use the [top-level skill](../SKILL.md) from a reviewed checkout containing the guides below. They can also prepare an older Core release. Keep the client revision and the requested release commit separate. The [device skill pack](SKILLS.md) stays unchanged.
 
 | Ask for | The agent follows | What you get |
 | --- | --- | --- |
@@ -32,7 +32,7 @@ Use the [top-level skill](../SKILL.md) from a reviewed checkout containing the g
 
 For a download, try this prompt in the newer checkout.
 
-> Read SKILL.md. Download only the Core ARM64 live ISO from rpgeeganage/useless_os v0.1.2. I expect commit `27e94634ea52e6bbce4450ea54895198a9dcc119`. Check the release metadata, verify the parts and assembled file, then report its path, size and SHA-256. Stop before mounting or booting.
+> Read SKILL.md. Download only the Core ARM64 live ISO from the latest rpgeeganage/useless_os release. Tell me its tag and commit and wait for my approval. Check the release metadata, verify the parts and assembled file, then report its path, size and SHA-256. Stop before mounting or booting.
 
 For a build, start with a plan.
 
