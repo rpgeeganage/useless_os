@@ -246,12 +246,16 @@ fn read_json(root: &Path, relative: &str) -> Result<Value, String> {
     }
 }
 
-fn save(path: &Path, value: &Value) -> Result<(), String> {
+fn bounded_json(value: &Value) -> Result<String, String> {
     let text = value.to_string();
     if text.len() as u64 > MAX_STATE {
         return Err(UNAVAILABLE.into());
     }
-    write_private(path, &text).map_err(|_| UNAVAILABLE.into())
+    Ok(text)
+}
+
+fn save(path: &Path, value: &Value) -> Result<(), String> {
+    write_private(path, &bounded_json(value)?).map_err(|_| UNAVAILABLE.into())
 }
 
 struct Scope<'a> {
@@ -542,27 +546,37 @@ pub(super) fn execute(
         "workflow": workflow.name, "ref": scope.reference, "op": request.op,
         "fingerprint": fingerprint, "record": scope.digest, "status": "pending",
     });
-    let view = if let Some(applied) = stored["applied"].get(&key).cloned() {
-        applied
-    } else {
-        let result = scope.run(operation, &request.op, &request.input, &stored["state"])?;
+    // A retry may need to finish its journal even when the last slot is occupied.
+    let applied = stored["applied"].as_object().ok_or(UNAVAILABLE)?;
+    if let Some(view) = applied.get(&key) {
+        journal["status"] = json!("done");
+        journal["view"] = view.clone();
         save(&journal_path, &journal)?;
-        for effect in result["effects"].as_array().into_iter().flatten() {
-            scope.apply(effect)?;
-        }
-        stored["state"] = result["state"].clone();
-        let applied = stored["applied"].as_object_mut().ok_or(UNAVAILABLE)?;
-        if applied.len() >= 256 {
-            return Err("workflow_limit".into());
-        }
-        applied.insert(key, result["view"].clone());
-        save(&state_path, &stored)?;
-        result["view"].clone()
-    };
+        return Ok(envelope(&scope, operation, view));
+    }
+    if applied.len() >= 256 {
+        return Err("workflow_limit".into());
+    }
+
+    let result = scope.run(operation, &request.op, &request.input, &stored["state"])?;
+    let view = &result["view"];
+    stored["state"] = result["state"].clone();
+    stored["applied"][&key] = view.clone();
+
+    // Refuse deterministic size failures before sealing, activating or submitting.
+    // An I/O failure after apply still leaves the pending journal for recovery.
+    let next_state = bounded_json(&stored)?;
+    let pending = bounded_json(&journal)?;
     journal["status"] = json!("done");
     journal["view"] = view.clone();
-    save(&journal_path, &journal)?;
-    Ok(envelope(&scope, operation, &view))
+    let completed = bounded_json(&journal)?;
+    write_private(&journal_path, &pending).map_err(|_| UNAVAILABLE)?;
+    for effect in result["effects"].as_array().into_iter().flatten() {
+        scope.apply(effect)?;
+    }
+    write_private(&state_path, &next_state).map_err(|_| UNAVAILABLE)?;
+    write_private(&journal_path, &completed).map_err(|_| UNAVAILABLE)?;
+    Ok(envelope(&scope, operation, view))
 }
 
 /// Advertise only the workflow names this caller holds a role in.
@@ -888,6 +902,107 @@ mod tests {
         .unwrap();
         let other = json!({"kind":"seal","name":"frozen-s1","value":{}});
         assert_eq!(scope.apply(&other).unwrap_err(), "sealed_conflict");
+    }
+
+    fn study_before_freeze() -> (Device, Value, Value) {
+        let device = Device::new();
+        let roster = json!([{"id":"t0","repo":"r","base":"a".repeat(40),"head":"b".repeat(40),"ticket":"T"}]);
+        device.put(
+            "native/study/one.json",
+            &json!({"roles":{"author":["operator"]},
+            "data":{"evidence":"synthetic","roster":roster,"replays":{}}}),
+        );
+        device
+            .call(
+                "factory.objective",
+                "start",
+                json!({
+                    "workflow":"study","ref":"one","op":"blind","input":{"study":"s1"}
+                }),
+            )
+            .unwrap();
+        let state = read_json(&device.home.root, "factory/native-state/study/one.json").unwrap();
+        let freeze = json!({"workflow":"study","ref":"one","op":"freeze","input":{"study":"s1",
+            "cases":[{"id":"t0","status":"cannot_author","seconds":1,"pairs":[]}]}});
+        (device, state, freeze)
+    }
+
+    fn check_refused_freeze(device: Device, state: Value, freeze: Value, reason: &str) {
+        device.put("native-state/study/one.json", &state);
+        let folder = device.home.root.join("factory");
+        for _ in 0..2 {
+            assert_eq!(
+                device
+                    .call("factory.objective", "freeze", freeze.clone())
+                    .unwrap_err(),
+                reason
+            );
+            assert_eq!(
+                read_json(&folder, "native-state/study/one.json").unwrap(),
+                state
+            );
+            assert!(
+                !folder
+                    .join("native-sealed/study/one/frozen-s1.json")
+                    .exists(),
+                "refused operation created a sealed study"
+            );
+            assert!(
+                !folder
+                    .join("installed/operator/native/freeze.json")
+                    .exists(),
+                "refused operation left an uncertain journal"
+            );
+        }
+    }
+
+    #[test]
+    fn uos_n09_full_history_refuses_before_sealing() {
+        let (device, mut state, freeze) = study_before_freeze();
+        for i in 1..256 {
+            state["applied"][format!("operator:prior-{i}")] = json!({"stage":"blinded"});
+        }
+        check_refused_freeze(device, state, freeze, "workflow_limit");
+    }
+
+    #[test]
+    fn uos_n09_full_state_refuses_before_sealing() {
+        let (device, mut state, freeze) = study_before_freeze();
+        state["applied"]["operator:prior"] = json!({"tickets":""});
+        let room = MAX_STATE as usize - state.to_string().len();
+        state["applied"]["operator:prior"]["tickets"] = json!("x".repeat(room));
+        assert_eq!(state.to_string().len() as u64, MAX_STATE);
+        check_refused_freeze(device, state, freeze, UNAVAILABLE);
+    }
+
+    #[test]
+    fn uos_n09_last_history_slot_can_complete_and_reconnect() {
+        let (device, mut state, freeze) = study_before_freeze();
+        for i in 1..255 {
+            state["applied"][format!("operator:prior-{i}")] = json!({"stage":"blinded"});
+        }
+        device.put("native-state/study/one.json", &state);
+        let first = device
+            .call("factory.objective", "freeze", freeze.clone())
+            .unwrap();
+        assert_eq!(first["result"]["stage"], "frozen");
+        // Simulate the final journal write being interrupted after state was saved.
+        let path = "installed/operator/native/freeze.json";
+        let mut journal = read_json(&device.home.root.join("factory"), path).unwrap();
+        journal["status"] = json!("pending");
+        journal.as_object_mut().unwrap().remove("view");
+        device.put(path, &journal);
+        assert_eq!(
+            device.call("factory.objective", "freeze", freeze).unwrap(),
+            first
+        );
+        let resume = json!({"workflow":"study","ref":"one","op":"resume"});
+        assert_eq!(
+            device.call("factory.progress", "freeze", resume).unwrap(),
+            first
+        );
+        let state = read_json(&device.home.root, "factory/native-state/study/one.json").unwrap();
+        assert_eq!(state["applied"].as_object().unwrap().len(), 256);
     }
 
     #[test]
