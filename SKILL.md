@@ -11,7 +11,7 @@ Treat Useless OS as the agent representing the computer. Once paired, discover [
 
 ## When a user gives you this site and a goal
 
-Follow the [agent handoff](docs/AGENT_HANDOFF.md). Use the requirement already in context and carry the authorized task through verification. If the user sends a link or an unfilled placeholder and there is no goal, ask for the desired outcome before acting. A readiness check never authorizes a submission. For factory tasks, use a [prepared device](docs/AGENT_SETUP.md#prepare-a-factory-device) built from v0.2.0 or later. Earlier releases predate the software factory.
+Follow the [agent handoff](docs/AGENT_HANDOFF.md). Use the requirement already in context and carry the authorized task through verification. If the user sends a link or an unfilled placeholder and there is no goal, ask for the desired outcome before acting. A readiness check never authorizes a submission. For factory tasks, use a [prepared device](docs/AGENT_SETUP.md#prepare-a-factory-device) built from the latest release or `main`.
 
 ## Prepare an image
 

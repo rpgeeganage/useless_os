@@ -1696,7 +1696,10 @@ mod tests {
         record(path.clone()).save().unwrap();
         assert_eq!(Job::inspect(&path).unwrap().report["status"], "queued");
         drop(lock);
-        let report = Job::inspect(&path).unwrap().report;
+        let report = released(|| {
+            let report = Job::inspect(&path).unwrap().report;
+            Ok((report["status"] != "queued").then_some(report))
+        });
         assert_eq!(report["status"], "interrupted");
         assert_eq!(report["cleanup"], "unknown");
         assert_eq!(report["next"], "factory.cancel");

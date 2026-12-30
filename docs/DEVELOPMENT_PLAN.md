@@ -53,7 +53,7 @@ Local `enroll` can authenticate a fresh bench home without opening the listener.
 | Revision | Change worth tracing |
 | --- | --- |
 | `9d8118f` | Owner patrol and device facts, reminders and watches |
-| [`v0.0.3`](https://github.com/rpgeeganage/useless_os/tree/v0.0.3) · `419b116` | A2A, ACP and A2C release. [Image workflow run 51371892991](https://github.com/rpgeeganage/useless_os/actions/runs/51371892991) belongs to this tag. |
+| [`419b116`](https://github.com/rpgeeganage/useless_os/commit/419b116) | A2A, ACP and A2C release. [Image workflow run 51371892991](https://github.com/rpgeeganage/useless_os/actions/runs/51371892991) belongs to this revision. |
 | `6cee0eb` | Reduced remote model permissions for A2A and ACP |
 | `48a33aa` and `5a4aa15` | Agent-job features and integration with the headless runtime. Several paths use fixtures or simulations. |
 | `a6982d3` | Caller isolation, recovery and bench checks |
