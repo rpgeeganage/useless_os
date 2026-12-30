@@ -6,6 +6,11 @@ on:
     branches:
       - "**"
   workflow_call:
+    inputs:
+      revision:
+        description: Exact source commit selected by the release job
+        type: string
+        required: true
 
 permissions:
   contents: read
@@ -25,6 +30,8 @@ jobs:
     steps:
       - name: Check out the tree
         uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.revision || github.sha }}
 
       - name: Install the Rust toolchain
         uses: dtolnay/rust-toolchain@stable
