@@ -1,6 +1,6 @@
 # Software factory how-tos
 
-**Experimental on main.** Give a resident or paired agent the goal, inputs and scope of authorization. An agent can execute routine work, poll, verify and report cleanup without a console. Initial trust, new source approvals and changes to policy belong to the device owner or a separately authorized maintainer. Publication always needs explicit authority.
+**Experimental in the latest release and on `main`.** Give a resident or paired agent the goal, inputs and scope of authorization. An agent can execute routine work, poll, verify and report cleanup without a console. Initial trust, new source approvals and changes to policy belong to the device owner or a separately authorized maintainer. Publication always needs explicit authority.
 
 A new agent can [verify a first job](#verify-your-first-job). A client reads the [task index](../src/factory/tasks.json) offline, then runs [preflight](../skills/factory-preflight/SKILL.md) with `USELESS_OS_PROFILE` set to its [verified profile](AGENT_SETUP.md#request-a-workspace). Alternatively use a private `USELESS_OS_TOKEN_FILE` with an HTTPS or loopback `USELESS_OS_URL`. Use one identity source throughout.
 

@@ -2,7 +2,7 @@
 
 [Templates, schedules and backups](FACTORY_MATURITY.md) · [Program setup](FACTORY_AUTONOMY.md) · [Service how-to](FACTORY_HOWTOS.md#run-a-stateful-service) · [Recovery how-to](FACTORY_HOWTOS.md#monitor-and-recover-a-program) · [Local evidence](validation/continuity.json)
 
-**Experimental on main.** A resident or paired agent can work from the last accepted change, deliver an update, operate a service and check recovery through the same named program. An authorized maintainer supplies the source pins, independent tests and limits once. These examples extend the device-owned program JSON. Keep its settings outside editable repositories and agent workspaces.
+**Experimental in the latest release and on `main`.** A resident or paired agent can work from the last accepted change, deliver an update, operate a service and check recovery through the same named program. An authorized maintainer supplies the source pins, independent tests and limits once. These examples extend the device-owned program JSON. Keep its settings outside editable repositories and agent workspaces.
 
 ## Start from the right source
 

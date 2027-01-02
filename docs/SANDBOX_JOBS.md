@@ -1,6 +1,6 @@
 # Agent sandbox jobs
 
-The resident agent and a paired caller can run the same typed tasks. Supply one request per unique job name. Useless OS handles the runtime, execution and cleanup. The public website only publishes instructions. Factory features are experimental on main.
+The resident agent and a paired caller can run the same typed tasks. Supply one request per unique job name. Useless OS handles the runtime, execution and cleanup. The public website only publishes instructions. Factory features are experimental in the latest release and on `main`.
 
 ## Run supplied code and tests
 

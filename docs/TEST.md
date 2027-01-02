@@ -36,7 +36,7 @@ python3 -B examples/bench/client.py --dry-run
 
 ### Check the software factory
 
-Run `python3 -B -m unittest discover -s tests -p 'test_factory.py'` for task coverage, client routing, GitHub errors, redaction and incident redelivery. Use `cargo test --locked --example verify_factory` for the offline verifier and `--verifier target/debug/examples/verify_factory` in the workflow test to check real paired evidence against a separately obtained public key. The [workflow smoke test](FACTORY_WORKFLOWS.md#try-the-refund-example) exercises real disposable sandboxes, A2C caller boundaries and local Git with scripted A2A and OTLP services. Use [runtime checks](OPENSHELL.md#verify-a-live-deployment) separately for retained builds and failure paths. The GitHub adapter uses simulated API responses in the Rust suite.
+Run `python3 -B -m unittest discover -s tests -p 'test_factory.py'` for task coverage, client routing, GitHub errors, redaction and incident redelivery. Use `cargo test --locked --example verify_factory --example verify_check` for both offline verifiers and `--verifier target/debug/examples/verify_factory` in the workflow test to check real paired evidence against a separately obtained public key. The [workflow smoke test](FACTORY_WORKFLOWS.md#try-the-refund-example) exercises real disposable sandboxes, A2C caller boundaries and local Git with scripted A2A and OTLP services. Use [runtime checks](OPENSHELL.md#verify-a-live-deployment) separately for retained builds and failure paths. The GitHub adapter uses simulated API responses in the Rust suite.
 
 Run the [cross-runtime suite and record results](VALIDATION.md#run-the-suite) on a prepared test device. A local Docker pass provides no evidence of a guest boot, gateway policy or physical board.
 

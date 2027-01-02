@@ -58,7 +58,7 @@ jobs:
       - name: Run locked tests
         run: |
           cargo test --locked --no-fail-fast
-          cargo test --locked --example verify_factory
+          cargo test --locked --example verify_factory --example verify_check
 
       - name: Exercise the embedded console in Chrome
         if: runner.os == 'Linux'

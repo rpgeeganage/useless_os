@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import re
 import secrets
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -19,12 +20,36 @@ from language_smoke import ROOT, arguments, setup, web_service
 ROUTES = {"docker": "container", "gvisor": "gvisor", "kata": "microvm", "openshell": "gateway"}
 
 
-def first_run(options):
+def local_image_id(image, gateway):
+    """Resolve on the same local daemon used by the device, without Docker context or credentials."""
+    socket = gateway or "/var/run/docker.sock"
+    if not os.path.isabs(socket) or any(c in socket for c in "\r\n\0"):
+        raise RuntimeError("invalid_docker_socket")
+    if not image or image.startswith("-") or any(c.isspace() for c in image):
+        raise RuntimeError("invalid_image")
+    docker = shutil.which("docker")
+    if not docker:
+        raise RuntimeError("docker_cli_missing")
+    with tempfile.TemporaryDirectory() as config:
+        try:
+            observed = subprocess.check_output(
+                [docker, "--host", "unix://" + socket, "image", "inspect", "--format", "{{.Id}}", image],
+                env={"DOCKER_CONFIG": config, "PATH": "/usr/bin:/bin"}, timeout=10,
+                stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL, text=True).strip()
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise RuntimeError("image_lookup_failed") from exc
+    if not re.fullmatch(r"sha256:[0-9a-f]{64}", observed):
+        raise RuntimeError("invalid_image_identity")
+    return observed
+
+
+def first_run(options, image):
     with tempfile.TemporaryDirectory(prefix="factory-onboarding-") as tmp:
         root = Path(tmp)
         binary, factory = setup(root, options, "example")
         config = factory / "runtime.json"
         prepared = json.loads(config.read_text())
+        prepared["image"] = image
         config.unlink()
         subprocess.run([*binary, "enroll"], stdout=subprocess.DEVNULL, check=True,
                        env={**os.environ, "USELESS_AUTH_PASSPHRASE": secrets.token_hex(24)})
@@ -85,7 +110,7 @@ def first_run(options):
 
 
 def stages(options):
-    common = ["--binary", str(options.binary.resolve()), "--backend", options.backend, "--image", options.image]
+    common = ["--binary", str(options.binary.resolve()), "--backend", options.backend]
     if options.gateway:
         common += ["--gateway", options.gateway]
     yield "onboarding", None
@@ -293,6 +318,12 @@ def main():
         parser.error("checks require Python assertions")
     if not options.binary.is_file() or (options.suite != "first-run" and not options.verifier.is_file()):
         parser.error("build the useless binary and verify_factory example first")
+    report = run_suite(options)
+    print(json.dumps(report))
+    return 0 if report["passed"] else 1
+
+
+def run_suite(options):
     report = {"backend": options.backend, "suite": options.suite, "checks": [],
               "started_utc": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
               "vm_attestation": False, "passed": False}
@@ -302,16 +333,24 @@ def main():
         report["checks"].append(row)
         print(f'Checking {name}', file=sys.stderr, flush=True)
         try:
+            image = options.image
+            if options.backend != "openshell":
+                # Re-resolve the requested tag before each stage. Run only by immutable ID.
+                image = local_image_id(options.image, options.gateway)
+                row["image_id"] = image
+                if report.setdefault("image_id", image) != image:
+                    raise RuntimeError("changed_image")
             if args:
                 script, *flags = args
-                result = subprocess.run([sys.executable, "-B", str(ROOT / "scripts" / (script + ".py")), *flags],
+                result = subprocess.run([sys.executable, "-B", str(ROOT / "scripts" / (script + ".py")),
+                                         *flags, "--image", image],
                                         cwd=ROOT, stdout=sys.stderr if options.verbose else subprocess.DEVNULL,
                                         stderr=None if options.verbose else subprocess.DEVNULL,
                                         env={k:v for k,v in os.environ.items() if k!="PYTHONOPTIMIZE"})
                 if result.returncode:
                     raise RuntimeError("stage_failed")
             else:
-                runs = [first_run(options) for _ in range(options.trials)]
+                runs = [first_run(options, image) for _ in range(options.trials)]
                 row.update(runs[0])
                 row.update(pairings=len(runs), scripted=True, independent=False,
                            trial_ms=[r["fixture_to_result_ms"] for r in runs])
@@ -326,8 +365,7 @@ def main():
             row["duration_ms"] = round((time.monotonic() - now) * 1000)
     else:
         report["passed"] = True
-    print(json.dumps(report))
-    return 0 if report["passed"] else 1
+    return report
 
 
 if __name__ == "__main__":

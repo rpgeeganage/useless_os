@@ -2,7 +2,7 @@
 
 [Task index](../src/factory/tasks.json) · [How-tos](FACTORY_HOWTOS.md) · [Client skill](../skills/software-factory/SKILL.md) · [Resident skill](../trusted/skills/operate-program/SKILL.md) · [Evidence](VALIDATION.md)
 
-**Experimental on main.** One device runs the controller. A paired or resident agent can simulate a goal, submit it, wait for verification and operate an approved service. A separately trusted provisioning agent sets the available projects, tests, environments and storage profiles. No console session is needed. The existing noncommercial [license](../LICENSE) applies.
+**Experimental in the latest release and on `main`.** One device runs the controller. A paired or resident agent can simulate a goal, submit it, wait for verification and operate an approved service. A separately trusted provisioning agent sets the available projects, tests, environments and storage profiles. No console session is needed. The existing noncommercial [license](../LICENSE) applies.
 
 ## Start with the agent API
 

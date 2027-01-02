@@ -6,6 +6,8 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 SPEC = importlib.util.spec_from_file_location(
@@ -53,6 +55,75 @@ def manifest(**overrides):
     }
     data.update(overrides)
     return data
+
+
+class ConformanceImageTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        with patch.object(sys, "path", [str(ROOT / "scripts"), *sys.path]):
+            from scripts import runtime_conformance
+        cls.runner = runtime_conformance
+
+    def setUp(self):
+        self.options = SimpleNamespace(binary=ROOT / "useless", verifier=ROOT / "verify",
+                                       backend="docker", gateway="/run/user/1000/docker.sock",
+                                       image="worker:local", suite="full", trials=1, verbose=False)
+        self.image = manifest()["image_id"]
+
+    def test_each_stage_uses_the_observed_image_and_the_selected_socket(self):
+        onboarding = {"fixture_to_result_ms": 10, "cleanup": "clear"}
+        with patch.object(self.runner.shutil, "which", return_value="/bin/docker"), \
+                patch.object(subprocess, "check_output", return_value=self.image + "\n") as inspect, \
+                patch.object(self.runner, "first_run", return_value=onboarding) as first, \
+                patch.object(subprocess, "run", return_value=SimpleNamespace(returncode=0)) as stage:
+            report = self.runner.run_suite(self.options)
+        self.assertEqual(checker.validate(report, manifest())["limitation"], "schema_only")
+        self.assertEqual(inspect.call_count, len(STAGES))
+        for call in inspect.call_args_list:
+            self.assertEqual(call.args[0][1:3], ["--host", "unix://" + self.options.gateway])
+            self.assertEqual(call.args[0][-1], self.options.image)
+            self.assertEqual(set(call.kwargs["env"]), {"DOCKER_CONFIG", "PATH"})
+        first.assert_called_once_with(self.options, self.image)
+        self.assertEqual(stage.call_count, len(STAGES) - 1)
+        for call in stage.call_args_list:
+            self.assertEqual(call.args[0][-2:], ["--image", self.image])
+        self.assertEqual([row["image_id"] for row in report["checks"]], [self.image] * len(STAGES))
+        report["checks"][2]["image_id"] = "sha256:" + "22" * 32
+        with self.assertRaisesRegex(checker.RecordError, "changed_image"):
+            checker.validate(report, manifest())
+        del report["checks"][2]["image_id"]
+        self.assertEqual(checker.validate(report, manifest())["limitation"], "image_id_unobserved")
+
+    def test_tag_drift_stops_before_the_next_job(self):
+        other = "sha256:" + "22" * 32
+        for backend in ("docker", "gvisor", "kata"):
+            self.options.backend = backend
+            with self.subTest(backend=backend), \
+                    patch.object(self.runner, "local_image_id", side_effect=[self.image, other]), \
+                    patch.object(self.runner, "first_run", return_value={"fixture_to_result_ms": 5}), \
+                    patch.object(subprocess, "run") as stage:
+                report = self.runner.run_suite(self.options)
+                stage.assert_not_called()
+                self.assertFalse(report["passed"])
+                self.assertEqual(report["image_id"], self.image)
+                self.assertEqual(report["checks"][-1]["error"], "changed_image")
+
+    def test_no_fabricated_id_for_failed_inspection_or_remote_gateway(self):
+        with patch.object(self.runner.shutil, "which", return_value="/bin/docker"), \
+                patch.object(subprocess, "check_output", return_value="worker:local"), \
+                patch.object(self.runner, "first_run") as first:
+            report = self.runner.run_suite(self.options)
+            first.assert_not_called()
+        self.assertNotIn("image_id", report)
+        self.assertEqual(report["checks"][0]["error"], "invalid_image_identity")
+        self.options.backend, self.options.suite = "openshell", "first-run"
+        with patch.object(self.runner, "local_image_id") as inspect, \
+                patch.object(self.runner, "first_run", return_value={"fixture_to_result_ms": 1}) as first:
+            report = self.runner.run_suite(self.options)
+            inspect.assert_not_called()
+            first.assert_called_once_with(self.options, self.options.image)
+        self.assertTrue(report["passed"])
+        self.assertNotIn("image_id", report)
 
 
 class VerificationRunTests(unittest.TestCase):
@@ -107,6 +178,8 @@ class VerificationRunTests(unittest.TestCase):
         self.assertNotIn("docs/validation", source)
 
     def test_uos_h08_labels_daemon_revision_stages_and_missing_image(self):
+        with self.assertRaisesRegex(checker.RecordError, "invalid_simulated_label"):
+            checker.validate(record(), manifest(simulated=1))
         real = checker.validate(record(), manifest(simulated=False))
         self.assertTrue(real["schema_ok"])
         self.assertFalse(real["qualified"])

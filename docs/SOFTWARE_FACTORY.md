@@ -2,7 +2,7 @@
 
 [Home](../README.md) · [Step-by-step how-tos](FACTORY_HOWTOS.md) · [Discovery](DEBIAN_AGENT_API.md) · [Agent skill](../skills/software-factory/SKILL.md) · [Limits](LIMITS.md#isolation-between-agents)
 
-**Experimental on main.** A resident or paired agent can hand off one job and leave. By default Useless OS starts a fresh sandbox on the configured runtime, runs the work, checks the result and removes the temporary environment. The caller can reconnect for the report. A maintainer prepares the [Docker, OpenShell, gVisor or Kata runtime and policy](OPENSHELL.md#prepare-the-device) once. There is no approval prompt on each permitted run.
+**Experimental in the latest release and on `main`.** A resident or paired agent can hand off one job and leave. By default Useless OS starts a fresh sandbox on the configured runtime, runs the work, checks the result and removes the temporary environment. The caller can reconnect for the report. A maintainer prepares the [Docker, OpenShell, gVisor or Kata runtime and policy](OPENSHELL.md#prepare-the-device) once. There is no approval prompt on each permitted run.
 
 For a prepared change with independent cases, follow [private verification](PR_VERIFICATION.md#paired-or-resident-agent). Check the opaque reference under the intended caller and keep the answer key on the verifier. Operators can [prepare the host](VERIFIER_HOST.md) and [measure results offline](PR_TRIAL.md).
 

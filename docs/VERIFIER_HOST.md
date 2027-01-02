@@ -14,11 +14,11 @@ The manifest must name `os`, `architecture`, `revision`, `image_id`, `backend`, 
 python3 -B scripts/check_verification_run.py RECORD MANIFEST
 ```
 
-The checker reports missing fields and refuses an ARM host, a subset suite, a duplicate stage, a malformed stage row, missing cleanup, an empty daemon, an invalid revision or a changed image. The current conformance JSON does not record an observed image ID. When that field is absent, the checker reports `image_id_unobserved` and still refuses field qualification. A schema pass is not a lab qualification and grants no permission to start a pilot.
+The checker reports missing fields and refuses an ARM host, a subset suite, a duplicate stage, a malformed stage row, missing cleanup, an empty daemon, an invalid revision or a changed image. For Docker, gVisor and Kata, the conformance runner on `main` resolves the local image through the selected daemon before every stage. It runs the stage by image ID and stops if the original reference changes. Check the report's `image_id` against an independently pinned manifest. OpenShell and older reports can lack an observed image ID. The checker reports `image_id_unobserved` for missing evidence, including a missing ID in a partially recorded set of stages. A schema pass is not a lab qualification and grants no permission to start a pilot.
 
 ## Verifier server image
 
-`image/Dockerfile.verifier` is a separate server target. It builds the device binary and `verify_check` with the locked dependencies, adds only reviewed runtime packages, and ships no model. The existing Core, desktop and Pi builds stay as they are. Desktop code from the shared binary is still present in that binary.
+`image/Dockerfile.verifier` is a separate server target. It builds the device binary and `verify_check` with the locked dependencies, adds only reviewed runtime packages, and ships no model. The existing Core, desktop and Pi builds stay as they are. The runtime includes the Python standard library. The build loads each workflow handler with the device's isolated interpreter flags. Test the dependencies alone with `docker build --target verifier-runtime -f image/Dockerfile.verifier .`. Desktop code from the shared binary is still present in that binary.
 
 The image never creates its own home. An operator provisions `/var/lib/useless` with `init`, enrolls callers and boots it before starting the container. An unprovisioned home stops at startup, and the verifier profile refuses to listen without enrolled authentication.
 

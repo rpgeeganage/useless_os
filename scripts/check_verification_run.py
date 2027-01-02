@@ -46,7 +46,7 @@ def validate(record, manifest):
     missing = [field for field in MANIFEST_FIELDS if field not in manifest]
     if missing:
         raise RecordError("missing_manifest_fields")
-    if manifest.get("simulated") not in (True, False):
+    if not isinstance(manifest.get("simulated"), bool):
         raise RecordError("invalid_simulated_label")
     if manifest.get("os") != "linux" or manifest.get("architecture") != "x86_64":
         raise RecordError("unsupported_host")
@@ -80,6 +80,13 @@ def validate(record, manifest):
         raise RecordError("incomplete_suite")
     if not all(row.get("passed") is True for row in checks):
         raise RecordError("failed_stage")
+    # Legacy records may have only a suite ID. Never accept a partial or conflicting set.
+    if any("image_id" in row for row in checks):
+        for row in checks:
+            if not _nonempty(row.get("image_id")):
+                limitation = "image_id_unobserved"
+            elif row["image_id"] != manifest["image_id"]:
+                raise RecordError("changed_image")
     onboarding = checks[0]
     if onboarding.get("cleanup") != "clear":
         raise RecordError("missing_cleanup")

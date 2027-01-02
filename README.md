@@ -23,7 +23,7 @@ Give each external agent its own enrollment for separate files, history and task
 
 Agents can [discover the target and its capabilities](docs/DEBIAN_AGENT_API.md) before acting. The response identifies the host or container and lists the actions available to that caller. The [current status](docs/CURRENT_STATUS.md) lists what has been tested and what is still open.
 
-**[Agent software factory](docs/SOFTWARE_FACTORY.md) · Experimental on main.** A resident or paired agent can give the computer [one objective](docs/FACTORY_AUTONOMY.md) across approved projects. Check `factory.negotiate`, submit `factory.objective` and return to `factory.progress`. Useless OS can select specialists, test a fix, sign the change and roll out the verified workers together when authorized.
+**[Agent software factory](docs/SOFTWARE_FACTORY.md) · Experimental in the [latest release](https://github.com/rpgeeganage/useless_os/releases/latest) and on `main`.** A resident or paired agent can give the computer [one objective](docs/FACTORY_AUTONOMY.md) across approved projects. Check `factory.negotiate`, submit `factory.objective` and return to `factory.progress`. Useless OS can select specialists, test a fix, sign the change and roll out the verified workers together when authorized.
 
 With [continuous delivery](docs/FACTORY_CONTINUITY.md) enabled, the next change starts from the active worker. An agent can [run a stateful service](https://useless-os.github.io/how-to/service/), measure invocations before advancing a canary and [inspect an automatic repair](https://useless-os.github.io/how-to/maintenance/). The device enforces configured budgets. These paths have [local Docker evidence](docs/validation/continuity.json).
 

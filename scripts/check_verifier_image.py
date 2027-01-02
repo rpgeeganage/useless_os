@@ -6,7 +6,7 @@ import sys
 from pathlib import Path, PurePosixPath
 
 ROOT = Path(__file__).resolve().parents[1]
-PACKAGES = ("ca-certificates", "curl", "docker-cli", "python3-minimal")
+PACKAGES = ("ca-certificates", "curl", "docker-cli", "python3")
 BINARIES = ("/usr/local/bin/useless", "/usr/local/bin/verify_check")
 HOME = "/var/lib/useless"
 FIELDS = {"packages", "files", "env", "user", "entrypoint", "command", "privileged",

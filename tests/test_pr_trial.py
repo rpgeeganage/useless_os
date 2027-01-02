@@ -543,6 +543,25 @@ class ScoreTests(unittest.TestCase):
     def setUpClass(cls):
         cls.trial = load_pr_trial()
 
+    def test_declined_case_overrides_conflicting_private_results_in_every_total(self):
+        roster, cases, labels, runs, _ = study_bundle(self.trial)
+        cases[0].update(status="cannot_author", pairs=[])
+        digest = self.trial.freeze(cases)
+        runs.append({"id": cases[0]["id"], "arm": "review", "result": "pass"})
+        for row in runs:
+            row["digest"] = digest
+        conflict = next(row for row in runs if row["id"] == cases[0]["id"] and row["arm"] == "private")
+        for result in ("pass", "flag", "unrun"):
+            with self.subTest(result=result):
+                conflict["result"] = result
+                report = self.trial.score(roster, cases, labels, runs, digest)
+                self.assertEqual(report["unrun"], {"ci": 0, "private": 1, "review": 49})
+                self.assertEqual((report["complete_pairs"], report["catches"], report["reviewer_pairs"]), (49, 4, 0))
+                self.assertEqual(report["screen"], "incomplete")
+                review = self.trial.reviewer(roster, cases, labels, runs, digest)
+                self.assertEqual((review["incomplete_checks"], review["compared"]), (1, 0))
+                self.assertEqual(conflict["result"], result)
+
     def test_uos_t05_screen_meets_with_five_catches_and_one_alert(self):
         report = self.trial.score(*study_bundle(self.trial))
         self.assertEqual(report["screen"], "met")

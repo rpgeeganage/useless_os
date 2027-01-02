@@ -39,6 +39,9 @@ class VerifierImageTests(unittest.TestCase):
         self.assertTrue(all("--locked" in line for line in builds))
         self.assertIn("--example verify_check", builds[1])
         self.assertIn(" ".join(checker.PACKAGES), recipe)
+        self.assertIn("python3", checker.PACKAGES)
+        self.assertIn("python3 -I -S -B", recipe)
+        self.assertIn("/check/native/*.py", recipe)
         self.assertIn("COPY image/llm.core.json", recipe)
         self.assertIn("ENV USELESS_VERIFIER=1", recipe)
         self.assertIn("USER 10001:10001", recipe)
@@ -68,6 +71,7 @@ class VerifierImageTests(unittest.TestCase):
         base = inventory()
         cases = [
             ("missing_binary", {"files": base["files"][:1]}),
+            ("unreviewed_packages", {"packages": [p if p != "python3" else "python3-minimal" for p in base["packages"]]}),
             ("forbidden_package", {"packages": [*base["packages"], "chromium"]}),
             ("forbidden_package", {"packages": [*base["packages"], "alsa-utils"]}),
             ("default_privilege", {"user": ""}),

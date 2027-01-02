@@ -2,7 +2,7 @@
 
 [Factory how-tos](FACTORY_HOWTOS.md) · [Agent software factory](SOFTWARE_FACTORY.md) · [Runtime setup](OPENSHELL.md#prepare-the-device) · [Feature flags](FEATURES.md) · [Client skill](../skills/software-factory/SKILL.md)
 
-**Experimental on main.** Give a resident or external agent a goal, a proposed change or an incident. The device owns the approved sources, verification steps, private examples and retry limits. The agent can disconnect, check progress and collect the signed change. Publication requires its own authorization. Use a [device program](FACTORY_AUTONOMY.md) to coordinate private integration, performance and mutation checks or deliver verified on-demand workers. Production infrastructure remains separately managed.
+**Experimental in the latest release and on `main`.** Give a resident or external agent a goal, a proposed change or an incident. The device owns the approved sources, verification steps, private examples and retry limits. The agent can disconnect, check progress and collect the signed change. Publication requires its own authorization. Use a [device program](FACTORY_AUTONOMY.md) to coordinate private integration, performance and mutation checks or deliver verified on-demand workers. Production infrastructure remains separately managed.
 
 For a preflight-bound job, send `workflow_sha256` from discovery. To require the exact inspected archive also pass `source_sha256` from preparation. Both values are checked before specialist input. Program operations apply both checks automatically.
 

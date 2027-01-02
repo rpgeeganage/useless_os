@@ -14,16 +14,24 @@ COPY image/Dockerfile.verifier ./image/Dockerfile.verifier
 COPY src ./src
 RUN cargo build --locked --release --bin useless --example verify_check
 
-FROM debian:trixie
-ARG TARGETARCH
-ARG USELESS_REVISION=unknown
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl docker-cli python3-minimal \
+FROM debian:trixie AS verifier-runtime
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl docker-cli python3 \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --system --uid 10001 --home-dir /var/lib/useless --shell /usr/sbin/nologin --no-create-home verifier \
     && mkdir -p /var/lib/useless /usr/lib/useless/trusted \
     && chown verifier:verifier /var/lib/useless \
     && chmod 0700 /var/lib/useless
 
+# Load the workflow handlers with the same isolated interpreter flags as the device.
+# Read-only build mounts leave no test sources in the runtime image.
+RUN --mount=type=bind,source=src/factory/jobs/native,target=/check/native \
+    --mount=type=bind,source=examples/factory,target=/check/examples/factory \
+    --mount=type=bind,source=scripts,target=/check/scripts \
+    python3 -I -S -B -c 'import runpy, sys; sys.path[:0] = ["/check/native", "/check", "/check/scripts"]; [runpy.run_path(p) for p in sys.argv[1:]]' /check/native/*.py
+
+FROM verifier-runtime
+ARG TARGETARCH
+ARG USELESS_REVISION=unknown
 COPY --from=body /src/target/release/useless /usr/local/bin/useless
 COPY --from=body /src/target/release/examples/verify_check /usr/local/bin/verify_check
 COPY trusted/prompt.md /usr/lib/useless/trusted/prompt.md

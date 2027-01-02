@@ -247,13 +247,15 @@ def read_runs(stream, roster, digest):
     return rows
 
 
-def fill_unrun(roster, runs, digest):
+def fill_unrun(roster, runs, digest, cases=()):
     present = {(row["id"], row["arm"]): row for row in runs}
+    declined = {case["id"] for case in cases if case["status"] == "cannot_author"}
     filled = []
     for item in roster:
         for arm in ARMS:
             row = present.get((item["id"], arm))
-            if row is None:
+            # A declined case has no private test, even if imported results disagree.
+            if row is None or (arm == "private" and item["id"] in declined):
                 filled.append({"id": item["id"], "arm": arm, "result": "unrun", "digest": digest})
             else:
                 filled.append(row)
@@ -276,7 +278,7 @@ def _rank(values, percentile):
 def score(roster, cases, labels, runs, digest):
     if freeze(cases) != digest:
         raise TrialError("stale_digest", 0)
-    filled = fill_unrun(roster, runs, digest)
+    filled = fill_unrun(roster, runs, digest, cases)
     by_case = {row["id"]: row for row in cases}
     by_label = {row["id"]: row for row in labels}
     by_run = {(row["id"], row["arm"]): row for row in filled}
@@ -301,8 +303,6 @@ def score(roster, cases, labels, runs, digest):
         ci = by_run[(ident, "ci")]["result"]
         private = by_run[(ident, "private")]["result"]
         review = by_run[(ident, "review")]["result"]
-        if case["status"] == "cannot_author":
-            private = "unrun"
         if private != "unrun":
             private_obs += 1
         if ci != "unrun" and private != "unrun":
@@ -396,9 +396,8 @@ def reviewer(roster, cases, labels, runs, digest, costs=None, evidence="unspecif
     if evidence not in EVIDENCE:
         raise TrialError("invalid_evidence", 0)
     costs = costs or {}
-    by_case = {row["id"]: row for row in cases}
     by_label = {row["id"]: row for row in labels}
-    by_run = {(row["id"], row["arm"]): row["result"] for row in fill_unrun(roster, runs, digest)}
+    by_run = {(row["id"], row["arm"]): row["result"] for row in fill_unrun(roster, runs, digest, cases)}
     counts = dict(adjudicated=0, unknown=0, compared=0, compared_defects=0, compared_controls=0,
                   unreviewed=0, incomplete_checks=0, overlapping_catches=0, shared_misses=0,
                   additional_false_alarms=0)
@@ -414,8 +413,6 @@ def reviewer(roster, cases, labels, runs, digest, costs=None, evidence="unspecif
             continue
         counts["adjudicated"] += 1
         arms = {arm: by_run[(ident, arm)] for arm in ARMS}
-        if by_case[ident]["status"] == "cannot_author":
-            arms["private"] = "unrun"
         verdicts[combined_verdict(arms["ci"], arms["private"], arms["review"])] += 1
         if arms["review"] == "unrun":
             counts["unreviewed"] += 1

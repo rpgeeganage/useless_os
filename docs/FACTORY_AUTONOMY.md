@@ -2,7 +2,7 @@
 
 [Continuous delivery and services](FACTORY_CONTINUITY.md) · [How-to](FACTORY_HOWTOS.md#run-a-factory-program) · [Agent client](../examples/factory/program.py) · [Device skill](../trusted/skills/operate-program/SKILL.md) · [Operations](FACTORY_OPERATIONS.md) · [Validation](VALIDATION.md)
 
-**Experimental on main.** Ask Useless OS to fix a problem across approved projects. One operation prepares the source, obtains changes, verifies them, gathers configured reviews and signs each passing change. When delivery is authorized it can test the workers together and activate them as one release. The device keeps the operation while the caller disconnects. Agents can [read aggregate metrics](FACTORY_OPERATIONS.md#extract-aggregate-metrics) without exporting job contents.
+**Experimental in the latest release and on `main`.** Ask Useless OS to fix a problem across approved projects. One operation prepares the source, obtains changes, verifies them, gathers configured reviews and signs each passing change. When delivery is authorized it can test the workers together and activate them as one release. The device keeps the operation while the caller disconnects. Agents can [read aggregate metrics](FACTORY_OPERATIONS.md#extract-aggregate-metrics) without exporting job contents.
 
 The unit of delivery is an on-demand worker. An optional [stateful service](FACTORY_CONTINUITY.md#run-a-stateful-service) stores records and exposes typed routes through the agent API. Each invocation gets a fresh managed sandbox. A release is a caller-scoped selection of verified jobs. This does not install a public endpoint, publish a branch, merge a pull request or provision a host. For a separately approved long-running process see [agent deployment](AGENT_DEPLOYMENT.md).
 

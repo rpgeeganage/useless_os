@@ -2,7 +2,7 @@
 
 [Factory how-tos](FACTORY_HOWTOS.md) · [Programs](FACTORY_AUTONOMY.md) · [Continuity](FACTORY_CONTINUITY.md) · [State](STATE.md#software-factory) · [Validation](VALIDATION.md)
 
-**Experimental on main.** A resident agent can use the named factory actions. A paired agent can also generate local files, operate a device pool and evaluate service targets. The same caller must own a program’s jobs, releases, schedules, service records and backup slots. Use the exact isolation approved for the task. A separately authorized maintainer agent can provision the device. Project contents cannot grant authority.
+**Experimental in the latest release and on `main`.** A resident agent can use the named factory actions. A paired agent can also generate local files, operate a device pool and evaluate service targets. The same caller must own a program’s jobs, releases, schedules, service records and backup slots. Use the exact isolation approved for the task. A separately authorized maintainer agent can provision the device. Project contents cannot grant authority.
 
 ## Start a project
 

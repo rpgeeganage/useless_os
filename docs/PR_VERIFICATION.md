@@ -18,7 +18,7 @@ The Python and Rust fixture checks use a local Docker shim against a disposable 
 
 ## Paired or resident agent
 
-Use a reviewed build from main and the same authorized caller throughout. A [paired profile](../skills/connection/SKILL.md) or a resident session must expose `factory.discover`, `factory.onboard`, `sandbox.status`, `factory.submit` and `factory.status`. Require the verification capability in discovery. Obtain an approved reference privately. This example uses a fictional ID and version.
+Use the latest release or a reviewed build from `main`. Keep the same authorized caller throughout. A [paired profile](../skills/connection/SKILL.md) or a resident session must expose `factory.discover`, `factory.onboard`, `sandbox.status`, `factory.submit` and `factory.status`. Require the verification capability in discovery. Obtain an approved reference privately. This example uses a fictional ID and version.
 
 ```json
 {"verification":"change-17","version":"v3","isolation":"container"}

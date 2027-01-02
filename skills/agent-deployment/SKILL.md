@@ -5,7 +5,7 @@ description: Define a Useless OS role from SKILL.md, retain a tested worker or p
 
 # Deploy an agent runtime
 
-Discover `GET /a2c/tools` using the intended credential. On main, choose the [software factory](../../docs/SOFTWARE_FACTORY.md) for a role or one task. Choose the local deployment path for a persistent agent or service. Honor a missing or denied action. Never substitute a shell command.
+Discover `GET /a2c/tools` using the intended credential. On the latest release or `main`, choose the [software factory](../../docs/SOFTWARE_FACTORY.md) for a role or one task. Choose the local deployment path for a persistent agent or service. Honor a missing or denied action. Never substitute a shell command.
 
 For one disposable task, follow the [software factory skill](../software-factory/SKILL.md).
 
@@ -21,7 +21,7 @@ For a new reviewed role use [the paired role client](../../examples/factory/role
 
 ## Build from a repository
 
-Use [a managed sandbox](../../docs/OPENSHELL.md#agent-workflow) on current main. Discover `agent.sandbox` and `agent.factory`. Require `sandbox.status` to report `connected`.
+Use [a managed sandbox](../../docs/OPENSHELL.md#agent-workflow) on a prepared device. Discover `agent.sandbox` and `agent.factory`. Require `sandbox.status` to report `connected`.
 
 - Plan with `repo`, full `revision`, `backend` copied from status (`openshell`, `docker`, `gvisor` or `kata`) and `build` set to `python`, `make`, `rust`, `go` or `node`. Include `subdir` for a monorepo. Choose the builder that matches the [worker contract](../../docs/OPENSHELL.md#worker-contract).
 - On `sandbox_required` use `sandbox.create` with the name alone. Wait for `created`, then `factory.build` with the full source. Keep the source digest. Verify `built` before calling `factory.test`.

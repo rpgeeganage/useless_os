@@ -2,7 +2,7 @@
 
 [Software factory](SOFTWARE_FACTORY.md) · [Agent instructions](../skills/agent-deployment/SKILL.md) · [Policy](POLICY.md) · [Test worker](../examples/factory/worker/worker.py)
 
-**Experimental on main.** The resident agent and paired agents can request a disposable job. Use [`factory.execute`](FACTORY_WORKFLOWS.md) for verified changes, `factory.solve` for a small Python goal with tests, `factory.submit` for a Python, Make, Rust, Go or Node.js project and `sandbox.run` for direct Python when the device enables it. Useless OS manages the environment on **Docker, OpenShell, gVisor or Kata**. They share the job API. Each request selects one approved runtime. The agent receives no gateway credentials, Docker access or host shell.
+**Experimental in the latest release and on `main`.** The resident agent and paired agents can request a disposable job. Use [`factory.execute`](FACTORY_WORKFLOWS.md) for verified changes, `factory.solve` for a small Python goal with tests, `factory.submit` for a Python, Make, Rust, Go or Node.js project and `sandbox.run` for direct Python when the device enables it. Useless OS manages the environment on **Docker, OpenShell, gVisor or Kata**. They share the job API. Each request selects one approved runtime. The agent receives no gateway credentials, Docker access or host shell.
 
 Use the project path for a repository containing a Python worker or a Makefile with the [worker contract](#worker-contract). For a role defined by instructions, use [a skill file](SOFTWARE_FACTORY.md#define-a-role). For a small device without a sandbox runtime, consider a [reviewed native worker](SOFTWARE_FACTORY.md#prepare-a-device-catalog). Switching to native execution requires a separate, explicit selection.
 

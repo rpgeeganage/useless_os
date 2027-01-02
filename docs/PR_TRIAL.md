@@ -37,7 +37,7 @@ python3 -B scripts/pr_trial.py paired PAIRED
 
 ## External run capture
 
-Record one row per ticket and arm: `ci`, `review` or `private`. Results are `pass`, `flag` or `unrun`. Build failures, missing observations and declined cases are `unrun`. Use the freeze digest on every run row.
+Record one row per ticket and arm: `ci`, `review` or `private`. Results are `pass`, `flag` or `unrun`. Build failures, missing observations and declined cases are `unrun`. A declined case counts as `unrun` for the private check even if an imported result says `pass` or `flag`. Use the freeze digest on every run row.
 
 ## Adjudication
 
