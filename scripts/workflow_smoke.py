@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """A real runtime, a temporary Git repository and scripted, loopback-only A2A and OTLP services."""
 import argparse
+import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import io
 import json
 import os
 import secrets
@@ -12,6 +14,7 @@ import subprocess
 import tempfile
 import time
 from threading import Thread
+import zipfile
 
 from language_smoke import web_service
 
@@ -22,6 +25,23 @@ from examples.factory import isolation, submit
 FILES = {"worker.py": "from amounts import total\n" + (ROOT / "examples/factory/refunds/worker.py").read_text()
          .replace("def total(items):\n    return sum(amount for amount in items if amount > 0)\n", ""),
          "amounts.py": "def total(items):\n    return sum(items)\n"}
+
+
+def stage_dependency(checkout, factory):
+    """Supply the exact sample dependency used to check the offline workflow's SBOM."""
+    pin = "example==1.2.3"
+    (checkout / "requirements.txt").write_text(pin + "\n")
+    data = io.BytesIO()
+    with zipfile.ZipFile(data, "w") as wheel:
+        wheel.writestr(zipfile.ZipInfo("example.py"), '__version__ = "1.2.3"\n')
+        info = "example-1.2.3.dist-info/"
+        wheel.writestr(zipfile.ZipInfo(info + "METADATA"), "Name: example\nVersion: 1.2.3\n")
+        wheel.writestr(zipfile.ZipInfo(info + "WHEEL"), "Root-Is-Purelib: true\nTag: py3-none-any\n")
+    digest = hashlib.sha256(data.getvalue()).hexdigest()
+    wheels = factory / "wheels"
+    wheels.mkdir(parents=True)
+    (wheels / (digest + ".whl")).write_bytes(data.getvalue())
+    return {pin: digest}
 
 
 def check(root, opts):
@@ -54,18 +74,19 @@ def check(root, opts):
     (checkout / "deprecated.txt").write_text("retire me")
     (checkout / "old.txt").write_text("move this\n")
     (checkout / "old.txt").chmod(0o755)
-    (checkout / "requirements.txt").write_text("example==1.2.3\n")
+    factory = home / "factory"
+    wheels = stage_dependency(checkout, factory)
     git("add", "worker.py", "test_worker.py", "old.txt", "deprecated.txt", "requirements.txt")
     git("-c", "user.name=Factory", "-c", "user.email=factory@example.org", "-c", "commit.gpgsign=false",
         "commit", "-qm", "Refund example")
     git("clone", "-q", "--bare", ".", str(bare))
     revision = git("rev-parse", "HEAD").decode().strip()
-    factory = home / "factory"
     sources = factory / "sources/refunds"
     sources.mkdir(parents=True)
     (sources / f"{revision}.tar.gz").write_bytes(git("archive", "--format=tar.gz", "--prefix=app/", revision))
     (factory / "runtime.json").write_text(json.dumps({"backend": opts.backend, "image": opts.image,
-        "repositories": ["local:refunds"], "gateway": opts.gateway or ("openshell" if opts.backend == "openshell" else "")}))
+        "repositories": ["local:refunds"], "wheels": wheels,
+        "gateway": opts.gateway or ("openshell" if opts.backend == "openshell" else "")}))
     probe = call("sandbox.status")
     if probe["status"] != "connected":
         raise RuntimeError(probe)

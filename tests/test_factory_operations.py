@@ -5,6 +5,7 @@ import importlib.util
 import io
 import json
 from pathlib import Path
+import sys
 import tempfile
 import unittest
 from unittest.mock import Mock, patch
@@ -14,13 +15,28 @@ from examples.factory import pool, release, regression, submit
 from scripts import agent_setup
 
 
-path = Path(__file__).resolve().parents[1] / "src/factory/managed/survey.py"
-spec = importlib.util.spec_from_file_location("survey", path)
+ROOT = Path(__file__).resolve().parents[1]
+spec = importlib.util.spec_from_file_location("survey", ROOT / "src/factory/managed/survey.py")
 survey = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(survey)
 
 
 class Preparation(unittest.TestCase):
+    def test_conformance_repair_has_its_declared_offline_dependency(self):
+        with patch.object(sys, "path", [str(ROOT / "scripts"), *sys.path]):
+            from scripts import workflow_smoke
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            factory = root / "factory"
+            cache = workflow_smoke.stage_dependency(root, factory)
+            self.assertEqual(survey.resolve(root, cache, False),
+                             ([{"pin": "example==1.2.3", "state": "cached"}], []))
+            digest = cache["example==1.2.3"]
+            data = (factory / "wheels" / (digest + ".whl")).read_bytes()
+            self.assertEqual(hashlib.sha256(data).hexdigest(), digest)
+            survey.unpack(root, data, "example==1.2.3")
+            self.assertTrue((root / "example.py").is_file())
+
     def test_skill_is_only_a_hint_and_subprojects_are_bounded(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
